@@ -4,11 +4,18 @@
 
 from __future__ import annotations
 
+import asyncio
+import functools
+import importlib.util
 import os
 import re
+import signal
+import socket
 import subprocess
+import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 _HERE = Path(__file__).resolve().parent
@@ -17,6 +24,10 @@ _HERE = Path(__file__).resolve().parent
 def _one(docs: list[dict], kind: str, name: str) -> dict:
     (found,) = [d for d in docs if d["kind"] == kind and d["metadata"]["name"] == name]
     return found
+
+
+def _values(name: str) -> dict:
+    return yaml.safe_load((_HERE / name).read_text())
 
 
 def test_application_pins_public_ate_ci_runner_oci_chart() -> None:
@@ -106,6 +117,8 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert values["tagRefresh"]["coldQueue"] == {
         "enabled": True,
         "maxIdleRunners": 4,
+        # The sessions of bazel-remote run in the same atespace.
+        "countAllActors": True,
         "maxTagAge": "15m",
     }
     preflight = values["tagRefresh"]["preflight"]
@@ -128,6 +141,107 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
         "prometheus.prometheus.svc*"
         in (values["networkPolicy"]["cilium"]["tagRefreshDnsPatterns"])
     )
+
+
+def test_remote_application_matches_the_scaleset_release() -> None:
+    kustomization = _values("kustomization.yaml")
+    assert kustomization["resources"] == ["application.yaml", "remote-application.yaml"]
+
+    scaleset, remote = (
+        _values(name) for name in ("application.yaml", "remote-application.yaml")
+    )
+    assert remote["kind"] == "Application"
+    assert remote["metadata"]["name"] == "bazel-remote"
+    for key in ("namespace", "annotations", "finalizers"):
+        assert remote["metadata"][key] == scaleset["metadata"][key]
+    for key in ("project", "destination", "syncPolicy"):
+        assert remote["spec"][key] == scaleset["spec"][key]
+
+    deploy = "projects/home-cluster/platform/substrate/scaleset-bridge/deploy"
+    chart, values, forward = remote["spec"]["sources"]
+    # One chart version: both releases work on the same tags and atespace.
+    assert {k: chart[k] for k in ("repoURL", "chart", "targetRevision")} == {
+        k: scaleset["spec"]["sources"][0][k]
+        for k in ("repoURL", "chart", "targetRevision")
+    }
+    assert chart["helm"] == {
+        "releaseName": "bazel-remote",
+        "valueFiles": [f"$values/{deploy}/remote-values.yaml"],
+        "ignoreMissingValueFiles": False,
+    }
+    assert values["ref"] == "values"
+    assert forward["path"] == f"{deploy}/remote-forward"
+
+
+def test_remote_values_give_a_session_the_reach_of_a_pr_runner() -> None:
+    scaleset, remote = _values("values.yaml"), _values("remote-values.yaml")
+
+    # The identity of the scaleset release, without its GitHub App Secret.
+    assert remote["serviceAccount"] == {
+        "create": False,
+        "name": scaleset["serviceAccount"]["name"],
+    }
+    assert "existingSecret" not in remote["provider"]
+    assert "github" not in remote["provider"]
+
+    assert remote["egress"] == scaleset["egress"]
+    # `git fetch` of a base commit needs github.com, which this preset holds.
+    assert "github-actions" in remote["egress"]["presets"]
+    ports = {p for rule in remote["egress"]["httpRules"] for p in rule["ports"]}
+    assert ports == {50051, 8981, 5000, 3000}
+    assert remote["runners"]["extraEnv"] == scaleset["runners"]["extraEnv"]
+
+    # A controller deletes the actors with its prefix that it does not know.
+    prefixes = {
+        scaleset["substrate"].pop("actorPrefix"),
+        remote["substrate"].pop("actorPrefix"),
+        scaleset["tagRefresh"]["maintActorPrefix"],
+    }
+    assert prefixes == {"gh-bazel-", "dev-bazel-", "bazel-tag-refresh-"}
+    assert remote["substrate"] == scaleset["substrate"]
+    assert remote["workerPool"] == scaleset["workerPool"]
+    for key in ("cpu", "memory", "perWorker", "workDir"):
+        assert remote["runners"][key] == scaleset["runners"][key]
+    assert remote["runners"]["max"] == 2
+
+    # The scaleset release owns the templates, the tags and the pool.
+    for component in ("hpa", "seedRefresh", "tagRefresh"):
+        assert remote[component] == {"enabled": False}
+
+
+def test_remote_server_admits_the_session_forwarder_only() -> None:
+    values = _values("remote-values.yaml")
+    assert values["provider"] == {
+        "type": "remote",
+        "remote": {
+            "port": 8080,
+            "allowUnauthenticated": True,
+            "idleSuspend": "3m",
+            "sessionTTL": "30m",
+            "staleSuspendedTTL": "10m",
+            "maxSuspended": 4,
+            "invalidateOnNewTag": "always",
+            "maxBodyMB": 128,
+        },
+    }
+    # Without credentials, this policy is the access control. The equality also
+    # refuses extraIngress.
+    assert values["networkPolicy"] == {
+        "mode": "cilium",
+        "substrateNamespace": "ate-system",
+        "allowSubstrateApiIngress": True,
+        "metricsIngress": _values("values.yaml")["networkPolicy"]["metricsIngress"],
+        "remoteIngress": {
+            "namespaceSelector": {
+                "matchLabels": {"kubernetes.io/metadata.name": "ate-system"}
+            },
+            "podSelector": {
+                "matchLabels": {
+                    "app.kubernetes.io/name": "bazel-remote-session-forward"
+                }
+            },
+        },
+    }
 
 
 def test_onepassword_item_is_admitted_for_ate_system() -> None:
@@ -220,8 +334,6 @@ def test_refresh_trigger_renders_restricted_loopback_manifests() -> None:
 
 
 def test_refresh_trigger_logic_enforces_allowlist_and_single_flight() -> None:
-    import importlib.util
-
     spec = importlib.util.spec_from_file_location(
         "bazel_refresh_trigger", _HERE / "trigger/trigger.py"
     )
@@ -288,3 +400,236 @@ def test_refresh_trigger_logic_enforces_allowlist_and_single_flight() -> None:
     meta = idle.created[0]["metadata"]
     assert meta["annotations"]["cronjob.kubernetes.io/instantiate"] == "manual"
     assert meta["ownerReferences"][0]["uid"] == "cj-uid-123"
+
+
+def _forward_module():
+    spec = importlib.util.spec_from_file_location(
+        "bazel_remote_session_forward", _HERE / "remote-forward/forward.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_remote_forward_is_loopback_only_with_a_fixed_upstream() -> None:
+    out = subprocess.check_output(
+        [
+            os.environ.get("KUSTOMIZE_BIN", "kustomize"),
+            "build",
+            str(_HERE / "remote-forward"),
+        ],
+        text=True,
+    )
+    docs = [d for d in yaml.safe_load_all(out) if d]
+    assert {d["metadata"]["namespace"] for d in docs} == {"ate-system"}
+    # No Role: the pod needs no Kubernetes API access.
+    assert sorted(d["kind"] for d in docs) == [
+        "CiliumNetworkPolicy",
+        "ConfigMap",
+        "Service",
+        "ServiceAccount",
+        "StatefulSet",
+    ]
+    name = "bazel-remote-session-forward"
+    labels = {"app.kubernetes.io/name": name}
+
+    # RBAC names bazel-remote-session-forward-0
+    # (kube-access/resources/sessions.yaml).
+    sts = _one(docs, "StatefulSet", name)["spec"]
+    assert sts["replicas"] == 1
+    assert sts["serviceName"] == name
+    assert sts["podManagementPolicy"] == "Parallel"
+    assert "volumeClaimTemplates" not in sts
+    assert sts["selector"] == {"matchLabels": labels}
+    assert sts["template"]["metadata"]["labels"] == labels
+    assert _one(docs, "ServiceAccount", name)["automountServiceAccountToken"] is False
+    service = _one(docs, "Service", name)["spec"]
+    assert service["clusterIP"] == "None"
+    assert service["selector"] == labels
+    assert [p["port"] for p in service["ports"]] == [8080]
+
+    pod = sts["template"]["spec"]
+    assert pod["serviceAccountName"] == name
+    assert pod["automountServiceAccountToken"] is False
+    assert pod["securityContext"] == {
+        "runAsNonRoot": True,
+        "runAsUser": 1000,
+        "runAsGroup": 1000,
+        "seccompProfile": {"type": "RuntimeDefault"},
+    }
+    assert "initContainers" not in pod
+    (container,) = pod["containers"]
+    assert re.search(r"@sha256:[0-9a-f]{64}$", container["image"])
+    assert container["command"] == ["python3", "/opt/session-forward/forward.py"]
+    assert "args" not in container
+    assert container["securityContext"] == {
+        "allowPrivilegeEscalation": False,
+        "readOnlyRootFilesystem": True,
+        "capabilities": {"drop": ["ALL"]},
+    }
+    # The kubelet cannot reach the pod's loopback with a tcpSocket probe.
+    for probe in ("readinessProbe", "livenessProbe"):
+        assert container[probe]["exec"]["command"] == [
+            "nc",
+            "-z",
+            "-w",
+            "2",
+            "127.0.0.1",
+            "8080",
+        ]
+    (volume,) = pod["volumes"]
+    assert set(volume) == {"name", "configMap"}
+    config_map = _one(docs, "ConfigMap", volume["configMap"]["name"])
+    assert set(config_map["data"]) == {"forward.py"}
+
+    # The chart names its Service <releaseName>-ate-ci-runner.
+    release = _values("remote-application.yaml")["spec"]["sources"][0]["helm"][
+        "releaseName"
+    ]
+    upstream = f"{release}-ate-ci-runner"
+    env = {e["name"]: e["value"] for e in container["env"]}
+    assert env["UPSTREAM_HOST"] == upstream
+    port = _values("remote-values.yaml")["provider"]["remote"]["port"]
+    module = _forward_module()
+    assert module.PORT == port
+    assert module.LISTEN == ("127.0.0.1", port)
+
+    assert _one(docs, "CiliumNetworkPolicy", name)["spec"] == {
+        "endpointSelector": {"matchLabels": labels},
+        "ingress": [],
+        "egress": [
+            {
+                "toEndpoints": [
+                    {
+                        "matchLabels": {
+                            "app.kubernetes.io/name": "ate-ci-runner",
+                            "app.kubernetes.io/instance": release,
+                            "app.kubernetes.io/component": "controller",
+                        }
+                    }
+                ],
+                "toPorts": [{"ports": [{"port": str(port), "protocol": "TCP"}]}],
+            },
+            {
+                "toEndpoints": [
+                    {
+                        "matchLabels": {
+                            "k8s:io.kubernetes.pod.namespace": "kube-system",
+                            "k8s:k8s-app": "kube-dns",
+                        }
+                    }
+                ],
+                "toPorts": [
+                    {
+                        "ports": [{"port": "53", "protocol": "ANY"}],
+                        "rules": {
+                            "dns": [
+                                {"matchPattern": f"{upstream}.ate-system.svc.cluster.*"}
+                            ]
+                        },
+                    }
+                ],
+            },
+        ],
+    }
+
+
+def test_remote_forward_streams_a_response_and_ends_with_the_client() -> None:
+    module = _forward_module()
+
+    async def scenario() -> None:
+        connections = 0
+        gone = asyncio.Event()
+
+        async def server(reader, writer):
+            nonlocal connections
+            connections += 1
+            size = int.from_bytes(await reader.readexactly(4))
+            body = await reader.readexactly(size)
+            # The output of a command arrives in pieces, long before its end.
+            writer.write(b"first")
+            await writer.drain()
+            assert await reader.readexactly(3) == b"ack"
+            writer.write(body)
+            await writer.drain()
+            # The end of the client must reach the server, which then cancels
+            # the command.
+            assert await reader.read() == b""
+            gone.set()
+            writer.close()
+
+        upstream = await asyncio.start_server(server, "127.0.0.1", 0)
+        target = upstream.sockets[0].getsockname()
+        proxy = await asyncio.start_server(
+            functools.partial(module.handle, target), "127.0.0.1", 0
+        )
+        port = proxy.sockets[0].getsockname()[1]
+
+        # A probe connects and sends nothing, so it opens no upstream connection.
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write_eof()
+        assert await reader.read() == b""
+        writer.close()
+        assert connections == 0
+
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        # Larger than the socket buffers, as the changes of a worktree can be.
+        body = os.urandom(4 * 1024**2)
+        writer.write(len(body).to_bytes(4) + body)
+        assert await reader.readexactly(5) == b"first"
+        writer.write(b"ack")
+        assert await reader.readexactly(len(body)) == body
+        writer.close()
+        await gone.wait()
+        assert connections == 1
+
+        # A refused upstream closes the client and leaves the listener open.
+        upstream.close()
+        for _ in range(2):
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(b"x")
+            with pytest.raises((ConnectionError, asyncio.IncompleteReadError)):
+                await reader.readexactly(1)
+            writer.close()
+        proxy.close()
+
+    async def bounded() -> None:
+        async with asyncio.timeout(60):
+            await scenario()
+
+    asyncio.run(bounded())
+
+
+def test_remote_forward_stops_on_sigterm_with_an_open_connection() -> None:
+    # Run main() on a free port, with an upstream that never answers.
+    with socket.create_server(("127.0.0.1", 0)) as upstream:
+        with socket.create_server(("127.0.0.1", 0)) as free:
+            port = free.getsockname()[1]
+        code = (
+            "import asyncio, runpy, sys\n"
+            "main = runpy.run_path(sys.argv[1])['main']\n"
+            "ports = map(int, sys.argv[2:])\n"
+            "asyncio.run(main(*(('127.0.0.1', port) for port in ports)))\n"
+        )
+        script = _HERE / "remote-forward/forward.py"
+        ports = (str(upstream.getsockname()[1]), str(port))
+        process = subprocess.Popen(
+            [sys.executable, "-c", code, script, *ports],
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert process.stderr.readline().startswith("forwarding ")
+            with socket.create_connection(("127.0.0.1", port), timeout=10) as client:
+                client.sendall(b"x")
+                upstream.settimeout(10)
+                accepted, _ = upstream.accept()
+                with accepted:
+                    process.send_signal(signal.SIGTERM)
+                    _, stderr = process.communicate(timeout=10)
+            assert process.returncode == 0, stderr
+            assert "Traceback" not in stderr
+        finally:
+            process.kill()
+            process.wait()

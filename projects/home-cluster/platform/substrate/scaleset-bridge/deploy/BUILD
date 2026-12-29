@@ -2,6 +2,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # gazelle:exclude deploy_test.py
 # gazelle:exclude onepassword
+# gazelle:exclude remote-forward
 # gazelle:exclude trigger
 
 filegroup(
@@ -9,6 +10,7 @@ filegroup(
     srcs = [
         "application.yaml",
         "kustomization.yaml",
+        "remote-application.yaml",
     ],
     visibility = ["//projects:__pkg__"],
 )
@@ -18,9 +20,15 @@ py_test(
     srcs = ["deploy_test.py"],
     data = [
         "application.yaml",
+        "kustomization.yaml",
         "onepassword/Chart.yaml",
         "onepassword/templates/onepassword.yaml",
         "onepassword/values.yaml",
+        "remote-application.yaml",
+        "remote-forward/forward.py",
+        "remote-forward/kustomization.yaml",
+        "remote-forward/session-forward.yaml",
+        "remote-values.yaml",
         "trigger/kustomization.yaml",
         "trigger/trigger.py",
         "trigger/trigger.yaml",
