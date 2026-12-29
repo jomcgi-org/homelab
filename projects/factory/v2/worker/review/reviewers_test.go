@@ -234,6 +234,7 @@ func TestCodexCoverage(t *testing.T) {
 		"two commands":                {bash("cat " + a + " && nl -ba " + b), true},
 		"without a space":             {bash("cat " + a + "&&cat " + b), true},
 		"the first lines":             {bash("sed -n '1,200p' " + a + " && sed -n '1,$p' " + b), true},
+		"sed with two files":          {bash("sed -n '1,5p' " + a + " " + b), false},
 		"another shell":               {`bash -c 'cat /workspace/a.go "/workspace/b c.go"'`, true},
 		"the last lines":              {bash("sed -n '200,400p' " + a + " " + b), false},
 		"one file":                    {bash("cat " + a), false},
