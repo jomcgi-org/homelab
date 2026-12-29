@@ -90,7 +90,7 @@ func newFeatureWorld(t *testing.T) *featureWorld {
 		if in.Role != author.OrchestratorRole || !in.Assignment.Interactive {
 			f.broken("the grant of %s has the role %q (interactive: %t)", in.TurnID, in.Role, in.Assignment.Interactive)
 		}
-		if in.ActorTemplate != "orchestrator-v2-r2" || in.Assignment.CLI != "codex" || !slices.Equal(in.ModelAllowlist, []string{in.Assignment.Model}) || in.Assignment.Model == "" {
+		if in.ActorTemplate != "orchestrator-v2-r3" || in.Assignment.CLI != "codex" || !slices.Equal(in.ModelAllowlist, []string{in.Assignment.Model}) || in.Assignment.Model == "" {
 			f.broken("the grant of %s has the template %q, the CLI %q and the models %q", in.TurnID, in.ActorTemplate, in.Assignment.CLI, in.ModelAllowlist)
 		}
 	}

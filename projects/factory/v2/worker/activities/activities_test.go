@@ -978,3 +978,37 @@ func TestReserveGrantLiveEvents(t *testing.T) {
 		})
 	}
 }
+
+func TestReserveGrantPoolNamespace(t *testing.T) {
+	for _, tc := range []struct {
+		pool, namespace, want string
+	}{
+		{"orchestrator-v2", "", "substrate-orchestrator-v2"},
+		{"coder-v2-systrap", "", "substrate-coder-v2-systrap"},
+		{"reviewer-v2-systrap", "", "substrate-reviewer-v2-systrap"},
+		{"orchestrator-v2", "custom", "custom"},
+		{"other", "", "actor-space"},
+	} {
+		t.Run(tc.pool+"/"+tc.want, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var grant struct {
+					PoolNamespace string `json:"pool_namespace"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&grant); err != nil {
+					t.Error(err)
+				} else if grant.PoolNamespace != tc.want {
+					t.Errorf("pool_namespace = %q, want %q", grant.PoolNamespace, tc.want)
+				}
+				_, _ = io.WriteString(w, `{"turn_id":"turn-1"}`)
+			}))
+			defer srv.Close()
+			acts := activities.RunnerActivities{ArtifactsURL: srv.URL}
+			_, err := acts.ReserveGrant(t.Context(), activities.ReserveGrantInput{
+				TurnID: "turn-1", Atespace: "actor-space", PoolName: tc.pool, PoolNamespace: tc.namespace,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

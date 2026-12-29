@@ -279,10 +279,6 @@ func (a *RunnerActivities) ReserveGrant(ctx context.Context, in ReserveGrantInpu
 	if turnSeq <= 0 {
 		turnSeq = 1
 	}
-	poolNamespace := strings.TrimSpace(in.PoolNamespace)
-	if poolNamespace == "" {
-		poolNamespace = in.Atespace
-	}
 	poolName := strings.TrimSpace(in.PoolName)
 	if poolName == "" {
 		poolName = strings.TrimSpace(in.Pool)
@@ -292,6 +288,16 @@ func (a *RunnerActivities) ReserveGrant(ctx context.Context, in ReserveGrantInpu
 	}
 	if poolName == "" {
 		poolName = "default"
+	}
+	poolNamespace := strings.TrimSpace(in.PoolNamespace)
+	if poolNamespace == "" {
+		// Pending demand must match the shared pool's HPA namespace.
+		switch poolName {
+		case "orchestrator-v2", "coder-v2-systrap", "reviewer-v2-systrap":
+			poolNamespace = "substrate-" + poolName
+		default:
+			poolNamespace = in.Atespace
+		}
 	}
 	role := strings.TrimSpace(in.Role)
 	if role == "" {
