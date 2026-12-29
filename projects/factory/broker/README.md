@@ -17,6 +17,31 @@ so the comment credential stays inside the review broker. Deploy values enable
 receive only the git credential. [Review broker](../chart/templates/review-broker.yaml)
 and [deployment values](../deploy/values.yaml)
 
+`POST /github/reviewer-review-comments` writes findings on lines of the diff.
+It has the same caller check, repository bindings and comment token. The
+request has `repository`, `number`, `commit_id` (the current head) and 1 to 25
+`comments`. Each comment has `finding_id`, `path`, `line`, `side`, `body` and
+an optional `start_line` and `start_side`.
+
+| Answer | Meaning |
+| --- | --- |
+| 200 | One entry in `comments` for each finding, in order, with a `status` |
+| 400 `bad_request` | A field or a bound is wrong, or two entries have the same finding and line. Nothing was written |
+| 404 `repository_not_bound` | The broker has no binding for the repository |
+| 409 `head_changed` | `commit_id` is not the head of the PR. Nothing was written |
+| 422 `not_a_pull_request` | The number is not a PR |
+| 502 `github_comment_failed` | GitHub failed, perhaps after some writes. Send the same request again |
+
+| `status` | Meaning |
+| --- | --- |
+| `created`, `updated`, `unchanged` | The comment is on the PR, with its `id` and `url` |
+| `rejected` | GitHub answered 422, as it does for a line outside the diff. Put the finding in the summary comment |
+
+A second publish on the same head finds a comment by finding, path, line and
+side, and edits it only when the body differs. The endpoint does not change
+comments of earlier heads. `POST /github/reviewer-comments?inline=1` resolves
+the thread of a fixed finding: its key is the SHA-256 of the `finding_id`.
+
 When GitHub refuses a call, the log has the request, the HTTP status and
 GitHub's error type, such as `FORBIDDEN`. It leaves out GitHub's message,
 which can quote the comment.

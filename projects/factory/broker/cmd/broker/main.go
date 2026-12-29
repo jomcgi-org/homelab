@@ -508,10 +508,13 @@ func (d *deps) registerReview(mux *http.ServeMux, cfg config.Config) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = w.Write([]byte(`{"factory_error":"github_review_comments_not_configured"}` + "\n"))
 	}))
+	lines := comments
 	if d.comments != nil {
 		comments = d.comments
+		lines = http.HandlerFunc(d.comments.PublishReviewComments)
 	}
 	// The reviewer's PR comment, written here so the comment token, which
 	// could approve, never reaches the reviewer.
 	mux.Handle("/github/reviewer-comments", d.reviewer.Require(cfg.TokenReview.ReviewerSubjects, comments))
+	mux.Handle("/github/reviewer-review-comments", d.reviewer.Require(cfg.TokenReview.ReviewerSubjects, lines))
 }

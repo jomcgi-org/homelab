@@ -86,6 +86,7 @@ var (
 	errGitHubNotFound = errors.New("not found on GitHub")
 	errNotAPR         = errors.New("not a pull request")
 	errNotOwn         = errors.New("not the reviewer's comment")
+	errHeadChanged    = errors.New("review head has changed")
 	// errGitHubForbidden is a GraphQL FORBIDDEN answer: the comment token
 	// lacks a permission the operation needs. A retry cannot succeed until
 	// the reviewer App's permissions change.
@@ -146,35 +147,47 @@ func (p *CommentProxy) find(w http.ResponseWriter, r *http.Request) {
 }
 
 // findOnPage reads one listing page a comment at a time and keeps only the
-// first Author wrote that starts with prefix. A page that does not end in
-// its closing bracket is an error, so a truncated page never passes for a
-// complete one.
+// first Author wrote that starts with prefix. A truncated page is an error,
+// so it never passes for a complete one.
 func (p *CommentProxy) findOnPage(ctx context.Context, repo, path, prefix string) (found *ghComment, next bool, err error) {
-	resp, err := p.send(ctx, repo, http.MethodGet, path, nil)
-	if err != nil {
-		return nil, false, err
-	}
-	defer resp.Body.Close()
-	if err := answerError(resp, http.MethodGet, path); err != nil {
-		return nil, false, err
-	}
-	dec := json.NewDecoder(io.LimitReader(resp.Body, maxFindPage))
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
-		return nil, false, fmt.Errorf("GitHub comment page is not a list: %v", err)
-	}
-	for dec.More() {
-		var c ghComment
-		if err := dec.Decode(&c); err != nil {
-			return nil, false, fmt.Errorf("decode GitHub comment page: %w", err)
-		}
+	next, err = eachOnPage(ctx, p, repo, path, func(c ghComment) {
 		if found == nil && strings.EqualFold(c.User.Login, p.Author) && strings.HasPrefix(c.Body, prefix) {
 			found = &c
 		}
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return found, next, nil
+}
+
+// eachOnPage decodes one listing page an item at a time, and reports whether
+// GitHub names a next page. A page that does not end in its closing bracket
+// is an error.
+func eachOnPage[T any](ctx context.Context, p *CommentProxy, repo, path string, visit func(T)) (next bool, err error) {
+	resp, err := p.send(ctx, repo, http.MethodGet, path, nil)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if err := answerError(resp, http.MethodGet, path); err != nil {
+		return false, err
+	}
+	dec := json.NewDecoder(io.LimitReader(resp.Body, maxFindPage))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+		return false, fmt.Errorf("GitHub comment page is not a list: %v", err)
+	}
+	for dec.More() {
+		var item T
+		if err := dec.Decode(&item); err != nil {
+			return false, fmt.Errorf("decode GitHub comment page: %w", err)
+		}
+		visit(item)
 	}
 	if tok, err := dec.Token(); err != nil || tok != json.Delim(']') {
-		return nil, false, fmt.Errorf("GitHub comment page is incomplete: %v", err)
+		return false, fmt.Errorf("GitHub comment page is incomplete: %v", err)
 	}
-	return found, strings.Contains(resp.Header.Get("Link"), `rel="next"`), nil
+	return strings.Contains(resp.Header.Get("Link"), `rel="next"`), nil
 }
 
 // create serves POST {repository, number, body}: a comment on a pull
@@ -253,9 +266,12 @@ func validBody(b string) bool {
 
 func (p *CommentProxy) decode(w http.ResponseWriter, r *http.Request, op string, v any) bool {
 	limit := int64(maxCommentRequest)
-	// Inline batches include escaped bodies and hashed IDs from a report of up to 1 MiB.
-	if op == "inline" {
+	switch op {
+	case "inline":
+		// Inline batches include escaped bodies and hashed IDs from a report of up to 1 MiB.
 		limit = 32 << 20
+	case opReview:
+		limit = maxReviewRequest
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
@@ -332,10 +348,18 @@ func answerError(resp *http.Response, method, path string) error {
 	case resp.StatusCode == http.StatusNotFound:
 		return errGitHubNotFound
 	case resp.StatusCode < 200 || resp.StatusCode > 299:
-		return refusal(method+" "+strings.SplitN(path, "?", 2)[0], resp)
+		err := refusal(method+" "+strings.SplitN(path, "?", 2)[0], resp)
+		if resp.StatusCode == http.StatusUnprocessableEntity {
+			return unprocessable{err}
+		}
+		return err
 	}
 	return nil
 }
+
+// unprocessable is a 422 answer to a repository call. A 422 for the token
+// itself does not have this type.
+type unprocessable struct{ error }
 
 func (p *CommentProxy) failCall(w http.ResponseWriter, op, repo string, err error) {
 	switch {
@@ -345,6 +369,8 @@ func (p *CommentProxy) failCall(w http.ResponseWriter, op, repo string, err erro
 		p.fail(w, op, repo, http.StatusNotFound, "not_found", nil)
 	case errors.Is(err, errNotAPR):
 		p.fail(w, op, repo, http.StatusUnprocessableEntity, "not_a_pull_request", nil)
+	case errors.Is(err, errHeadChanged):
+		p.fail(w, op, repo, http.StatusConflict, "head_changed", nil)
 	case errors.Is(err, errNotOwn):
 		p.fail(w, op, repo, http.StatusForbidden, "not_the_reviewers_comment", nil)
 	case errors.Is(err, errGitHubForbidden):
