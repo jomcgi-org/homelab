@@ -1,4 +1,4 @@
-"""Check the node configuration for CLUS-1 and CLUS-3."""
+"""Check CLUS-1, CLUS-3 and the session memory limits on the first server."""
 
 from pathlib import Path
 
@@ -26,6 +26,15 @@ def assert_registry_policy(config):
 def test_node_configuration():
     assert_encryption(read_config("k3s-config.yaml"))
     assert_registry_policy(read_config("registries.yaml"))
+
+
+def test_session_slice_limits_memory_and_swap():
+    lines = [
+        line.strip()
+        for line in (HERE / "factory-session-memory.conf").read_text().splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    assert lines == ["[Slice]", "MemoryMax=36G", "MemorySwapMax=8G"]
 
 
 def test_missing_encryption_is_rejected():

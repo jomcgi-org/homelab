@@ -245,6 +245,7 @@ py_test(
     name = "node_config_test",
     srcs = ["node_config_test.py"],
     data = [
+        "factory-session-memory.conf",
         "install-node.sh",
         "k3s-config.yaml",
         "registries.yaml",
