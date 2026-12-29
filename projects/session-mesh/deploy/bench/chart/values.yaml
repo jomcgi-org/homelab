@@ -28,6 +28,7 @@ wedges:
     sandboxDomain: apps.localhost
     interstitialEnabled: false
     callerCacheTtlMs: 5000
+    endpointStaleWhileRevalidateMs: 20000
     envoySidecar:
       enabled: true
       xffNumTrustedHops: 0
