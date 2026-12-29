@@ -17,14 +17,15 @@ import (
 // Config controls which bridge threads and factory Substrate actors are
 // automatically imported and kept in sync inside one or more T3 Code projects.
 type Config struct {
-	Bridge        acp.BridgeClient
-	Importer      T3Importer
-	ProjectID     string
-	ProjectRoutes []ProjectRoute
-	GroupRoutes   []GroupRoute
-	DefaultGroup  *ThreadGroup
-	InstanceID    string
-	Atespace      string
+	Bridge                 acp.BridgeClient
+	Importer               T3Importer
+	ProjectID              string
+	ProjectRoutes          []ProjectRoute
+	DisableFeatureGrouping bool
+	GroupRoutes            []GroupRoute
+	DefaultGroup           *ThreadGroup
+	InstanceID             string
+	Atespace               string
 
 	IncludeOwnThreads bool
 	IncludeCrashed    bool
@@ -431,21 +432,11 @@ func (s *Syncer) reconcileExistingThreads(
 			s.enrichThread(ctx, enricher, th, actor, meta, stats)
 		}
 
-		if hasGrouper {
-			agentID := ""
-			if exists {
-				agentID = actor.AgentID
-			}
-			if desiredGroup := ResolveGroup(s.cfg.GroupRoutes, s.cfg.DefaultGroup, atespace, agentID); desiredGroup != nil {
-				groupChanged := th.Group == nil || th.Group.ID != desiredGroup.ID || th.Group.Name != desiredGroup.Name
-				groupKey := "group:" + desiredGroup.ID + ":" + desiredGroup.Name
-				if groupChanged && !s.wasEnriched(th.ID, groupKey) {
-					if err := grouper.SetThreadGroup(ctx, th.ID, desiredGroup); err != nil {
-						fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: group %s (%s): %v\n", th.ID, desiredGroup.ID, err)
-					} else {
-						stats.Enriched++
-					}
-					s.markEnriched(th.ID, groupKey)
+		if hasGrouper && exists {
+			group := s.actorGroup(actor)
+			if s.changeGroup(actor, th.Group, group) {
+				if s.check(stats, "group "+th.ID, grouper.SetThreadGroup(ctx, th.ID, group)) {
+					stats.Enriched++
 				}
 			}
 		}
@@ -829,7 +820,7 @@ func (s *Syncer) collectCandidates(view *bridgeView) []syncCandidate {
 		}
 
 		projectID := ResolveProjectID(s.cfg.ProjectRoutes, s.cfg.ProjectID, a.Atespace, a.AgentID)
-		group := ResolveGroup(s.cfg.GroupRoutes, s.cfg.DefaultGroup, a.Atespace, a.AgentID)
+		group := s.actorGroup(a)
 		bucket := projectID
 		if group != nil {
 			bucket += "|" + group.ID

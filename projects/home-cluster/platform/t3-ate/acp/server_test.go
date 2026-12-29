@@ -2378,3 +2378,10 @@ func TestServeFinalFrameAtEOF(t *testing.T) {
 		})
 	}
 }
+
+func (m *mockBridge) MessageActor(_ context.Context, space, name string, req protocol.ActorMessage, emit func(protocol.TurnEvent) error) error {
+	if err := emit(protocol.TurnEvent{Type: protocol.EventText, Text: space + "/" + name + " " + req.Mode + " " + req.Message}); err != nil {
+		return err
+	}
+	return emit(protocol.TurnEvent{Type: protocol.EventDone, StopReason: protocol.StopEndTurn})
+}

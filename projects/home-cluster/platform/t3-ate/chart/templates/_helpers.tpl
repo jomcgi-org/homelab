@@ -29,10 +29,14 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 
 {{/* The bridge's config.json. */}}
 {{- define "t3-ate.config" -}}
+{{- $monitored := .Values.monitorAtespaces | default list -}}
+{{- range .Values.orchestrators -}}
+{{- $monitored = append $monitored .atespace -}}
+{{- end -}}
 {{- dict
   "defaultAgentId" (.Values.defaultAgentId | default "")
   "temporalNamespace" (.Values.temporalNamespace | default .Values.temporal.temporalNamespace | default "factory")
   "agents" (.Values.agents | default list)
-  "monitorAtespaces" (.Values.monitorAtespaces | default list)
+  "monitorAtespaces" ($monitored | uniq)
 | toPrettyJson -}}
 {{- end -}}

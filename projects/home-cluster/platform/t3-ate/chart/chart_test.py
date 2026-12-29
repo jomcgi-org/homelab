@@ -420,6 +420,41 @@ def test_session_mesh_flags_opt_in_and_enabled_in_deploy_values() -> None:
         in on_args
     )
     assert (
-        "--session-mesh-atespaces=factory-r-homelab,factory-r-homelab-review,factory-r-homelab-planner"
+        "--session-mesh-atespaces=factory-r-homelab,factory-r-homelab-review,factory-r-homelab-planner,"
+        "factory-r-homelab-orchestrator,factory-r-homelab-factory-orchestrator"
         in on_args
     )
+
+
+def test_operator_mesh_is_opt_in_and_uses_a_separate_credential() -> None:
+    docs = _render("sessionMesh.operatorSecret=operator", use_deploy_values=True)
+    cfg = json.loads(_one(docs, "ConfigMap", "t3-ate-bridge")["data"]["config.json"])
+    assert {
+        "factory-r-homelab-orchestrator",
+        "factory-r-homelab-factory-orchestrator",
+    } <= set(cfg["monitorAtespaces"])
+    pod = _one(docs, "Deployment", "t3-ate-bridge")["spec"]["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    (source,) = volumes["mesh-operator"]["projected"]["sources"]
+    assert source["secret"]["name"] == "operator"
+    assert {i["path"] for i in source["secret"]["items"]} == {"token", "ca.crt"}
+    args = pod["containers"][0]["args"]
+    assert "--mesh-token-file=/var/run/secrets/mesh/token" in args
+    assert "--mesh-ca-file=/var/run/secrets/mesh/ca.crt" in args
+    assert (
+        "--mesh-url=https://session-mesh-session-mesh.session-mesh.svc:443/mcp" in args
+    )
+    policy = _one(docs, "CiliumNetworkPolicy", "t3-ate-bridge")["spec"]
+    assert policy["ingressDeny"] == [{"fromEntities": ["all"]}]
+    assert policy["egress"][0] == {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "session-mesh",
+                    "app.kubernetes.io/name": "session-mesh",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+    }

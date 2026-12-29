@@ -18,6 +18,16 @@ spec:
     - fromEntities:
         - all
   egress:
+    {{- if and .Values.sessionMesh.enabled .Values.sessionMesh.operatorSecret }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.sessionMesh.namespace }}
+            app.kubernetes.io/name: session-mesh
+      toPorts:
+        - ports:
+            - port: {{ .Values.sessionMesh.operatorPort | quote }}
+              protocol: TCP
+    {{- end }}
     {{- if .Values.temporal.enabled }}
     - toEndpoints:
         - matchLabels:

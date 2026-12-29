@@ -593,9 +593,12 @@ func (s *Server) runPrompt(turnCtx context.Context, sessionID string, req *Reque
 				Content:       TextContent{Type: "text", Text: action.reply},
 			})
 			respondResult(SessionPromptResult{StopReason: protocol.StopEndTurn})
-		case actorActionWatch:
+		case actorActionMessage, actorActionWatch:
 			watched := fallback(action.kagentSessionID, action.actorAtespace+"/"+action.actorName)
 			s.streamTurnEvents(turnCtx, sessionID, watched, turnState, true, respondResult, respondFailure, func(onEvent func(protocol.TurnEvent) error) error {
+				if action.kind == actorActionMessage {
+					return s.bridge.MessageActor(turnCtx, action.actorAtespace, action.actorName, protocol.ActorMessage{Mode: "ask", Message: action.turnReq.Text}, onEvent)
+				}
 				if action.kagentSessionID == "" {
 					return s.bridge.WatchActor(turnCtx, action.actorAtespace, action.actorName, onEvent)
 				}

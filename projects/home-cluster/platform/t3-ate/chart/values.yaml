@@ -53,10 +53,17 @@ ate:
 sessionMesh:
   enabled: false
   host: session-mesh-session-mesh.session-mesh.svc
+  # An operator credential must come from a mesh verifier that supports humans.
+  operatorSecret: ""
+  operatorHost: session-mesh-session-mesh.session-mesh.svc
+  operatorPort: 443
+  namespace: session-mesh
   allowedAtespaces:
     - factory-r-homelab
     - factory-r-homelab-review
     - factory-r-homelab-planner
+    - factory-r-homelab-orchestrator
+    - factory-r-homelab-factory-orchestrator
 
 unixSocket:
   enabled: true
