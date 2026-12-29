@@ -1,5 +1,6 @@
 # See https://pnpm.io/pnpm-workspace_yaml
 packages:
+  - projects/clinical-calc/web
   - projects/factory-landing/web
   - projects/grimoire/web/corpus
   - projects/grimoire/web/friends

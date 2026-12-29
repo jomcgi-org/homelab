@@ -11,6 +11,12 @@ load("@npm//projects/jomcgi-site/web:vitest/package_json.bzl", vitest_bin = "bin
 
 npm_link_all_packages(name = "node_modules")
 
+# The Survey fonts and their licences, for the page of the clinical calculators.
+exports_files(
+    glob(["src/assets/fonts/**"]),
+    visibility = ["//projects/clinical-calc/web:__pkg__"],
+)
+
 # hub/ keeps the files this site took from the retired hub frontend
 # (HOME-262), at the same paths they had in that frontend. These are build
 # inputs: posts, figures, the leaderboard snapshot, SEO data and icons.
