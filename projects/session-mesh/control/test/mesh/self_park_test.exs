@@ -273,6 +273,7 @@ defmodule Mesh.SelfParkTest do
       end
 
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
+      eventually(fn -> :pg.get_members(opts[:pg], {:actor, "t", "b"}) == [] end)
       assert :not_found = Mailbox.load("t", "uid-b", opts)
     end
   end
@@ -454,9 +455,7 @@ defmodule Mesh.SelfParkTest do
 
     eventually(fn -> match?({:ok, %{wake_failures: 4}}, Session.info(pid)) end)
     :ok = :gen_statem.stop(pid)
-    eventually(fn -> :pg.get_members(opts[:pg], {:actor, "t", "b"}) == [] end)
-    {:ok, saved} = Mailbox.load("t", "uid-b", opts)
-    {:ok, pid} = SessionSup.hydrate(saved, opts)
+    pid = rehydrate(pid, opts)
     answer({:wake, "first"}, {:ok, %{runtime_binding: b.runtime_binding}})
     await_wake(pid)
     assert {:parked, %{wake_history: [_]}} = :sys.get_state(pid)
@@ -494,9 +493,7 @@ defmodule Mesh.SelfParkTest do
     eventually(fn -> match?({:ok, %{wake_failures: 3}}, Session.info(pid)) end)
     assert {:error, :overloaded} = Session.notify(a, "b", "blocked", opts)
     :ok = :gen_statem.stop(pid)
-    eventually(fn -> :pg.get_members(opts[:pg], {:actor, "t", "b"}) == [] end)
-    {:ok, saved} = Mailbox.load("t", "uid-b", opts)
-    {:ok, pid} = SessionSup.hydrate(saved, opts)
+    pid = rehydrate(pid, opts)
     refute_receive {{:wake, _}, _}, 50
     answer({:wake, "first"}, {:ok, %{runtime_binding: b.runtime_binding}})
     await_wake(pid)
@@ -564,6 +561,33 @@ defmodule Mesh.SelfParkTest do
     assert [{%{hop_count: 0}, _}] = :queue.to_list(inbox)
     assert {:ok, [message]} = Session.mesh_inbox(pid)
     assert Map.delete(message, :hop_count) == old
+  end
+
+  defp rehydrate(old_pid, opts) do
+    eventually(fn ->
+      case :pg.get_members(opts[:pg], {:actor, "t", "b"}) do
+        [new_pid] when new_pid != old_pid ->
+          true
+
+        [] ->
+          case Mailbox.load("t", "uid-b", opts) do
+            {:ok, saved} ->
+              case SessionSup.hydrate(saved, opts) do
+                {:ok, _} -> true
+                {:error, :already_present} -> false
+              end
+
+            _ ->
+              false
+          end
+
+        _ ->
+          false
+      end
+    end)
+
+    [new_pid] = :pg.get_members(opts[:pg], {:actor, "t", "b"})
+    new_pid
   end
 
   defp eventually(fun, attempts \\ 200)
