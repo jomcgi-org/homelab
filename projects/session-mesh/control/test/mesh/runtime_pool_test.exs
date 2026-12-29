@@ -1,5 +1,6 @@
 defmodule Mesh.RuntimePoolTest do
-  use ExUnit.Case, async: true
+  # Calls :ssl.clear_pem_cache/0, which refreshes every cached PEM path in the VM.
+  use ExUnit.Case, async: false
   alias Mesh.Adapter.GRPC, as: Runtime
   alias Mesh.Adapter.GRPC.Pool
   alias Mesh.{Config, V1}
