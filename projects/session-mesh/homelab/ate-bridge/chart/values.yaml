@@ -31,6 +31,8 @@ ate:
 zoneMap:
   factory-r-homelab: coder
   factory-r-homelab-review: reviewer
+  factory-r-homelab-orchestrator: orchestrator
+  factory-r-homelab-factory-orchestrator: factory_orchestrator
   factory-r-homelab-planner: agent_operator
   factory-discord-operator: agent_operator
   factory-discord-agent: discord_guild
@@ -39,7 +41,23 @@ zoneMap:
   live-apps: coder
 # The WorkerPool of each atespace whose wakes raise the pool's demand
 # (factory_worker_pool_demand{source="pending"}), so it can scale from zero.
+# A factory actor that can suspend runs on a Systrap pool: a KVM fork child in
+# the same atespace never suspends, so it needs no wake. The bridge needs the
+# editor role in each atespace here (gvisor-fork/factory-v2-provision). It gives
+# an egress policy only to the atespaces of templateMap.
 poolMap:
+  factory-r-homelab:
+    namespace: substrate-coder-v2-systrap
+    pool: coder-v2-systrap
+  factory-r-homelab-review:
+    namespace: substrate-reviewer-v2-systrap
+    pool: reviewer-v2-systrap
+  factory-r-homelab-orchestrator:
+    namespace: substrate-orchestrator-v2
+    pool: orchestrator-v2
+  factory-r-homelab-factory-orchestrator:
+    namespace: substrate-orchestrator-v2
+    pool: orchestrator-v2
   live-apps:
     namespace: live-apps
     pool: live-apps

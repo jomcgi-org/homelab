@@ -98,10 +98,23 @@ func (c *ArtifactsClient) GetInput(ctx context.Context, name string, dst io.Writ
 	if err != nil {
 		return false, fmt.Errorf("invalid input name %q: %w", name, err)
 	}
-	endpoint := c.baseURL + "/v1/inputs/" + escapePathSegments(cleanName)
+	return c.download(ctx, "/v1/inputs/"+escapePathSegments(cleanName), dst)
+}
 
+// GetBlob downloads GET /v1/blobs/{name}, a blob that this turn uploaded, into
+// dst. Returns found=false on HTTP 404.
+func (c *ArtifactsClient) GetBlob(ctx context.Context, name string, dst io.Writer) (bool, error) {
+	cleanName, err := ValidateRelativePath(name)
+	if err != nil {
+		return false, fmt.Errorf("invalid blob name %q: %w", name, err)
+	}
+	return c.download(ctx, "/v1/blobs/"+escapePathSegments(cleanName), dst)
+}
+
+func (c *ArtifactsClient) download(ctx context.Context, path string, dst io.Writer) (bool, error) {
+	endpoint := c.baseURL + path
 	var data []byte
-	err = c.doWithRetry(ctx, func() (*http.Request, error) {
+	err := c.doWithRetry(ctx, func() (*http.Request, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 		if err != nil {
 			return nil, err
@@ -117,7 +130,7 @@ func (c *ArtifactsClient) GetInput(ctx context.Context, name string, dst io.Writ
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("GET /v1/inputs/%s: %w", cleanName, err)
+		return false, fmt.Errorf("GET %s: %w", path, err)
 	}
 	_, err = dst.Write(data)
 	return true, err

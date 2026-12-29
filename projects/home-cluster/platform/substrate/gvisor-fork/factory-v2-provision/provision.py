@@ -99,6 +99,14 @@ ATESPACES: tuple[tuple[str, str], ...] = (
     ("factory-intsec", "user:system:serviceaccount:factory:intsec-runner"),
     ("pilot-systrap", "user:system:serviceaccount:factory:author-runner"),
     ("t3-operator", "user:system:serviceaccount:factory:author-runner"),
+    (
+        "factory-r-homelab-orchestrator",
+        "user:system:serviceaccount:factory:author-runner",
+    ),
+    (
+        "factory-r-homelab-factory-orchestrator",
+        "user:system:serviceaccount:factory:author-runner",
+    ),
     # session-mesh creates, wakes and suspends the live-app actors.
     ("live-apps", "user:system:serviceaccount:session-mesh:ate-bridge"),
     (
@@ -123,12 +131,12 @@ ATESPACES: tuple[tuple[str, str], ...] = (
     ),
 )
 
-# Additional role bindings for scale-to-zero HPA actor census (read-only viewer
-# for author-runner on Bosun atespaces and live-apps), interactive direct-ATE
-# bridges, and session-mesh's ate-bridge runtime adapter (read-only viewer across
-# the 7 agent atespaces mapped in
-# projects/session-mesh/homelab/ate-bridge/chart/values.yaml; it is the editor of
-# live-apps, above).
+# Additional role bindings for the scale-to-zero HPA actor census (read-only
+# viewer for author-runner on Bosun atespaces and live-apps), interactive
+# direct-ATE bridges, and the ate-bridge of session-mesh. The bridge is editor of
+# the wakeable factory atespaces, because ResumeActor and SuspendActor need it
+# (RFC 2 section 4.4). It is viewer of the other atespaces in
+# projects/session-mesh/homelab/ate-bridge/chart/values.yaml.
 EXTRA_ROLE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("t3-operator", "editor", "user:system:serviceaccount:t3-ate:t3-ate-bridge"),
     ("live-apps", "viewer", "user:system:serviceaccount:factory:author-runner"),
@@ -159,12 +167,22 @@ EXTRA_ROLE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "factory-r-homelab",
-        "viewer",
+        "editor",
         "user:system:serviceaccount:session-mesh:ate-bridge",
     ),
     (
         "factory-r-homelab-review",
-        "viewer",
+        "editor",
+        "user:system:serviceaccount:session-mesh:ate-bridge",
+    ),
+    (
+        "factory-r-homelab-orchestrator",
+        "editor",
+        "user:system:serviceaccount:session-mesh:ate-bridge",
+    ),
+    (
+        "factory-r-homelab-factory-orchestrator",
+        "editor",
         "user:system:serviceaccount:session-mesh:ate-bridge",
     ),
     (
@@ -323,6 +341,78 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
         fork=False,
         wait_seed=False,
         expected_cli="claude",
+        expected_overlay_bytes=None,
+        expected_max_lifetime=None,
+        expected_probe_timeout=30,
+    ),
+    TemplateSpec(
+        atespace="factory-r-homelab",
+        name="coder-v2-systrap-r1",
+        workload="coder-v2-systrap",
+        filename="coder-v2-systrap",
+        fork=False,
+        wait_seed=False,
+        expected_cli="codex",
+        expected_overlay_bytes=None,
+        expected_max_lifetime=None,
+        expected_probe_timeout=30,
+    ),
+    TemplateSpec(
+        atespace="factory-r-homelab",
+        name="coder-v2-systrap-claude-r1",
+        workload="coder-v2-systrap",
+        filename="coder-v2-systrap-claude",
+        fork=False,
+        wait_seed=False,
+        expected_cli="claude",
+        expected_overlay_bytes=None,
+        expected_max_lifetime=None,
+        expected_probe_timeout=30,
+    ),
+    TemplateSpec(
+        atespace="factory-r-homelab-review",
+        name="reviewer-v2-systrap-r1",
+        workload="reviewer-v2-systrap",
+        filename="reviewer-v2-systrap",
+        fork=False,
+        wait_seed=False,
+        expected_cli="codex",
+        expected_overlay_bytes=None,
+        expected_max_lifetime=None,
+        expected_probe_timeout=30,
+    ),
+    TemplateSpec(
+        atespace="factory-r-homelab-review",
+        name="reviewer-v2-systrap-claude-r1",
+        workload="reviewer-v2-systrap",
+        filename="reviewer-v2-systrap-claude",
+        fork=False,
+        wait_seed=False,
+        expected_cli="claude",
+        expected_overlay_bytes=None,
+        expected_max_lifetime=None,
+        expected_probe_timeout=30,
+    ),
+    TemplateSpec(
+        atespace="factory-r-homelab-orchestrator",
+        name="orchestrator-v2-r1",
+        workload="orchestrator-v2",
+        filename="orchestrator-v2",
+        fork=False,
+        wait_seed=False,
+        expected_cli="codex",
+        expected_overlay_bytes=None,
+        expected_max_lifetime=None,
+        expected_probe_timeout=30,
+    ),
+    TemplateSpec(
+        atespace="factory-r-homelab-factory-orchestrator",
+        name="factory-orchestrator-v2-r1",
+        workload="orchestrator-v2",
+        filename="factory-orchestrator-v2",
+        fork=False,
+        wait_seed=False,
+        expected_cli="codex",
         expected_overlay_bytes=None,
         expected_max_lifetime=None,
         expected_probe_timeout=30,

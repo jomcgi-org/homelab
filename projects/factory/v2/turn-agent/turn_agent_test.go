@@ -25,6 +25,13 @@ import (
 // TestMain stops the background maintenance of Git. It still writes packs when a
 // test ends, and then the removal of the temporary directory fails.
 func TestMain(m *testing.M) {
+	// A test of the resident mode installs this binary as the inbox hook.
+	if len(os.Args) == 3 && os.Args[1] == inboxHookCommand {
+		if err := runInboxHook(os.Args[2], os.Stdout); err != nil {
+			panic(err)
+		}
+		os.Exit(0)
+	}
 	for name, value := range map[string]string{
 		"GIT_CONFIG_COUNT": "2",
 		"GIT_CONFIG_KEY_0": "gc.auto", "GIT_CONFIG_VALUE_0": "0",
@@ -307,6 +314,8 @@ type mockArtifactsServer struct {
 	commitOrder  []string
 	failBlobOnce atomic.Bool
 	conflictBlob string
+	revoked      atomic.Bool // The workflow revoked the grant.
+	noBlobReads  bool        // The server has no route to read a blob back.
 }
 
 func newMockArtifactsServer(a Assignment, inputs map[string][]byte) (*mockArtifactsServer, *httptest.Server) {
@@ -318,6 +327,22 @@ func newMockArtifactsServer(a Assignment, inputs map[string][]byte) (*mockArtifa
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case m.revoked.Load():
+			http.Error(w, `{"error":"grant_inactive"}`, http.StatusForbidden)
+
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/blobs/") && !m.noBlobReads:
+			m.mu.Lock()
+			data, ok := m.blobs[strings.TrimPrefix(r.URL.Path, "/v1/blobs/")]
+			m.mu.Unlock()
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write(data)
+
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/blobs/"):
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/assignment":
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(m.assignment)
@@ -374,6 +399,11 @@ func newMockArtifactsServer(a Assignment, inputs map[string][]byte) (*mockArtifa
 				return
 			}
 			m.mu.Lock()
+			if old, ok := m.blobSHA256[name]; ok && old != gotHeader {
+				m.mu.Unlock()
+				http.Error(w, "write-once blob", http.StatusConflict)
+				return
+			}
 			m.blobs[name] = data
 			m.blobSHA256[name] = gotHeader
 			m.commitOrder = append(m.commitOrder, "blob:"+name)

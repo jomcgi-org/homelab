@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 const suspended, running = ateapi.ActorState_ACTOR_STATE_SUSPENDED, ateapi.ActorState_ACTOR_STATE_RUNNING
@@ -57,9 +59,14 @@ func (f *fakeControl) resumeCount() int {
 
 func wantDemand(t *testing.T, b *bridge, want string) {
 	t.Helper()
+	wantPoolDemand(t, b, poolRef{Namespace: "apps", Pool: "web"}, want)
+}
+
+func wantPoolDemand(t *testing.T, b *bridge, pool poolRef, want string) {
+	t.Helper()
 	w := httptest.NewRecorder()
 	b.demand.handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	line := `factory_worker_pool_demand{pool="web",pool_namespace="apps",source="pending"} ` + want
+	line := fmt.Sprintf(`factory_worker_pool_demand{pool=%q,pool_namespace=%q,source="pending"} %s`, pool.Pool, pool.Namespace, want)
 	if w.Code != http.StatusOK || !strings.Contains("\n"+w.Body.String(), "\n"+line+"\n") {
 		t.Fatalf("missing %q in %d:\n%s", line, w.Code, w.Body)
 	}
@@ -624,5 +631,91 @@ func TestServeReportsAMetricsListenError(t *testing.T) {
 	}
 	if err := serve(t.Context(), grpc.NewServer(), rpc, taken.Addr().String(), nil); err == nil {
 		t.Fatal("ignored a metrics address in use")
+	}
+}
+
+// A wake and a suspend of a factory actor move the demand of its own Systrap
+// pool. They leave the egress policy that its runner gave it, although the zone
+// of coders has a policy for live apps (RFC 2 section 4.4).
+func TestFactoryWakeRaisesItsPoolAndNeverTouchesEgress(t *testing.T) {
+	coder := poolRef{Namespace: "substrate-coder-v2-systrap", Pool: "coder-v2-systrap"}
+	reviewer := poolRef{Namespace: "substrate-reviewer-v2-systrap", Pool: "reviewer-v2-systrap"}
+	orchestrator := poolRef{Namespace: "substrate-orchestrator-v2", Pool: "orchestrator-v2"}
+	liveApps := poolRef{Namespace: "live-apps", Pool: "live-apps"}
+	policies, err := parseEgressPolicyMap(testPolicyMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pools := map[string]poolRef{
+		"factory-r-homelab":                      coder,
+		"factory-r-homelab-review":               reviewer,
+		"factory-r-homelab-orchestrator":         orchestrator,
+		"factory-r-homelab-factory-orchestrator": orchestrator,
+		"live-apps":                              liveApps,
+	}
+	for space, pool := range pools {
+		if space == "live-apps" {
+			continue
+		}
+		for _, hasPolicy := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s policy=%t", space, hasPolicy), func(t *testing.T) {
+				b, f, _ := demandSetup(t, suspended, func(cfg *Config) {
+					cfg.ZoneMap = map[string]string{
+						"factory-r-homelab": "coder", "factory-r-homelab-review": "reviewer",
+						"factory-r-homelab-orchestrator":         "orchestrator",
+						"factory-r-homelab-factory-orchestrator": "factory_orchestrator",
+						"live-apps":                              "coder",
+					}
+					cfg.TemplateMap = map[string]*ateapi.ObjectRef{"coder": {Atespace: "live-apps", Name: "live-app"}}
+					cfg.EgressPolicyMap, cfg.PoolMap = policies, pools
+				})
+				var runner *ateapi.EgressPolicy
+				f.mu.Lock()
+				f.actors["worker"].Metadata.Atespace = space
+				// A write fails the wake. Without this, a create would pass.
+				f.policyErr = status.Error(codes.PermissionDenied, "the bridge wrote an egress policy")
+				if hasPolicy {
+					runner = &ateapi.EgressPolicy{
+						Metadata: &ateapi.ResourceMetadata{Atespace: space, Name: egressPolicyName, Uid: "runner", Version: 3},
+						Rules:    policies["coder"].Rules[:1],
+					}
+					f.policies = map[string]*ateapi.EgressPolicy{"worker": proto.CloneOf(runner)}
+				}
+				f.mu.Unlock()
+				only := func(want string) {
+					t.Helper()
+					for _, other := range pools {
+						if other == pool {
+							wantPoolDemand(t, b, other, want)
+						} else {
+							wantPoolDemand(t, b, other, "0")
+						}
+					}
+				}
+				only("0")
+				f.refuse(func(n int, _ *ateapi.Actor) error {
+					only("1") // The pool can scale from zero while ATE has no worker.
+					if n == 1 {
+						return noWorker
+					}
+					return nil
+				})
+				if err := wake(t.Context(), b); err != nil {
+					t.Fatal(err)
+				}
+				only("1")
+				requireCode(t, suspend(t.Context(), b, "v8"), codes.OK)
+				only("0")
+
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				if f.resumes != 2 || f.suspends != 1 || f.actors["worker"].Status.State != suspended {
+					t.Errorf("%d resumes, %d suspends, %s", f.resumes, f.suspends, f.actors["worker"].Status.State)
+				}
+				if got := f.policies["worker"]; !proto.Equal(got, runner) {
+					t.Errorf("egress policy %v, want %v", got, runner)
+				}
+			})
+		}
 	}
 }

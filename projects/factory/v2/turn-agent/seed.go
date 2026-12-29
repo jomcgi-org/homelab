@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -296,6 +297,10 @@ func ApplySpecEnviron(env map[string]string) error {
 	return nil
 }
 
+// healthzProbes counts the answers of /healthz. Substrate probes it again after
+// each resume, so a new probe after a park is a sign of a wake.
+var healthzProbes atomic.Int64
+
 // StartHealthzServer starts an HTTP listener serving GET /healthz -> 200 OK
 // for Substrate's wakeupProbe.
 func StartHealthzServer(addr string) (*http.Server, net.Listener, error) {
@@ -312,6 +317,7 @@ func StartHealthzServer(addr string) (*http.Server, net.Listener, error) {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		healthzProbes.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("{}"))

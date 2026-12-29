@@ -146,6 +146,11 @@ func BuildCLICommand(a *Assignment) (string, []string, error) {
 		} else {
 			args = []string{"exec", "--dangerously-bypass-approvals-and-sandbox", "--json", "--skip-git-repo-check"}
 		}
+		if a.TrustHooks {
+			// Codex skips a hook that no person approved. Only a resident turn
+			// sets this, for the inbox hook that it writes itself.
+			args = append(args, "--dangerously-bypass-hook-trust")
+		}
 		baseURL := strings.TrimSpace(a.Env["OPENAI_BASE_URL"])
 		if baseURL == "" {
 			baseURL = strings.TrimSpace(os.Getenv("OPENAI_BASE_URL"))
