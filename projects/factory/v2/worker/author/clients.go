@@ -114,6 +114,22 @@ func (a *HTTPArtifactsAdapter) AbortTurn(ctx context.Context, turnID string, gen
 	return a.Store.AbortGrantTurn(ctx, turnID, generation)
 }
 
+// GetExperimentObject reads one object of the ledger of an experiment.
+func (a *HTTPArtifactsAdapter) GetExperimentObject(ctx context.Context, expID, name string) ([]byte, error) {
+	if a.Store == nil {
+		return nil, errors.New("author artifacts store not configured")
+	}
+	return a.Store.GetExperimentObject(ctx, expID, name)
+}
+
+// PutExperimentObject writes one object of the ledger of an experiment.
+func (a *HTTPArtifactsAdapter) PutExperimentObject(ctx context.Context, expID, name string, data []byte) error {
+	if a.Store == nil {
+		return errors.New("author artifacts store not configured")
+	}
+	return a.Store.PutExperimentObject(ctx, expID, name, data)
+}
+
 func (a *HTTPArtifactsAdapter) SaveReviewCandidate(ctx context.Context, cand review.CandidateReview) error {
 	if a.Store == nil {
 		return errors.New("author artifacts store not configured")

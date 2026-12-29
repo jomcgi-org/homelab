@@ -508,6 +508,25 @@ invariants:
   - projects/factory/v2/worker/activities/activities.go
   test: //projects/factory/v2/worker/activities:activities_test
   state: live
+- id: HOME-2806-4
+  statement: The evaluator measures the baseline before an explorer of the experiment starts, and only the result of an evaluation moves the best commit or adds a line to the trial log.
+  mechanism:
+  - projects/factory/v2/worker/experiment/trial.go
+  - projects/factory/v2/worker/workflows/experiment.go
+  test: //projects/factory/v2/worker/workflows:workflows_test
+  state: live
+- id: HOME-2806-5
+  statement: Only a committed intent of the orchestrator of an experiment aborts or stops an explorer of that experiment, and a hold of a person on the issue refuses it.
+  mechanism:
+  - projects/factory/v2/worker/author/experiment.go
+  test: //projects/factory/v2/worker/author:author_test
+  state: live
+- id: HOME-2806-6
+  statement: An experiment evaluates one candidate at a time, and its end deletes each actor and returns the free units before it opens at most one pull request.
+  mechanism:
+  - projects/factory/v2/worker/workflows/experiment.go
+  test: //projects/factory/v2/worker/workflows:workflows_test
+  state: live
 - id: KAGENT-PG-1
   statement: kagent-pg disables superuser access and provisions application roles through CNPG.
   mechanism: []

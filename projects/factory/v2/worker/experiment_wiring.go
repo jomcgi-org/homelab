@@ -24,6 +24,7 @@ const evaluatorHeartbeat = 10 * time.Second
 
 type workflowGetter interface {
 	GetWorkflow(ctx context.Context, workflowID, runID string) client.WorkflowRun
+	CancelWorkflow(ctx context.Context, workflowID, runID string) error
 }
 
 type grantReserver interface {
@@ -39,7 +40,10 @@ type liveEvaluatorRunner struct {
 	Grants   grantReserver
 }
 
-var _ experiment.EvaluatorRunner = (*liveEvaluatorRunner)(nil)
+var (
+	_ experiment.EvaluatorRunner = (*liveEvaluatorRunner)(nil)
+	_ workflowGetter             = client.Client(nil)
+)
 
 func (r *liveEvaluatorRunner) RunEvaluatorTurn(ctx context.Context, turn experiment.EvaluatorTurn) (string, error) {
 	getter, can := r.Temporal.(workflowGetter)
@@ -103,6 +107,16 @@ func (r *liveEvaluatorRunner) RunEvaluatorTurn(ctx context.Context, turn experim
 	defer stop()
 	var res workflows.PilotTurnResult
 	err = run.Get(ctx, &res)
+	if err != nil && temporal.IsCanceledError(context.Cause(ctx)) {
+		// The experiment ended, and the pool has only one worker. A restart of this
+		// worker has another cause, and then the next attempt reads the turn.
+		stopCtx, done := context.WithTimeout(context.WithoutCancel(ctx), evaluatorHeartbeat)
+		defer done()
+		if stopErr := getter.CancelWorkflow(stopCtx, id, ""); stopErr != nil {
+			return "", errors.Join(err, fmt.Errorf("cancel %s: %w", id, stopErr))
+		}
+		return "", err
+	}
 	var failed *temporal.WorkflowExecutionError
 	switch {
 	case errors.As(err, &failed):

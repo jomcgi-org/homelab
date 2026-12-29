@@ -38,6 +38,12 @@ const (
 	maxNameBytes     = 64
 	maxConfirmRuns   = 32
 
+	// The limits below bound the state and the log of ExperimentWorkflow.
+	maxParallelExplorers = 8
+	maxTrialsLimit       = 500
+
+	defaultInboxPollS = 5
+
 	// maxTurnSeconds is below the lifetime of a turn grant (one hour).
 	maxTurnSeconds = 3300
 	// turnOverheadSeconds covers the actor start, the checkouts and the upload.
@@ -107,6 +113,9 @@ func ParseContract(raw []byte) (Contract, error) {
 	}
 	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
 		return Contract{}, errors.New("experiment contract: want exactly one YAML document")
+	}
+	if c.Execution.ExplorerInboxPollS == 0 {
+		c.Execution.ExplorerInboxPollS = defaultInboxPollS
 	}
 	if err := c.Validate(); err != nil {
 		return Contract{}, err
@@ -242,6 +251,12 @@ func (l ExecutionLimits) validate() (errs []error) {
 		if !v.ok {
 			errs = append(errs, fmt.Errorf("execution: %s must be positive", v.name))
 		}
+	}
+	if l.MaxParallelExplorers > maxParallelExplorers {
+		errs = append(errs, fmt.Errorf("execution: max_parallel_explorers is over %d", maxParallelExplorers))
+	}
+	if l.MaxTrials > maxTrialsLimit {
+		errs = append(errs, fmt.Errorf("execution: max_trials is over %d", maxTrialsLimit))
 	}
 	return errs
 }

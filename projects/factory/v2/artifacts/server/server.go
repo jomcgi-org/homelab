@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
@@ -82,6 +83,7 @@ type Server struct {
 	maxBlobBytes  int64
 	logger        *slog.Logger
 	mux           *http.ServeMux
+	experimentMu  sync.Mutex
 }
 
 // New validates cfg and constructs a Server.
@@ -188,6 +190,10 @@ func New(cfg Config) (*Server, error) {
 		s.mux.Handle("POST /internal/v1/work-items/{key}/intents/reserve", internal(s.handleReserveWriteIntent))
 		s.mux.Handle("POST /internal/v1/work-items/{key}/intents/{intent_id}/settle", internal(s.handleSettleWriteIntent))
 		s.mux.Handle("GET /internal/v1/work-items/{key}", internal(s.handleGetWorkItemState))
+
+		// The ledger of an experiment (RFC 4 section 6).
+		s.mux.Handle("GET /internal/v1/experiments/{exp_id}/{name}", internal(s.handleGetExperimentObject))
+		s.mux.Handle("PUT /internal/v1/experiments/{exp_id}/{name}", internal(s.handlePutExperimentObject))
 	}
 
 	// Actor outbound API.

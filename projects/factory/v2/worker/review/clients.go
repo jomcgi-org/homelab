@@ -1139,6 +1139,48 @@ func (s *HTTPArtifactsStore) GetBlob(ctx context.Context, turnID, name string) (
 	return data, nil
 }
 
+// GetExperimentObject reads one object of an experiment.
+func (s *HTTPArtifactsStore) GetExperimentObject(ctx context.Context, expID, name string) ([]byte, error) {
+	return s.experimentObject(ctx, http.MethodGet, expID, name, nil)
+}
+
+// PutExperimentObject writes one object of an experiment. factory-artifacts
+// refuses another body, except that log.jsonl can get more lines.
+func (s *HTTPArtifactsStore) PutExperimentObject(ctx context.Context, expID, name string, data []byte) error {
+	_, err := s.experimentObject(ctx, http.MethodPut, expID, name, data)
+	return err
+}
+
+func (s *HTTPArtifactsStore) experimentObject(ctx context.Context, method, expID, name string, in []byte) ([]byte, error) {
+	base := strings.TrimRight(strings.TrimSpace(s.BaseURL), "/")
+	if base == "" {
+		return nil, errors.New("factory-artifacts URL not configured")
+	}
+	req, err := http.NewRequestWithContext(ctx, method, base+"/internal/v1/experiments/"+url.PathEscape(expID)+"/"+url.PathEscape(name), bytes.NewReader(in))
+	if err != nil {
+		return nil, err
+	}
+	if err := s.attachBearer(req); err != nil {
+		return nil, err
+	}
+	resp, err := s.client().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBlobBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxBlobBytes {
+		return nil, fmt.Errorf("factory-artifacts: %s of experiment %s is larger than %d bytes", name, expID, maxBlobBytes)
+	}
+	if err := conflict.WrapHTTPStatus(resp.StatusCode, "factory-artifacts", strings.TrimSpace(string(data[:min(len(data), 512)]))); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
 type reviewCandidateWire struct {
 	BasisHash        string    `json:"basis_hash"`
 	RepoKey          string    `json:"repo_key"`
