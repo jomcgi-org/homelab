@@ -35,6 +35,7 @@ MANIFEST_SETS = [
     # First-party applications rendered with their deploy values.
     "//projects/home-cluster/platform/prometheus/resources/alert-relay/deploy:manifests/all.yaml",
     "//projects/home-cluster/platform/substrate/egress-scan/deploy:manifests/all.yaml",
+    "//projects/home-cluster/platform/substrate/scaleset-bridge/reaper/deploy:manifests/all.yaml",
     "//projects/inference/deploy:manifests/all.yaml",
     "//projects/scotland-connector/deploy:manifests/all.yaml",
     # Platform charts rendered by argocd_app. The plain `manifests` target is

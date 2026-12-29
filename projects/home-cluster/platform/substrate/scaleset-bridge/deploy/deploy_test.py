@@ -154,6 +154,69 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     )
 
 
+def test_reaper_uses_only_the_scaleset_identity_and_runner_prefix() -> None:
+    reaper = _HERE.parent / "reaper"
+    app = _values("../reaper/deploy/application.yaml")["spec"]
+    scaleset = _values("application.yaml")["spec"]
+    assert app["destination"] == scaleset["destination"]
+    chart, source = app["sources"]
+    assert chart["chart"] == "bazel-runner-reaper"
+    assert source == scaleset["sources"][1]
+    assert chart["helm"]["valueFiles"] == scaleset["sources"][0]["helm"]["valueFiles"]
+    digest = "sha256:" + "a" * 64
+    rendered = subprocess.check_output(
+        [
+            os.environ["HELM_BIN"],
+            "template",
+            chart["helm"]["releaseName"],
+            str(reaper / "chart"),
+            "--namespace",
+            app["destination"]["namespace"],
+            "-f",
+            str(_HERE / "values.yaml"),
+            "--set-string",
+            f"image.digest={digest}",
+        ],
+        text=True,
+    )
+    docs = [doc for doc in yaml.safe_load_all(rendered) if doc]
+    deployment = _one(docs, "Deployment", "bazel-runner-reaper")
+    pod = deployment["spec"]["template"]["spec"]
+    values = _values("values.yaml")
+    assert pod["serviceAccountName"] == values["serviceAccount"]["name"]
+    assert pod["automountServiceAccountToken"] is False
+    (volume,) = pod["volumes"]
+    token, bundle = volume["projected"]["sources"]
+    api = values["substrate"]
+    assert token["serviceAccountToken"]["audience"] == api["ateApiTokenAudience"]
+    assert (
+        bundle["clusterTrustBundle"]["signerName"]
+        == "servicedns.podcert.ate.dev/identity"
+    )
+    (container,) = pod["containers"]
+    assert container["image"].endswith("@" + digest)
+    assert container["args"] == [
+        f"--endpoint={api['ateApiEndpoint']}",
+        f"--server-name={api['ateApiServerName']}",
+        f"--atespace={api['atespace']}",
+        f"--prefix={api['actorPrefix']}",
+        f"--interval={values['runners']['reapInterval']}",
+    ]
+    policy = _one(docs, "NetworkPolicy", "bazel-runner-reaper")["spec"]
+    assert (
+        policy["podSelector"]["matchLabels"]
+        == deployment["spec"]["selector"]["matchLabels"]
+    )
+    assert policy["egress"] == [
+        {
+            "to": [{"podSelector": {"matchLabels": {"app": "ate-api-server"}}}],
+            "ports": [{"port": 443, "protocol": "TCP"}],
+        }
+    ]
+    ingress = _one(docs, "NetworkPolicy", "ate-api-server-bazel-runner-reaper")["spec"]
+    assert ingress["ingress"][0]["from"] == [{"podSelector": policy["podSelector"]}]
+
+
 def test_remote_application_matches_the_scaleset_release() -> None:
     kustomization = _values("kustomization.yaml")
     assert kustomization["resources"] == ["application.yaml", "remote-application.yaml"]

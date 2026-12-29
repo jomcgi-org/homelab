@@ -5,6 +5,11 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:exclude remote-forward
 # gazelle:exclude trigger
 
+exports_files(
+    ["values.yaml"],
+    visibility = ["//projects/home-cluster/platform/substrate/scaleset-bridge/reaper/deploy:__pkg__"],
+)
+
 filegroup(
     name = "factory_render_inputs",
     srcs = [
@@ -34,6 +39,8 @@ py_test(
         "trigger/trigger.yaml",
         "values.yaml",
         "//projects/home-cluster/platform/onepassword:admission.yaml",
+        "//projects/home-cluster/platform/substrate/scaleset-bridge/reaper/chart",
+        "//projects/home-cluster/platform/substrate/scaleset-bridge/reaper/deploy:application.yaml",
         "@multitool//tools/helm",
         "@multitool//tools/kustomize",
     ],

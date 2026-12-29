@@ -56,6 +56,7 @@ PUBLISHED_CHARTS = {
     "../../live-app/deploy": "../../live-app/chart",
     "prometheus": "prometheus/resources/alert-relay/chart",
     "substrate": "substrate/egress-scan/chart",
+    "substrate/scaleset-bridge/reaper/deploy": "substrate/scaleset-bridge/reaper/chart",
     "t3-ate/deploy": "t3-ate/chart",
 }
 

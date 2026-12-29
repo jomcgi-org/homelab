@@ -1,0 +1,15 @@
+groups:
+  - name: runner-deletion
+    rules:
+      # The reaper tracks age by actor UID. A series of short deletes can
+      # keep the count above zero without any one worker getting stuck.
+      - alert: RunnerDeletionStuck
+        expr: max by (atespace) (ate_ci_runner_oldest_deletion_age_seconds{job="bazel-runner-reaper"}) > 600
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.atespace }} has a CI runner in DELETING for {{ printf "%.0f" $value }} s (threshold 600 s)'
+          action: "Check the bazel-runner-reaper logs in ate-system for failed DeleteActor calls."
+          graph: 'max(ate_ci_runner_oldest_deletion_age_seconds{job="bazel-runner-reaper",atespace={{ printf "%q" $labels.atespace }}})'
+          threshold: "600"
+          runbook: "https://factory-runbooks.jomcgi.dev/RunnerDeletionStuck"

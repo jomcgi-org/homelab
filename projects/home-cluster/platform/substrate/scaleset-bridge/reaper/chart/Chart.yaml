@@ -1,0 +1,5 @@
+apiVersion: v2
+name: bazel-runner-reaper
+description: Retry unfinished deletes of Bazel CI runners in Substrate
+type: application
+version: 0.1.0

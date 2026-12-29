@@ -10,6 +10,7 @@ booting a pod.
 flowchart LR
   GH["GitHub Actions scaleset"] -- "job demand" --> C["bazel-scaleset (ate-ci-runner)"]
   C -- "CreateActor, ResumeActor" --> API["ate API (ate-system)"]
+  D["bazel-runner-reaper"] -- "ListActors, retry DeleteActor by UID" --> API
   C -- "POST /dispatch (mTLS)" --> R["atenet-router"]
   API --> WP["WorkerPool/bazel-rbe (4..7, 4 on 46 GiB / 3 on 30 GiB worker)"]
   R -- "mTLS CONNECT" --> PR["PR runner actor (untrusted)"]
@@ -32,6 +33,7 @@ flowchart LR
 | Component | Namespace | Source | Role | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- | --- |
 | `bazel-scaleset` | `ate-system` | `deploy/application.yaml`, `deploy/values.yaml` | Consumes `oci://ghcr.io/jomcgi-org/charts/ate-ci-runner`. Spawns one single-use PR runner per job from the newest ready `bazel-rbe-t-*` tag. | GitHub Actions scaleset job messages | GitHub App private key (`bazel-runners-github-app`), ate API token (`bazel-rbe` editor), router mTLS cert |
+| `bazel-runner-reaper` | `ate-system` | `reaper/`, `deploy/values.yaml` | Lists `gh-bazel-*` actors every 15 seconds. Retries deletes only for actors in `DELETING`, even across a scaleset restart (HOME-2594). | Prometheus scrapes on `:9090` | Projected ate API token of `bazel-scaleset-bridge` (`bazel-rbe` editor) |
 | `WorkerPool/bazel-rbe` | `substrate-bazel-rbe` | `../gvisor-fork/bazel-rbe-pool.yaml` | Hosts Bazel actors on dedicated worker nodes labeled `factory.jomcgi.dev/bazel-rbe=true` (176 GiB `/var/lib/ate`). Keeps 4 warm pods and bursts up to 7 (`HPA` `4..7`, `runners.warmWorkers: 4`, `runners.min: 2`, `runners.max: 7`, `requests.memory: "7Gi"` and `requests.cpu: "2200m"` capping the 46 GiB worker at 4 pods and the 30 GiB worker at 3 pods by memory). | PR code inside gVisor sandboxes | None on worker pods (`automountServiceAccountToken: false`); router routes traffic |
 | `bazel-scaleset-ate-ci-runner-refresh` | `ate-system` | `deploy/values.yaml` (`seedRefresh`) | Reconciles `bazel-seed:main` and `bazel-deps:main` into `bazel-rbe-gs-*` templates. Keeps the prior template until the new template has a completed tag (HOME-2537). | Registry image manifest digests | `ghcr-imagepull-secret`, `ate-client` API token |
 | `bazel-deps:main` image | GHCR | [`bazel-deps-image.yml`](../../../../../.github/workflows/bazel-deps-image.yml), `../gvisor-fork/bazel-seed-refresh/vendor-deps.sh` | Holds about 9 GiB of large external repositories, mounted read-only at `/bazel-deps` via `seedRefresh.imageVolumes` so they stay out of `DurableDir` snapshots. | None (built from trusted `main` only) | GitHub Actions token (`packages: write`) |
@@ -147,6 +149,11 @@ push the node root filesystem toward kubelet eviction (HOME-2537).
   and actively evicts an idle standby runner
   when over cap so `tagRefresh` is never starved behind idle standbys while
   remaining workers keep serving PRs.
+- **Unfinished deletes.** A failed start can leave its worker reserved after
+  the controller stops waiting for a delete. The [reaper](reaper/reaper.go)
+  uses the actor list in Substrate, so it needs no local record of the start.
+  [RunnerDeletionStuck](../../prometheus/resources/rules/runner-deletion.md)
+  fires when one delete takes more than ten minutes.
 - **Staleness alert.** `ate-ci-runner` exports
   `ate_ci_runner_warm_tag_timestamp_seconds`, and `RunnerWarmTagStale` alerts if
   the active warm tag is missing or older than 24 hours for 1 hour.

@@ -1,0 +1,13 @@
+{
+  "graph": "max(ate_ci_runner_oldest_deletion_age_seconds{job=\"bazel-runner-reaper\",atespace=~@atespace})",
+  "check": "max(ate_ci_runner_oldest_deletion_age_seconds{job=\"bazel-runner-reaper\",atespace=~@atespace})",
+  "condition": "le",
+  "limit": 600,
+  "steps": "1. Check which runner in {atespace} still holds a worker. The graph shows the oldest pending deletion in seconds. The limit is 600 s.\nkubectl -n ate-system logs deployment/bazel-runner-reaper --since=15m\n\n2. Read the API server log for the same actor. Aborted means another operation is active. Check that it finishes.\nkubectl -n ate-system logs -l app=ate-api-server --since=15m --tail=-1 | grep DeleteActor\n\n3. For PermissionDenied, check the editor grant of bazel-scaleset-bridge in {atespace}. Confirm that the age returns to zero.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/runner-deletion.md"
+    }
+  ]
+}
