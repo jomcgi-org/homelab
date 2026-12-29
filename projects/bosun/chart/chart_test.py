@@ -1715,6 +1715,8 @@ def test_the_prompt_says_when_to_use_memory_history_and_reminders() -> None:
         "Work out due_at from sent_at, in RFC 3339 with an offset",
         "Say that a reminder is set only after remind_create returned it",
         "Only a reminder that remind_create confirmed, or a report",
+        "Only when the author asks for a repeating one, set repeat to daily, weekdays (Monday to Friday), weekly or monthly",
+        "Without count, it repeats until the author cancels it",
         "With the reminder tools you can set, list and cancel reminders",
     ):
         assert phrase in prompt, phrase

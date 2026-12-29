@@ -276,6 +276,15 @@ func TestAnIncompleteReminderIsRefused(t *testing.T) {
 		"no author":  func(r *Reminder) { r.AuthorID = "" },
 		"no text":    func(r *Reminder) { r.Text = "" },
 		"no time":    func(r *Reminder) { r.DueAt = time.Time{} },
+		"repeat":     func(r *Reminder) { r.Repeat, r.Timezone = "hourly", "UTC" },
+		"no zone":    func(r *Reminder) { r.Repeat = "daily" },
+		"local zone": func(r *Reminder) { r.Repeat, r.Timezone = "daily", "Local" },
+		"bad zone":   func(r *Reminder) { r.Repeat, r.Timezone = "daily", "Mars/Base" },
+		"count":      func(r *Reminder) { r.Repeat, r.Timezone, r.Remaining = "daily", "UTC", -1 },
+		"no day":     func(r *Reminder) { r.Repeat, r.Timezone = "monthly", "UTC" },
+		"day 32":     func(r *Reminder) { r.Repeat, r.Timezone, r.AnchorDay = "monthly", "UTC", 32 },
+		"lone zone":  func(r *Reminder) { r.Timezone = "UTC" },
+		"lone count": func(r *Reminder) { r.Remaining = 2 },
 	} {
 		r := reminder(general, joe, "a", time.Now())
 		change(&r)
@@ -295,5 +304,245 @@ func TestOnlyTheOwnerReadsReminders(t *testing.T) {
 	}
 	if err := r.SQLDB[guild].QueryRowContext(context.Background(), `SELECT count(*) FROM discord_reminder`).Scan(&n); err == nil {
 		t.Error("a history_sql login read the reminders")
+	}
+}
+
+// at reads a local time, such as 2026-03-28 09:00, in a zone.
+func at(t *testing.T, zone, local string) time.Time {
+	t.Helper()
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := time.ParseInLocation("2006-01-02 15:04", local, loc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func utc(t *testing.T, s string) time.Time {
+	t.Helper()
+	got, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestNextReminderDue(t *testing.T) {
+	const london = "Europe/London"
+	for name, c := range map[string]struct {
+		due, repeat, zone string
+		anchor            int
+		now, want         string // now is due when empty.
+	}{
+		"daily":                  {"2026-06-10T08:00:00Z", "daily", london, 0, "", "2026-06-11T08:00:00Z"},
+		"daily, clocks forward":  {"2026-03-28T09:00:00Z", "daily", london, 0, "", "2026-03-29T08:00:00Z"},
+		"daily, clocks back":     {"2026-10-24T08:00:00Z", "daily", london, 0, "", "2026-10-25T09:00:00Z"},
+		"weekly, clocks forward": {"2026-03-26T09:00:00Z", "weekly", london, 0, "", "2026-04-02T08:00:00Z"},
+		"monthly, clocks back":   {"2026-10-05T08:00:00Z", "monthly", london, 5, "", "2026-11-05T09:00:00Z"},
+		"weekdays, Friday":       {"2026-06-12T08:00:00Z", "weekdays", london, 0, "", "2026-06-15T08:00:00Z"},
+		"weekdays, Monday":       {"2026-06-15T08:00:00Z", "weekdays", london, 0, "", "2026-06-16T08:00:00Z"},
+		// Friday 23:00Z is Saturday in Tokyo, so Thursday 23:00Z is the local Friday.
+		"weekdays, Tokyo":       {"2026-06-11T23:00:00Z", "weekdays", "Asia/Tokyo", 0, "", "2026-06-14T23:00:00Z"},
+		"weekly":                {"2026-12-28T09:00:00Z", "weekly", london, 0, "", "2027-01-04T09:00:00Z"},
+		"31 January":            {"2026-01-31T09:00:00Z", "monthly", london, 31, "", "2026-02-28T09:00:00Z"},
+		"31 January, leap year": {"2028-01-31T09:00:00Z", "monthly", london, 31, "", "2028-02-29T09:00:00Z"},
+		"28 February, day 31":   {"2026-02-28T09:00:00Z", "monthly", london, 31, "", "2026-03-31T08:00:00Z"},
+		"December":              {"2026-12-31T09:00:00Z", "monthly", london, 31, "", "2027-01-31T09:00:00Z"},
+		// 01:30 does not exist on 2026-03-29, and comes twice on 2026-10-25.
+		"skipped hour":          {"2026-03-28T01:30:00Z", "daily", london, 0, "", "2026-03-29T01:30:00Z"},
+		"repeated hour":         {"2026-10-24T00:30:00Z", "daily", london, 0, "", "2026-10-25T00:30:00Z"},
+		"after a repeated hour": {"2026-10-25T00:30:00Z", "daily", london, 0, "2026-10-25T01:30:00Z", "2026-10-26T01:30:00Z"},
+		// Chile skips 00:00 to 01:00 on 2026-09-06. The date stays the same.
+		"skipped midnight": {"2026-09-05T04:30:00Z", "daily", "America/Santiago", 0, "", "2026-09-06T04:30:00Z"},
+		"outage":           {"2026-06-01T08:00:00Z", "daily", london, 0, "2026-06-10T08:00:00Z", "2026-06-11T08:00:00Z"},
+		"outage, weekly":   {"2026-06-01T08:00:00Z", "weekly", london, 0, "2026-06-16T08:00:00Z", "2026-06-22T08:00:00Z"},
+		"outage, monthly":  {"2026-01-31T09:00:00Z", "monthly", london, 31, "2026-04-01T00:00:00Z", "2026-04-30T08:00:00Z"},
+		"a clock behind":   {"2026-06-10T08:00:00Z", "daily", london, 0, "2026-01-01T00:00:00Z", "2026-06-11T08:00:00Z"},
+	} {
+		due := utc(t, c.due)
+		now := due
+		if c.now != "" {
+			now = utc(t, c.now)
+		}
+		got, err := NextReminderDue(due, c.repeat, c.zone, c.anchor, now)
+		if err != nil || !got.Equal(utc(t, c.want)) {
+			t.Errorf("%s: %s (%v), want %s", name, got.UTC().Format(time.RFC3339), err, c.want)
+		}
+	}
+	due := utc(t, "2026-01-31T09:00:00Z")
+	for name, c := range map[string]struct {
+		repeat, zone string
+		anchor       int
+		now          time.Time
+	}{
+		"no repeat":  {"", "UTC", 0, due},
+		"repeat":     {"hourly", "UTC", 0, due},
+		"no zone":    {"daily", "", 0, due},
+		"local zone": {"daily", "Local", 0, due},
+		"bad zone":   {"daily", "Mars/Base", 0, due},
+		"day 0":      {"monthly", "UTC", 0, due},
+		"day 32":     {"monthly", "UTC", 32, due},
+		"far behind": {"daily", "UTC", 0, due.AddDate(100, 0, 0)},
+	} {
+		if got, err := NextReminderDue(due, c.repeat, c.zone, c.anchor, c.now); err == nil {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+}
+
+func repeating(text, repeat, zone string, due time.Time, remaining int) Reminder {
+	r := reminder(general, joe, text, due)
+	r.Repeat, r.Timezone, r.AnchorDay, r.Remaining = repeat, zone, due.Day(), remaining
+	return r
+}
+
+// A claim at each due time gives the schedule in local time.
+// invariant: HOME-2681-2
+func TestARepeatingReminderMovesToItsNextTime(t *testing.T) {
+	const london = "Europe/London"
+	s, _, _ := setup(t)
+	for name, c := range map[string]struct {
+		repeat string
+		times  []string // Local; the first is the first due time.
+	}{
+		"forward":      {"daily", []string{"2026-03-28 09:00", "2026-03-29 09:00", "2026-03-30 09:00"}},
+		"back":         {"daily", []string{"2026-10-24 09:00", "2026-10-25 09:00", "2026-10-26 09:00"}},
+		"skipped hour": {"daily", []string{"2026-03-28 01:30", "2026-03-29 02:30", "2026-03-30 01:30"}},
+		"weekdays":     {"weekdays", []string{"2026-06-11 09:00", "2026-06-12 09:00", "2026-06-15 09:00"}},
+		"weekly":       {"weekly", []string{"2026-10-20 09:00", "2026-10-27 09:00", "2026-11-03 09:00"}},
+		"monthly":      {"monthly", []string{"2026-01-31 09:00", "2026-02-28 09:00", "2026-03-31 09:00", "2026-04-30 09:00", "2026-05-31 09:00"}},
+		"leap year":    {"monthly", []string{"2028-01-31 09:00", "2028-02-29 09:00", "2028-03-31 09:00"}},
+	} {
+		created := create(t, s, repeating(name, c.repeat, london, at(t, london, c.times[0]), 0))
+		for _, local := range c.times {
+			due := at(t, london, local)
+			if got, err := s.ClaimDueReminders(t.Context(), due.Add(-time.Second), 10); err != nil || len(got) != 0 {
+				t.Errorf("%s: before %s: %+v, %v", name, local, got, err)
+			}
+			got, err := s.ClaimDueReminders(t.Context(), due, 10)
+			if err != nil || len(got) != 1 || got[0].ID != created.ID || !got[0].DueAt.Equal(due) || got[0].Repeat != c.repeat || got[0].Timezone != london {
+				t.Fatalf("%s: at %s: %+v, %v", name, local, got, err)
+			}
+		}
+		if err := s.StopReminder(t.Context(), created.ID, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// invariant: HOME-2681-2
+func TestAnOutageGivesOnePostAndACountEndsASchedule(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	first := time.Now().UTC().Truncate(time.Second)
+	create(t, s, repeating("a", "daily", "UTC", first, 3))
+	claim := func(now time.Time, remaining ...int) {
+		t.Helper()
+		got, err := s.ClaimDueReminders(ctx, now, 10)
+		if err != nil || len(got) != len(remaining) {
+			t.Fatalf("claimed %+v, %v", got, err)
+		}
+		for i, n := range remaining {
+			if got[i].Remaining != n {
+				t.Errorf("%d left, want %d", got[i].Remaining, n)
+			}
+		}
+	}
+	back := first.Add(5*24*time.Hour + time.Hour)
+	claim(back, 3)
+	claim(back)
+	active, err := s.ListReminders(ctx, guild, joe, []string{general}, 10)
+	if err != nil || len(active) != 1 || !active[0].DueAt.Equal(first.Add(6*24*time.Hour)) || active[0].Remaining != 2 {
+		t.Fatalf("active %+v, %v", active, err)
+	}
+	claim(first.Add(6*24*time.Hour), 2)
+	claim(first.Add(7*24*time.Hour), 1)
+	claim(first.Add(20 * 24 * time.Hour))
+	var fired, canceled bool
+	if err := s.DB.QueryRowContext(ctx, `SELECT fired_at IS NOT NULL, canceled_at IS NOT NULL FROM discord_reminder`).Scan(&fired, &canceled); err != nil || !fired || canceled {
+		t.Errorf("fired %t, canceled %t, %v", fired, canceled, err)
+	}
+}
+
+func TestARepeatingReminderDeduplicatesListsAndStops(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	due := time.Now().UTC().Truncate(time.Second)
+	r := repeating("a", "monthly", "America/New_York", due, 5)
+	r.AnchorDay = 31
+	first := create(t, s, r)
+	again, once := create(t, s, r), create(t, s, reminder(general, joe, "a", due))
+	if again.ID != first.ID || again.Repeat != "monthly" || again.Timezone != "America/New_York" || again.AnchorDay != 31 || again.Remaining != 5 {
+		t.Errorf("again %+v, first %+v", again, first)
+	}
+	if once.ID == first.ID {
+		t.Error("a one-time reminder is not the repeating one")
+	}
+	active, err := s.ListReminders(ctx, guild, joe, []string{general}, 10)
+	if err != nil || len(active) != 2 || active[0].Repeat != "monthly" || active[0].AnchorDay != 31 || active[0].Remaining != 5 || active[1].Repeat != "" {
+		t.Fatalf("active %+v, %v", active, err)
+	}
+	if ok, err := s.CancelReminder(ctx, first.ID, guild, joe, []string{general}, due); !ok || err != nil {
+		t.Fatalf("cancel %t, %v", ok, err)
+	}
+	stopped := create(t, s, repeating("b", "daily", "UTC", due, 0))
+	for range 2 { // The second stop changes nothing.
+		if err := s.StopReminder(ctx, stopped.ID, due); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.ClaimDueReminders(ctx, due.Add(100*24*time.Hour), 10)
+	if err != nil || len(got) != 1 || got[0].ID != once.ID {
+		t.Fatalf("claimed %+v, %v", got, err)
+	}
+	// A stop does not change a reminder that fired.
+	if err := s.StopReminder(ctx, once.ID, due); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM discord_reminder WHERE fired_at IS NOT NULL AND canceled_at IS NOT NULL`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d rows are both fired and canceled, %v", n, err)
+	}
+}
+
+// A row that gives no next time fires once and does not block the others.
+func TestABadScheduleFiresOnce(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	due := time.Now().UTC().Truncate(time.Second)
+	create(t, s, repeating("bad", "daily", "UTC", due, 0))
+	create(t, s, reminder(general, joe, "good", due))
+	if _, err := s.DB.ExecContext(ctx, `UPDATE discord_reminder SET timezone = 'Mars/Base' WHERE text = 'bad'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"bad,good", ""} {
+		if got, err := s.ClaimDueReminders(ctx, due.Add(48*time.Hour), 10); err != nil || reminderTexts(got) != want {
+			t.Errorf("claimed %q, %v, want %q", reminderTexts(got), err, want)
+		}
+	}
+}
+
+// The first table had no schedule. Its rows stay one-time reminders.
+func TestTheReminderSchemaUpgradesTheFirstTable(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	create(t, s, reminder(general, joe, "old", now))
+	if _, err := s.DB.ExecContext(ctx, `ALTER TABLE discord_reminder DROP COLUMN repeat, DROP COLUMN timezone,
+		DROP COLUMN anchor_day, DROP COLUMN anchor_second, DROP COLUMN remaining`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := s.DB.ExecContext(ctx, ReminderSchema); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, want := range []int{1, 0} {
+		if got, err := s.ClaimDueReminders(ctx, now, 10); err != nil || len(got) != want {
+			t.Errorf("claimed %+v, %v, want %d", got, err, want)
+		}
 	}
 }

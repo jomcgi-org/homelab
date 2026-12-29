@@ -120,7 +120,7 @@ invariants:
   test: //projects/factory/discord:discord_test
   state: live
 - id: HOME-2681-2
-  statement: The bridge posts a reminder at most once, and only in the channel where its author set it. The server, channel, author and message of a reminder come from the turn, never from the model. A reminder never goes to an operator channel and pings nobody.
+  statement: The bridge posts a reminder at most once for each scheduled time, and only in the channel where its author set it. A repeating reminder stops when its author cancels it, when its count ends, when the policy refuses its channel, or when Discord answers 403 or 404 for that channel. The server, channel, author and message of a reminder come from the turn, never from the model. A reminder never goes to an operator channel and pings nobody.
   mechanism:
   - projects/factory/discord/archive/reminders.go
   - projects/factory/discord/reminders.go

@@ -36,6 +36,7 @@ func TestTheArchiveToolsWaitForTheDatabase(t *testing.T) {
 		"list":          func() error { _, err := s.ListReminders(ctx, "1", "2", []string{"3"}, 1); return err },
 		"cancel":        func() error { _, err := s.CancelReminder(ctx, 1, "1", "2", []string{"3"}, time.Now()); return err },
 		"claim":         func() error { _, err := s.ClaimDueReminders(ctx, time.Now(), 1); return err },
+		"stop":          func() error { return s.StopReminder(ctx, 1, time.Now()) },
 		"count apps":    func() error { _, err := s.CountActiveApps(ctx, "1"); return err },
 		"create app":    func() error { _, err := s.CreateApp(ctx, archive.AppRecord{}, 1); return err },
 		"get app":       func() error { _, err := s.GetActiveApp(ctx, "1", "a"); return err },
