@@ -78,13 +78,14 @@ actions:
           ./bazel/sync/sync-all.sh
           export BAZEL_SYNC_DONE=1
 
-          # pr-checks.yml excludes these image-backed tests; run them before publish.
+          # pr-checks.yml excludes these image-backed and namespace tests; run them before publish.
           bazel test --config=ci \
             //projects/factory/chart:release_package_test \
             //projects/home-cluster/platform/otel-collector/chart:release_collector_optin_test \
             //projects/factory/v2/seeds/claude:seed_image_test \
             //projects/factory/v2/seeds/codex:seed_image_test \
-            //projects/factory/v2/seeds/evaluator:seed_image_test
+            //projects/factory/v2/seeds/evaluator:seed_image_test \
+            //projects/factory/v2/turn-agent:turn-agent_isolate_test
 
           # Publish changed images and charts, then write chart versions back.
           ./bazel/images/push/push-changed.sh

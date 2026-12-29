@@ -35,20 +35,38 @@ go_binary(
     visibility = ["//projects/factory/v2:__subpackages__"],
 )
 
+TURN_AGENT_TEST_SRCS = [
+    "client_test.go",
+    "evaluate_test.go",
+    "isolate_test.go",
+    "mesh_test.go",
+    "resident_test.go",
+    "review_workspace_test.go",
+    "t3mcp_test.go",
+    "turn_agent_test.go",
+    "validator_test.go",
+]
+
+# Tests that create Linux user/mount/PID/network namespaces fail with EPERM on
+# NativeLink worker pods (which drop unprivileged CLONE_NEWUSER). Run them in
+# turn-agent_isolate_test on BuildBuddy RBE (and in buildbuddy.yaml before image
+# publish) while keeping every other turn-agent test on NativeLink PR checks.
+ISOLATE_TEST_PATTERN = "^(TestIsolated.*|TestIncompleteSandboxIsAnError|TestEvaluateInSandbox|TestEvaluatorTurn)$$"
+
 go_test(
     name = "turn-agent_test",
-    srcs = [
-        "client_test.go",
-        "evaluate_test.go",
-        "isolate_test.go",
-        "mesh_test.go",
-        "resident_test.go",
-        "review_workspace_test.go",
-        "t3mcp_test.go",
-        "turn_agent_test.go",
-        "validator_test.go",
-    ],
+    srcs = TURN_AGENT_TEST_SRCS,
+    args = ["-test.skip=" + ISOLATE_TEST_PATTERN],
     embed = [":turn-agent_lib"],
+    deps = ["//projects/factory/v2/evaluation"],
+)
+
+go_test(
+    name = "turn-agent_isolate_test",
+    srcs = TURN_AGENT_TEST_SRCS,
+    args = ["-test.run=" + ISOLATE_TEST_PATTERN],
+    embed = [":turn-agent_lib"],
+    tags = ["no-nativelink"],
     deps = ["//projects/factory/v2/evaluation"],
 )
 
