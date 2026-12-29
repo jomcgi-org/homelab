@@ -22,6 +22,7 @@ type fakeReminders struct {
 	rows   []archive.Reminder // Active ones.
 	limits []int
 	claims int
+	stops  []int64
 	err    error
 }
 
@@ -71,14 +72,36 @@ func (s *fakeReminders) ClaimDueReminders(ctx context.Context, now time.Time, li
 	if err := cmp.Or(ctx.Err(), s.err); err != nil {
 		return nil, err
 	}
-	s.rows = slices.DeleteFunc(s.rows, func(r archive.Reminder) bool {
+	var left []archive.Reminder
+	for _, r := range s.rows {
 		if r.DueAt.After(now) || len(due) >= limit {
-			return false
+			left = append(left, r)
+			continue
 		}
 		due = append(due, r)
-		return true
-	})
+		if r.Repeat == "" || r.Remaining == 1 {
+			continue
+		}
+		next, err := archive.NextReminderDue(r.DueAt, r.Repeat, r.Timezone, r.AnchorDay, now)
+		if err != nil {
+			return nil, err
+		}
+		r.DueAt, r.Remaining = next, max(r.Remaining-1, 0)
+		left = append(left, r)
+	}
+	s.rows = left
 	return due, nil
+}
+
+func (s *fakeReminders) StopReminder(ctx context.Context, id int64, _ time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, bounded := ctx.Deadline(); !bounded {
+		return errors.New("a stop without a deadline")
+	}
+	s.stops = append(s.stops, id)
+	s.rows = slices.DeleteFunc(s.rows, func(r archive.Reminder) bool { return r.ID == id })
+	return s.err
 }
 
 func remindArgs(text string, due time.Time) string {
@@ -474,4 +497,217 @@ type postSignal struct{ posted chan struct{} }
 func (p postSignal) Send(context.Context, string, Reply) error {
 	close(p.posted)
 	return nil
+}
+
+// repeatArgs is remind_create on Wednesday 2026-11-18, 09:00 in London, with more
+// arguments.
+func repeatArgs(more string) string {
+	return `{"text":"stand-up","due_at":"2026-11-18T09:00:00Z",` + more + `}`
+}
+
+func TestARepeatingReminderHasAValidSchedule(t *testing.T) {
+	const (
+		zone = "timezone must be an IANA name"
+		n    = "count must be a whole number from 2 to 365"
+		lone = "timezone and count need repeat"
+	)
+	stored := func(repeat, zone string, day, remaining int) archive.Reminder {
+		return archive.Reminder{Repeat: repeat, Timezone: zone, AnchorDay: day, Remaining: remaining}
+	}
+	for args, want := range map[string]any{
+		`"repeat":"daily"`: stored("daily", "Europe/London", 18, 0),
+		`"repeat":"daily","timezone":"","count":null`:        stored("daily", "Europe/London", 18, 0),
+		`"repeat":"weekdays","count":2`:                      stored("weekdays", "Europe/London", 18, 2),
+		`"repeat":"weekly","count":"365"`:                    stored("weekly", "Europe/London", 18, 365),
+		`"repeat":"daily","count":0`:                         n,
+		`"repeat":"monthly","timezone":"Pacific/Kiritimati"`: stored("monthly", "Pacific/Kiritimati", 18, 0),
+		`"repeat":""`:                                                   stored("", "", 0, 0),
+		`"repeat":"hourly"`:                                             "repeat must be one of daily, weekdays, weekly, monthly",
+		`"repeat":"Daily"`:                                              "repeat must be one of",
+		`"repeat":"daily","timezone":"Local"`:                           zone,
+		`"repeat":"daily","timezone":" "`:                               zone,
+		`"repeat":"daily","timezone":"Mars/Base"`:                       zone,
+		`"repeat":"daily","timezone":"../UTC"`:                          zone,
+		`"repeat":"daily","timezone":"` + strings.Repeat("a", 65) + `"`: zone,
+		`"repeat":"daily","count":1`:                                    n,
+		`"repeat":"daily","count":-2`:                                   n,
+		`"repeat":"daily","count":366`:                                  n,
+		`"repeat":"daily","count":2.5`:                                  n,
+		`"repeat":"daily","count":99999999999999999999`:                 n,
+		`"repeat":"daily","count":"many"`:                               "Invalid arguments",
+		`"timezone":"Europe/London"`:                                    lone,
+		`"count":0`:                                                     lone,
+		`"count":3`:                                                     lone,
+	} {
+		f := newTools(t)
+		got := f.call(t, openA, "remind_create", repeatArgs(args))
+		if text, bad := want.(string); bad {
+			if !strings.Contains(got, `{"error":`) || !strings.Contains(got, text) || len(f.reminders.rows) != 0 {
+				t.Errorf("%s: %s, want %q", args, got, text)
+			}
+			continue
+		}
+		if len(f.reminders.rows) != 1 {
+			t.Errorf("%s: %s", args, got)
+			continue
+		}
+		r := f.reminders.rows[0]
+		if stored(r.Repeat, r.Timezone, r.AnchorDay, r.Remaining) != want {
+			t.Errorf("%s: stored %+v", args, r)
+		}
+	}
+}
+
+// The day of the week and of the month are those of the zone, not of UTC.
+func TestTheFirstDayOfAScheduleIsLocal(t *testing.T) {
+	f := newTools(t)
+	args := func(due, zone string) string {
+		return `{"text":"a","repeat":"weekdays","due_at":"` + due + `","timezone":"` + zone + `"}`
+	}
+	// 23:00Z on Friday 2026-11-20 is Saturday in Tokyo.
+	if got := f.call(t, openA, "remind_create", args("2026-11-20T23:00:00Z", "Asia/Tokyo")); !strings.Contains(got, "due_at is a Saturday in Asia/Tokyo") || len(f.reminders.rows) != 0 {
+		t.Errorf("Saturday: %s", got)
+	}
+	// 23:00Z on Sunday is Monday in Tokyo.
+	f.call(t, openA, "remind_create", args("2026-11-22T23:00:00Z", "Asia/Tokyo"))
+	if len(f.reminders.rows) != 1 || f.reminders.rows[0].AnchorDay != 23 {
+		t.Errorf("Monday: %+v", f.reminders.rows)
+	}
+}
+
+func TestARepeatingReminderShowsItsScheduleAndCancels(t *testing.T) {
+	f := newTools(t)
+	f.call(t, openA, "remind_create", repeatArgs(`"repeat":"weekly","timezone":"America/New_York","count":4`))
+	f.call(t, openA, "remind_create", remindArgs("once", f.b.now().Add(time.Hour)))
+	got := f.call(t, openA, "remind_list", "{}")
+	if !strings.Contains(got, `"repeat":"weekly","timezone":"America/New_York","remaining":4`) || strings.Count(got, `"repeat"`) != 1 {
+		t.Errorf("list %s", got)
+	}
+	if got := f.call(t, openA, "remind_cancel", `{"id":1}`); got != `{"canceled":true,"id":1}` {
+		t.Errorf("cancel: %s", got)
+	}
+	if len(f.reminders.rows) != 1 || f.reminders.rows[0].Repeat != "" {
+		t.Errorf("left %+v", f.reminders.rows)
+	}
+}
+
+func TestTheTextOfARepeatingReminderNamesItsSchedule(t *testing.T) {
+	for want, r := range map[string]archive.Reminder{
+		"⏰ Reminder (weekly) for Alice: a": {AuthorName: "Alice", Text: "a", Repeat: "weekly"},
+		"⏰ Reminder (daily): a":            {Text: "a", Repeat: "daily"},
+		"⏰ Reminder for Alice: a":          {AuthorName: "Alice", Text: "a"},
+	} {
+		if got := reminderText(r); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}
+
+func repeating(r *archive.Reminder) {
+	r.Repeat, r.Timezone, r.AnchorDay = "daily", "Europe/London", r.DueAt.Day()
+}
+
+// invariant: HOME-2681-2
+func TestARepeatingReminderIsPostedOnceForEachTime(t *testing.T) {
+	f := newTools(t)
+	now := f.b.now()
+	f.b.Now = func() time.Time { return now }
+	dueReminder(f, func(r *archive.Reminder) { repeating(r); r.Remaining = 2 })
+	deliver := func(posts int) {
+		t.Helper()
+		if err := f.b.deliverReminders(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.posts.paths) != posts {
+			t.Fatalf("%d posts, want %d", len(f.posts.paths), posts)
+		}
+	}
+	deliver(1)
+	deliver(1)
+	now = now.Add(24 * time.Hour)
+	deliver(2)
+	now = now.Add(24 * time.Hour)
+	deliver(2)
+	for _, body := range f.posts.bodies {
+		if !strings.Contains(body, "Reminder (daily)") || !strings.Contains(body, `"parse":[]`) {
+			t.Errorf("post %s", body)
+		}
+	}
+	if len(f.reminders.rows) != 0 || len(f.reminders.stops) != 0 {
+		t.Errorf("left %+v, stops %v", f.reminders.rows, f.reminders.stops)
+	}
+}
+
+// invariant: HOME-2681-2
+func TestARepeatingReminderStopsWhenDiscordRefusesItsChannel(t *testing.T) {
+	for name, c := range map[string]struct {
+		statuses []int
+		once     bool
+		stops    int
+	}{
+		"channel is gone":  {statuses: []int{404, 404}, stops: 1},
+		"no permission":    {statuses: []int{403}, stops: 1},
+		"message is gone":  {statuses: []int{404}},
+		"bad request":      {statuses: []int{400, 400}},
+		"Discord is down":  {statuses: []int{502}},
+		"token is refused": {statuses: []int{401}},
+		"a one-time one":   {statuses: []int{403}, once: true},
+	} {
+		f := newTools(t)
+		f.b.Replies = &failingReplies{statuses: c.statuses}
+		dueReminder(f, func(r *archive.Reminder) {
+			if !c.once {
+				repeating(r)
+			}
+		})
+		if err := f.b.deliverReminders(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		left := 1 - c.stops
+		if c.once {
+			left = 0
+		}
+		if len(f.reminders.stops) != c.stops || len(f.reminders.rows) != left {
+			t.Errorf("%s: stops %v, left %+v", name, f.reminders.stops, f.reminders.rows)
+		}
+		if out := f.log.String(); strings.Contains(out, "repeating reminder stopped") != (c.stops == 1) || strings.Contains(out, "heron") {
+			t.Errorf("%s: log %s", name, out)
+		}
+	}
+}
+
+// A policy ends a schedule, but a check that failed does not.
+// invariant: HOME-2681-2
+func TestARepeatingReminderStopsWhenThePolicyRefusesItsChannel(t *testing.T) {
+	const unknown = "300000000000000091"
+	operator := func(reader ChannelReader) func(f *toolFixture) {
+		return func(f *toolFixture) {
+			f.b.Config.Operator = Operator{Guild: placeGuildA, Channels: []string{openA}}
+			f.b.Channels = reader
+		}
+	}
+	for reason, c := range map[string]struct {
+		channel string
+		change  func(f *toolFixture)
+		stops   int
+	}{
+		"server_not_allowed":  {closedA, func(f *toolFixture) { delete(f.b.Config.Guilds, placeGuildA) }, 1},
+		"channel_not_allowed": {closedA, func(f *toolFixture) { f.b.Config.Guilds[placeGuildA] = Guild{Channels: []string{openA}} }, 1},
+		"operator_channel":    {unknown, operator(fakeChannelReader{ch: map[string]Channel{unknown: {ID: unknown, Type: 11, ParentID: openA}}}), 1},
+		"channel_gone":        {unknown, operator(fakeChannelReader{err: &HTTPError{Status: 404}}), 1},
+		refusedUnchecked:      {unknown, operator(fakeChannelReader{err: &HTTPError{Status: 502}}), 0},
+	} {
+		f := newTools(t)
+		c.change(f)
+		dueReminder(f, func(r *archive.Reminder) { repeating(r); r.ChannelID = c.channel })
+		if err := f.b.deliverReminders(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.posts.paths) != 0 || len(f.reminders.stops) != c.stops || len(f.reminders.rows) != 1-c.stops {
+			t.Errorf("%s: posts %q, stops %v, left %+v", reason, f.posts.paths, f.reminders.stops, f.reminders.rows)
+		}
+		if out := f.log.String(); !strings.Contains(out, "reason="+reason) {
+			t.Errorf("%s: log %s", reason, out)
+		}
+	}
 }

@@ -205,6 +205,14 @@ func (l *lazyStore) ClaimDueReminders(ctx context.Context, now time.Time, limit 
 	return s.ClaimDueReminders(ctx, now, limit)
 }
 
+func (l *lazyStore) StopReminder(ctx context.Context, id int64, now time.Time) error {
+	s, err := l.store()
+	if err != nil {
+		return err
+	}
+	return s.StopReminder(ctx, id, now)
+}
+
 func (l *lazyStore) CountActiveApps(ctx context.Context, guildID string) (int, error) {
 	s, err := l.store()
 	if err != nil {
