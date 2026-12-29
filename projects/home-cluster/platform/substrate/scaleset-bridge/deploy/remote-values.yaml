@@ -29,8 +29,8 @@ provider:
 runners:
   cpu: "4"
   memory: 10Gi
-  # Sessions that hold a worker of the shared pool. Suspended sessions hold none.
-  max: 2
+  # Sessions that hold a worker of the shared 7-pod pool. Suspended sessions hold none.
+  max: 3
   perWorker: 1
   workDir: /tmp/runner-work
   spawnTimeout: 300s

@@ -22,10 +22,12 @@ provider:
 runners:
   cpu: "4"
   memory: 10Gi
-  # Keep 4 pre-unpacked warm standby runners so up to 4 concurrent PR or
-  # merge_group jobs start immediately. Burst to 6 runners on demand (max 3 per worker node).
-  max: 6
-  min: 4
+  # Keep 2 pre-unpacked warm standby PR runners and 4 warm worker pods so 2
+  # PR jobs start immediately while 2 ready workers stay free for bazel-remote,
+  # tagRefresh, or ~2s burst PR restores. Burst to 7 runners on demand (4 on the
+  # 46 GiB worker, 3 on the 30 GiB worker).
+  max: 7
+  min: 2
   perWorker: 1
   warmWorkers: 4
   workDir: /tmp/runner-work
@@ -239,13 +241,13 @@ tagRefresh:
   # Native cold-queue gate (ate-ci-runner 0.9.0): sums the active actors of the
   # bazel-rbe atespace (PR runners and bazel-remote sessions, without the
   # maintenance actors) with releases of other atespaces on the pool via
-  # Prometheus, allowing a refresh at <= 4 active runners (leaving >= 2 of 6
-  # slots free alongside the 4 warm standbys), or forcing a refresh once the
-  # newest ready tag exceeds 15m or drifts from active workers' sandbox runtime
-  # so sustained PR bursts never starve warm tag freshness.
+  # Prometheus, allowing a refresh at <= 5 active actors (leaving >= 2 of 7
+  # slots free), or forcing a refresh once the newest ready tag exceeds 15m or
+  # drifts from active workers' sandbox runtime so sustained PR bursts never
+  # starve warm tag freshness.
   coldQueue:
     enabled: true
-    maxIdleRunners: 4
+    maxIdleRunners: 5
     # bazel-remote (remote-values.yaml) shares this atespace. Prometheus covers
     # other atespaces only.
     countAllActors: true
