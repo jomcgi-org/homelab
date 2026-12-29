@@ -29,6 +29,8 @@ broker:
   meshMeter:
     enabled: true
   allowedAtespaces:
+    - factory-r-homelab-orchestrator
+    - factory-r-homelab-factory-orchestrator
     - factory-r-homelab-planner
     - factory-memory-audit
     - factory-discord-agent
@@ -159,9 +161,21 @@ v2:
   sessionMesh:
     enabled: true
     intsecEnabled: true
+    allowedAtespaces:
+      - factory-r-homelab
+      - factory-r-homelab-review
+      - factory-r-homelab-planner
+      - factory-r-homelab-orchestrator
+      - factory-r-homelab-factory-orchestrator
   artifacts:
     otlpEndpoint: http://otel-collector.otel-collector.svc:4318/v1/traces
     ownedPools:
+      - poolNamespace: substrate-orchestrator-v2
+        pool: orchestrator-v2
+      - poolNamespace: substrate-coder-v2-systrap
+        pool: coder-v2-systrap
+      - poolNamespace: substrate-reviewer-v2-systrap
+        pool: reviewer-v2-systrap
       - poolNamespace: substrate-pilot-systrap
         pool: pilot-systrap
       - poolNamespace: substrate-planner-v2
@@ -224,6 +238,14 @@ v2:
   workers:
     authorRunner:
       censusPools:
+        - atespace: factory-r-homelab-orchestrator
+          poolNamespace: substrate-orchestrator-v2
+          pool: orchestrator-v2
+          spare: 0
+        - atespace: factory-r-homelab-factory-orchestrator
+          poolNamespace: substrate-orchestrator-v2
+          pool: orchestrator-v2
+          spare: 0
         - atespace: pilot-systrap
           poolNamespace: substrate-pilot-systrap
           pool: pilot-systrap

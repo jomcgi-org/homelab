@@ -213,3 +213,33 @@ func TestCensusIsActiveDemandIncludesSuspendingAndReverting(t *testing.T) {
 		t.Errorf("IsActiveDemand(SUSPENDED) = true, want false")
 	}
 }
+
+func TestSharedPoolNeedsFreshSamplesFromBothAtespaces(t *testing.T) {
+	now := time.Now()
+	actor := makeActor("turn", ateapi.ActorState_ACTOR_STATE_RUNNING, ateapi.ForkRole_FORK_ROLE_UNSPECIFIED)
+	srv := &fakeControlServer{pages: map[string]map[string]*ateapi.ListActorsResponse{
+		"feature": {"": {Actors: []*ateapi.Actor{actor}}},
+		"factory": {"": {Actors: []*ateapi.Actor{actor}}},
+	}}
+	e := census.NewExporter(startFakeATE(t, srv), []census.Target{
+		{Atespace: "feature", PoolNamespace: "ns", Pool: "shared", Spare: 1},
+		{Atespace: "factory", PoolNamespace: "ns", Pool: "shared", Spare: 1},
+	}, census.WithClock(func() time.Time { return now }))
+	if err := e.PollOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := gatherMetrics(t, e)
+	if len(got) != 2 || got["factory_worker_pool_demand|pool=shared|pool_namespace=ns|source=actors"] != 2 || got["factory_worker_pool_spare|pool=shared|pool_namespace=ns"] != 1 {
+		t.Fatalf("shared pool: %v", got)
+	}
+	now = now.Add(census.DefaultMaxAge + time.Second)
+	srv.mu.Lock()
+	srv.pages["feature"] = map[string]*ateapi.ListActorsResponse{"": {NextPageToken: "again"}, "again": {NextPageToken: "again"}}
+	srv.mu.Unlock()
+	if err := e.PollOnce(context.Background()); err == nil {
+		t.Fatal("expected failed feature poll")
+	}
+	if got := gatherMetrics(t, e); len(got) != 0 {
+		t.Fatalf("partial pool: %v", got)
+	}
+}

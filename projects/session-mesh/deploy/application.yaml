@@ -172,7 +172,75 @@ spec:
                   - from_zone: roam_ui
                     to_zone: discord_guild
                     capabilities: [discover, ask, notify]
+                  - from_zone: factory_orchestrator
+                    to_zone: orchestrator
+                    capabilities: [discover, ask, notify]
+                  - from_zone: factory_orchestrator
+                    to_zone: coder
+                    capabilities: [discover, ask, notify]
+                  - from_zone: factory_orchestrator
+                    to_zone: reviewer
+                    capabilities: [discover, ask, notify]
+                  - from_zone: orchestrator
+                    to_zone: factory_orchestrator
+                    capabilities: [discover, ask, notify]
+                  - from_zone: orchestrator
+                    to_zone: coder
+                    capabilities: [discover, ask, notify]
+                  - from_zone: orchestrator
+                    to_zone: reviewer
+                    capabilities: [discover, ask, notify]
+                  - from_zone: coder
+                    to_zone: factory_orchestrator
+                    capabilities: [discover, ask, notify]
+                  - from_zone: coder
+                    to_zone: orchestrator
+                    capabilities: [discover, ask, notify]
+                  - from_zone: reviewer
+                    to_zone: factory_orchestrator
+                    capabilities: [discover, ask, notify]
+                  - from_zone: reviewer
+                    to_zone: orchestrator
+                    capabilities: [discover, ask, notify]
+                  - from_zone: human_operator
+                    to_zone: factory_orchestrator
+                    capabilities: [discover, ask, notify]
+                  - from_zone: human_operator
+                    to_zone: orchestrator
+                    capabilities: [discover, ask, notify]
+                  - from_zone: roam_ui
+                    to_zone: factory_orchestrator
+                    capabilities: [discover, ask, notify]
+                  - from_zone: roam_ui
+                    to_zone: orchestrator
+                    capabilities: [discover, ask, notify]
+                  - from_zone: t3_operator
+                    to_zone: factory_orchestrator
+                    capabilities: [discover, ask, notify]
+                  - from_zone: t3_operator
+                    to_zone: orchestrator
+                    capabilities: [discover, ask, notify]
+                  - from_zone: t3_operator
+                    to_zone: coder
+                    capabilities: [discover, ask, notify]
+                  - from_zone: t3_operator
+                    to_zone: reviewer
+                    capabilities: [discover, ask, notify]
+                  - from_zone: t3_operator
+                    to_zone: agent_operator
+                    capabilities: [discover, ask, notify]
+                  - from_zone: t3_operator
+                    to_zone: discord_guild
+                    capabilities: [discover, ask, notify]
                   # RFC 1.1 §6 accepts these audited, one-way write-downs.
+                  - from_zone: intsec
+                    to_zone: factory_orchestrator
+                    capabilities: [discover, ask, notify]
+                    hidden_sender_alias: "security-audit"
+                  - from_zone: intsec
+                    to_zone: orchestrator
+                    capabilities: [discover, ask, notify]
+                    hidden_sender_alias: "security-audit"
                   - from_zone: intsec
                     to_zone: coder
                     capabilities: [discover, ask, notify]
