@@ -1,7 +1,8 @@
 defmodule Mesh.EnvoyModuleFake do
   @moduledoc """
   The module side of the control protocol. It sends each command to the test and
-  answers a lookup from `open`, a map of handle => fields.
+  answers a lookup from `open`, a map of handle => fields. With `sizes: true`, the
+  test also gets `{:size, pid, type, bytes}` for each line.
   """
   import ExUnit.Assertions
 
@@ -63,23 +64,33 @@ defmodule Mesh.EnvoyModuleFake do
       {:stats, line} ->
         loop(socket, test, Map.put(opts, :stats, line))
 
-      {:tcp, _, line} ->
-        message = Jason.decode!(line)
-        send(test, {:control, self(), message})
+      {:tcp, socket, part} ->
+        line = Map.get(opts, :part, "") <> part
 
-        if message["type"] == "lookup_handle" and Map.get(opts, :answer, true) do
-          fields = get_in(opts, [Access.key(:open, %{}), message["handle"]])
-          result = %{type: "handle_result", req_id: message["req_id"], open: fields != nil}
-          write(socket, Map.merge(fields || %{}, result))
-        end
-
-        {line, opts} = if message["type"] == "stats", do: Map.pop(opts, :stats), else: {nil, opts}
-        if line, do: :ok = :gen_tcp.send(socket, line)
-        loop(socket, test, opts)
+        # A line above the buffer comes in parts.
+        if String.ends_with?(part, "\n"),
+          do: command(line, socket, test, Map.delete(opts, :part)),
+          else: loop(socket, test, Map.put(opts, :part, line))
 
       {:tcp_closed, _} ->
         send(test, {:control, self(), :closed})
     end
+  end
+
+  defp command(line, socket, test, opts) do
+    message = Jason.decode!(line)
+    send(test, {:control, self(), message})
+    if opts[:sizes], do: send(test, {:size, self(), message["type"], byte_size(line)})
+
+    if message["type"] == "lookup_handle" and Map.get(opts, :answer, true) do
+      fields = get_in(opts, [Access.key(:open, %{}), message["handle"]])
+      result = %{type: "handle_result", req_id: message["req_id"], open: fields != nil}
+      write(socket, Map.merge(fields || %{}, result))
+    end
+
+    {line, opts} = if message["type"] == "stats", do: Map.pop(opts, :stats), else: {nil, opts}
+    if line, do: :ok = :gen_tcp.send(socket, line)
+    loop(socket, test, opts)
   end
 
   # The control plane can close a replaced connection first. The loop then ends.

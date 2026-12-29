@@ -3,6 +3,8 @@ defmodule Mesh.Ingress.EnvoyBootstrap do
 
   @type_url "type.googleapis.com/"
   @http_options "envoy.extensions.upstreams.http.v3.HttpProtocolOptions"
+  @rate_limit "envoy.filters.http.local_ratelimit"
+  @bucket %{max_tokens: 10_000, tokens_per_fill: 2_000, fill_interval: "1s"}
 
   @doc """
   Render the Envoy bootstrap. The listener binds loopback and trusts no
@@ -24,6 +26,12 @@ defmodule Mesh.Ingress.EnvoyBootstrap do
     * `:upstream_cluster_address`, `:upstream_cluster_port` - a shared upstream
       router. The default port is 443 with TLS and 80 without it. Without an
       address, the grant names the address of each sandbox.
+    * `:local_rate_limit` - the token bucket before a warm decision, for all
+      clients of this Envoy together. It has `:max_tokens`, `:tokens_per_fill` and
+      `:fill_interval`, and the default is 10,000, 2,000 and `1s`. Above it, Envoy
+      gives a 429 before the module checks a signature. The paths of the mesh do
+      not count. `nil` turns it off. Without `:fast_path` there is none, because
+      the control plane has a limit for each address.
     * `:delayed_close_timeout` - how long a cut HTTP/1.1 client keeps its socket.
       The default is `0.1s`.
   """
@@ -41,6 +49,7 @@ defmodule Mesh.Ingress.EnvoyBootstrap do
 
     module = module(opts)
     fast = module != nil and module.fast_path
+    limit = if module, do: module.rate_limit
     off = own_path(module, fast)
     grant = if module, do: "\n#{pad(28)}- exact: x-mesh-envoy-grant"
 
@@ -81,7 +90,7 @@ defmodule Mesh.Ingress.EnvoyBootstrap do
                             route: {cluster: #{control}}#{off}
     #{upstream_routes(module, proxy)}
                   http_filters:
-    #{unless fast, do: authorization(control, control_port, grant)}#{if module, do: "#{pad(16)}- #{json(filter(module, control))}\n"}                - name: envoy.filters.http.router
+    #{unless fast, do: authorization(control, control_port, grant)}#{if limit, do: "#{pad(16)}- #{json(rate_limit(limit))}\n"}#{if module, do: "#{pad(16)}- #{json(filter(module, control))}\n"}                - name: envoy.filters.http.router
                       typed_config:
                         "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
       clusters:
@@ -180,6 +189,7 @@ defmodule Mesh.Ingress.EnvoyBootstrap do
 
     filters =
       if(fast, do: [], else: [{"envoy.filters.http.ext_authz", authz}]) ++
+        if(module && module.rate_limit, do: [{@rate_limit, disabled()}], else: []) ++
         if(module, do: [{"mesh_stream_proxy", disabled()}], else: [])
 
     Enum.map_join([{"typed_per_filter_config", nil} | filters], fn
@@ -198,10 +208,14 @@ defmodule Mesh.Ingress.EnvoyBootstrap do
         raise ArgumentError, "envoy_module needs control_socket"
       end
 
+      fast = Map.get(module, :fast_path, true)
+      bucket = Map.get(module, :local_rate_limit, %{})
+
       %{
         control_socket: module.control_socket,
         control_uid: module[:control_uid],
-        fast_path: Map.get(module, :fast_path, true),
+        fast_path: fast,
+        rate_limit: if(fast && bucket, do: Map.merge(@bucket, Map.new(bucket))),
         name: module[:module_name] || "mesh_envoy",
         target_header: module[:upstream_target_header],
         delayed_close_timeout: module[:delayed_close_timeout] || "0.1s",
@@ -264,6 +278,24 @@ defmodule Mesh.Ingress.EnvoyBootstrap do
         dynamic_module_config: library(module),
         extension_name: "mesh_control",
         extension_config: %{"@type": @type_url <> "google.protobuf.Struct", value: config}
+      }
+    }
+  end
+
+  # A bad signature costs an Ed25519 check, so this comes before the module. All
+  # workers share the bucket. The module counts each 429 for the metrics.
+  defp rate_limit(bucket) do
+    always = %{default_value: %{numerator: 100, denominator: "HUNDRED"}}
+
+    %{
+      name: @rate_limit,
+      typed_config: %{
+        "@type": @type_url <> "envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit",
+        stat_prefix: "mesh_fast_path",
+        status: %{code: "TooManyRequests"},
+        token_bucket: bucket,
+        filter_enabled: always,
+        filter_enforced: always
       }
     }
   end

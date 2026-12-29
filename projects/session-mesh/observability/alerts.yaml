@@ -16,6 +16,15 @@ groups:
         annotations:
           summary: "The p99 stream revocation time exceeds 15 seconds, half the default 30-second bound (MESH-8)."
           action: "Check deny propagation and lease expiry on the stream proxies."
+      # Absent without the Envoy module, so the alert then never fires.
+      - alert: SessionMeshEnvoyLeaseDown
+        expr: session_mesh_envoy_lease_valid == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Envoy has had no lease from {{ $labels.instance }} for one minute, so it refuses every request (MESH-8).'
+          action: "Check the control plane log for envoy_module lines, then the control socket and the route authority."
       - alert: SessionMeshIdpLagHigh
         expr: max(session_mesh_idp_propagation_lag_ms) > 10000
         labels:

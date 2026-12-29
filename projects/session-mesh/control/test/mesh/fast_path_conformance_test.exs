@@ -274,9 +274,10 @@ defmodule Mesh.Ingress.FastPathConformanceTest do
     assert sorted.(policy) == sorted.(ctx.doc["policy"])
 
     {stones, [%{"type" => "route_snapshot", "routes" => routes}]} = Enum.split_while(rest, &(&1["type"] == "tombstone"))
-    plain = Enum.map(stones, &Map.drop(&1, ["reason", "expires_at_ms"]))
+    plain = Enum.map(stones, &Map.drop(&1, ["reason", "started_ms", "expires_at_ms"]))
     assert Enum.sort(plain) == Enum.sort(ctx.doc["tombstones"])
-    assert Enum.all?(stones, &(&1["expires_at_ms"] > ctx.started))
+    now = System.system_time(:millisecond)
+    assert Enum.all?(stones, &(&1["started_ms"] in ctx.started..now and &1["expires_at_ms"] > now))
 
     want = Map.drop(ctx.doc["routes"], ["denied", "dead"])
     assert length(routes) == map_size(want)

@@ -51,7 +51,8 @@ defmodule Mesh.Metrics do
   @tools ~w(attach park detach mesh_inbox ack set_topics peers notify ask reply expose unexpose service_call)
   @values %{
     tool: @tools ++ ~w(initialize tools/list tools/call notifications/initialized unknown),
-    mode: ~w(ext_authz proxy),
+    # The Envoy module answers the requests of fast_path itself.
+    mode: ~w(ext_authz proxy fast_path),
     action: @tools ++ ~w(policy_reload explain admin charge_token launch),
     reason: ~w(tenant route principal lease_expired revoked expired),
     result: ~w(ok error success failure allow deny allowed denied dropped unavailable timeout
@@ -111,10 +112,10 @@ defmodule Mesh.Metrics do
 
   defp table(opts), do: opts[:metrics_table] || opts[:table] || :mesh_metrics
 
-  def request(kind, value, status, opts) do
+  def request(kind, value, status, opts, count \\ 1) do
     key = if kind == :mcp, do: :tool, else: :mode
     metadata = %{key => label(key, value), status: status, metrics_table: opts[:metrics_table]}
-    :telemetry.execute([:mesh, kind, :request], %{count: 1}, metadata)
+    :telemetry.execute([:mesh, kind, :request], %{count: count}, metadata)
   end
 
   @doc false
@@ -127,8 +128,8 @@ defmodule Mesh.Metrics do
   defp record([:mesh, :mcp, :request], _, meta, opts),
     do: inc(:session_mesh_mcp_requests_total, meta, 1, opts)
 
-  defp record([:mesh, :ingress, :request], _, meta, opts),
-    do: inc(:session_mesh_ingress_requests_total, meta, 1, opts)
+  defp record([:mesh, :ingress, :request], data, meta, opts),
+    do: inc(:session_mesh_ingress_requests_total, meta, data[:count] || 1, opts)
 
   defp record([:mesh, :policy, :reload], _, meta, opts),
     do: inc(:session_mesh_policy_reloads_total, meta, 1, opts)
@@ -145,7 +146,9 @@ defmodule Mesh.Metrics do
   end
 
   defp record([:mesh, :stream_proxy, :revocation], data, meta, opts) do
-    inc(:session_mesh_stream_proxy_revocations_total, meta, data[:count] || 1, opts)
+    # The Envoy module reports the time of a cut after its count.
+    count = data[:count] || 1
+    if count != 0, do: inc(:session_mesh_stream_proxy_revocations_total, meta, count, opts)
     observe_histogram(@histogram, data[:cut_ms], opts)
   end
 

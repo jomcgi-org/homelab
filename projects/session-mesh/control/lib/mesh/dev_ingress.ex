@@ -64,7 +64,10 @@ defmodule Mesh.DevIngress do
       })
 
     opts =
-      Mesh.Supervisor.names(__MODULE__) ++ [config: config, initial_policy: policy(), port: 0]
+      Mesh.Supervisor.names(__MODULE__) ++
+        # The scenario uses the control listener only. The proxy listener has a
+        # fixed port, which a mesh on the same host can already have.
+        [config: config, initial_policy: policy(), port: 0, proxy_port: nil]
 
     children = [
       {Mesh.Supervisor, opts},

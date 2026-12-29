@@ -26,11 +26,19 @@ def test_alert_rules():
     assert {rule["alert"] for rule in group["rules"]} == {
         "SessionMeshAuditOutage",
         "SessionMeshRevocationCutSlow",
+        "SessionMeshEnvoyLeaseDown",
         "SessionMeshIdpLagHigh",
         "SessionMeshWakeCircuitOpen",
         "SessionMeshMeterLedgerOutage",
         "SessionMeshOverloadHigh",
     }
+
+
+def test_envoy_lease():
+    (group,) = yaml.safe_load(ALERTS.read_text())["groups"]
+    (rule,) = [r for r in group["rules"] if r["alert"] == "SessionMeshEnvoyLeaseDown"]
+    assert rule["expr"] == "session_mesh_envoy_lease_valid == 0"
+    assert rule["for"] == "1m"
 
 
 def test_first_outage():

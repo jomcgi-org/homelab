@@ -322,14 +322,14 @@ impl Shared {
                 self.log(true, &format!("the control plane ended the lease, {cut} streams cut"));
                 self.report(stream)?;
             }
-            Command::Cut { cut, reason } => {
-                self.cut(cut, reason);
+            Command::Cut { cut, reason, started_ms } => {
+                self.cut(cut, reason, started_ms);
                 self.report(stream)?;
             }
             // Each change of the facts comes before its cut.
-            Command::Tombstone { cut, reason, expires_at_ms } => {
+            Command::Tombstone { cut, reason, started_ms, expires_at_ms } => {
                 self.warm.facts.change(|facts| facts.tombstone(cut.clone(), expires_at_ms));
-                self.cut(cut, reason);
+                self.cut(cut, reason, started_ms);
                 self.report(stream)?;
             }
             Command::Policy(policy) => {
@@ -360,10 +360,10 @@ impl Shared {
         Ok(())
     }
 
-    fn cut(&self, cut: Cut, reason: Option<String>) {
+    fn cut(&self, cut: Cut, reason: Option<String>, since: Option<u64>) {
         let text = format!("{cut:?}");
         let reason = reason.as_deref().unwrap_or("revoked");
-        let count = self.mesh.cut(cut, reason);
+        let count = self.mesh.cut_since(cut, reason, since);
         if count > 0 {
             self.log(false, &format!("{count} streams cut, {text}, reason {reason:?}"));
         }
@@ -375,7 +375,7 @@ impl Shared {
         let stats = self.mesh.take_stats();
         let sent = self.write(stream, &protocol::stats(&stats));
         if sent.is_err() {
-            self.mesh.restore_cuts(stats.cuts);
+            self.mesh.restore_stats(stats);
         }
         sent
     }

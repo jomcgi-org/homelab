@@ -47,6 +47,20 @@ defmodule Mesh.Ingress.EnvoyControl do
   The module gets no route that Envoy cannot serve, and such a request takes the
   cold path. The module forgets all facts with its lease.
 
+  The module ends a connection with a line above 8 MiB, and the next connection
+  would get the same line. So no fact is that long:
+
+  | Fact                                 | Result                                |
+  | ------------------------------------ | ------------------------------------- |
+  | A route or a caller above 256 KiB    | Its requests take the cold path       |
+  | Many routes                          | 1 MiB of them in the `route_snapshot` |
+  |                                      | and a `route_upsert` for each other   |
+  | Settings, keys or policy above 8 MiB | A lease without facts, so all         |
+  |                                      | requests take the cold path           |
+
+  A lease without facts has the cuts of a mesh without `fast_path`. The next
+  policy that fits starts a lease with facts again.
+
   A cut also refuses the matching grants from before it. A grant therefore takes
   its time first and checks route, principal and policy after it. If the check
   misses a change, the cut for that change is later than the grant.
@@ -59,12 +73,13 @@ defmodule Mesh.Ingress.EnvoyControl do
   ## Metrics
 
   The module sends `stats` after each lease, cut and expiry, and when a scrape
-  asks for them. They have the open streams and the cuts since the last `stats`.
-  The cuts go to the same telemetry event as those of `Mesh.StreamProxy`.
+  asks for them. They have the open streams, and since the last `stats` the cuts,
+  the time of each cut and the warm requests. The cuts go to the same telemetry
+  event as those of `Mesh.StreamProxy`, and the requests to that of `Mesh.Router`.
   """
   use GenServer
   require Logger
-  alias Mesh.{Keys, Policy, Principal, RouteSync, StreamProxy}
+  alias Mesh.{Keys, Metrics, Policy, Principal, RouteSync, StreamProxy}
   alias Mesh.Ingress.{Browser, CallerCache, Headers}
 
   # The module refuses a grant that lives longer.
@@ -76,8 +91,11 @@ defmodule Mesh.Ingress.EnvoyControl do
   # No charge handle has this value.
   @barrier "barrier"
   @hour_us 3_600_000_000
-  # Routes in one line. The module refuses a line above 8 MiB.
-  @snapshot_routes 500
+  # The module refuses a longer line.
+  @max_message 8 * 1024 * 1024
+  # The facts of one route or caller, and all routes of the snapshot.
+  @max_fact 256 * 1024
+  @max_snapshot 1024 * 1024
 
   def start_link(opts \\ []) do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
@@ -406,7 +424,9 @@ defmodule Mesh.Ingress.EnvoyControl do
         pending: %{},
         version: Policy.version(opts),
         recheck: nil,
+        # The configuration has the warm path, and the module has the facts for it.
         fast: fast,
+        warm: false,
         # Route ID => the route as the module knows it.
         sent: %{},
         # The hash of the settings and keys that the module has.
@@ -479,8 +499,13 @@ defmodule Mesh.Ingress.EnvoyControl do
       else: {:noreply, renew(state, fresh_at)}
   end
 
-  def handle_cast({:caller, message}, state),
-    do: {:noreply, if(state.epoch, do: tell(state, message), else: state)}
+  def handle_cast({:caller, message}, state) do
+    {size, _} = line = encode(message)
+
+    if state.warm and state.epoch != nil and size <= @max_fact,
+      do: {:noreply, tell(state, line)},
+      else: {:noreply, state}
+  end
 
   @impl true
   def handle_call(:authority, _, state), do: {:reply, {self(), state.authority}, state}
@@ -568,9 +593,10 @@ defmodule Mesh.Ingress.EnvoyControl do
       when is_boolean(open) and state.greeted ->
         {:noreply, answer(state, id, result)}
 
-      {:ok, %{"type" => "stats", "active_streams" => active, "cuts" => cuts}}
+      {:ok, %{"type" => "stats", "active_streams" => active, "cuts" => cuts} = stats}
       when is_integer(active) and active >= 0 and is_map(cuts) and state.greeted ->
         for {reason, count} <- cuts, is_integer(count) and count > 0, do: revoked(reason, count, state)
+        measured(stats, state.opts)
         {:noreply, %{state | active: active}}
 
       # A warm request used an endpoint that is due for a check.
@@ -645,7 +671,7 @@ defmodule Mesh.Ingress.EnvoyControl do
 
   def handle_info(:recheck, state) do
     ids =
-      if state.fast do
+      if state.warm do
         # A route of the table that the module does not have, or the reverse.
         Enum.uniq(Map.keys(state.sent) ++ Enum.map(RouteSync.list_routes(state.opts), & &1.route_id))
       else
@@ -673,6 +699,22 @@ defmodule Mesh.Ingress.EnvoyControl do
     })
   end
 
+  # An older module sends neither. The end of a cut can come after its count.
+  defp measured(stats, opts) do
+    with %{"cut_ms" => times} when is_list(times) <- stats do
+      for time <- times, is_integer(time) and time >= 0 do
+        :telemetry.execute([:mesh, :stream_proxy, :revocation], %{count: 0, cut_ms: time}, %{
+          metrics_table: opts[:metrics_table]
+        })
+      end
+    end
+
+    with %{"warm_requests" => requests} when is_map(requests) <- stats do
+      for {status, count} <- requests, is_integer(count) and count > 0,
+          do: Metrics.request(:ingress, :fast_path, status, opts, count)
+    end
+  end
+
   defp subject(:route), do: [:tenant_id, :route_id]
   defp subject(:principal), do: [:tenant_id, :actor_uid]
   defp subject(:tenant), do: [:tenant_id]
@@ -686,16 +728,19 @@ defmodule Mesh.Ingress.EnvoyControl do
         # The next grant of each route waits until the module has this policy.
         forget_routes(state.table)
         state = %{state | version: version}
+        {size, _} = line = if state.fast, do: encode(policy_message(state)), else: {0, []}
 
         cond do
           not state.fast -> cut(state, %{scope: :all}, :policy_reload)
-          state.epoch -> tell(state, policy_message(state))
-          true -> state
+          is_nil(state.epoch) -> state
+          state.warm and size <= @max_message -> tell(state, line)
+          # The module would check a grant against the policy that it has.
+          true -> state |> cut(%{scope: :all}, :policy_reload) |> restart()
         end
     end
   end
 
-  defp check(%{fast: true} = state, route_id), do: sync_route(state, route_id)
+  defp check(%{warm: true} = state, route_id), do: sync_route(state, route_id)
 
   defp check(state, route_id) do
     with [{_, bound, _, _}] <- :ets.lookup(state.table, {:route, route_id}),
@@ -722,30 +767,65 @@ defmodule Mesh.Ingress.EnvoyControl do
   defp facts(%{fast: false} = state), do: state
 
   defp facts(state) do
-    denies = for deny <- RouteSync.list_denies(state.opts), do: tombstone(deny)
-    routes = RouteSync.list_routes(state.opts)
-    {first, rest} = routes |> Enum.flat_map(&messages(&1, state)) |> Enum.split(@snapshot_routes)
-    later = for route <- rest, do: %{type: "route_upsert", route: route}
+    {hash, settings} = setting_lines(state.opts)
+    lines = settings ++ [encode(policy_message(state))]
 
-    state = settings(%{state | settings: nil})
+    if Enum.any?(lines, &too_long?/1) do
+      Logger.warning(
+        "envoy_module: the settings or policy #{state.version} are above #{@max_message} bytes, " <>
+          "so fast_path is off and each request asks the control plane"
+      )
 
-    [policy_message(state) | denies]
-    |> Enum.concat([%{type: "route_snapshot", routes: first} | later])
-    |> Enum.reduce(state, &tell(&2, &1))
-    |> Map.put(:sent, Map.new(routes, &{&1.route_id, &1}))
+      %{state | warm: false}
+    else
+      denies = for deny <- RouteSync.list_denies(state.opts), do: tombstone(deny)
+      routes = RouteSync.list_routes(state.opts)
+      {first, rest} = routes |> Enum.flat_map(&messages(&1, state)) |> snapshot()
+      later = for {_, route} <- rest, do: %{type: "route_upsert", route: route}
+
+      lines
+      |> Enum.concat(denies)
+      |> Enum.concat([%{type: "route_snapshot", routes: first} | later])
+      |> Enum.reduce(%{state | warm: true, settings: hash}, &tell(&2, &1))
+      |> Map.put(:sent, Map.new(routes, &{&1.route_id, &1}))
+    end
   end
+
+  # The routes that fit in the snapshot, and the others.
+  defp snapshot(routes, room \\ @max_snapshot, first \\ [])
+
+  defp snapshot([{size, route} | rest], room, first) when size < room,
+    do: snapshot(rest, room - size - 1, [route | first])
+
+  defp snapshot(rest, _, first), do: {Enum.reverse(first), rest}
 
   # The keys and the secret of the caller cache change when their owner starts
   # again.
-  defp settings(%{fast: false} = state), do: state
+  defp settings(%{warm: false} = state), do: state
 
   defp settings(state) do
-    messages = [config_message(state.opts), jwks_message(state.opts)]
-    hash = :crypto.hash(:sha256, :erlang.term_to_binary(messages, [:deterministic]))
+    {hash, lines} = setting_lines(state.opts)
 
-    if hash == state.settings,
-      do: state,
-      else: Enum.reduce(messages, %{state | settings: hash}, &tell(&2, &1))
+    cond do
+      hash == state.settings -> state
+      Enum.any?(lines, &too_long?/1) -> restart(state)
+      true -> Enum.reduce(lines, %{state | settings: hash}, &tell(&2, &1))
+    end
+  end
+
+  defp setting_lines(opts) do
+    messages = [config_message(opts), jwks_message(opts)]
+    hash = :crypto.hash(:sha256, :erlang.term_to_binary(messages, [:deterministic]))
+    {hash, Enum.map(messages, &encode/1)}
+  end
+
+  defp too_long?({size, _}), do: size > @max_message
+
+  # The module forgets its facts only with their lease.
+  defp restart(state) do
+    forget_lease(state.table)
+    state = tell(state, %{type: "expire"})
+    announce(%{state | epoch: nil, published: false, sent: %{}})
   end
 
   defp config_message(opts) do
@@ -792,7 +872,7 @@ defmodule Mesh.Ingress.EnvoyControl do
   defp deny(state, %{kind: :route, reason: :lease_expired} = deny),
     do: state |> sync_route(deny.route_id) |> cut_denied(deny)
 
-  defp deny(%{fast: true, epoch: epoch} = state, deny) when epoch != nil do
+  defp deny(%{warm: true, epoch: epoch} = state, deny) when epoch != nil do
     gone =
       case deny.kind do
         :route -> [deny.route_id]
@@ -810,8 +890,13 @@ defmodule Mesh.Ingress.EnvoyControl do
 
   defp cut_denied(state, deny) do
     subject = Map.reject(Map.take(deny, subject(deny.kind)), fn {_, value} -> is_nil(value) end)
-    cut(state, Map.put(subject, :scope, deny.kind), deny[:reason] || deny.kind)
+    subject = Map.merge(subject, %{scope: deny.kind, started_ms: started(deny)})
+    cut(state, subject, deny[:reason] || deny.kind)
   end
+
+  # As in Mesh.StreamProxy, the time of a cut includes the way of its revocation
+  # to this node.
+  defp started(deny), do: if(is_integer(deny[:emitted_at_ms]), do: max(deny.emitted_at_ms, 0))
 
   defp tombstone(deny) do
     expiry = deny[:expires_at_ms]
@@ -822,12 +907,13 @@ defmodule Mesh.Ingress.EnvoyControl do
       type: "tombstone",
       kind: deny.kind,
       reason: to_string(deny[:reason] || deny.kind),
+      started_ms: started(deny),
       expires_at_ms: if(is_integer(expiry), do: expiry)
     })
   end
 
   # Gives the module the current form of one route.
-  defp sync_route(%{fast: true, epoch: epoch} = state, id) when epoch != nil do
+  defp sync_route(%{warm: true, epoch: epoch} = state, id) when epoch != nil do
     sent = state.sent[id]
 
     case RouteSync.lookup_route(id, state.opts) do
@@ -838,10 +924,15 @@ defmodule Mesh.Ingress.EnvoyControl do
         changed = sent != nil and not RouteSync.same_grant?(sent, route)
         state = if changed, do: withdraw(state, id), else: state
 
-        route
-        |> messages(state)
-        |> Enum.reduce(state, &tell(&2, %{type: "route_upsert", route: &1}))
-        |> put_in([:sent, id], route)
+        state =
+          case messages(route, state) do
+            [{_, message}] -> tell(state, %{type: "route_upsert", route: message})
+            # The module can have a form of this grant that did fit.
+            [] when is_map_key(state.sent, id) -> tell(state, %{type: "route_delete", route_id: id})
+            [] -> state
+          end
+
+        put_in(state.sent[id], route)
 
       _ ->
         if sent, do: withdraw(state, id), else: state
@@ -858,13 +949,14 @@ defmodule Mesh.Ingress.EnvoyControl do
     |> cut_route(id, "route_changed")
   end
 
-  # One message, or none for a route that only the cold path can serve.
+  # One message with its size, or none for a route that only the cold path can
+  # serve.
   defp messages(route, state) do
     with true <- RouteSync.http_url?(route.upstream_url),
          uri = URI.parse(route.upstream_url),
          nil <- unsupported(uri, state.opts) do
-      [
-        %{
+      {size, line} =
+        encode(%{
           route_id: route.route_id,
           hostname: route.hostname,
           shard: route.shard,
@@ -885,8 +977,16 @@ defmodule Mesh.Ingress.EnvoyControl do
           binding_id: RouteSync.binding_id(route),
           csp: Browser.iframe_csp(route),
           endpoint_expires_at_ms: RouteSync.endpoint_expires_at(route, state.opts)
-        }
-      ]
+        })
+
+      if size > @max_fact and not is_map_key(state.sent, route.route_id) do
+        Logger.warning(
+          "envoy_module: route #{route.route_id} has #{size} bytes, above #{@max_fact}, " <>
+            "so each request for it asks the control plane"
+        )
+      end
+
+      if size > @max_fact, do: [], else: [{size, Jason.Fragment.new(line)}]
     else
       _ -> []
     end
@@ -952,10 +1052,9 @@ defmodule Mesh.Ingress.EnvoyControl do
 
       state.epoch ->
         if state.published, do: :ets.update_element(state.table, :lease, {5, state.deadline})
-
-        state
-        |> settings()
-        |> tell(%{type: "lease", epoch: state.epoch, ttl_ms: ttl})
+        # This can start another lease.
+        state = settings(state)
+        if state.epoch, do: tell(state, %{type: "lease", epoch: state.epoch, ttl_ms: ttl}), else: state
 
       true ->
         # A restart of this VM does not restart Envoy, so take the epoch from the
@@ -1019,11 +1118,19 @@ defmodule Mesh.Ingress.EnvoyControl do
 
   defp tell(%{greeted: false} = state, _), do: state
 
-  defp tell(state, message) do
-    case :gen_tcp.send(state.socket, [Jason.encode_to_iodata!(message), ?\n]) do
+  defp tell(state, {_, line}) do
+    case :gen_tcp.send(state.socket, [line, ?\n]) do
       :ok -> state
       {:error, reason} -> drop(state, inspect(reason))
     end
+  end
+
+  defp tell(state, message), do: tell(state, encode(message))
+
+  # The size decides whether the module can read it.
+  defp encode(message) do
+    line = Jason.encode_to_iodata!(message)
+    {IO.iodata_length(line), line}
   end
 
   defp ask(%{greeted: false} = state, _, question) do

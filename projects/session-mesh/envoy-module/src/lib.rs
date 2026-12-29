@@ -201,7 +201,8 @@ struct SharedConfig(Arc<FilterConfig>);
 
 impl<EHF: EnvoyHttpFilter> HttpFilterConfig<EHF> for SharedConfig {
     fn new_http_filter(&self, _envoy: &mut EHF) -> Box<dyn HttpFilter<EHF>> {
-        Box::new(Filter { config: self.0.clone(), stream: Cell::new(None), csp: OnceCell::new(), callout: Cell::new(None) })
+        let uncounted = Cell::new(self.0.fast_path);
+        Box::new(Filter { config: self.0.clone(), stream: Cell::new(None), csp: OnceCell::new(), callout: Cell::new(None), uncounted })
     }
 }
 
@@ -212,6 +213,8 @@ struct Filter {
     csp: OnceCell<String>,
     /// The question to the control plane that has no answer yet.
     callout: Cell<Option<u64>>,
+    /// The control plane does not see this request, and `stats` does not have it.
+    uncounted: Cell<bool>,
 }
 
 /// The one value of a header. Two values are as bad as none.
@@ -402,6 +405,12 @@ impl Filter {
         })
     }
 
+    fn count(&self, status: u16) {
+        if self.uncounted.replace(false) {
+            MESH.count_request(status);
+        }
+    }
+
     fn warm<EHF: EnvoyHttpFilter>(&self, envoy: &mut EHF) -> HeadersStatus {
         match self.decide(envoy) {
             Warmth::Open(stream, decision) => {
@@ -419,6 +428,7 @@ impl Filter {
             }
             Warmth::Answer(status, body, details) => {
                 let headers = DENY_HEADERS.map(|(name, value)| (name.to_owned(), value.to_owned()));
+                self.count(status);
                 answer(envoy, status, &headers, body, details);
                 HeadersStatus::StopIteration
             }
@@ -428,6 +438,7 @@ impl Filter {
 
     /// Asks the control plane, as the `ext_authz` filter does.
     fn ask<EHF: EnvoyHttpFilter>(&self, envoy: &mut EHF) -> HeadersStatus {
+        self.uncounted.set(false);
         let [method, authority, target] = request_line(envoy);
         let path = format!("{AUTHZ_PREFIX}{target}");
         let scheme = only_text(envoy, ":scheme");
@@ -478,9 +489,10 @@ impl Filter {
                     envoy.continue_decoding();
                 }
             }
-            // Envoy itself makes a 503 or a 504 if it gets no answer. Only an
-            // answer of the control plane has this header.
-            (Some(status @ 300..=599), _) if status < 500 || value("cache-control").is_some() => {
+            // Such as the 202 page of a sandbox that wakes. Envoy itself makes a
+            // 503 or a 504 if it gets no answer. Only an answer of the control
+            // plane has this header.
+            (Some(status @ 201..=599), _) if status < 500 || value("cache-control").is_some() => {
                 let hop = |name: &str| {
                     name.starts_with(':') || name.starts_with("x-envoy-") || ["date", "server", GRANT].contains(&name)
                 };
@@ -541,6 +553,13 @@ impl<EHF: EnvoyHttpFilter> HttpFilter<EHF> for Filter {
     }
 
     fn on_response_headers(&self, envoy: &mut EHF, _end_of_stream: bool) -> ResponseStatus {
+        // The rate limit of Envoy answers before this filter sees the request, and
+        // its 429 comes here too.
+        if self.uncounted.get() {
+            let status = envoy.get_response_header_value(":status");
+            let status = status.and_then(|status| std::str::from_utf8(status.as_slice()).ok()?.parse().ok());
+            self.count(status.unwrap_or_default());
+        }
         let Some(csp) = self.csp.get() else {
             return ResponseStatus::Continue;
         };
@@ -570,7 +589,8 @@ impl<EHF: EnvoyHttpFilter> HttpFilter<EHF> for Filter {
         envoy.reset_stream(envoy_dynamic_module_type_http_filter_stream_reset_reason::LocalReset, details);
     }
 
-    /// Envoy defers the drop of this filter, so do not wait for it.
+    /// Envoy defers the drop of this filter, so do not wait for it. This also ends
+    /// the time of a cut.
     fn on_stream_complete(&self, _envoy: &mut EHF) {
         self.stream.take();
     }
