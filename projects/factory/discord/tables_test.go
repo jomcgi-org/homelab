@@ -66,7 +66,7 @@ func TestVisualsFallsBackToAMonospaceTable(t *testing.T) {
 			"```"
 	}
 	refused := strings.Replace(capabilityMatrix, "Not planned", "bad", 1)
-	full := strings.Repeat("```svg\n<svg/>\n```\n", maxImages) + capabilityMatrix
+	full := strings.Repeat("```mermaid\nflowchart TD\n```\n", maxImages) + capabilityMatrix
 	for _, c := range []struct {
 		name   string
 		r      Renderer

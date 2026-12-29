@@ -81,11 +81,15 @@ func stopTyping(ctx context.Context) {
 	}
 }
 
+// svgStart is an <svg tag being written at the end of a partial answer.
+var svgStart = regexp.MustCompile(`(?i)<(?:s|sv|svg(?:\s[^>]*)?>?)?\s*$`)
+
 // PreviewText is the part of a partial answer that the live message shows.
 // A block the bridge acts on or draws (actions, polls, diagrams) never
-// shows: the final answer does what it says. An unclosed fenced block, or a
-// fence still being written, waits until it closes.
+// shows: the final answer does what it says. An SVG never shows. An unclosed
+// fenced block, or a fence still being written, waits until it closes.
 func PreviewText(answer string) string {
+	answer = dropSVGMarks(markSVGs(answer))
 	for _, block := range []*regexp.Regexp{actionBlock, pollBlock, visualBlock} {
 		answer = block.ReplaceAllString(answer, "")
 	}
@@ -96,6 +100,7 @@ func PreviewText(answer string) string {
 		// One or two backticks at the end can be a fence being written.
 		answer = trimmed
 	}
+	answer = svgStart.ReplaceAllString(answer, "")
 	return strings.TrimSpace(answer)
 }
 
