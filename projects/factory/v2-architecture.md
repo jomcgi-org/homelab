@@ -266,7 +266,7 @@ stateDiagram-v2
   | PR | Claude has quota | Claude has none |
   | --- | --- | --- |
   | Code | `claude-opus-5-6` | Codex: `gpt-6.3-astra` on the seed `reviewer-v2-r12` |
-  | Renovate | `v2.review.model` (`claude-sonnet-5-5`) | The same Codex reviewer |
+  | Renovate | `v2.review.model` (`claude-sonnet-5-6`) | The same Codex reviewer |
   | Changes a file that can control Codex | As above | Waits for Claude |
 
   The fallback needs `v2.review.quotaPauseEnabled`. When the Codex window is 90% used, the review also waits for Claude. A finished turn keeps its reviewer, and a head with a Codex review gets no second one when Claude has quota again. The coder also uses Codex, so a fallback review is not from another model family.
