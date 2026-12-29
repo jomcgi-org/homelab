@@ -26,8 +26,7 @@ type MeshClient struct {
 
 func internalMeshHost(host string) bool {
 	host = strings.ToLower(host)
-	return host == "localhost" || host == "127.0.0.1" ||
-		strings.HasSuffix(host, ".svc") || strings.HasSuffix(host, ".svc.cluster.local")
+	return host == "localhost" || host == "127.0.0.1" || strings.HasSuffix(host, ".svc")
 }
 
 func NewMeshClient(endpoint, tokenFile, caFile string) (*MeshClient, error) {
