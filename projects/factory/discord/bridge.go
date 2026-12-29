@@ -235,6 +235,10 @@ type Bridge struct {
 	// sets (reminders.go). Without one, a turn does not get its tools.
 	HistoryReader HistoryReader
 	Reminders     ReminderStore
+	// WebSearch answers web_search, and Researcher runs what research_start
+	// starts (research.go); nil gives a turn no such tool.
+	WebSearch  WebSearcher
+	Researcher Researcher
 	// Failures keeps each failed turn's reason (failure.go); nil keeps
 	// none. TurnMetrics counts them; nil counts none.
 	Failures    FailureRecorder
@@ -283,6 +287,12 @@ type Bridge struct {
 	// channelActivity holds recent human message timestamps per guild:channel
 	// so peer_post can default to a server's busiest open channel (HOME-2791).
 	channelActivity map[string][]time.Time
+	// researchStarted holds the messages that started a research run, for the
+	// dedupe window. researchChannels holds the channels with a run in progress,
+	// and researchUsers the times of recent runs by user (research.go).
+	researchStarted  map[string]time.Time
+	researchChannels map[string]bool
+	researchUsers    map[string][]time.Time
 }
 
 // SessionAgent runs turns in one persistent session per key.

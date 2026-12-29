@@ -328,9 +328,12 @@ func TestThePolicyGivesOpenRouterTurnsThePeerTools(t *testing.T) {
 		if b.Agent.(*discord.OpenRouterAgent).Tools != b || b.PeerAgent != before || strings.Contains(out.String(), "peer tools on") {
 			t.Errorf("peers off: agent %T, peer agent %T, log %s", b.Agent, b.PeerAgent, out.String())
 		}
+		if b.WebSearch != nil || b.Researcher != nil {
+			t.Errorf("web search off: %T, %T", b.WebSearch, b.Researcher)
+		}
 	}
 
-	b := &discord.Bridge{PeerAgent: pool, Config: discord.Config{OpenRouter: &discord.OpenRouterConfig{Model: "m", SystemPrompt: "s", MaxTokens: 7, Peers: true}}}
+	b := &discord.Bridge{PeerAgent: pool, Config: discord.Config{OpenRouter: &discord.OpenRouterConfig{Model: "m", SystemPrompt: "s", MaxTokens: 7, Peers: true, WebSearch: true}}}
 	if err := wireOpenRouter(log, b); err != nil {
 		t.Fatal(err)
 	}
@@ -338,6 +341,10 @@ func TestThePolicyGivesOpenRouterTurnsThePeerTools(t *testing.T) {
 	if agent.Tools != b || agent.Config.SystemPrompt != "s" || agent.Timeout != 0 {
 		t.Errorf("default agent: tools %t, prompt %q, timeout %s", agent.Tools == b, agent.Config.SystemPrompt, agent.Timeout)
 	}
+	if b.WebSearch != discord.WebSearcher(agent) || b.Researcher != discord.Researcher(agent) {
+		t.Errorf("web search on: %T, %T", b.WebSearch, b.Researcher)
+	}
+	// The agent for other servers has no tools and no web search.
 	want := &discord.OpenRouterAgent{
 		Config:  discord.OpenRouterConfig{Model: "m", SystemPrompt: peerOpenRouterSystemPrompt, MaxTokens: 7},
 		BaseURL: "https://example.test/v1", KeyFile: "/key", Timeout: 2 * time.Minute,

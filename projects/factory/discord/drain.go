@@ -10,7 +10,7 @@ import (
 const drainPoll = 50 * time.Millisecond
 
 // track adds n to the in-flight count: queued and running turns, queued
-// notices and explorer turns.
+// notices, explorer turns and research runs.
 func (b *Bridge) track(n int) {
 	b.mu.Lock()
 	b.active += n

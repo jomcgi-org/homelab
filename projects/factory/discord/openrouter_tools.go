@@ -21,6 +21,8 @@ import (
 //	memory_recall              Hindsight, the turn's RecallScope
 //	history_search/around/day  the message archive, the same scope
 //	remind_create/list/cancel  the author's reminders (reminders.go)
+//	web_search                 one search of the web (web_search.go)
+//	research_start             a report that comes later (research.go)
 //	peers_list, peer_ask/post  linked servers (peers.go)
 //
 // The server, the channel, the author and the scope come from the turn, never
@@ -117,11 +119,16 @@ func (t turnTools) call(ctx context.Context, name, args string) (any, *toolError
 // add adds a tool that does its work in run. The log gets the name of the tool
 // and a fixed word, and no text of an argument or a result.
 func (t *turnTools) add(name, description string, schema json.RawMessage, run func(ctx context.Context, args string) (any, error)) {
+	t.addWithin(turnToolTimeout, name, description, schema, run)
+}
+
+// addWithin is add for a tool with a time limit of its own.
+func (t *turnTools) addWithin(limit time.Duration, name, description string, schema json.RawMessage, run func(ctx context.Context, args string) (any, error)) {
 	l := t.log.With("tool", name)
 	t.list = append(t.list, turnTool{
 		spec: openRouterTool{Type: "function", Function: openRouterFunction{name, description, schema}},
 		run: func(ctx context.Context, args string) (any, *toolError) {
-			ctx, cancel := context.WithTimeout(ctx, turnToolTimeout)
+			ctx, cancel := context.WithTimeout(ctx, limit)
 			defer cancel()
 			out, err := run(ctx, args)
 			if err == nil {
@@ -150,6 +157,7 @@ func (t *turnTools) add(name, description string, schema json.RawMessage, run fu
 
 // turnTools makes the tools of the turn of ctx.
 // invariant: HOME-2681-1
+// invariant: HOME-2799-4
 func (b *Bridge) turnTools(ctx context.Context) turnTools {
 	turn, _ := ctx.Value(toolTurnKey{}).(toolTurn)
 	t := turnTools{log: b.Log.With("guild", turn.guildID, "channel", turn.channelID, "message", turn.messageID)}
@@ -157,6 +165,10 @@ func (b *Bridge) turnTools(ctx context.Context) turnTools {
 		b.addMemoryTool(&t, turn)
 		b.addHistoryTools(&t, turn)
 		b.addReminderTools(&t, turn)
+	}
+	if c := b.Config.OpenRouter; c != nil && c.WebSearch && b.WebSearch != nil {
+		addWebSearchTool(&t, b.WebSearch, maxTurnSearches)
+		b.addResearchTool(&t, turn)
 	}
 	b.addPeerTools(ctx, &t)
 	return t

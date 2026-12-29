@@ -97,6 +97,8 @@ bridge:
       model: qwen/qwen4-35b-a3b
       maxTokens: 8192
       reasoning: true
+      # web_search and research_start (HOME-2799), through OpenRouter's web plugin.
+      webSearch: true
       provider:
         only:
           - primeintellect/flex

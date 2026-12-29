@@ -27,8 +27,8 @@ import (
 //	bridge <- answer, tokens and cost <-
 //
 // The bridge gives each turn its tools (Bridge.turnTools, openrouter_tools.go):
-// memory, message history, reminders and the peer tools. Without a tool, the
-// model gets text and returns text in one call.
+// memory, message history, reminders, web search, research and the peer tools.
+// Without a tool, the model gets text and returns text in one call.
 //
 //	call with tools -> tool calls -> turnTools.call -> results -> next call
 //	                -> text: the answer
@@ -67,6 +67,9 @@ type OpenRouterConfig struct {
 	// Peers gives the peer tools (peers.go) to the turns of linked servers. The
 	// other tools need no switch.
 	Peers bool `json:"peers,omitempty"`
+	// WebSearch gives web_search (web_search.go) and research_start (research.go)
+	// to the default agent's turns.
+	WebSearch bool `json:"webSearch,omitempty"`
 }
 
 // OpenRouterProvider pins the providers that may serve the model. It has no
@@ -127,6 +130,14 @@ type openRouterRequest struct {
 	MaxTokens  int                  `json:"max_tokens"`
 	Reasoning  *openRouterReasoning `json:"reasoning,omitempty"`
 	Provider   openRouterRouting    `json:"provider"`
+	Plugins    []openRouterPlugin   `json:"plugins,omitempty"`
+}
+
+// openRouterPlugin turns on a plugin of OpenRouter. The bridge uses only "web",
+// which searches the web and gives the pages to the model.
+type openRouterPlugin struct {
+	ID         string `json:"id"`
+	MaxResults int    `json:"max_results,omitempty"`
 }
 
 type openRouterMessage struct {
@@ -212,8 +223,19 @@ type openRouterChoice struct {
 		Refusal          string               `json:"refusal"`
 		ToolCalls        []openRouterToolCall `json:"tool_calls"`
 		ReasoningDetails json.RawMessage      `json:"reasoning_details"`
+		// Annotations name the pages of a web search.
+		Annotations []openRouterAnnotation `json:"annotations,omitempty"`
 	} `json:"message"`
 	Error *openRouterError `json:"error"`
+}
+
+type openRouterAnnotation struct {
+	Type        string `json:"type"`
+	URLCitation *struct {
+		URL     string `json:"url"`
+		Title   string `json:"title"`
+		Content string `json:"content"`
+	} `json:"url_citation,omitempty"`
 }
 
 // openRouterUsage counts a call. PromptTokens includes the cached ones, and
@@ -235,31 +257,44 @@ func (u *openRouterUsage) known() bool {
 // Turn sends prompt after the system prompt and returns the model's answer. A
 // failure holds an HTTP status or a reason code, and no text of the response.
 func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, error) {
-	record, _ := ctx.Value(turnRecordKey{}).(*turnRecord)
-	if record == nil {
-		record = &turnRecord{}
-	}
-	record.model = a.Config.Model
-
-	key, err := a.key()
-	if err != nil {
-		return "", &AgentUnavailable{Step: "model key not readable", Err: err}
-	}
 	var tools turnTools
 	if a.Tools != nil {
 		tools = a.Tools.turnTools(ctx)
 	}
-	hasTools := len(tools.list) > 0
 	timeout := a.Timeout
 	if timeout <= 0 {
 		timeout = openRouterTimeout
-		if hasTools {
+		if len(tools.list) > 0 {
 			timeout = openRouterToolTimeout
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	request := a.Config.request(prompt)
+	return a.converse(ctx, a.Config, prompt, tools)
+}
+
+// start returns the record that the calls of ctx add their cost to, and the key.
+func (a *OpenRouterAgent) start(ctx context.Context) (record *turnRecord, key string, err error) {
+	record, _ = ctx.Value(turnRecordKey{}).(*turnRecord)
+	if record == nil {
+		record = &turnRecord{}
+	}
+	record.model = a.Config.Model
+	if key, err = a.key(); err != nil {
+		return nil, "", &AgentUnavailable{Step: "model key not readable", Err: err}
+	}
+	return record, key, nil
+}
+
+// converse sends prompt after the system prompt of c, runs the tools that the
+// model calls, and returns its answer.
+func (a *OpenRouterAgent) converse(ctx context.Context, c OpenRouterConfig, prompt string, tools turnTools) (string, error) {
+	record, key, err := a.start(ctx)
+	if err != nil {
+		return "", err
+	}
+	hasTools := len(tools.list) > 0
+	request := c.request(prompt)
 	for _, t := range tools.list {
 		request.Tools = append(request.Tools, t.spec)
 	}
@@ -277,7 +312,7 @@ func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, e
 			return "", err
 		}
 		if !hasTools || step == maxOpenRouterToolSteps || len(choice.Message.ToolCalls) == 0 {
-			return choice.answer(a.Config.maxTokens())
+			return choice.answer(request.MaxTokens)
 		}
 		msgs, err := runTools(ctx, tools, step, seenIDs, choice)
 		if err != nil {
@@ -370,6 +405,7 @@ func runTools(ctx context.Context, tools turnTools, step int, seenIDs map[string
 }
 
 // complete makes one call and adds its tokens and cost to record.
+// invariant: HOME-2799-2
 func (a *OpenRouterAgent) complete(ctx context.Context, key string, r openRouterRequest, record *turnRecord) (out openRouterResponse, err error) {
 	body, err := json.Marshal(r)
 	if err != nil {
@@ -396,7 +432,7 @@ func (a *OpenRouterAgent) complete(ctx context.Context, key string, r openRouter
 	resp, err := a.client().Do(req)
 	if err != nil {
 		if sent.Load() {
-			record.unknownCost(a.Config, len(body))
+			record.unknownCost(r, len(body))
 		}
 		return out, openRouterCallError(ctx, err)
 	}
@@ -418,9 +454,9 @@ func (a *OpenRouterAgent) complete(ctx context.Context, key string, r openRouter
 	}
 	switch {
 	case out.Usage.known():
-		record.knownCost(a.Config.Model, *out.Usage)
+		record.knownCost(r, *out.Usage)
 	case out.Error == nil:
-		record.unknownCost(a.Config, len(body))
+		record.unknownCost(r, len(body))
 	}
 	return out, err
 }
@@ -568,22 +604,36 @@ func (u openRouterUsage) costMicros(model string) int64 {
 	return wholeMicros(float64(input-cached)*p.input + float64(cached)*p.cacheRead + float64(counted(u.CompletionTokens))*p.output)
 }
 
+// webFeeMicros is the most that the web search of a request costs, and 0 without
+// one. The tokens do not count it.
+func (r openRouterRequest) webFeeMicros() (fee int64) {
+	for _, p := range r.Plugins {
+		fee += int64(p.MaxResults) * webResultFeeMicros
+	}
+	return fee
+}
+
 // knownCost adds a call's tokens and cost to the turn's, for the log line and
-// for the cost limits.
-func (r *turnRecord) knownCost(model string, u openRouterUsage) {
+// for the cost limits. A cost that the response does not give comes from the
+// tokens and the highest fee of the web search.
+func (r *turnRecord) knownCost(req openRouterRequest, u openRouterUsage) {
 	r.inputTokens += counted(u.PromptTokens)
 	r.outputTokens += counted(u.CompletionTokens)
 	r.cacheReadTokens += counted(u.PromptDetails.CachedTokens)
-	r.costMicros += u.costMicros(model)
+	r.costMicros += u.costMicros(req.Model)
+	if fee := req.webFeeMicros(); u.Cost <= 0 && fee > 0 {
+		r.costMicros += fee
+		r.costEstimated = true
+	}
 	r.sumUsage()
 }
 
 // unknownCost adds the most that a call can cost, when the provider got the
 // request and the bridge got no usage. Without it, turns that time out would
 // spend money outside the cost limits. A token has at least one byte.
-func (r *turnRecord) unknownCost(c OpenRouterConfig, requestBytes int) {
-	p := priceOf(c.Model)
-	r.costMicros += wholeMicros(float64(requestBytes)*p.input + float64(c.maxTokens())*p.output)
+func (r *turnRecord) unknownCost(req openRouterRequest, requestBytes int) {
+	p := priceOf(req.Model)
+	r.costMicros += wholeMicros(float64(requestBytes)*p.input+float64(req.MaxTokens)*p.output) + req.webFeeMicros()
 	r.costEstimated = true
 	r.sumUsage()
 }
