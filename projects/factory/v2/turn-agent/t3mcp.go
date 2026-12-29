@@ -35,12 +35,8 @@ const (
 
 // t3MCPRelayed are the MCP methods that go to T3 Code.
 var t3MCPRelayed = map[string]bool{
-	"tools/list":     true,
-	"tools/call":     true,
-	"resources/list": true,
-	"resources/read": true,
-	"prompts/list":   true,
-	"prompts/get":    true,
+	"tools/list": true,
+	"tools/call": true,
 }
 
 // MCPError is the error object of an MCP JSON-RPC response.

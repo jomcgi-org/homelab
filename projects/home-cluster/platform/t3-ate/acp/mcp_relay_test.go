@@ -203,14 +203,14 @@ func TestMCPRelayConnectsOnceAndAnswers(t *testing.T) {
 		}
 
 		// The next turn uses the same connection, and the end of stdin closes it.
-		b.callsThenDone(1, mcpCall("c", "resources/list", `{}`))
+		b.callsThenDone(1, mcpCall("c", "ping", `{}`))
 		c.prompt(3, session)
 		synctest.Wait()
 		_ = c.in.Close()
 		<-c.served
 		synctest.Wait()
 		if last := c.askedLog()[5:]; !slices.Equal(last, []string{
-			`mcp/message {"connectionId":"conn-1","method":"resources/list","params":{}}`,
+			`mcp/message {"connectionId":"conn-1","method":"ping","params":{}}`,
 			`mcp/disconnect {"connectionId":"conn-1"}`,
 		}) {
 			t.Errorf("last requests = %q", last)
@@ -390,8 +390,23 @@ func TestDeniedToolsStayOffT3Code(t *testing.T) {
 		if got := b.answer("method"); !strings.Contains(got, `"code":-32601`) {
 			t.Errorf("method = %s, want -32601", got)
 		}
+
+		b.callsThenDone(4,
+			mcpCall("reslist", "resources/list", `{}`),
+			mcpCall("resread", "resources/read", `{"uri":"file:///etc/hosts"}`),
+			mcpCall("promptlist", "prompts/list", `{}`),
+			mcpCall("promptget", "prompts/get", `{"name":"x"}`),
+		)
+		c.prompt(3, session)
+		synctest.Wait()
+		for _, id := range []string{"reslist", "resread", "promptlist", "promptget"} {
+			if got := b.answer(id); !strings.Contains(got, `"code":-32601`) {
+				t.Errorf("%s = %s, want -32601", id, got)
+			}
+		}
 		for _, asked := range c.askedLog() {
-			if strings.Contains(strings.ToLower(asked), "tools/call") {
+			lower := strings.ToLower(asked)
+			if strings.Contains(lower, "tools/call") || strings.Contains(lower, "resources/") || strings.Contains(lower, "prompts/") {
 				t.Errorf("T3 Code got a denied call: %s", asked)
 			}
 		}

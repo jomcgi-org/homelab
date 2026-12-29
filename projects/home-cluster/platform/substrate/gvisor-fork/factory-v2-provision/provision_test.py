@@ -51,6 +51,11 @@ _CLAUDE_RESIDENT_SEED_IMAGE = (
     "2026.12.29.08.55.33-75592fc0f"
     "@sha256:f5a6d2764d82433e3390ad82c831774365783acc7dc32b2b6fc9bae4a9ff2b00"
 )
+_T3_OPERATOR_SEED_IMAGE = (
+    "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:"
+    "2026.12.29.11.23.05-cce4e282f"
+    "@sha256:fb042b143cb6cfb31bf9b8c7ba5563756e703e1d07108885163c60c427145fa7"
+)
 _LIVE_APP_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/live-app:"
     "2026.12.27.21.21.34-5cb4aedce"
@@ -60,7 +65,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-30"
+_PROVISION_JOB = "factory-v2-fork-provision-31"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -408,7 +413,7 @@ def test_pilot_systrap_v2_template_is_non_fork_direct_mode() -> None:
 def test_t3_operator_template_uses_the_seed_with_working_tools() -> None:
     t = yaml.safe_load((_HERE / "t3-operator.yaml").read_text())
     assert t == json.loads((_HERE / "t3-operator.json").read_text())
-    assert t["metadata"] == {"atespace": "t3-operator", "name": "t3-operator-r4"}
+    assert t["metadata"] == {"atespace": "t3-operator", "name": "t3-operator-r5"}
     assert t["workerSelector"] == {
         "matchLabels": {
             "ate.dev/worker-pool-name": "t3-operator",
@@ -420,7 +425,7 @@ def test_t3_operator_template_uses_the_seed_with_working_tools() -> None:
     # No person answers a permission question in the sandbox. The turn agent of
     # the older seed starts Claude without `--dangerously-skip-permissions`, so
     # Claude refuses each Bash and Write call.
-    assert c["image"] == _CLAUDE_SEED_IMAGE
+    assert c["image"] == _T3_OPERATOR_SEED_IMAGE
     assert c["command"] == ["/usr/local/bin/turn-agent", "--mode=direct"]
 
 
@@ -625,7 +630,7 @@ def test_server_template_checks_catch_edits_and_keep_the_cli_checks() -> None:
     bare = dataclasses.replace(spec, expected_command=())
     assert mod.template_checks(bare, text)
     # A turn-agent template keeps its checks.
-    cli_spec = next(s for s in mod.TEMPLATES if s.name == "t3-operator-r4")
+    cli_spec = next(s for s in mod.TEMPLATES if s.name == "t3-operator-r5")
     cli_text = (_HERE / "t3-operator.yaml").read_text()
     assert mod.template_checks(cli_spec, cli_text) == []
     for old in ("/usr/local/bin/turn-agent", "--mode=direct", "TURN_AGENT_CLI"):

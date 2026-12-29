@@ -31,13 +31,9 @@ const (
 
 // allowedMCPMethods are the MCP methods that an actor can relay to T3 Code.
 var allowedMCPMethods = map[string]bool{
-	"tools/list":     true,
-	"tools/call":     true,
-	"resources/list": true,
-	"resources/read": true,
-	"prompts/list":   true,
-	"prompts/get":    true,
-	"ping":           true,
+	"tools/list": true,
+	"tools/call": true,
+	"ping":       true,
 }
 
 var (

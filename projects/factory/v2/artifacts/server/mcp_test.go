@@ -123,7 +123,7 @@ func TestMCPCallRefusals(t *testing.T) {
 
 	wantError(t, "turn without t3_mcp", h.do(t, http.MethodPost, "/v1/mcp/call", off, list, nil), 403, "mcp_not_allowed")
 	wantError(t, "no actor token", h.do(t, http.MethodPost, "/v1/mcp/call", "", list, nil), 401, "actor_unauthenticated")
-	for _, method := range []string{"initialize", "notifications/initialized", "sampling/createMessage", "TOOLS/CALL", ""} {
+	for _, method := range []string{"initialize", "notifications/initialized", "sampling/createMessage", "resources/list", "resources/read", "prompts/list", "prompts/get", "TOOLS/CALL", ""} {
 		body, _ := json.Marshal(map[string]string{"method": method})
 		wantError(t, "method "+method, h.do(t, http.MethodPost, "/v1/mcp/call", token, body, nil), 400, "mcp_method_not_allowed")
 	}
