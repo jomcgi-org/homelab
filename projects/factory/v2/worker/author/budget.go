@@ -106,6 +106,7 @@ type ChildBudgetTransferInput struct {
 	RequestKey         string `json:"request_key"` // the same for each attempt of one top-up
 	InitialAmountUnits uint64 `json:"initial_amount_units"`
 	FundedUnits        uint64 `json:"funded_units"`
+	PriorUsedUnits     uint64 `json:"prior_used_units,omitempty"`
 	AmountUnits        uint64 `json:"amount_units"`
 	Reason             string `json:"reason,omitempty"`
 }
@@ -128,6 +129,7 @@ type ExplorerBudgetTransferInput struct {
 	RequestKey         string `json:"request_key"`
 	InitialAmountUnits uint64 `json:"initial_amount_units"`
 	FundedUnits        uint64 `json:"funded_units"`
+	PriorUsedUnits     uint64 `json:"prior_used_units,omitempty"`
 	AmountUnits        uint64 `json:"amount_units"`
 	Reason             string `json:"reason,omitempty"`
 }
@@ -255,12 +257,18 @@ func (a *AuthorApplyActivities) topUp(ctx context.Context, parent, child, name s
 	if err != nil {
 		return err
 	}
+	// PriorUsedUnits was spent in earlier runs on the same envelope path and
+	// cannot be reclaimed. Cap only the units available to this run, bounded by
+	// what the meter records as used.
+	prior := min(in.PriorUsedUnits, balance.UsedUnits)
+	funded := subClamped(balance.FundedUnits, prior)
+	expected := subClamped(in.FundedUnits, prior)
 	// The balance has this top-up already when the reply of an attempt was lost.
 	replay := balance.FundedUnits == in.FundedUnits+in.AmountUnits
-	if exceedsChildCap(in.FundedUnits, in.AmountUnits, in.InitialAmountUnits) ||
-		(!replay && exceedsChildCap(balance.FundedUnits, in.AmountUnits, in.InitialAmountUnits)) {
+	if exceedsChildCap(expected, in.AmountUnits, in.InitialAmountUnits) ||
+		(!replay && exceedsChildCap(funded, in.AmountUnits, in.InitialAmountUnits)) {
 		return refuse(RefusedBudgetCap, "%s has %d units, and %d more go above twice its initial %d units: escalate to the factory orchestrator",
-			name, balance.FundedUnits, in.AmountUnits, in.InitialAmountUnits)
+			name, funded, in.AmountUnits, in.InitialAmountUnits)
 	}
 	_, err = a.Meter.Transfer(ctx, &meshv1.TransferRequest{
 		RequestId: "topup-" + in.RequestKey, FromPath: parent, ToPath: child,
@@ -274,6 +282,13 @@ func (a *AuthorApplyActivities) topUp(ctx context.Context, parent, child, name s
 func exceedsChildCap(funded, amount, initial uint64) bool {
 	limit := 2 * initial
 	return limit < initial || funded > limit || amount > limit-funded
+}
+
+func subClamped(a, b uint64) uint64 {
+	if a <= b {
+		return 0
+	}
+	return a - b
 }
 
 // GetFeatureBudgetBalance reads the envelope of a feature.
@@ -356,7 +371,8 @@ func (a *AuthorApplyActivities) TransferExplorerBudget(ctx context.Context, in E
 		return err
 	}
 	return a.topUp(ctx, parent, path, in.Explorer, ChildBudgetTransferInput{
-		RequestKey: in.RequestKey, InitialAmountUnits: in.InitialAmountUnits, FundedUnits: in.FundedUnits, AmountUnits: in.AmountUnits, Reason: in.Reason,
+		RequestKey: in.RequestKey, InitialAmountUnits: in.InitialAmountUnits, FundedUnits: in.FundedUnits,
+		PriorUsedUnits: in.PriorUsedUnits, AmountUnits: in.AmountUnits, Reason: in.Reason,
 	})
 }
 
