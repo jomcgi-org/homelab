@@ -57,6 +57,9 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- if include "factory.trackerReader" . -}}
 {{- $agents = append $agents (dict "username" "homelab-codex-reader" "name" "Homelab coder reader" "readOnly" true "triggerOnAssign" false "triggerOnMention" false) -}}
 {{- end -}}
+{{- if .Values.v2.enabled -}}
+{{- $agents = append $agents (dict "username" "factory-reviewer" "name" "Factory reviewer" "readOnly" true) -}}
+{{- end -}}
 {{- if and .Values.v2.enabled .Values.v2.intsec.enabled -}}
 {{- $agents = append $agents (dict "username" "intsec-sync" "name" "factory-semgrep-sync") -}}
 {{- /* INTSEC only, with create and comment (files/itsaplan/bootstrap.py, INTSEC_AGENTS). */ -}}

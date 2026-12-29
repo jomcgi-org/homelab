@@ -429,6 +429,7 @@ These agents exist in the tracker:
 | --- | --- | --- |
 | `task-agent` | Delegate of coder work, key disabled | People delegate issues to it |
 | `factory-coordinator` | Edits issues | `author-apply` |
+| `factory-reviewer` | Reads HOME issues only | `review-apply` mounts the key. The reviewer actor has no tracker access |
 | `homelab-intsec` | Reads, creates and edits INTSEC issues | `intsec-apply` |
 | `homelab-intsec-fix` | Reads HOME and creates neutral fix issues there. It never edits | `intsec-apply` |
 | `intsec-sync` | Files findings of a scanner | No program now (HOME-2507) |

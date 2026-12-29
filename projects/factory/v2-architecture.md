@@ -40,7 +40,7 @@ Code paths are relative to `projects/factory/`.
 | `reviewer-runner` | Runs `PRReviewWorkflow` | `v2/worker/` | Turn status | The same as `author-runner` |
 | `intsec-runner` | Runs the INTSEC passes | `v2/worker/` | Turn status | Pod certificate, tokens for `api.ate-system.svc` and `factory-artifacts-intsec` |
 | `author-apply` | Checks and pushes patches, opens and queues PRs, writes the tracker | `v2/worker/` | Committed bundles, issue and PR text | Pod certificate, tokens for `factory-artifacts`, `factory-broker` and `bosun-notify` (no code uses the last one), tracker key of `factory-coordinator` |
-| `review-apply` | Checks review bundles and publishes `factory review`. Its `model-verifier` sidecar re-runs the TLA+ models that a report names | `v2/worker/` | Committed bundles, PR text and comments | Pod certificate, tokens for `factory-artifacts`, `factory-broker` and `factory-review-broker` |
+| `review-apply` | Checks review bundles and publishes `factory review`. Its `model-verifier` sidecar re-runs the TLA+ models that a report names | `v2/worker/` | Committed bundles, PR text and comments | Pod certificate, tokens for `factory-artifacts`, `factory-broker` and `factory-review-broker`, read-only tracker key of `factory-reviewer` (unused until the goal check) |
 | `intsec-apply` | Writes INTSEC results to the tracker | `v2/worker/` | Committed bundles of `factory-intsec` | Pod certificate, token for `factory-artifacts-intsec`, tracker keys of `homelab-intsec` and `homelab-intsec-fix` |
 | `turn-agent` | Runs one turn in an actor: reads inputs, runs the CLI, commits the result | `v2/turn-agent/`, `v2/seeds/` | Repository content, tool output, model output | None (`FACT-1`, `FACT-2`) |
 

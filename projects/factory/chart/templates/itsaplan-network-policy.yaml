@@ -59,6 +59,10 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.broker.namespace }}
             app.kubernetes.io/name: factory-v2-worker
+            factory.jomcgi.dev/v2-role: review-apply
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.broker.namespace }}
+            app.kubernetes.io/name: factory-v2-worker
             factory.jomcgi.dev/v2-role: intsec-apply
         {{- end }}
       toPorts:

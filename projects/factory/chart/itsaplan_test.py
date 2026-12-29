@@ -195,6 +195,7 @@ def test_generated_secrets_are_kept_and_never_rendered() -> None:
         "factory-itsaplan-bootstrap",
         "factory-itsaplan-agent-factory-coordinator",
         "factory-itsaplan-agent-factory-storyboard",
+        "factory-itsaplan-agent-factory-reviewer",
         "factory-itsaplan-agent-intsec-sync",
         "factory-itsaplan-agent-homelab-intsec",
         "factory-itsaplan-agent-homelab-intsec-fix",
@@ -305,6 +306,7 @@ def test_job_roles_name_only_their_secrets() -> None:
         "factory-itsaplan-joe-sessions",
         "factory-itsaplan-agent-factory-coordinator",
         "factory-itsaplan-agent-factory-storyboard",
+        "factory-itsaplan-agent-factory-reviewer",
         "factory-itsaplan-agent-intsec-sync",
         "factory-itsaplan-agent-homelab-intsec",
         "factory-itsaplan-agent-homelab-intsec-fix",
@@ -370,19 +372,22 @@ def test_bootstrap_config_lists_the_agents() -> None:
         "task-agent",
         "factory-coordinator",
         "factory-storyboard",
+        "factory-reviewer",
         "intsec-sync",
         "homelab-intsec",
         "homelab-intsec-fix",
         "grimoire-feedback",
     ]
-    read_only = {a["username"] for a in config["agents"] if a.get("readOnly")}
-    assert read_only == set(_READ_ONLY)
+    read_only = [a for a in config["agents"] if a.get("readOnly") is True]
+    assert {a["username"] for a in read_only} == set(_READ_ONLY)
+    for agent in read_only:
+        assert not agent.get("triggerOnAssign") and not agent.get("triggerOnMention")
     assert config["project"]["key"] == "HOME"
     assert config["coordinator"] == "factory-coordinator"
     assert config["oidc"]["clientId"] == "factory-itsaplan"
 
 
-_READ_ONLY = ("factory-storyboard",)
+_READ_ONLY = ("factory-storyboard", "factory-reviewer")
 
 
 @pytest.fixture
@@ -1092,7 +1097,17 @@ def test_reviewer_bootstrap_does_not_publish_when_role_fails(bootstrap, monkeypa
     assert not published
 
 
-def test_coordinator_grant_is_only_requested_with_v2_enabled() -> None:
+def test_reviewer_agent_name_is_reserved() -> None:
+    with pytest.raises(RuntimeError, match="factory-reviewer is reserved"):
+        _render(
+            [
+                "itsaplan.bootstrap.agents[0].username=Factory-Reviewer",
+                "itsaplan.bootstrap.agents[0].name=x",
+            ]
+        )
+
+
+def test_v2_disabled_omits_coordinator_grant_and_reviewer_agent() -> None:
     config = json.loads(
         _one(
             _render(["v2.enabled=false"]),
@@ -1101,6 +1116,7 @@ def test_coordinator_grant_is_only_requested_with_v2_enabled() -> None:
         )["data"]["config.json"]
     )
     assert config["coordinator"] == ""
+    assert "factory-reviewer" not in [a["username"] for a in config["agents"]]
 
 
 def test_policies_select_their_pods() -> None:
@@ -1118,6 +1134,25 @@ def test_policies_select_their_pods() -> None:
             "endpointSelector"
         ]["matchLabels"]
         assert selector.items() <= pods[workload]["metadata"]["labels"].items()
+
+
+def test_api_admits_only_apply_workers_from_v2() -> None:
+    spec = _one(_render(), "CiliumNetworkPolicy", "factory-itsaplan-api")["spec"]
+    (rule,) = spec["ingress"]
+    workers = [
+        ep["matchLabels"]
+        for ep in rule["fromEndpoints"]
+        if ep["matchLabels"].get("app.kubernetes.io/name") == "factory-v2-worker"
+    ]
+    assert workers == [
+        {
+            "k8s:io.kubernetes.pod.namespace": _NS,
+            "app.kubernetes.io/name": "factory-v2-worker",
+            "factory.jomcgi.dev/v2-role": role,
+        }
+        for role in ("author-apply", "review-apply", "intsec-apply")
+    ]
+    assert rule["toPorts"] == [{"ports": [{"port": "3000", "protocol": "TCP"}]}]
 
 
 def test_api_egress_is_database_s3_and_issuer() -> None:

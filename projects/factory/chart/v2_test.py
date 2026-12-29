@@ -457,6 +457,8 @@ def test_v2_workers_distinct_identities_and_trust_boundaries() -> None:
         assert _FORBIDDEN_CLUSTER_SUFFIX not in cfg["temporalServerName"]
         assert _FORBIDDEN_CLUSTER_SUFFIX not in cfg["artifactsUrl"]
         if role in _V2_RUNNERS:
+            assert "itsaplan" not in raw_cfg.lower()
+            assert "factory-itsaplan-agent-" not in str(pod)
             expected_artifacts_svc = (
                 "factory-artifacts-intsec"
                 if role in _V2_INTSEC_ROLES
@@ -566,6 +568,7 @@ def test_v2_workers_distinct_identities_and_trust_boundaries() -> None:
             ]
 
         cnp = _one(docs, "CiliumNetworkPolicy", role)
+        assert cnp["spec"]["endpointSelector"] == deploy["spec"]["selector"]
         egress_apps = {
             ep["matchLabels"].get("app.kubernetes.io/name")
             or ep["matchLabels"].get("app")
@@ -582,6 +585,7 @@ def test_v2_workers_distinct_identities_and_trust_boundaries() -> None:
         if role in _V2_RUNNERS:
             assert "ate-api-server" in egress_apps
             assert "factory-broker" not in egress_apps
+            assert "factory-itsaplan" not in egress_apps
         else:
             assert "ate-api-server" not in egress_apps
 
@@ -1044,6 +1048,61 @@ def test_v2_review_apply_shadow_config_and_egress() -> None:
             "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
         }
     ]
+
+
+def test_v2_review_apply_tracker_access() -> None:
+    docs = _render("v2.enabled=true")
+    cfg = yaml.safe_load(
+        _one(docs, "ConfigMap", "review-apply-config")["data"]["config.yaml"]
+    )
+    assert cfg["itsaplanUrl"] == "http://factory-itsaplan-api.factory.svc:3000"
+    assert cfg["itsaplanKeyFile"] == "/var/run/secrets/itsaplan/apiKey"
+
+    secret_name = "factory-itsaplan-agent-factory-reviewer"
+    secret = _one(docs, "Secret", secret_name)
+    assert "substrate.ate.dev/injectable" not in secret["metadata"]["labels"]
+    pod = _one(docs, "Deployment", "review-apply")["spec"]["template"]["spec"]
+    worker = next(c for c in pod["containers"] if c["name"] == "worker")
+    assert {
+        "name": "itsaplan-key",
+        "mountPath": "/var/run/secrets/itsaplan",
+        "readOnly": True,
+    } in worker["volumeMounts"]
+    assert [v for v in pod["volumes"] if "secret" in v] == [
+        {
+            "name": "itsaplan-key",
+            "secret": {
+                "secretName": secret_name,
+                "optional": True,
+                "items": [{"key": "apiKey", "path": "apiKey"}],
+            },
+        }
+    ]
+
+    policy = _one(docs, "CiliumNetworkPolicy", "review-apply")["spec"]
+    assert {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "factory",
+                    "app.kubernetes.io/name": "factory-itsaplan",
+                    "app.kubernetes.io/instance": "factory",
+                    "app.kubernetes.io/component": "api",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "3000", "protocol": "TCP"}]}],
+    } in policy["egress"]
+
+
+def test_v2_review_apply_without_tracker() -> None:
+    docs = _render("v2.enabled=true", "itsaplan.enabled=false")
+    config = _one(docs, "ConfigMap", "review-apply-config")
+    assert "itsaplan" not in config["data"]["config.yaml"]
+    pod = _one(docs, "Deployment", "review-apply")["spec"]["template"]["spec"]
+    assert "itsaplan" not in str(pod)
+    policy = _one(docs, "CiliumNetworkPolicy", "review-apply")
+    assert "factory-itsaplan" not in str(policy["spec"]["egress"])
 
 
 def test_v2_review_apply_model_verifier_sidecar() -> None:
