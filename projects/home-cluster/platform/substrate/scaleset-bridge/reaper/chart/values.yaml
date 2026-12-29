@@ -1,0 +1,15 @@
+image:
+  repository: ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/scaleset-bridge/reaper
+  digest: "" # CI supplies this when it packages the chart.
+
+# Argo CD takes these settings from the same values file as bazel-scaleset.
+serviceAccount:
+  name: bazel-scaleset-bridge
+substrate:
+  ateApiEndpoint: api.ate-system.svc:443
+  ateApiServerName: api.ate-system.svc
+  ateApiTokenAudience: api.ate-system.svc
+  atespace: bazel-rbe
+  actorPrefix: gh-bazel-
+runners:
+  reapInterval: 15s

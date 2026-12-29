@@ -1,0 +1,31 @@
+rule_files: [runner-deletion.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: one deletion must exceed ten minutes, and the next clean list resolves it
+    interval: 1m
+    input_series:
+      - series: 'ate_ci_runner_oldest_deletion_age_seconds{job="bazel-runner-reaper",atespace="bazel-rbe",pod="reaper-a"}'
+        values: "0+60x10 660 0"
+      # The count stays positive across a succession of short deletes.
+      - series: 'ate_ci_runner_deleting_actors{job="bazel-runner-reaper",atespace="busy"}'
+        values: "1x12"
+      - series: 'ate_ci_runner_oldest_deletion_age_seconds{job="bazel-runner-reaper",atespace="busy"}'
+        values: "15x12"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: RunnerDeletionStuck
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: RunnerDeletionStuck
+        exp_alerts:
+          - exp_labels: { severity: warning, atespace: bazel-rbe }
+            exp_annotations:
+              summary: "bazel-rbe has a CI runner in DELETING for 660 s (threshold 600 s)"
+              action: "Check the bazel-runner-reaper logs in ate-system for failed DeleteActor calls."
+              graph: 'max(ate_ci_runner_oldest_deletion_age_seconds{job="bazel-runner-reaper",atespace="bazel-rbe"})'
+              threshold: "600"
+              runbook: "https://factory-runbooks.jomcgi.dev/RunnerDeletionStuck"
+      - eval_time: 12m
+        alertname: RunnerDeletionStuck
+        exp_alerts: []

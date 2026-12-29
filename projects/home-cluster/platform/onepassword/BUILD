@@ -107,6 +107,7 @@ py_test(
         "//projects/grimoire/corpus/chart",
         "//projects/hikes/chart",
         "//projects/home-cluster/platform:kustomization.yaml",
+        "//projects/home-cluster/platform/substrate/scaleset-bridge/reaper/deploy:manifests/all.yaml",
         "//projects/home-cluster/platform/t3-ate/chart",
         "//projects/inference/chart",
         "//projects/jomcgi-site/chart",

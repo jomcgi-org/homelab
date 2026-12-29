@@ -1,0 +1,8 @@
+base = "static"
+repository = "ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/scaleset-bridge/reaper"
+entrypoint = ["/usr/local/bin/reaper"]
+build_test = true
+
+[[binaries]]
+target = "//projects/home-cluster/platform/substrate/scaleset-bridge/reaper"
+dest = "/usr/local/bin/reaper"

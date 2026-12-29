@@ -2264,6 +2264,7 @@ minutes, until Prometheus has sent every firing alert again.
 | [PodsUnschedulable](https://factory-runbooks.jomcgi.dev/PodsUnschedulable) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [PrometheusMemoryNearLimit](https://factory-runbooks.jomcgi.dev/PrometheusMemoryNearLimit) | [prometheus](platform/prometheus/resources/rules/prometheus.md) |
 | [PrometheusRuleEvaluationFailures](https://factory-runbooks.jomcgi.dev/PrometheusRuleEvaluationFailures) | [prometheus](platform/prometheus/resources/rules/prometheus.md) |
+| [RunnerDeletionStuck](https://factory-runbooks.jomcgi.dev/RunnerDeletionStuck) | [runner-deletion](platform/prometheus/resources/rules/runner-deletion.md) |
 | [RunnerWarmTagStale](https://factory-runbooks.jomcgi.dev/RunnerWarmTagStale) | [runner-warm-tag](platform/prometheus/resources/rules/runner-warm-tag.md) |
 | [ScotlandForecastStale](https://factory-runbooks.jomcgi.dev/ScotlandForecastStale) | [scotland-forecasts](platform/prometheus/resources/rules/scotland-forecasts.md) |
 | [SandboxActorsNotStarting](https://factory-runbooks.jomcgi.dev/SandboxActorsNotStarting) | [actor-starts](platform/prometheus/resources/rules/actor-starts.md) |

@@ -266,6 +266,24 @@ scrape_configs:
         replacement: factory_worker_pool_$1
         target_label: __name__
 
+  - job_name: bazel-runner-reaper
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [ate-system]
+        selectors:
+          - role: pod
+            label: app.kubernetes.io/name=bazel-runner-reaper
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_container_port_name, __meta_kubernetes_pod_container_port_number]
+        regex: metrics;9090
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_phase]
+        regex: Running
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+
   - job_name: atelet
     kubernetes_sd_configs:
       - role: pod
