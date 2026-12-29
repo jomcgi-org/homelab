@@ -269,6 +269,62 @@ func TestFactoryCancelsItsOpenRuns(t *testing.T) {
 	}
 }
 
+// When an operator steer names an open issue to stop, steer() forgets its
+// attempts entry before the turn emits cancel_work_item. cancelRun still marks
+// the issue Stopped so the factory does not fund and restart it on the next wake.
+func TestFactorySteeredHardStopStaysStopped(t *testing.T) {
+	p := newPortfolioWorld(t)
+	small := p.tracker.Add(featuretest.Issue{Title: "Small"})
+	p.brain = func(turn int, prompt string) string {
+		switch turn {
+		case 1:
+			return startIntent("start_work_item", small.Key(), "projects/b")
+		case 2:
+			return cancel(small.Key(), "hard_stop")
+		default:
+			return startIntent("start_work_item", small.Key(), "projects/b")
+		}
+	}
+	p.play(t, 50*time.Minute, func() {
+		p.at(10*time.Minute, func() {
+			p.steer("stop-small", workflows.HumanSteerUpdate{
+				Operator:       "jomcgi",
+				IdempotencyKey: "stop-small",
+				Instructions:   small.Key() + " is useless now, stop it.",
+			})
+		})
+		p.at(20*time.Minute, func() {
+			p.env.SignalWorkflow(workflows.SignalFactoryWorkItemCompleted, workflows.WorkItemCompletedSignal{
+				IssueKey: small.Key(),
+				Outcome:  author.OutcomeStopped,
+			})
+		})
+		p.at(30*time.Minute, func() {
+			p.steer("wake-only", workflows.HumanSteerUpdate{
+				Operator:       "jomcgi",
+				IdempotencyKey: "wake-only",
+				Instructions:   "Check the portfolio.",
+			})
+		})
+	})
+	if len(p.stopped) != 1 || p.stopped[0] != "item "+small.Key() {
+		t.Fatalf("stopped = %v, want [item %s]", p.stopped, small.Key())
+	}
+	if p.started["StartPortfolioIssue"] != 1 {
+		t.Fatalf("StartPortfolioIssue ran %d times, want 1 (must not restart stopped issue)", p.started["StartPortfolioIssue"])
+	}
+	st := p.status()
+	found := false
+	for _, a := range st.Attempts {
+		if a.IssueKey == small.Key() && a.Stopped {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("attempts = %+v, want %s marked Stopped", st.Attempts, small.Key())
+	}
+}
+
 func TestFactoryNeverStartsBacklogOrSubIssues(t *testing.T) {
 	p := newPortfolioWorld(t)
 	later := p.tracker.Add(featuretest.Issue{Title: "Later", Column: featuretest.Backlog})
