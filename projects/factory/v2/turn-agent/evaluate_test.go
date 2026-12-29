@@ -286,3 +286,35 @@ func TestEvaluatorTurn(t *testing.T) {
 		t.Fatalf("report = %+v", report)
 	}
 }
+
+// The candidate is untrusted code, so its commands do not get the address or a
+// token of a service. The workflow measures the baseline with the same commit on
+// both sides.
+func TestEvaluatorCommandsGetNoServiceEnvironment(t *testing.T) {
+	for _, name := range []string{"FACTORY_ARTIFACTS_URL", "FACTORY_ARTIFACTS_TOKEN_FILE", "SESSION_MESH_URL", "MESH_TOKEN", "TURN_AGENT_MODE"} {
+		t.Setenv(name, "leak")
+	}
+	r := newEvaluationRepo(t)
+	const check = `test -n "$PATH" && ! env | grep -q leak`
+	blobs, err := r.evaluate(t, r.plan(func(p *evaluation.Plan) {
+		p.BaseSHA = r.candidate
+		p.Checks = []evaluation.Check{{Name: "env", Cmd: check}}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report := decode[evaluation.Gate1Report](t, blobs[evaluation.Gate1Blob]); report.Status != evaluation.StatusComplete {
+		t.Fatalf("report = %+v", report)
+	}
+	r = newEvaluationRepo(t)
+	blobs, err = r.evaluate(t, r.plan(func(p *evaluation.Plan) {
+		p.BaseSHA, p.Stage, p.Metrics, p.Order = r.candidate, evaluation.StageGate2, []string{"ok"}, []evaluation.Arm{evaluation.ArmBaseline}
+		p.Cmd = check + ` && echo "METRIC ok=1"`
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report := decode[evaluation.MetricReport](t, blobs[evaluation.MetricBlob]); len(report.Runs) != 1 || report.Runs[0].Metrics["ok"] != 1 {
+		t.Fatalf("report = %+v", report)
+	}
+}

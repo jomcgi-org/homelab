@@ -417,7 +417,7 @@ func (rig *residentRig) request(n int, prompt string, bundle []byte) {
 // task and its base, and the wake that carries it has a marker.
 func TestResidentTakesTheNextRequest(t *testing.T) {
 	rig := newResidentRig(t, nil)
-	newer, _ := createGitBundle(t, "newer base\n")
+	newer, newerSHA := createGitBundle(t, "newer base\n")
 	rig.simulate(4, func(n int) {
 		switch n {
 		case 1:
@@ -455,6 +455,11 @@ func TestResidentTakesTheNextRequest(t *testing.T) {
 		t.Errorf("the second task has the files %q", got)
 	}
 	contains(t, "README", rig.file("readme", 4), "newer base", "commit 3")
+	// The commit of a request has its own base, so the factory can take the patch.
+	m := rig.manifest(3)
+	if m.BaseSHA != newerSHA || m.HeadSHA == newerSHA || !slices.ContainsFunc(m.Artifacts, func(a ArtifactEntry) bool { return a.Name == "wakes/0003/patch.bundle" }) {
+		t.Errorf("the manifest of the second task = %+v, want a patch on %s", m, newerSHA)
+	}
 
 	var markers []string
 	for i, name := range rig.store.commitOrder {

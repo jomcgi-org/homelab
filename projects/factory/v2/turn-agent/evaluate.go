@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -173,7 +174,7 @@ func (e *evaluator) run(ctx context.Context, dir, command string, limit time.Dur
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
-	cmd.Dir = dir
+	cmd.Dir, cmd.Env = dir, commandEnv(os.Environ())
 	cmd.Stdout, cmd.Stderr = e.log, e.log
 	if capture != nil {
 		cmd.Stdout = io.MultiWriter(e.log, capture)
@@ -198,6 +199,25 @@ func (e *evaluator) run(ctx context.Context, dir, command string, limit time.Dur
 		fmt.Fprintln(e.log, "the command left a process that held its output")
 	}
 	return res, nil
+}
+
+// commandEnvNames are the only variables that a command of the candidate gets.
+var commandEnvNames = []string{
+	"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TZ", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR",
+	"XDG_CACHE_HOME", "GOROOT", "GOPATH", "GOCACHE", "GOMODCACHE", "GOTOOLCHAIN", "CARGO_HOME", "RUSTUP_HOME", "JAVA_HOME",
+}
+
+// commandEnv drops the address and the token of factory-artifacts, session-mesh
+// and each other service (OPT-2): the candidate is untrusted code. It does not
+// hide /proc or the network of the actor.
+func commandEnv(environ []string) []string {
+	out := []string{}
+	for _, entry := range environ {
+		if name, _, _ := strings.Cut(entry, "="); slices.Contains(commandEnvNames, name) {
+			out = append(out, entry)
+		}
+	}
+	return out
 }
 
 // stopStrays kills each process of the actor except turn-agent (PID 1) and this
