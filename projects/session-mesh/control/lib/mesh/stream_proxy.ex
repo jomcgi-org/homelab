@@ -28,7 +28,7 @@ defmodule Mesh.StreamProxy do
   use GenServer
   import Plug.Conn
   alias Mesh.{Policy, Principal, RouteSync, UpstreamPool, UpstreamTls}
-  alias Mesh.Ingress.{Browser, ExtAuthz, Headers}
+  alias Mesh.Ingress.{Browser, EnvoyControl, ExtAuthz, Headers}
   alias ThousandIsland.Socket
   alias Mint.HTTP
   require Mint.HTTP
@@ -145,7 +145,8 @@ defmodule Mesh.StreamProxy do
   @doc """
   Finds the open stream whose upstream request carried this charge handle, on
   this node or a connected one. Returns promptly on the first matching peer so
-  a slow peer cannot stall admission. A handle ends with its stream.
+  a slow peer cannot stall admission. A handle ends with its stream. With the
+  opt-in `envoy_module`, the stream can also be in the Envoy of that node.
   """
   @spec lookup_charge_handle(String.t(), keyword()) :: {:ok, map()} | :error
   def lookup_charge_handle(handle, opts \\ []) do
@@ -198,7 +199,13 @@ defmodule Mesh.StreamProxy do
 
   @doc false
   def local_charge_handle(handle, server) do
-    GenServer.call(server, {:charge_handle, handle}, @lookup_ms)
+    with :error <- GenServer.call(server, {:charge_handle, handle}, @lookup_ms),
+         control when control != nil <- registry(server).envoy_control do
+      EnvoyControl.lookup_charge_handle(handle, envoy_control: control)
+    else
+      nil -> :error
+      found -> found
+    end
   catch
     :exit, _ -> :error
   end
@@ -276,6 +283,8 @@ defmodule Mesh.StreamProxy do
       handles: :ets.new(:stream_charge_handles, [:public, write_concurrency: true]),
       # {route ID, stream ID}, so a route change reads only its own streams.
       routes: :ets.new(:stream_routes, [:public, :ordered_set]),
+      # The process that knows the streams inside Envoy, if there is one.
+      envoy_control: opts[:envoy_control],
       opts: Keyword.take(opts, [:route_table, :table])
     }
 
@@ -317,7 +326,8 @@ defmodule Mesh.StreamProxy do
 
   # A blocked control plane cannot stall expiry in this GenServer. The
   # heartbeat belongs to this specific subscription and dies with it.
-  defp heartbeat(proxy, sync, opts, ttl) do
+  @doc false
+  def heartbeat(proxy, sync, opts, ttl) do
     spawn_link(fn ->
       ref = Process.monitor(proxy)
       beat(proxy, sync, opts, max(div(ttl, 3), 1), ref)
@@ -549,13 +559,18 @@ defmodule Mesh.StreamProxy do
     Process.send_after(self(), {:credential, id}, min(60_000, max(0, expiry - wall_time())))
   end
 
-  defp allowed?(route, principal, opts) do
+  @doc false
+  def allowed?(route, principal, opts),
+    do: ExtAuthz.audience?(route, principal) and permitted?(route, principal, opts)
+
+  # Everything except the audience, which needs the groups of the principal.
+  @doc false
+  def permitted?(route, principal, opts) do
     target = %{tenant_id: route.tenant_id, zone: route.owner_zone}
 
     not route.parked and RouteSync.http_url?(route.upstream_url) and
       current_grant?(route, opts) and
       not RouteSync.revoked?(route.tenant_id, route.route_id, Principal.actor_uid(principal), opts) and
-      ExtAuthz.audience?(route, principal) and
       Policy.authorize(principal, target, :discover, opts) == :allow and
       Policy.authorize(principal, target, :route, opts) == :allow
   end

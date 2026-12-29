@@ -60,10 +60,6 @@ defmodule Mesh.EnvoyFixture do
 
     {:ok, route} = RouteSync.put_route(route, opts)
 
-    # Envoy allocates the listener and admin ports. Read the address it
-    # actually bound instead of racing a temporary free-port reservation.
-    admin = Path.join(dir, "envoy.admin")
-
     config =
       EnvoyBootstrap.yaml(
         port: 0,
@@ -72,11 +68,33 @@ defmodule Mesh.EnvoyFixture do
         proxy_port: port(proxy)
       )
 
+    %{listeners: %{"mesh_ingress" => url}, process: process} = launch(config, dir, client)
+
+    %{
+      opts: opts,
+      sup: sup,
+      control_id: control_id,
+      principal: principal,
+      client: client,
+      route: route,
+      url: url,
+      process: process
+    }
+  end
+
+  @doc "Starts Envoy and returns the URL of each listener by its name."
+  def launch(config, dir, client, env \\ []) do
+    bin = binary()
+    # Envoy allocates the listener and admin ports. Read the address it
+    # actually bound instead of racing a temporary free-port reservation.
+    admin = Path.join(dir, "envoy.admin")
+
     process =
       Port.open({:spawn_executable, bin}, [
         :binary,
         :exit_status,
         :stderr_to_stdout,
+        env: for({key, value} <- env, do: {String.to_charlist(key), String.to_charlist(value)}),
         args: [
           "--disable-hot-restart",
           "--concurrency",
@@ -93,37 +111,26 @@ defmodule Mesh.EnvoyFixture do
     {:os_pid, pid} = Port.info(process, :os_pid)
     on_exit(fn -> System.cmd("kill", ["-TERM", to_string(pid)], stderr_to_stdout: true) end)
 
-    url =
+    listeners =
       eventually(fn ->
         with {:ok, address} <- File.read(admin),
              true <- String.starts_with?(address, "127.0.0.1:"),
              {:ok, %{status: 200, body: data}} <-
                Finch.build(:get, "http://#{String.trim(address)}/listeners?format=json")
                |> Finch.request(client),
-             %{
-               "listener_statuses" => [
-                 %{"local_address" => %{"socket_address" => %{"port_value" => port}}}
-               ]
-             } <- Jason.decode!(data) do
-          "http://127.0.0.1:#{port}"
+             %{"listener_statuses" => [_ | _] = statuses} <- Jason.decode!(data) do
+          for %{"name" => name, "local_address" => %{"socket_address" => address}} <- statuses,
+              into: %{},
+              do: {name, "http://127.0.0.1:#{address["port_value"]}"}
         else
           _ -> nil
         end
       end)
 
-    %{
-      opts: opts,
-      sup: sup,
-      control_id: control_id,
-      principal: principal,
-      client: client,
-      route: route,
-      url: url,
-      process: process
-    }
+    %{listeners: listeners, process: process, os_pid: pid}
   end
 
-  defp port(pid) do
+  def port(pid) do
     {:ok, {_, port}} = ThousandIsland.listener_info(pid)
     port
   end

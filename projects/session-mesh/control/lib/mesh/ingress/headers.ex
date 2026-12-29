@@ -80,8 +80,12 @@ defmodule Mesh.Ingress.Headers do
     end
   end
 
+  @doc false
+  def pseudonym_key(opts),
+    do: opts[:pseudonym_key] || :persistent_term.get({__MODULE__, :pseudonym_key}, nil) || init_key()
+
   def pseudonymous_user(route_id, tenant_id, actor_id, opts \\ []) do
-    key = opts[:pseudonym_key] || :persistent_term.get({__MODULE__, :pseudonym_key}, nil) || init_key()
+    key = pseudonym_key(opts)
     data = :erlang.term_to_binary({route_id, tenant_id, actor_id})
     mac = :crypto.mac(:hmac, :sha256, key, data)
     "u_" <> binary_part(Base.url_encode64(mac, padding: false), 0, 22)

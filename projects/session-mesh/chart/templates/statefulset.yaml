@@ -18,6 +18,7 @@
 {{- end }}
 {{- $ingress := .Values.wedges.ingress }}
 {{- $envoy := $ingress.envoySidecar }}
+{{- $module := $envoy.dynamicModule }}
 {{- $upstream := $ingress.upstreamTls }}
 {{- $upstreamClient := and $upstream.enabled (or $upstream.clientPodCertificate.enabled $upstream.clientSecretName) }}
 {{- if and $envoy.enabled (not $ingress.enabled) }}
@@ -109,14 +110,46 @@ spec:
           command: ["/opt/session_mesh/bin/session_mesh", "eval"]
           args:
             - |
+              {{- if $module.enabled }}
+              envoy_module = [
+                control_socket: {{ $module.controlSocket | quote }},
+                fast_path: {{ $module.fastPath }},
+                {{- with $module.upstreamClusterAddress }}
+                upstream_cluster_address: {{ . | quote }},
+                upstream_cluster_port: {{ include "session-mesh.upstreamClusterPort" $ }},
+                {{- end }}
+                {{- with $ingress.upstreamTargetHeader }}
+                upstream_target_header: {{ . | lower | quote }},
+                {{- end }}
+                {{- if $upstream.enabled }}
+                upstream_tls: [
+                  {{- range $key, $value := include "session-mesh.upstreamTls" . | fromYaml }}
+                  {{ $key }}: {{ $value | quote }},
+                  {{- end }}
+                ],
+                {{- end }}
+                delayed_close_timeout: {{ $module.delayedCloseTimeout | quote }}
+              ]
+              {{- end }}
               yaml = Mesh.Ingress.EnvoyBootstrap.yaml(
                 bind_address: "0.0.0.0",
                 port: {{ $envoy.port | int }},
                 control_port: {{ .Values.service.port | int }},
+                {{- if not $module.enabled }}
                 proxy_port: {{ $ingress.proxyPort | int }},
+                {{- end }}
                 admin_port: {{ $envoy.adminPort | int }},
+                {{- if $module.enabled }}
+                envoy_module: envoy_module,
+                {{- end }}
                 xff_num_trusted_hops: {{ $envoy.xffNumTrustedHops | int }})
               File.write!("/etc/envoy/envoy.yaml", yaml)
+              {{- if $module.enabled }}
+              # Envoy reads its certificates through these files, so it can reload them.
+              for {path, secret} <- Mesh.Ingress.EnvoyBootstrap.secrets(envoy_module: envoy_module) do
+                File.write!(path, secret)
+              end
+              {{- end }}
           env:
             - name: ERL_CRASH_DUMP_BYTES
               value: "0"
@@ -296,6 +329,9 @@ spec:
             {{- end }}
             - { name: config, mountPath: /etc/mesh, readOnly: true }
             - { name: tmp, mountPath: /tmp }
+            {{- if $module.enabled }}
+            - { name: envoy-control, mountPath: {{ dir $module.controlSocket | quote }} }
+            {{- end }}
             {{- if $distributed }}
             - { name: tls, mountPath: /etc/mesh/tls, readOnly: true }
             {{- end }}
@@ -307,8 +343,18 @@ spec:
             {{- end }}
         {{- if $envoy.enabled }}
         - name: envoy
+          {{- if $module.enabled }}
+          {{- with $module.image }}
+          image: {{ .digest | empty | ternary (printf "%s:%s" .repository .tag) (printf "%s@%s" .repository .digest) | quote }}
+          {{- end }}
+          imagePullPolicy: {{ $module.image.pullPolicy }}
+          env:
+            - name: ENVOY_DYNAMIC_MODULES_SEARCH_PATH
+              value: /usr/lib/envoy
+          {{- else }}
           image: "{{ $envoy.image.repository }}:{{ $envoy.image.tag }}"
           imagePullPolicy: {{ $envoy.image.pullPolicy }}
+          {{- end }}
           args:
             - "-c"
             - "/etc/envoy/envoy.yaml"
@@ -334,6 +380,16 @@ spec:
             tcpSocket: { port: envoy }
           volumeMounts:
             - { name: envoy-config, mountPath: /etc/envoy, readOnly: true }
+            {{- if $module.enabled }}
+            # A read-only mount still lets Envoy connect to the socket.
+            - { name: envoy-control, mountPath: {{ dir $module.controlSocket | quote }}, readOnly: true }
+            {{- if $upstream.enabled }}
+            - { name: upstream-ca, mountPath: /var/run/mesh-upstream-ca, readOnly: true }
+            {{- end }}
+            {{- if $upstreamClient }}
+            - { name: upstream-cert, mountPath: /var/run/mesh-upstream-cert, readOnly: true }
+            {{- end }}
+            {{- end }}
         {{- end }}
       volumes:
         {{- if $replyKeys }}
@@ -435,6 +491,10 @@ spec:
         {{- if $envoy.enabled }}
         - name: envoy-config
           emptyDir: {}
+        {{- if $module.enabled }}
+        - name: envoy-control
+          emptyDir: {}
+        {{- end }}
         {{- end }}
         - name: config
           configMap:

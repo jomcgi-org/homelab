@@ -163,6 +163,9 @@ defmodule Mesh.OptInSup do
   defp ingress_workers(%{enabled: false}, _opts), do: []
 
   defp ingress_workers(ingress, opts) do
+    module = if Mesh.Ingress.EnvoyControl.enabled?(opts), do: ingress.envoy_module
+    envoy_control = if module, do: opts[:envoy_control] || Mesh.Ingress.EnvoyControl
+
     clients =
       if ingress.oidc_token_url,
         do: [{Finch, oidc_finch(opts)}],
@@ -190,11 +193,28 @@ defmodule Mesh.OptInSup do
         Mesh.StreamProxy,
         Keyword.merge(opts,
           name: opts[:stream_proxy] || Mesh.StreamProxy,
+          envoy_control: envoy_control,
           lease_ttl_ms: ingress.lease_ttl_ms,
           auto_renew: true
         )
       )
-    ] ++ launchers(ingress, opts)
+    ] ++ envoy_module(module, envoy_control, ingress, opts) ++ launchers(ingress, opts)
+  end
+
+  defp envoy_module(nil, _, _, _), do: []
+
+  defp envoy_module(module, name, ingress, opts) do
+    [
+      isolated(
+        Mesh.Ingress.EnvoyControl,
+        Keyword.merge(opts,
+          name: name,
+          control_socket: module.control_socket,
+          lease_ttl_ms: ingress.lease_ttl_ms,
+          auto_renew: true
+        )
+      )
+    ]
   end
 
   defp launchers(%{launch_zones: []}, _opts), do: []

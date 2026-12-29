@@ -416,7 +416,22 @@ defmodule Mesh.RouteSync do
     GenServer.cast(server(opts), {:refresh_endpoint_async, route, adapter, timeout, ttl})
   end
 
-  defp endpoint_windows(opts) do
+  @doc """
+  The first time at which `endpoint_current?/2` is false, or nil for a static
+  route.
+  """
+  def endpoint_expires_at(route, opts) do
+    {ttl, _swr} = endpoint_windows(opts)
+
+    case route[:endpoint_verified_at_ms] do
+      nil -> if endpoint_current?(route, opts), do: nil, else: 0
+      # The clock can have gone back since.
+      verified -> min(verified, now()) + ttl
+    end
+  end
+
+  @doc false
+  def endpoint_windows(opts) do
     ingress = if opts[:config], do: opts[:config].wedges.ingress, else: %{}
     ttl = Keyword.get(opts, :endpoint_ttl_ms, Map.get(ingress, :endpoint_ttl_ms, 5_000))
 
@@ -524,6 +539,20 @@ defmodule Mesh.RouteSync do
   end
 
   def subscribe(pid \\ self(), opts \\ []), do: GenServer.call(server(opts), {:subscribe, pid})
+
+  @doc """
+  Subscribes and also gets `{:mesh_route_verified, id}` for each new route and
+  each new verification of an endpoint. The other subscribers need neither.
+  """
+  def watch(pid \\ self(), opts \\ []), do: GenServer.call(server(opts), {:watch, pid})
+
+  @doc "The live denies, for a copy of this table. An alias or an ID that is only retired has none."
+  def list_denies(opts \\ []) do
+    %{denies: denies} = get(table(opts), :tables)
+    for {_, deny} <- :ets.tab2list(denies), deny.expires_at_ms > now(), do: deny
+  rescue
+    ArgumentError -> []
+  end
 
   def list_routes(opts \\ []) do
     table = table(opts)
@@ -679,6 +708,7 @@ defmodule Mesh.RouteSync do
       owner: owner,
       vector: vector,
       subscribers: %{},
+      watchers: MapSet.new(),
       peers: %{},
       # Peer PID => stamp of the last answer that it got while it was a member.
       answered: %{},
@@ -842,6 +872,9 @@ defmodule Mesh.RouteSync do
     {:reply, reply, state}
   end
 
+  def handle_call({:watch, pid}, from, state),
+    do: handle_call({:subscribe, pid}, from, update_in(state.watchers, &MapSet.put(&1, pid)))
+
   def handle_call({:subscribe, pid}, _, state) do
     subscribers = Map.put_new_lazy(state.subscribers, pid, fn -> Process.monitor(pid) end)
     {:reply, :ok, %{state | subscribers: subscribers}}
@@ -980,6 +1013,7 @@ defmodule Mesh.RouteSync do
         time = max(current.endpoint_verified_at_ms || 0, resolved.endpoint_verified_at_ms)
         updated = %{current | endpoint_verified_at_ms: time}
         :ets.insert(state.table, {updated.route_id, updated})
+        verified(state, updated.route_id)
         {{:ok, updated}, state}
 
       not is_nil(current) and same_grant?(current, previous) and
@@ -1209,6 +1243,8 @@ defmodule Mesh.RouteSync do
 
     if previous && not same_grant?(previous, route),
       do: notify(state, {:mesh_route_changed, route.route_id})
+
+    verified(state, route.route_id)
   end
 
   defp put_route_state(route, version, state, mode \\ :put) do
@@ -1429,6 +1465,7 @@ defmodule Mesh.RouteSync do
       if previous && not same_grant?(previous, route),
         do: notify(state, {:mesh_route_changed, route.route_id})
 
+      verified(state, route.route_id)
       :ok
     end
   end
@@ -1913,6 +1950,8 @@ defmodule Mesh.RouteSync do
     %{state | vector: vector}
   end
 
+  defp verified(state, id), do: Enum.each(state.watchers, &send(&1, {:mesh_route_verified, id}))
+
   defp notify(state, message), do: Enum.each(Map.keys(state.subscribers), &send(&1, message))
   defp broadcast(state, message), do: Enum.each(Map.keys(state.peers), &send(&1, message))
 
@@ -2296,7 +2335,12 @@ defmodule Mesh.RouteSync do
         {:noreply, drain_refresh_queue(state)}
 
       state.subscribers[pid] == ref ->
-        {:noreply, %{state | subscribers: Map.delete(state.subscribers, pid)}}
+        {:noreply,
+         %{
+           state
+           | subscribers: Map.delete(state.subscribers, pid),
+             watchers: MapSet.delete(state.watchers, pid)
+         }}
 
       true ->
         {:noreply, state}

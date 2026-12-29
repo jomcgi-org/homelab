@@ -32,7 +32,17 @@ defmodule Mesh.Config do
                 local_dev_only: false,
                 lease_ttl_ms: 20_000,
                 upstream_target_header: nil,
-                upstream_tls: %{ca_file: nil, cert_file: nil, key_file: nil, server_name: nil}
+                upstream_tls: %{ca_file: nil, cert_file: nil, key_file: nil, server_name: nil},
+                # Envoy carries the streams itself, and Mesh.Ingress.EnvoyControl controls it.
+                envoy_module: %{
+                  enabled: false,
+                  control_socket: nil,
+                  # The module decides warm requests itself. Without it, Envoy
+                  # asks ext_authz for each request.
+                  fast_path: true,
+                  upstream_cluster_address: nil,
+                  upstream_cluster_port: nil
+                }
               }
             },
             extensions: %{
@@ -144,6 +154,11 @@ defmodule Mesh.Config do
              "local_dev_only requires a .localhost sandbox domain"},
             {is_nil(ingress.upstream_tls.key_file) or is_binary(ingress.upstream_tls.cert_file),
              "ingress.upstream_tls.key_file requires cert_file"},
+            {not ingress.envoy_module.enabled or is_binary(ingress.envoy_module.control_socket),
+             "ingress.envoy_module.enabled requires control_socket"},
+            {is_nil(ingress.envoy_module.upstream_cluster_port) or
+               is_binary(ingress.envoy_module.upstream_cluster_address),
+             "ingress.envoy_module.upstream_cluster_port requires upstream_cluster_address"},
             {lease.refresh_ms < lease.ttl_ms, "rate_lease.refresh_ms must be below ttl_ms"},
             {cluster.net_ticktime_ms < lease.ttl_ms, "net_ticktime_ms must be below ttl_ms"},
             {limits.cold_wake_timeout_ms >= limits.wake_timeout_ms,
@@ -269,18 +284,23 @@ defmodule Mesh.Config do
               "wedges.ingress.sandbox_domain",
               "wedges.ingress.auth_host",
               "wedges.ingress.upstream_tls.server_name"
-            ] and is_binary(value) do
-    labels = String.split(value, ".")
+            ] and is_binary(value),
+       do: check(value, host?(value))
 
-    valid =
-      byte_size(value) <= 253 and
-        Enum.all?(labels, fn label ->
-          byte_size(label) in 1..63 and
-            Regex.match?(~r/\A[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\z/, label)
-        end)
-
-    check(value, valid)
+  # The kernel takes 107 bytes, and the control plane adds a suffix of 4 bytes
+  # while it prepares the socket.
+  defp field("wedges.ingress.envoy_module.control_socket", value, _) when is_binary(value) do
+    check(value, byte_size(value) <= 103 and Regex.match?(~r{\A(?:/[A-Za-z0-9_.-]+)+\z}, value))
   end
+
+  defp field("wedges.ingress.envoy_module.upstream_cluster_address", value, _)
+       when is_binary(value) do
+    ip = match?({:ok, _}, :inet.parse_strict_address(:binary.bin_to_list(value)))
+    check(value, ip or host?(value))
+  end
+
+  defp field("wedges.ingress.envoy_module.upstream_cluster_port", value, _),
+    do: check(value, is_nil(value) or value in 1..65_535)
 
   defp field("adapters.mailbox_store.backend", value, _),
     do: enum(value, [:memory, :disk, :postgres, :jetstream])
@@ -366,6 +386,14 @@ defmodule Mesh.Config do
     do: check(value, is_integer(value) and value > 0)
 
   defp field(_, _, _), do: :error
+
+  defp host?(value) do
+    byte_size(value) <= 253 and
+      Enum.all?(String.split(value, "."), fn label ->
+        byte_size(label) in 1..63 and
+          Regex.match?(~r/\A[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\z/, label)
+      end)
+  end
 
   defp enum(value, choices) do
     case Enum.find(choices, &(value == &1 or value == Atom.to_string(&1))) do

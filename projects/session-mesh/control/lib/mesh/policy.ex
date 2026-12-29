@@ -25,6 +25,25 @@ defmodule Mesh.Policy do
   @spec version(keyword()) :: non_neg_integer()
   def version(opts \\ []), do: snapshot(opts).version
 
+  @doc "The direct edges of the current policy that a request to a sandbox needs."
+  @spec edges(keyword()) :: %{version: non_neg_integer(), tenants: map()}
+  def edges(opts \\ []) do
+    policy = snapshot(opts)
+
+    tenants =
+      Map.new(policy.tenants, fn {tenant, %{rules: rules}} ->
+        edges =
+          for {{from, to}, rule} <- rules,
+              capabilities = Enum.filter([:discover, :route], &(&1 in rule.capabilities)),
+              capabilities != [],
+              do: [from, to, capabilities]
+
+        {tenant, %{edges: edges}}
+      end)
+
+    %{version: policy.version, tenants: tenants}
+  end
+
   @spec authorize(Principal.t(), %{tenant_id: String.t(), zone: String.t()}, atom(), keyword()) ::
           :allow | {:deny, atom()}
   def authorize(%Principal{} = from, %{tenant_id: tenant, zone: zone}, capability, opts \\ []) do

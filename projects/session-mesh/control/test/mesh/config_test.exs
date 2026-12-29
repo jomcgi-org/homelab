@@ -299,6 +299,70 @@ defmodule Mesh.ConfigTest do
     end
   end
 
+  test "the Envoy module is off by default and needs a control socket" do
+    validate = fn module -> Config.validate(%{wedges: %{ingress: %{envoy_module: module}}}) end
+
+    off = %{
+      enabled: false,
+      control_socket: nil,
+      fast_path: true,
+      upstream_cluster_address: nil,
+      upstream_cluster_port: nil
+    }
+
+    assert Config.default().wedges.ingress.envoy_module == off
+    assert {:ok, _} = validate.(%{})
+
+    assert {:ok, config} =
+             Config.from_yaml("""
+             wedges:
+               ingress:
+                 envoy_module:
+                   enabled: true
+                   control_socket: /run/mesh-envoy/control.sock
+                   fast_path: false
+                   upstream_cluster_address: router.example
+                   upstream_cluster_port: 8443
+             """)
+
+    assert config.wedges.ingress.envoy_module == %{
+             enabled: true,
+             control_socket: "/run/mesh-envoy/control.sock",
+             fast_path: false,
+             upstream_cluster_address: "router.example",
+             upstream_cluster_port: 8443
+           }
+
+    assert Config.validate(config) == {:ok, config}
+    assert {:ok, _} = validate.(%{upstream_cluster_address: "192.0.2.1"})
+    assert {:ok, _} = validate.(%{upstream_cluster_address: "2001:db8::1"})
+
+    assert {:error, ["ingress.envoy_module.enabled requires control_socket"]} =
+             validate.(%{enabled: true})
+
+    assert {:error,
+            ["ingress.envoy_module.upstream_cluster_port requires upstream_cluster_address"]} =
+             validate.(%{upstream_cluster_port: 443})
+
+    for module <- [
+          %{fast_path: "false"},
+          %{control_socket: ""},
+          %{control_socket: " "},
+          %{control_socket: "run/control.sock"},
+          %{control_socket: "/run/control.sock\n"},
+          %{control_socket: "/" <> String.duplicate("a", 103)},
+          %{upstream_cluster_address: ""},
+          %{upstream_cluster_address: "https://router"},
+          %{upstream_cluster_address: "router:443"},
+          %{upstream_cluster_address: "router", upstream_cluster_port: 0},
+          %{upstream_cluster_address: "router", upstream_cluster_port: 65_536},
+          %{enabled: "yes"},
+          %{module: "x"}
+        ] do
+      assert {:error, [_ | _]} = validate.(module)
+    end
+  end
+
   test "opt-ins have no children by default and one independent supervisor per enabled feature" do
     sup = start_supervised!({OptInSup, name: nil})
     assert Supervisor.which_children(sup) == []

@@ -5,7 +5,10 @@ load("//bazel/helm:defs.bzl", "helm_chart")
 
 helm_chart(
     name = "chart",
-    images = {"image": "//projects/session-mesh/image:image.info"},
+    images = {
+        "image": "//projects/session-mesh/image:image.info",
+        "wedges.ingress.envoySidecar.dynamicModule.image": "//projects/session-mesh/image/envoy:image.info",
+    },
     # chart_test runs Helm lint and checks the standalone and staged renders.
     lint = False,  # keep
     publish = True,

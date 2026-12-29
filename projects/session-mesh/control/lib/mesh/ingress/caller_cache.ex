@@ -5,9 +5,13 @@ defmodule Mesh.Ingress.CallerCache do
   Disabled by default (`caller_cache_ttl_ms: 0`). Stores only HMAC-SHA256
   digests keyed by a per-incarnation random secret and runtime adapter scope,
   never raw bearer tokens and never negative outcomes.
+
+  With the warm path of `Mesh.Ingress.EnvoyControl`, Envoy keeps a copy of each
+  entry until the same time. It gets the digest and the secret, not the token.
   """
   use GenServer
   alias Mesh.{Principal, Runtime}
+  alias Mesh.Ingress.EnvoyControl
 
   @default_max_entries 10_000
   @sweep_interval_ms 5_000
@@ -29,6 +33,17 @@ defmodule Mesh.Ingress.CallerCache do
   end
 
   def verify(_, _), do: {:error, :unauthorized}
+
+  @doc "The secret of the digests, or nil without a cache."
+  @spec key(keyword()) :: binary() | nil
+  def key(opts) do
+    with true <- ttl_ms(opts) > 0,
+         {:ok, salt, _} <- lookup_meta(table_name(opts)) do
+      salt
+    else
+      _ -> nil
+    end
+  end
 
   @spec clear(keyword()) :: :ok
   def clear(opts \\ []) do
@@ -55,13 +70,16 @@ defmodule Mesh.Ingress.CallerCache do
         key = cache_key(salt, token, opts)
 
         case lookup_entry(table, key) do
-          {:ok, principal} ->
+          {:ok, principal, mono_exp} ->
+            # Envoy asked, so it does not have this entry.
+            share(key, principal, mono_exp, opts)
             {:ok, principal}
 
           :miss ->
             case Runtime.verify_caller(token, opts) do
               {:ok, %Principal{} = principal} = ok ->
-                put_entry(table, key, principal, ttl, max_entries)
+                mono_exp = put_entry(table, key, principal, ttl, max_entries)
+                if mono_exp, do: share(key, principal, mono_exp, opts)
                 ok
 
               error ->
@@ -89,7 +107,7 @@ defmodule Mesh.Ingress.CallerCache do
     case :ets.lookup(table, key) do
       [{^key, %Principal{} = principal, mono_exp}] ->
         if now_mono < mono_exp and not Principal.expired?(principal) do
-          {:ok, principal}
+          {:ok, principal, mono_exp}
         else
           :ets.delete(table, key)
           :miss
@@ -113,12 +131,16 @@ defmodule Mesh.Ingress.CallerCache do
 
       if is_integer(size) and size <= max_entries do
         :ets.insert(table, {key, principal, mono_exp})
+        mono_exp
       end
     end
-
-    :ok
   rescue
-    ArgumentError -> :ok
+    ArgumentError -> nil
+  end
+
+  defp share({:entry, _, digest}, principal, mono_exp, opts) do
+    left = mono_exp - System.monotonic_time(:millisecond)
+    if left > 0, do: EnvoyControl.put_caller(digest, principal, left, opts)
   end
 
   defp cache_key(salt, token, opts) do
@@ -128,7 +150,8 @@ defmodule Mesh.Ingress.CallerCache do
     {:entry, scope, digest}
   end
 
-  defp ttl_ms(opts) do
+  @doc false
+  def ttl_ms(opts) do
     ingress = if opts[:config], do: opts[:config].wedges.ingress, else: %{}
     ttl = Keyword.get(opts, :caller_cache_ttl_ms, Map.get(ingress, :caller_cache_ttl_ms, 0))
     if is_integer(ttl) and ttl > 0, do: ttl, else: 0

@@ -41,6 +41,7 @@ defmodule Mesh.Supervisor do
           :oidc_finch,
           :wake_gate,
           :stream_proxy,
+          :envoy_control,
           :upstream_pool,
           :caller_cache
         ] do
@@ -219,7 +220,9 @@ defmodule Mesh.Supervisor do
       end
 
     ingress = opts[:config].wedges.ingress
-    port = Keyword.get(opts, :proxy_port, ingress.proxy_port)
+    # Envoy does not use this listener when its own module carries the streams.
+    port = if ingress.envoy_module.enabled, do: nil, else: ingress.proxy_port
+    port = Keyword.get(opts, :proxy_port, port)
 
     if http.enabled and ingress.enabled and not is_nil(port) do
       proxy =

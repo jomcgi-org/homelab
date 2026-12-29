@@ -66,6 +66,13 @@ For a separate load generator, run `elixir benchmarks/ingress_load_bench.exs` wi
 Set `ENVOY_URL`, `ENVOY_ADMIN`, `MESH_CREDENTIAL` and `HOSTS_FILE` (one sandbox hostname per line).
 Keep the admin listener private. Use a local tunnel if needed.
 
+## Compare the Envoy module on loopback
+
+`loopback_test` measures one warm GET at a time on a static Envoy, with `Mesh.StreamProxy`, and with [`libmesh_envoy.so`](../envoy-module/README.md) without and with its warm path.
+On the warm path it uses a cached bearer token and a session cookie. It fails if these requests reach the control plane.
+It has no latency limit, because the executors are shared. `ci test` hides the numbers of a passing test.
+Add `--test_output=all` to a `bb remote` run to read them. The [module README](../envoy-module/README.md#results) has the results.
+
 ## Run the three-node benchmark
 
 The [Application](../deploy/bench/deploy/application.yaml) selects one Job at a time.

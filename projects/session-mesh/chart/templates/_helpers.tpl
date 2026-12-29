@@ -38,3 +38,32 @@ app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 {{- $tls.cookieSecretName | default $tls.secretName -}}
 {{- end -}}
 {{- end }}
+
+{{/* The mounted files and the server name of the upstream TLS, as in Mesh.Config. */}}
+{{- define "session-mesh.upstreamTls" -}}
+{{- $upstream := .Values.wedges.ingress.upstreamTls -}}
+ca_file: /var/run/mesh-upstream-ca/{{ if $upstream.caSecretName }}ca.crt{{ else }}trust-bundle.pem{{ end }}
+{{- if $upstream.clientPodCertificate.enabled }}
+cert_file: /var/run/mesh-upstream-cert/credential-bundle.pem
+{{- else if $upstream.clientSecretName }}
+cert_file: /var/run/mesh-upstream-cert/tls.crt
+key_file: /var/run/mesh-upstream-cert/tls.key
+{{- end }}
+{{- with $upstream.serverName }}
+server_name: {{ . | quote }}
+{{- end }}
+{{- end }}
+
+{{/* The port of the shared upstream. The control plane and Envoy must get the same one. */}}
+{{- define "session-mesh.upstreamClusterPort" -}}
+{{- $ingress := .Values.wedges.ingress -}}
+{{- $port := $ingress.envoySidecar.dynamicModule.upstreamClusterPort -}}
+{{- /* A plain default would replace the invalid port 0. */ -}}
+{{- if or (kindIs "invalid" $port) (eq (toString $port) "") -}}
+{{- if $ingress.upstreamTls.enabled }}443{{ else }}80{{ end -}}
+{{- else if or (lt (int $port) 1) (gt (int $port) 65535) -}}
+{{- fail "wedges.ingress.envoySidecar.dynamicModule.upstreamClusterPort must be from 1 to 65535" -}}
+{{- else -}}
+{{- int $port -}}
+{{- end -}}
+{{- end }}
