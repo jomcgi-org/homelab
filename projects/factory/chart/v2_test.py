@@ -247,6 +247,9 @@ def test_v2_artifacts_and_intsec_isolation() -> None:
     owned_pools_arg = next(a for a in std_c["args"] if a.startswith("--owned-pools="))
     owned_pools = set(owned_pools_arg.removeprefix("--owned-pools=").split(","))
     assert owned_pools == {
+        "substrate-orchestrator-v2/orchestrator-v2",
+        "substrate-coder-v2-systrap/coder-v2-systrap",
+        "substrate-reviewer-v2-systrap/reviewer-v2-systrap",
         "substrate-pilot-systrap/pilot-systrap",
         "substrate-planner-v2/planner-v2",
         "substrate-fable-v2/fable-v2",
@@ -478,6 +481,18 @@ def test_v2_workers_distinct_identities_and_trust_boundaries() -> None:
                 (t["atespace"], t["poolNamespace"], t["pool"], t["spare"])
                 for t in cfg["censusTargets"]
             } == {
+                (
+                    "factory-r-homelab-orchestrator",
+                    "substrate-orchestrator-v2",
+                    "orchestrator-v2",
+                    0,
+                ),
+                (
+                    "factory-r-homelab-factory-orchestrator",
+                    "substrate-orchestrator-v2",
+                    "orchestrator-v2",
+                    0,
+                ),
                 ("pilot-systrap", "substrate-pilot-systrap", "pilot-systrap", 0),
                 (
                     "factory-r-homelab-planner",
@@ -1526,6 +1541,8 @@ def test_v2_session_mesh_pilot_wiring_and_intsec_isolation() -> None:
         "factory-r-homelab",
         "factory-r-homelab-review",
         "factory-r-homelab-planner",
+        "factory-r-homelab-orchestrator",
+        "factory-r-homelab-factory-orchestrator",
     ]
     for role in ("author-runner", "reviewer-runner"):
         cfg = yaml.safe_load(

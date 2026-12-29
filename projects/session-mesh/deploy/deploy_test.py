@@ -222,13 +222,17 @@ def test_homelab_grants_only_direct_coordination_edges():
     assert tenant["admin_zones"] == ["human_operator"]
     assert tenant["reserved_topic_kinds"] == ["role", "service", "atespace"]
 
-    targets = {"coder", "reviewer", "agent_operator", "discord_guild"}
+    orchestrators = {"orchestrator", "factory_orchestrator"}
+    targets = {"coder", "reviewer", "agent_operator", "discord_guild"} | orchestrators
     expected = {
-        "coder": {"coder", "reviewer"},
-        "reviewer": {"coder"},
+        "coder": {"coder", "reviewer"} | orchestrators,
+        "reviewer": {"coder"} | orchestrators,
         "agent_operator": {"coder", "reviewer"},
+        "orchestrator": {"factory_orchestrator", "coder", "reviewer"},
+        "factory_orchestrator": {"orchestrator", "coder", "reviewer"},
         "human_operator": targets,
         "roam_ui": targets,
+        "t3_operator": targets,
         "intsec": targets,
     }
     grants = {}
