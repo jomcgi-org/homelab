@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"debug/elf"
 	"encoding/json"
 	"errors"
 	"io"
@@ -122,6 +123,38 @@ func TestEnvoyLoadsTheModuleWithTheLibrariesOfTheImage(t *testing.T) {
 	}
 	if info, err := root.Stat(modulePath); err != nil || !info.Mode().IsRegular() {
 		t.Fatalf("%s: %v", modulePath, err)
+	}
+
+	// ld.so --library-path still falls back to host /lib and /usr/lib, so verify
+	// every DT_NEEDED library of Envoy and the module exists inside the image.
+	libDirs := []string{
+		filepath.Join(dir, "lib/x86_64-linux-gnu"),
+		filepath.Join(dir, "usr/lib/x86_64-linux-gnu"),
+		filepath.Join(dir, "lib64"),
+		filepath.Join(dir, "usr/lib64"),
+	}
+	for _, bin := range []string{config.Config.Entrypoint[0], modulePath} {
+		f, err := elf.Open(filepath.Join(dir, bin))
+		if err != nil {
+			t.Fatalf("elf.Open(%s): %v", bin, err)
+		}
+		needed, err := f.ImportedLibraries()
+		f.Close()
+		if err != nil {
+			t.Fatalf("ImportedLibraries(%s): %v", bin, err)
+		}
+		for _, lib := range needed {
+			found := false
+			for _, libDir := range libDirs {
+				if _, err := os.Stat(filepath.Join(libDir, lib)); err == nil {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Errorf("%s needs %s, which is absent from the distroless image (all NEEDED: %v)", bin, lib, needed)
+			}
+		}
 	}
 
 	envoy := func(args ...string) ([]byte, error) {

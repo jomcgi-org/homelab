@@ -1,7 +1,7 @@
 # gazelle:ignore
 
 load("@rules_go//go:def.bzl", "go_test")
-load("@rules_rust//rust:defs.bzl", "rust_library", "rust_shared_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_static_library", "rust_test")
 load(":opt.bzl", "optimized")
 
 LINUX_AMD64 = [
@@ -96,9 +96,11 @@ optimized(
     visibility = ["//projects/session-mesh:__subpackages__"],
 )
 
-# Envoy resolves the ABI callbacks when it loads the library.
-rust_shared_library(
-    name = "mesh_envoy",
+# Build as a staticlib and link the final .so with the C driver + -static-libgcc
+# so DT_NEEDED contains only glibc libraries shipped in envoyproxy/envoy:distroless
+# (no libgcc_s.so.1 or libstdc++.so.6) while preserving panic=unwind for catch_unwind.
+rust_static_library(
+    name = "mesh_envoy_static",
     srcs = ["src/lib.rs"],
     crate_root = "src/lib.rs",
     edition = "2021",
@@ -109,6 +111,23 @@ rust_shared_library(
         "@mesh_envoy_crates//:serde",
         "@mesh_envoy_crates//:serde_json",
     ],
+)
+
+# Envoy resolves the ABI callbacks when it loads the library.
+genrule(
+    name = "mesh_envoy",
+    srcs = [
+        ":mesh_envoy_static",
+        "exports.map",
+    ],
+    outs = ["libmesh_envoy.so"],
+    cmd = "$(CC) -shared -o $@ " +
+          "-Wl,--version-script=$(location exports.map) " +
+          "-Wl,--gc-sections " +
+          "-Wl,--whole-archive $(location :mesh_envoy_static) -Wl,--no-whole-archive " +
+          "-static-libgcc -Wl,--as-needed -lm -lc",
+    target_compatible_with = LINUX_AMD64,
+    toolchains = ["@bazel_tools//tools/cpp:current_cc_toolchain"],
 )
 
 go_test(
