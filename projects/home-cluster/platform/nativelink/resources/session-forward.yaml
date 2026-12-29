@@ -2,7 +2,7 @@
 # factory-node1-sessions pods/portforward on nativelink-session-forward-0 alone
 # (projects/home-cluster/platform/kube-access/resources/sessions.yaml). A grant
 # on the nativelink pod would open each of its ports, with the writable Action
-# Cache (:50052) and TRUSTED_SCHEDULER (:50061). This pod listens on its
+# Cache (:50052) and the WorkerApi (:50062). This pod listens on its
 # loopback, and its upstream is fixed to nativelink:50051.
 apiVersion: v1
 kind: ServiceAccount

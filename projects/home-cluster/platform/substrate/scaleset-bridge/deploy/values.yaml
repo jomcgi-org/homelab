@@ -152,9 +152,10 @@ seedRefresh:
 # Incremental same-template Substrate Tag chain tracking `main`.
 # Evaluates Prometheus disk-headroom pre-flight guards before creating any
 # actor (HOME-2537), then resumes a trusted maintenance actor from the newest
-# ready tag, invokes POST /warm against NativeLink's writable trusted AC
-# (:50052), asynchronously suspends + creates a verified Tag (splitting
-# checkpoint and upload RPCs), and retains the previous tag for rollback.
+# ready tag, invokes POST /warm against NativeLink's client endpoint (:50051),
+# where the workers fill the shared Action Cache, asynchronously suspends +
+# creates a verified Tag (splitting checkpoint and upload RPCs), and retains the
+# previous tag for rollback.
 tagRefresh:
   enabled: true
   # Check main every 10 minutes. Skip unchanged revisions in about 3 seconds.
@@ -197,9 +198,9 @@ tagRefresh:
       - docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com
     httpRules:
       - hostnames:
-          - nativelink-trusted.nativelink.svc
+          - nativelink.nativelink.svc
         ports:
-          - 50052
+          - 50051
       - hostnames:
           - bb-remote-asset.nativelink.svc
         ports:
@@ -213,7 +214,7 @@ tagRefresh:
         ports:
           - 3000
   extraEnv:
-    NATIVELINK_ENDPOINT: grpc://nativelink-trusted.nativelink.svc:50052
+    NATIVELINK_ENDPOINT: grpc://nativelink.nativelink.svc:50051
   # Eagerly prune superseded tags from Substrate and S3 right after the new tag
   # passes /healthz (pruneTags still skips any tag referenced by active actors).
   keepTags: 1
@@ -235,7 +236,7 @@ tagRefresh:
   # Prometheus, allowing a refresh at <= 4 active runners (leaving >= 2 of 6
   # slots free alongside the 4 warm standbys), or forcing a refresh once the
   # newest ready tag exceeds 15m or drifts from active workers' sandbox runtime
-  # so sustained PR bursts never starve trusted Action Cache freshness.
+  # so sustained PR bursts never starve warm tag freshness.
   coldQueue:
     enabled: true
     maxIdleRunners: 4

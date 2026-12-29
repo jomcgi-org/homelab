@@ -4,7 +4,7 @@
 #
 # Updates /ws to TARGET_REVISION, runs hermetic bazel-sync, and executes the
 # exact same configured `bazel test --build_tests_only` command used by PR
-# runners against NativeLink's trusted writable Action Cache (:50052).
+# runners against NativeLink (:50051), whose workers fill the shared Action Cache.
 # Substrate then synchronously suspends this actor and captures a reusable Tag
 # so ephemeral PR runners fork in ~500ms with a hot Skyframe JVM.
 set -euo pipefail
@@ -202,10 +202,10 @@ for pid_file in "${out_root}"/*/server/server.pid.txt; do
 	fi
 done
 
-# ---- 4b. Pre-warm PR parity-gate binaries into trusted AC + snapshot -----
+# ---- 4b. Pre-warm PR parity-gate binaries into the AC + snapshot ---------
 # `bazel test --build_tests_only` skips non-test binaries invoked via `bazel run`
 # by pr-checks-bazel-fork-shadow.yml. Building them here with
-# --remote_download_toplevel populates trusted AC_MAIN_STORE and materializes
+# --remote_download_toplevel populates AC_MAIN_STORE and materializes
 # their outputs in the warm tag so PR parity gates hit cache in seconds.
 #
 # Run this build before the test command below: its output flags differ, so the
@@ -261,7 +261,7 @@ prune_external_repos() {
 }
 prune_external_repos || echo "bazel-warm: WARNING: external prune failed" >&2
 
-# ---- 4c. Warm configured test graph + populate trusted NativeLink AC -----
+# ---- 4c. Warm configured test graph + populate the NativeLink AC ---------
 # Keep this the last build or test command: the snapshot must hold the graph of
 # the same `bazel test` flags that pr-checks.yml uses.
 warm_rc=0

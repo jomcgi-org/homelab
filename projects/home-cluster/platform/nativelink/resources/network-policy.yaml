@@ -2,11 +2,9 @@
 # default-deny baseline (projects/home-cluster/platform/network-policy/).
 #
 # Workers have zero internet egress: actions execute hermetically and talk
-# only to their own trust-tier NativeLink endpoints.
-#   - nativelink-worker (untrusted PR pool): :50051 (read-only AC + verified CAS)
-#     and :50062 (PR_SCHEDULER) only. Never reaches :50052, :50053 or :50061.
-#   - nativelink-worker-trusted (trusted main/tagRefresh pool): :50052 (writable
-#     AC) and :50061 (TRUSTED_SCHEDULER) only.
+# only to NativeLink.
+#   - nativelink-worker: :50051 (verified CAS), :50052 (writable AC) and :50062
+#     (MAIN_SCHEDULER WorkerApi) only. Never reaches :50053.
 #   - nativelink: egress strictly to Garage S3 (:3900) for CAS/asset tiering.
 #   - bb-remote-asset: ingress strictly from atenet-egress (:8981); egress to
 #     nativelink (:50053), oci-mirror (:5000), CoreDNS (:53) and declared HTTPS
@@ -17,7 +15,7 @@
 #     (:3900), CoreDNS (:53) and Go proxy/sumdb HTTPS (:443) origins.
 #   - nativelink-session-forward: no ingress (kubectl port-forward to its
 #     loopback only); egress to nativelink :50051 and CoreDNS (:53) only. Never
-#     reaches :50052, :50053, :50061 or :50062.
+#     reaches :50052, :50053 or :50062.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -30,7 +28,7 @@ spec:
     matchLabels:
       app.kubernetes.io/name: nativelink
   ingress:
-    # Public PR RBE gRPC (:50051: read-only AC, hash-verified CAS, PR_SCHEDULER).
+    # Client RBE gRPC (:50051: read-only AC, hash-verified CAS, MAIN_SCHEDULER).
     - fromEndpoints:
         - matchLabels:
             app.kubernetes.io/name: nativelink-worker
@@ -48,15 +46,11 @@ spec:
         - ports:
             - port: "50051"
               protocol: TCP
-    # Trusted RBE gRPC (:50052: writable AC, TRUSTED_SCHEDULER). PR workers and
-    # general nativelink-client pods are excluded; only trusted workers and
-    # atenet-egress (enforcing per-actor EgressPolicy for tagRefresh) may reach it.
+    # Writable AC (:50052): nativelink-worker pods only. atenet-egress stays out,
+    # so no sandbox actor reaches it.
     - fromEndpoints:
         - matchLabels:
-            app.kubernetes.io/name: nativelink-worker-trusted
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: ate-system
-            app: atenet-egress
+            app.kubernetes.io/name: nativelink-worker
       toPorts:
         - ports:
             - port: "50052"
@@ -69,15 +63,7 @@ spec:
         - ports:
             - port: "50053"
               protocol: TCP
-    # Trusted WorkerApi (:50061): nativelink-worker-trusted pods only.
-    - fromEndpoints:
-        - matchLabels:
-            app.kubernetes.io/name: nativelink-worker-trusted
-      toPorts:
-        - ports:
-            - port: "50061"
-              protocol: TCP
-    # PR WorkerApi (:50062): nativelink-worker pods only.
+    # WorkerApi (:50062): nativelink-worker pods only.
     - fromEndpoints:
         - matchLabels:
             app.kubernetes.io/name: nativelink-worker
@@ -115,29 +101,9 @@ spec:
         - ports:
             - port: "50051"
               protocol: TCP
-            - port: "50062"
-              protocol: TCP
----
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata:
-  annotations:
-    argocd.argoproj.io/sync-wave: "-3"
-  name: nativelink-worker-trusted
-  namespace: nativelink
-spec:
-  endpointSelector:
-    matchLabels:
-      app.kubernetes.io/name: nativelink-worker-trusted
-  egress:
-    - toEndpoints:
-        - matchLabels:
-            app.kubernetes.io/name: nativelink
-      toPorts:
-        - ports:
             - port: "50052"
               protocol: TCP
-            - port: "50061"
+            - port: "50062"
               protocol: TCP
 ---
 # Buildbarn bb-remote-asset: accepts FetchBlob gRPC strictly from atenet-egress,

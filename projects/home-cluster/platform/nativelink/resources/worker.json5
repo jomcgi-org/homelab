@@ -1,11 +1,10 @@
-// NativeLink v1.10.3 untrusted PR LocalWorker configuration matching
+// NativeLink v1.10.3 LocalWorker configuration matching
 // @buildbuddy_toolchain//:platform inside gcr.io/flame-public/rbe-ubuntu22-04.
 //
-// Isolated from AC_MAIN_STORE and trusted workers: connects only to
-// nativelink:50051 (SHA-256 verified CAS, read-only AC) and
-// nativelink-pr-worker-api:50062 (PR_SCHEDULER), and sets
-// upload_ac_results_strategy to "never" (with no ac_store) so untrusted PR
-// actions can never populate the shared Action Cache.
+// One pool runs the actions of every client. It connects to nativelink:50051
+// (SHA-256 verified CAS), nativelink-pr-worker-api:50062 (MAIN_SCHEDULER) and
+// nativelink-trusted:50052 (writable AC_MAIN_STORE), where it uploads the
+// result of each successful action it ran.
 {
   stores: [
     {
@@ -18,6 +17,18 @@
           },
         ],
         store_type: "cas",
+      },
+    },
+    {
+      name: "GRPC_AC_STORE",
+      grpc: {
+        instance_name: "",
+        endpoints: [
+          {
+            address: "grpc://nativelink-trusted:50052",
+          },
+        ],
+        store_type: "ac",
       },
     },
     {
@@ -54,7 +65,7 @@
         },
         cas_fast_slow_store: "WORKER_FAST_SLOW_STORE",
         upload_action_result: {
-          upload_ac_results_strategy: "never",
+          ac_store: "GRPC_AC_STORE",
         },
         work_directory: "/var/lib/nativelink/work/run",
         platform_properties: {

@@ -210,7 +210,7 @@ spec:
     kind: Deployment
     name: nativelink-worker
   minReplicas: 2
-  maxReplicas: 4
+  maxReplicas: 6
   metrics:
     - type: Resource
       resource:

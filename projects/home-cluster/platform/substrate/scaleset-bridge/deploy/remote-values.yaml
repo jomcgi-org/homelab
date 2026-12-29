@@ -54,7 +54,7 @@ substrate:
   clusterDomain: cluster.local
 
 # The egress of an untrusted PR runner (values.yaml): the read-only Action Cache
-# (:50051) only, never :50052 or :50061.
+# (:50051) only, never :50052 or :50062.
 egress:
   presets:
     - github-actions

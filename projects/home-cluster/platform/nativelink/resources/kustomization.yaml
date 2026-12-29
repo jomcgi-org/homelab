@@ -9,7 +9,6 @@ resources:
   - network-policy.yaml
   - nativelink.yaml
   - worker.yaml
-  - worker-trusted.yaml
   - remote-asset.yaml
   - oci-mirror.yaml
   - athens.yaml
@@ -20,7 +19,6 @@ configMapGenerator:
     files:
       - server.json5
       - worker.json5
-      - worker-trusted.json5
   - name: bb-remote-asset-config
     files:
       - remote-asset.jsonnet
