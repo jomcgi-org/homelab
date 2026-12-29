@@ -221,6 +221,67 @@ func TestReviewReadsScopedRules(t *testing.T) {
 	}
 }
 
+// The rules of a project are in the prompt of its own changes only, and the
+// review before the push selects the same rules.
+func TestPromptHasTheRulesOfItsProjectOnly(t *testing.T) {
+	const grimoire, hikes = "Grimoire rule.", "Hikes rule."
+	for changed, want := range map[string]struct{ has, hasNot string }{
+		"projects/grimoire/api/x.go": {has: grimoire, hasNot: hikes},
+		"projects/hikes/x.go":        {has: hikes, hasNot: grimoire},
+	} {
+		t.Run(changed, func(t *testing.T) {
+			gh, store := onePR(), newFakeArtifactsStore()
+			gh.files[0].Path = changed
+			gh.fileData["projects/grimoire/REVIEW.md"] = []byte(grimoire)
+			gh.fileData["projects/hikes/REVIEW.md"] = []byte(hikes)
+			acts, _ := reviewerOf(gh, store)
+			staged, err := acts.StageReviewInputs(context.Background(), stageOf("head"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			prompt := string(store.stagedInputs["t/prompt.md"])
+			if !strings.Contains(prompt, want.has) || strings.Contains(prompt, want.hasNot) {
+				t.Errorf("the prompt must have %q and not %q:\n%s", want.has, want.hasNot, prompt)
+			}
+			before, err := review.LoadBaseRules(context.Background(), gh, review.RulesRequest{
+				Repository: "o/r", BaseRef: "main", MergeBase: "base", Files: gh.files,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if before.RulesDigest != staged.RulesDigest {
+				t.Error("the reviews before and after the push have other rules")
+			}
+		})
+	}
+}
+
+// An edit of a scoped REVIEW.md on the base starts a new review of the changes
+// below it, and of no other change.
+func TestScopedRuleEditChangesTheBasisHash(t *testing.T) {
+	for changed, wantNew := range map[string]bool{"projects/grimoire/api/x.go": true, "projects/hikes/x.go": false} {
+		t.Run(changed, func(t *testing.T) {
+			gh := onePR()
+			gh.files[0].Path = changed
+			acts, _ := reviewerOf(gh, newFakeArtifactsStore())
+			hashWith := func(rule string) string {
+				gh.fileData["projects/grimoire/REVIEW.md"] = []byte(rule)
+				prep, err := acts.PrepareReview(context.Background(), review.PrepareReviewInput{Owner: "o", Repo: "r", PRNumber: 7, TurnID: "t"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if prep.BasisHash == "" {
+					t.Fatal("no basis hash")
+				}
+				return prep.BasisHash
+			}
+			if isNew := hashWith("Old rule.") != hashWith("New rule."); isNew != wantNew {
+				t.Errorf("the edit gives a new basis hash: %v, want %v", isNew, wantNew)
+			}
+		})
+	}
+}
+
 // GitHub answers with a list for a directory. An include of one is no outage.
 func TestADirectoryIsNoFile(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
