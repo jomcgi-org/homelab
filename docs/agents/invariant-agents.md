@@ -12,7 +12,7 @@ yet. An audit records no finding
 ([HOME-2507](https://factory-plan.jomcgi.dev/factory/issue/HOME-2507)), and
 nothing reads the answer of Fable
 ([HOME-2509](https://factory-plan.jomcgi.dev/factory/issue/HOME-2509)). The
-INTSEC passes use `claude-sonnet-5-5` now, and Fable and the Arbiter both use
+INTSEC passes use `claude-opus-5-6` now, and Fable and the Arbiter both use
 `gpt-6.3-astra`.
 
 ## The value is in the proof
