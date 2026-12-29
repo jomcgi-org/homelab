@@ -199,9 +199,9 @@ type Bridge struct {
 	// Servers runs the turns of each server in Config.ServerAgents on its
 	// agent, in one persistent session per channel, keyed by channel ID.
 	Servers map[string]SessionAgent
-	// Images downloads the images a server agent turn sends with its
-	// prompt (HOME-939); nil sends none. Only server agents get them: they
-	// run on the Hermes harness, and the operator's Codex harness takes none.
+	// Images downloads the images that a server agent turn (HOME-939) or an
+	// OpenRouter turn sends with its prompt, and the text files in the prompt of
+	// an OpenRouter turn; nil sends none. The operator's Codex harness takes none.
 	Images *ImageFetcher
 	// Explorer runs explore blocks on the explorer Agent and Repos checks
 	// that their repositories are public. When Repos is a RepoSearcher, it
@@ -737,14 +737,15 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		// reaches the normal agent: not its text, not its images.
 		m.Referenced = nil
 	}
-	// A server agent sees the message's images and the replied-to
-	// message's, in that order (HOME-939). Bosun's agent gets text only,
-	// and so does the gloves-off model: abliteration.ai answers 400 to an
-	// image (docs.abliteration.ai, "Images").
+	// A server agent and an OpenRouter turn see the message's images and the
+	// replied-to message's, in that order (HOME-939). An OpenRouter turn also
+	// reads their text files. The gloves-off model gets text only:
+	// abliteration.ai answers 400 to an image (docs.abliteration.ai, "Images").
 	var images []TurnImage
-	var missed []string
+	var textFiles []TurnTextFile
+	var missed, missedText []string
 	_, server := b.Servers[m.GuildID]
-	if server && b.Images != nil {
+	if openRouter := b.Config.OpenRouter != nil; (server || openRouter) && b.Images != nil {
 		as := m.Attachments
 		if r := m.Referenced; m.Type == 19 && r != nil {
 			as = append(append([]Attachment(nil), as...), r.Attachments...)
@@ -752,10 +753,20 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		if gloves {
 			missed = imageNames(as)
 		} else {
-			images, missed = b.Images.Fetch(ctx, as)
+			// Share one aggregate deadline across all attachment downloads so slow
+			// CDN responses never stall a turn for minutes.
+			fetchCtx, cancelFetch := context.WithTimeout(ctx, attachmentFetchTimeout)
+			images, missed = b.Images.Fetch(fetchCtx, as)
+			if !server {
+				textFiles, missedText = b.Images.FetchTextFiles(fetchCtx, as)
+			}
+			cancelFetch()
 		}
 		if len(missed) > 0 && !gloves {
 			l.WarnContext(ctx, "images not attached", "count", len(missed))
+		}
+		if len(missedText) > 0 {
+			l.WarnContext(ctx, "text files not attached", "count", len(missedText))
 		}
 	}
 	if r := m.Referenced; r != nil {
@@ -794,6 +805,8 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		prompt = JoeNote + "\n\n" + prompt // Trusted bridge instruction.
 	}
 	prompt = withImages(prompt, images, missed)
+	// Only the prompt holds the text files: no recall query, memory or archive.
+	prompt = withTextFiles(prompt, textFiles, missedText)
 	if fresh && len(since) > 0 {
 		prompt = SeedNote + "\n\n" + prompt // Trusted bridge instruction.
 	}
@@ -829,7 +842,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 			guildID: m.GuildID, channelID: m.ChannelID, messageID: m.ID,
 			authorID: m.Author.ID, authorName: m.Author.Username, operator: operator, scope: scope,
 		})
-		answer, err = b.Agent.Turn(agentCtx, m.ID, prompt)
+		answer, err = b.Agent.Turn(withTurnImages(agentCtx, images), m.ID, prompt)
 	}
 	record.agent = time.Since(start)
 	liveID, edits := live.finish()
