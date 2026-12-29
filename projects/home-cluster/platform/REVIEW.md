@@ -28,7 +28,9 @@ boundary: a rule below broken on them is critical.
   - `t3-authentik-oidc` targets only the `t3` route on `t3.jomcgi.dev`.
     It uses the shared Authentik OIDC settings with the exact T3 callback,
     requires MFA and membership in the Authentik admin group, and denies
-    other groups. Its sole backend is `t3/t3-relay:8080`. The Gateway policy
+    other groups. `/pair-me` may mint a pairing token for that signed-in admin,
+    so pairing is no second factor on this route 
+    ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2810#comment-41030)). Its sole backend is `t3/t3-relay:8080`. The Gateway policy
     must deny T3 if the route policy is absent. Publish the hostname only
     after the admission guard, node-1 socket and relay are verified live
     ([HOME-681](https://factory-plan.jomcgi.dev/factory/issue/HOME-681)).

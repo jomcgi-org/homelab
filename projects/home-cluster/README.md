@@ -687,12 +687,20 @@ denies a non-relay socket mount.
 The relay mounts only the dedicated socket directory and has no network egress.
 T3 listens on `127.0.0.1:3773`. Tailscale Serve uses that listener for mobile.
 
+Open `https://t3.jomcgi.dev/pair-me` to pair a browser. Sign-in with Authentik
+is enough: the relay passes the request to `/run/t3-cluster/pair.sock`, where
+the operator node mints a token for one minute and redirects to the pair page. The same
+installer adds this socket. The journal of the `t3-pair@` units records each
+token ID and client, and `t3 auth session list` and `t3 auth session revoke`
+remove a browser.
+
 Before use, check that unauthenticated requests to the UI, API and WebSocket
 start sign-in, and that an authenticated `factory-operators` account without
 `authentik Admins` receives 403. Confirm that an admin can pair and reconnect
 from the browser, and that mobile pairing still works. To withdraw the
 cluster relay, use `sudo systemctl disable --now t3-cluster.socket` and
-`sudo systemctl stop t3-cluster.service`. Revert the Git change to withdraw
+`sudo systemctl stop t3-cluster.service`. To withdraw only the pair-me link,
+use `sudo systemctl disable --now t3-pair.socket`. Revert the Git change to withdraw
 the route and DNS.
 
 ### kubectl through Authentik

@@ -95,7 +95,17 @@ py_test(
         "install-t3-socket.sh",
         "t3-cluster.service",
         "t3-cluster.socket",
+        "t3-pair.py",
+        "t3-pair.socket",
+        "t3-pair@.service",
     ],
+    deps = ["@pip//pytest"],
+)
+
+py_test(
+    name = "t3_pair_test",
+    srcs = ["t3_pair_test.py"],
+    data = ["t3-pair.py"],
     deps = ["@pip//pytest"],
 )
 

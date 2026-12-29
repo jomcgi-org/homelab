@@ -37,12 +37,18 @@ elif command == "groupadd" and args == ["--system", "--gid", "65532", "t3-relay"
         sys.exit(4)
     with groups.open("a") as stream:
         stream.write(entry + "\\n")
+elif command == "install" and args == ["-d", "-m", "0755", "/usr/local/lib/t3-pair"]:
+    pass
+elif command == "install" and args[-1] == "/usr/local/lib/t3-pair/":
+    assert Path(args[2]).is_file()
+elif command == "install" and args[2].endswith("t3-pair.socket"):
+    assert all(Path(path).is_file() for path in args[2:-1])
 elif command == "install" and args[:2] == ["-m", "0644"]:
     assert "SocketGroup=t3-relay" in Path(args[2]).read_text().splitlines()
     assert args[3:] == [str(Path(args[2]).with_suffix(".service")), "/etc/systemd/system/"]
 elif command == "systemctl" and args == ["daemon-reload"]:
     pass
-elif command == "systemctl" and args == ["enable", "--now", "t3-cluster.socket"]:
+elif command == "systemctl" and args == ["enable", "--now", "t3-cluster.socket", "t3-pair.socket"]:
     assert entry in groups.read_text().splitlines(), "socket enabled before group creation"
     with (directory / "socket-starts").open("a") as stream:
         stream.write("start\\n")

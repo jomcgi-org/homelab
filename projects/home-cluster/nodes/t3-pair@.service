@@ -1,0 +1,20 @@
+[Unit]
+Description=Mint a one-time T3 pairing link for the factory relay
+CollectMode=inactive-or-failed
+
+[Service]
+User=jomcgi
+ExecStart=/usr/bin/python3 -I /usr/local/lib/t3-pair/t3-pair.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=30
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/jomcgi/.t3/userdata
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+# The CLI reserves a loopback port and asks the running server.
+IPAddressAllow=localhost
