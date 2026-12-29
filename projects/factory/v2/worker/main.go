@@ -42,6 +42,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == experimentCommand {
+		if err := runExperimentCommand(context.Background(), os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "worker %s: %v\n", experimentCommand, err)
+			os.Exit(1)
+		}
+		return
+	}
 	var (
 		configPath                 = flag.String("config", envOr("FACTORY_V2_CONFIG", ""), "Path to worker YAML config file")
 		roleFlag                   = flag.String("role", envOr("FACTORY_V2_ROLE", ""), "Worker role (author-runner|reviewer-runner|intsec-runner|author-apply|review-apply|intsec-apply)")
@@ -222,33 +229,15 @@ func main() {
 		_ = httpSrv.Shutdown(shutdownCtx)
 	}()
 
-	guardedDC := payloadguard.NewGuardedDataConverter(nil)
-	guardInterceptor := payloadguard.NewInterceptor(guardedDC)
-
-	clientOpts := client.Options{
-		HostPort:      cfg.TemporalAddress,
-		Namespace:     cfg.Namespace,
-		DataConverter: guardedDC,
-		Interceptors:  []interceptor.ClientInterceptor{guardInterceptor},
-	}
-	if cfg.TemporalTLSCert != "" || cfg.TemporalTLSCA != "" {
-		tlsCfg, err := buildTemporalTLS(cfg)
-		if err != nil {
-			logger.Error("configure Temporal TLS failed", "err", err)
-			os.Exit(1)
-		}
-		clientOpts.ConnectionOptions = client.ConnectionOptions{TLS: tlsCfg}
-	}
-
-	temporalClient, err := client.Dial(clientOpts)
+	temporalClient, err := dialTemporal(cfg)
 	if err != nil {
-		logger.Error("dial Temporal failed", "err", err)
+		logger.Error("connect to Temporal failed", "err", err)
 		os.Exit(1)
 	}
 	defer temporalClient.Close()
 
 	workerOpts := worker.Options{
-		Interceptors: []interceptor.WorkerInterceptor{guardInterceptor},
+		Interceptors: []interceptor.WorkerInterceptor{payloadguard.NewInterceptor(payloadguard.NewGuardedDataConverter(nil))},
 	}
 	if err := versioning.Apply(&workerOpts, versioning.Options{
 		BuildID:                 cfg.BuildID,
@@ -799,6 +788,29 @@ func buildReviewApplyActivities(cfg roles.Config) *review.ReviewApplyActivities 
 			Semgrep:               semgrepCfg,
 		},
 	}
+}
+
+// dialTemporal connects with the certificate and the payload guard of a worker.
+func dialTemporal(cfg roles.Config) (client.Client, error) {
+	guardedDC := payloadguard.NewGuardedDataConverter(nil)
+	opts := client.Options{
+		HostPort:      cfg.TemporalAddress,
+		Namespace:     cfg.Namespace,
+		DataConverter: guardedDC,
+		Interceptors:  []interceptor.ClientInterceptor{payloadguard.NewInterceptor(guardedDC)},
+	}
+	if cfg.TemporalTLSCert != "" || cfg.TemporalTLSCA != "" {
+		tlsCfg, err := buildTemporalTLS(cfg)
+		if err != nil {
+			return nil, fmt.Errorf("configure Temporal TLS: %w", err)
+		}
+		opts.ConnectionOptions = client.ConnectionOptions{TLS: tlsCfg}
+	}
+	c, err := client.Dial(opts)
+	if err != nil {
+		return nil, fmt.Errorf("dial Temporal: %w", err)
+	}
+	return c, nil
 }
 
 func buildTemporalTLS(cfg roles.Config) (*tls.Config, error) {
