@@ -146,6 +146,22 @@ func (s *Store) ListActiveApps(ctx context.Context, guildID string, allowedChann
 SELECT `+appColumns+` FROM bosun_app
 WHERE guild_id = $1::bigint AND channel_id = ANY ($2::bigint[]) AND deleted_at IS NULL
 ORDER BY updated_at DESC, id DESC`, guildID, pq.Array(allowedChannels))
+	return scanApps(rows, err)
+}
+
+// ListAllActiveApps returns the active apps of a server, the last changed one
+// first, also those of private and deleted channels. The caller decides who may
+// see them.
+// invariant: HOME-2798-2
+func (s *Store) ListAllActiveApps(ctx context.Context, guildID string) ([]AppRecord, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+SELECT `+appColumns+` FROM bosun_app
+WHERE guild_id = $1::bigint AND deleted_at IS NULL
+ORDER BY updated_at DESC, id DESC`, guildID)
+	return scanApps(rows, err)
+}
+
+func scanApps(rows *sql.Rows, err error) ([]AppRecord, error) {
 	if err != nil {
 		return nil, err
 	}

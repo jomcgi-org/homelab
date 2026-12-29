@@ -438,6 +438,45 @@ func (p *Places) turnScope(guildID, channelID string) (place turnplace.Place, sc
 	return place, scope, unknown
 }
 
+type channelState int
+
+const (
+	channelStateUnknown channelState = iota
+	channelStateMissing
+	channelStateOpen
+	channelStatePrivate
+)
+
+// channelStateOf reports whether channelID is absent, open, private or
+// unresolved in guildID from the live gateway snapshot. Missing permission data
+// for an existing channel returns channelStateUnknown so callers fail closed.
+// invariant: HOME-2798-2
+func (p *Places) channelStateOf(guildID, channelID string) channelState {
+	if p == nil {
+		return channelStateUnknown
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if !p.live {
+		return channelStateUnknown
+	}
+	pg, ok := p.guilds[guildID]
+	if guildID == "" || !ok || !pg.sent {
+		return channelStateUnknown
+	}
+	c, ok := pg.channels[channelID]
+	if !ok {
+		return channelStateMissing
+	}
+	switch pg.readers(guildID, c) {
+	case allMembers:
+		return channelStateOpen
+	case someMembers:
+		return channelStatePrivate
+	}
+	return channelStateUnknown
+}
+
 // OpenScope returns what another server may recall of a server: only the channels
 // and threads that every member can read. When the bridge does not know the
 // permissions, the scope reads nothing, and unknown is the reason.

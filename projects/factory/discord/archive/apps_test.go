@@ -74,6 +74,12 @@ func TestAppsKeepToTheirServerAndChannels(t *testing.T) {
 		}
 	}
 
+	for guildID, want := range map[string]string{guild: "app 3,app 2,app 1", other: "app 4", "999": ""} {
+		if got, err := s.ListAllActiveApps(ctx, guildID); err != nil || appTitles(got) != want {
+			t.Errorf("all of %s: %q (%v), want %q", guildID, appTitles(got), err, want)
+		}
+	}
+
 	// A change moves the app to the front. Only a title that is there replaces.
 	touched, err := s.TouchApp(ctx, guild, first.RouteID, "")
 	if err != nil || touched.Title != "app 1" || !touched.UpdatedAt.After(first.UpdatedAt) || !touched.CreatedAt.Equal(first.CreatedAt) {
@@ -104,6 +110,9 @@ func TestAppsKeepToTheirServerAndChannels(t *testing.T) {
 	missing("deleted", guild, first.RouteID)
 	if got, _ := s.ListActiveApps(ctx, guild, []string{general}); appTitles(got) != "app 3" {
 		t.Errorf("after the delete: %q", appTitles(got))
+	}
+	if got, err := s.ListAllActiveApps(ctx, guild); err != nil || appTitles(got) != "app 3,app 2" {
+		t.Errorf("all after the delete: %q, %v", appTitles(got), err)
 	}
 }
 

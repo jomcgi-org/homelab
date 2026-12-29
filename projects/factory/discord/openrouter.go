@@ -397,13 +397,22 @@ func runTools(ctx context.Context, tools turnTools, step int, seenIDs map[string
 		if refused != nil {
 			out = map[string]string{"error": refused.text}
 		}
-		text, _ := json.Marshal(out)
-		results = append(results, openRouterMessage{Role: "tool", ToolCallID: call.ID, Content: string(text)})
+		results = append(results, openRouterMessage{Role: "tool", ToolCallID: call.ID, Content: toolResult(out)})
 	}
 	if n := len(c.Message.ToolCalls) - maxOpenRouterToolCallsPerStep; n > 0 {
 		tools.log.InfoContext(ctx, "tool calls refused", "count", n, "reason", errToolCalls.reason)
 	}
 	return append([]openRouterMessage{said}, results...), nil
+}
+
+// toolResult is a result as the model reads it: without the escapes of HTML, which
+// make the page of app_read hard to read and up to six times as long.
+func toolResult(out any) string {
+	var text bytes.Buffer
+	e := json.NewEncoder(&text)
+	e.SetEscapeHTML(false)
+	_ = e.Encode(out)
+	return strings.TrimSuffix(text.String(), "\n")
 }
 
 // complete makes one call and adds its tokens and cost to record.
