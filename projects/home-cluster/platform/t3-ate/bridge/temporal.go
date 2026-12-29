@@ -21,6 +21,12 @@ const (
 	UpdateWorkItemSteer = "work-item-steer"
 	// UpdateWorkItemDecide is the Factory v2 operator /decide Temporal update name.
 	UpdateWorkItemDecide = "work-item-decide"
+	// UpdateFeatureSteer matches projects/factory/v2/worker/workflows.UpdateFeatureSteer.
+	UpdateFeatureSteer = "feature-steer"
+	// UpdateFeatureDecide matches projects/factory/v2/worker/workflows.UpdateFeatureDecide.
+	UpdateFeatureDecide = "feature-decide"
+	// UpdateFactoryOrchestratorSteer matches projects/factory/v2/worker/workflows.UpdateFactorySteer.
+	UpdateFactoryOrchestratorSteer = "factory-orchestrator-human-steer"
 
 	// maxTemporalUpdateBytes matches the Factory v2 16 KiB Temporal payload limit.
 	maxTemporalUpdateBytes = 16 * 1024
@@ -200,12 +206,13 @@ func (c *SDKTemporalClient) SteerWorkflow(ctx context.Context, req protocol.Work
 	if err != nil {
 		return nil, err
 	}
+	updateName, wirePayload := steerUpdateForWorkflow(id, payload)
 	handle, err := c.sdk.UpdateWorkflow(ctx, client.UpdateWorkflowOptions{
 		WorkflowID:   id,
-		UpdateID:     payload.IdempotencyKey,
-		UpdateName:   UpdateWorkItemSteer,
+		UpdateID:     wirePayload.IdempotencyKey,
+		UpdateName:   updateName,
 		WaitForStage: client.WorkflowUpdateStageCompleted,
-		Args:         []any{payload},
+		Args:         []any{wirePayload},
 	})
 	if err != nil {
 		return nil, temporalError("temporal steer update", err)
@@ -234,7 +241,7 @@ func (c *SDKTemporalClient) DecideWorkflow(ctx context.Context, req protocol.Wor
 	handle, err := c.sdk.UpdateWorkflow(ctx, client.UpdateWorkflowOptions{
 		WorkflowID:   id,
 		UpdateID:     payload.IdempotencyKey,
-		UpdateName:   UpdateWorkItemDecide,
+		UpdateName:   decideUpdateForWorkflow(id),
 		WaitForStage: client.WorkflowUpdateStageCompleted,
 		Args:         []any{payload},
 	})
@@ -274,6 +281,30 @@ func temporalError(operation string, err error) error {
 		kind = ErrNotFound
 	}
 	return fmt.Errorf("%w: %s: %v", kind, operation, err)
+}
+
+func steerUpdateForWorkflow(id string, payload temporalSteerPayload) (string, temporalSteerPayload) {
+	switch {
+	case strings.HasPrefix(id, "factory-orchestrator/"):
+		if strings.EqualFold(payload.Action, "steer") {
+			payload.Action = "wake"
+		}
+		return UpdateFactoryOrchestratorSteer, payload
+	case strings.HasPrefix(id, "feature/"):
+		if strings.EqualFold(payload.Action, "steer") {
+			payload.Action = ""
+		}
+		return UpdateFeatureSteer, payload
+	default:
+		return UpdateWorkItemSteer, payload
+	}
+}
+
+func decideUpdateForWorkflow(id string) string {
+	if strings.HasPrefix(id, "feature/") {
+		return UpdateFeatureDecide
+	}
+	return UpdateWorkItemDecide
 }
 
 func validateWorkflowID(raw string) (string, error) {

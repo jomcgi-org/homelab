@@ -363,3 +363,92 @@ func TestTemporalUpdateValidation(t *testing.T) {
 		t.Fatalf("unexpected decoded ack: %+v", ack)
 	}
 }
+
+type fakeUpdateHandle struct {
+	ack temporalUpdateAck
+}
+
+func (h fakeUpdateHandle) WorkflowID() string { return "" }
+func (h fakeUpdateHandle) RunID() string      { return "" }
+func (h fakeUpdateHandle) UpdateID() string   { return h.ack.IdempotencyKey }
+func (h fakeUpdateHandle) Get(_ context.Context, valuePtr interface{}) error {
+	if ptr, ok := valuePtr.(*temporalUpdateAck); ok {
+		*ptr = h.ack
+	}
+	return nil
+}
+
+type recordingTemporal struct {
+	client.Client
+	lastOpts client.UpdateWorkflowOptions
+}
+
+func (r *recordingTemporal) UpdateWorkflow(_ context.Context, opts client.UpdateWorkflowOptions) (client.WorkflowUpdateHandle, error) {
+	r.lastOpts = opts
+	return fakeUpdateHandle{ack: temporalUpdateAck{Accepted: true, IdempotencyKey: opts.UpdateID, Revision: 1}}, nil
+}
+
+func TestTemporalUpdateRoutingByWorkflowPrefix(t *testing.T) {
+	rec := &recordingTemporal{}
+	c := &SDKTemporalClient{namespace: "factory", sdk: rec}
+
+	for _, tc := range []struct {
+		workflowID string
+		action     string
+		wantUpdate string
+		wantAction string
+	}{
+		{"wi/homelab/HOME/HOME-1728", "steer", UpdateWorkItemSteer, "steer"},
+		{"feature/homelab/HOME/HOME-2793", "steer", UpdateFeatureSteer, ""},
+		{"feature/homelab/HOME/HOME-2793", "stop", UpdateFeatureSteer, "stop"},
+		{"factory-orchestrator/homelab", "steer", UpdateFactoryOrchestratorSteer, "wake"},
+		{"factory-orchestrator/homelab", "stop", UpdateFactoryOrchestratorSteer, "stop"},
+	} {
+		t.Run("steer/"+tc.workflowID+"/"+tc.action, func(t *testing.T) {
+			if _, err := c.SteerWorkflow(t.Context(), protocol.WorkflowSteerRequest{
+				WorkflowID:     tc.workflowID,
+				Operator:       "jomcgi",
+				IdempotencyKey: "k-1",
+				Action:         tc.action,
+				Instructions:   "wake up",
+			}); err != nil {
+				t.Fatalf("SteerWorkflow(%s) error: %v", tc.workflowID, err)
+			}
+			if rec.lastOpts.UpdateName != tc.wantUpdate {
+				t.Errorf("UpdateName = %q, want %q", rec.lastOpts.UpdateName, tc.wantUpdate)
+			}
+			if len(rec.lastOpts.Args) != 1 {
+				t.Fatalf("Args len = %d, want 1", len(rec.lastOpts.Args))
+			}
+			gotPayload, ok := rec.lastOpts.Args[0].(temporalSteerPayload)
+			if !ok {
+				t.Fatalf("Args[0] type = %T, want temporalSteerPayload", rec.lastOpts.Args[0])
+			}
+			if gotPayload.Action != tc.wantAction {
+				t.Errorf("wire Action = %q, want %q", gotPayload.Action, tc.wantAction)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		workflowID string
+		wantUpdate string
+	}{
+		{"wi/homelab/HOME/HOME-1728", UpdateWorkItemDecide},
+		{"feature/homelab/HOME/HOME-2793", UpdateFeatureDecide},
+	} {
+		t.Run("decide/"+tc.workflowID, func(t *testing.T) {
+			if _, err := c.DecideWorkflow(t.Context(), protocol.WorkflowDecideRequest{
+				WorkflowID:     tc.workflowID,
+				Operator:       "jomcgi",
+				IdempotencyKey: "k-2",
+				Decision:       "approve",
+			}); err != nil {
+				t.Fatalf("DecideWorkflow(%s) error: %v", tc.workflowID, err)
+			}
+			if rec.lastOpts.UpdateName != tc.wantUpdate {
+				t.Errorf("UpdateName = %q, want %q", rec.lastOpts.UpdateName, tc.wantUpdate)
+			}
+		})
+	}
+}
