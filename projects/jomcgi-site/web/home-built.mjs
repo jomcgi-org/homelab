@@ -55,9 +55,8 @@ export function checkHome(dist) {
   );
   assert.deepEqual(
     [...find(".home").children].map((node) => node.className),
-    ["home-margin", "home-title", "home-plate", "home-lists"],
+    ["home-title", "home-plate", "home-lists"],
   );
-  assert.equal(find(".home-brand").textContent, "jomcgi.dev");
   assert.equal(find(".home-clock").textContent, "--:--:--");
   const order = JSON.parse(source.match(/const ORDER = (\[[^;]+\]);/)[1]);
   const legends = [...source.matchAll(/legend: "([^"]+)"/g)].map(

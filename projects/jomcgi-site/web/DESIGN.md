@@ -70,7 +70,9 @@ A column of numbers and a count that changes have tabular figures.
 - The title is the first thing under the nav. Secondary navigation never
   pushes the title off a phone screen: it becomes one row.
 - The home page has no site header. Its list of sections is the `Site` nav, so
-  each listed section has a row there, and the blog has "All posts".
+  each listed section has a row there, and the blog has "All posts". The clock
+  and the switch of the scheme are in its title block, under the contact links.
+- With a mouse, the home page fits a window of 1280 by 720 with no scroll.
 - A scroll stops at the top and at the end of a page, with no bounce. A scroll
   up does not scatter the portrait of the home page.
 - Each corner is 2px (`--radius-*`). A control, a chip, a panel and a switch

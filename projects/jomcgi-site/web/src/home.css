@@ -27,22 +27,10 @@
   max-width: none;
 }
 
-/* The margin line: the name of the sheet at the left, the time at the right. */
-.home-margin {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-3);
-  margin-bottom: var(--spacing-2);
-  font-size: 0.875rem;
-  line-height: 1.4;
-}
-.home-brand {
-  margin-right: auto;
-  font-size: 1rem;
-  font-weight: 600;
-}
 .home-clock {
   font-family: var(--font-family-code);
+  font-size: 0.875rem;
+  line-height: 1.4;
   color: var(--color-text-secondary);
 }
 .home-scheme {
@@ -180,12 +168,26 @@
   overflow-x: clip;
 }
 
-.home-contact {
+/* The side cell of the title block: the ways to reach Joe, then the time and
+ * the switch of the scheme. On a phone it is one row under the words, and on a
+ * very narrow one the time takes a second row. */
+.home-aside {
   display: flex;
-  gap: var(--spacing-6);
+  flex-wrap: wrap;
   margin: 0 4px 4px;
   padding-inline: calc(var(--spacing-4) - 4px);
   border-top: 1px solid var(--color-border-emphasized);
+}
+.home-contact {
+  display: flex;
+  gap: var(--spacing-5);
+}
+.home-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-height: 2.75rem;
+  margin-left: auto;
 }
 .home-contact a {
   display: inline-flex;
@@ -393,7 +395,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: var(--spacing-8);
   }
-  .home > :is(.home-margin, .home-title) {
+  .home > .home-title {
     grid-column: 1 / -1;
   }
   .home-title {
@@ -404,12 +406,22 @@
     min-height: calc(clamp(2rem, 5vw, 3.25rem) * 1.1 + 3.65rem);
     margin: var(--spacing-6) var(--spacing-8) var(--spacing-5) var(--spacing-6);
   }
-  .home-contact {
-    display: block;
+  .home-aside {
+    flex-flow: column;
+    justify-content: space-evenly;
     margin: 4px 4px 4px 0;
-    padding: var(--spacing-5) var(--spacing-6);
+    padding: var(--spacing-1) var(--spacing-6) var(--spacing-3);
     border-top: 0;
     border-left: 1px solid var(--color-border-emphasized);
+  }
+  .home-contact {
+    display: block;
+  }
+  /* The time starts on the edge of the links, at the foot of the cell. */
+  .home-tools {
+    justify-content: space-between;
+    min-height: 0;
+    margin: var(--spacing-2) 0 0;
   }
   .home-plate,
   .home-lists {
@@ -437,11 +449,19 @@
 /* The title block answers a row, so the row does not show its note. A screen
  * reader still has the note, one time. */
 @media (hover: hover) and (min-width: 761px) {
+  /* The side cell is not taller than the words, and the page fits a window of
+   * 1280 by 720 with no scroll. */
+  .home-aside {
+    padding-block: var(--spacing-1);
+  }
+  .home-tools {
+    margin-top: 0;
+  }
   .home-contact a {
-    min-height: 2.25rem;
+    min-height: 1.75rem;
   }
   .home-face {
-    padding-block: 1rem;
+    padding-block: 0.75rem;
   }
   .home-note {
     position: absolute;
@@ -494,9 +514,6 @@
   }
   .home > .home-lists {
     animation: none;
-  }
-  .home > .home-margin {
-    animation-delay: 30ms;
   }
   .home > .home-plate {
     animation-delay: 90ms;
