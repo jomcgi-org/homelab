@@ -6,6 +6,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 package(default_visibility = ["//visibility:public"])
 
 exports_files([
+    "ate-remote-test.sh",
     "ci",
     "oci_push_layout.py",
     "source_ratchet.py",
@@ -127,6 +128,12 @@ sh_test(
         "//bazel/tools/format/document_bundles:check_bundles.py",
         "//bazel/tools/git:check-commit-msg-ascii.sh",
     ],
+)
+
+sh_test(
+    name = "ate_remote_test_test",
+    srcs = ["ate_remote_test_test.sh"],
+    data = ["ate-remote-test.sh"],
 )
 
 sh_test(

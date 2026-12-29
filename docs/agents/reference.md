@@ -10,7 +10,7 @@ ci              # lint changed files + selective regen + remote Linux test
 ci lint         # format only files changed vs origin/main
 ci regen        # generators only, and only when inputs changed
 ci ratchet      # commit titles, chart versions, source patterns, invariant markers, content scan
-ci test         # affected tests through NativeLink or BuildBuddy
+ci test         # affected tests through NativeLink, ATE or BuildBuddy
 ci test -- //...  # explicit full-suite escape hatch
 
 helm template <rel> projects/<svc>/chart/ -f projects/<svc>/deploy/values.yaml
@@ -24,6 +24,16 @@ helm template <rel> projects/<svc>/chart/ -f projects/<svc>/deploy/values.yaml
   and `${KUBECONFIG:-$HOME/.kube/factory-sessions.yaml}` are present (starting a
   temporary port forward to `pod/nativelink-session-forward-0`). Otherwise it
   uses BuildBuddy. Set `CI_TEST_BACKEND=bb` to force BuildBuddy.
+- `CI_TEST_BACKEND=ate ci test` uses a warm remote session. For explicit
+  targets, append `-- //pkg:target`. Install the client with
+  `go install github.com/jomcgi-org/ate-ci-runner/cmd/ate-ci-runner@v0.8.0`
+  or set `ATE_CI_RUNNER_BIN`. By default, `ci` uses the session kubeconfig
+  above to forward a local port to `ate-system/bazel-remote-session-forward-0`.
+  Set `CI_ATE_REMOTE_SERVER` or `ATE_REMOTE_SERVER` to connect directly.
+  If the server requires authentication, `ci` passes `CI_ATE_REMOTE_TOKEN`
+  or `ATE_REMOTE_TOKEN` as `--token`, visible in local process arguments.
+  Set `CI_ATE_REMOTE_SESSION` to name the session or `CI_ATE_REMOTE_REFRESH=1`
+  to replace its sandbox with a fork of the latest snapshot.
 - Use `ci`, not bare `bazel` or `bazelisk`: a Mac has no matching remote
   executors. `bb remote` is allowed, but a direct call gets neither the runner
   image of PR CI nor the generated BUILD files: for tests, use

@@ -629,6 +629,91 @@ read -r pid forward_args <"$TRACE.forward"
 [[ "$forward_args" == "$TMP/native-config -n nativelink port-forward pod/nativelink-session-forward-0 :50051" ]]
 if kill -0 "$pid" 2>/dev/null; then fail auto_forward "kubectl still running"; fi
 
+# Use the same isolated CLI harness as NativeLink. ATE needs no local Bazel.
+unset CI_ATE_REMOTE_SERVER ATE_REMOTE_SERVER CI_ATE_REMOTE_TOKEN ATE_REMOTE_TOKEN
+unset ATE_CI_RUNNER_BIN CI_ATE_REMOTE_SESSION CI_ATE_REMOTE_REFRESH
+ln -s "$(command -v mkfifo)" "$wrapper_bin/mkfifo"
+ate_bin="$TMP/ate-bin"
+mkdir -p "$ate_bin"
+cat >"$ate_bin/ate-ci-runner" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"$TRACE"
+if [[ -n "${INTERRUPT:-}" ]]; then
+	echo "$$" >"$TRACE.client"
+	kill -s "$INTERRUPT" "$PPID"
+	exec sleep 30
+fi
+cat "$BB_FIXTURE"
+exit "${TEST_STATUS:-0}"
+EOF
+cat >"$ate_bin/kubectl" <<'EOF'
+#!/usr/bin/env bash
+echo "$$ $KUBECONFIG $*" >"$TRACE.forward"
+if [[ "${FAIL_FORWARD:-0}" == 1 ]]; then
+	echo "forward refused" >&2
+	exit 1
+fi
+echo 'Forwarding from 127.0.0.1:43211 -> 8080'
+exec sleep 30
+EOF
+chmod +x "$ate_bin"/*
+ate_case() {
+	local name="$1" want="$2"
+	shift 2
+	NATIVE_PATH="${ATE_PATH:-$ate_bin:$STUB_BIN:$PATH}" native_case "$name" "$want" ate "" "$@"
+	[[ ! -f "$TRACE.bb" ]]
+}
+ate_command=(-- ./bazel/tools/ci/ate-remote-test.sh resolved-merge-base)
+server=https://ate.example.invalid
+CI_BASE_REF=origin/feature MERGE_BASE_LOG="$TMP/ate-base" CI_ATE_REMOTE_SERVER="$server" ate_case ate_affected 0
+grep -qx 'merge-base origin/feature HEAD' "$TMP/ate-base"
+diff -u <(printf '%s\n' exec --server "$server" --base origin/feature "${ate_command[@]}") "$TRACE"
+[[ ! -f "$TRACE.forward" ]]
+
+fixture_token=sample
+ATE_CI_RUNNER_BIN="$ate_bin/ate-ci-runner" ATE_PATH="$wrapper_bin" CI_ATE_REMOTE_SERVER="$server" \
+	ATE_REMOTE_SERVER=http://unused.invalid CI_ATE_REMOTE_TOKEN="$fixture_token" ATE_REMOTE_TOKEN="$server" \
+	CI_ATE_REMOTE_SESSION=work-1 CI_ATE_REMOTE_REFRESH=1 ate_case ate_explicit 0 -- //pkg:a '//pkg:two words'
+diff -u <(printf '%s\n' exec --server "$server" --base origin/main --token "$fixture_token" \
+	--session work-1 --refresh "${ate_command[@]}" //pkg:a '//pkg:two words') "$TRACE"
+if grep -qF "$fixture_token" "$TRACE.out"; then fail ate_explicit "logged the token"; fi
+ATE_REMOTE_SERVER="$server" ATE_REMOTE_TOKEN="$fixture_token" TEST_STATUS=124 ate_case ate_cli_defaults 124
+diff -u <(printf '%s\n' exec --server "$server" --base origin/main --token "$fixture_token" "${ate_command[@]}") "$TRACE"
+
+CI_ATE_REMOTE_SERVER="$server" FIXTURE=/dev/null ate_case ate_missing_summary 1
+grep -qF '#4118' "$TRACE.out"
+printf '%s\n' 'affected-targets: no changes, nothing to test' \
+	'ci-local-affected: no Bazel targets affected; skipping bazel test' >"$TMP/ate-empty"
+CI_ATE_REMOTE_SERVER="$server" FIXTURE="$TMP/ate-empty" ate_case ate_empty 0
+CI_ATE_REMOTE_SERVER="$server" FIXTURE="$TMP/ate-empty" CI_CHANGED_FILE=changed.sh ate_case ate_missed_changes 1
+grep -qF 'nothing was verified' "$TRACE.out"
+ATE_PATH="$wrapper_bin" ate_case ate_missing_client 1
+grep -qF 'go install github.com/jomcgi-org/ate-ci-runner/cmd/ate-ci-runner@v0.8.0' "$TRACE.out"
+grep -qF ATE_CI_RUNNER_BIN "$TRACE.out"
+FAIL_MERGE_BASE=1 ate_case ate_missing_base 1
+[[ ! -s "$TRACE" && ! -f "$TRACE.forward" ]]
+grep -qF 'cannot find the merge base' "$TRACE.out"
+FAIL_FORWARD=1 ate_case ate_forward_failure 1
+[[ ! -s "$TRACE" ]]
+grep -qF 'forward refused' "$TRACE.out"
+grep -qF CI_ATE_REMOTE_SERVER "$TRACE.out"
+for exit_code in 0 3 125; do
+	TEST_STATUS="$exit_code" ate_case "ate_forward_$exit_code" "$exit_code"
+	diff -u <(printf '%s\n' exec --server http://127.0.0.1:43211 --base origin/main "${ate_command[@]}") "$TRACE"
+	read -r pid forward_args <"$TRACE.forward"
+	[[ "$forward_args" == "$TMP/native-config -n ate-system port-forward pod/bazel-remote-session-forward-0 :8080" ]]
+	if kill -0 "$pid" 2>/dev/null; then fail ate_forward "kubectl still running"; fi
+done
+for signal in TERM INT; do
+	want=143
+	[[ "$signal" != INT ]] || want=130
+	INTERRUPT="$signal" ate_case "ate_signal_$signal" "$want"
+	read -r pid _ <"$TRACE.forward"
+	if kill -0 "$pid" 2>/dev/null || kill -0 "$(cat "$TRACE.client")" 2>/dev/null; then
+		fail "ate_signal_$signal" "left a process running"
+	fi
+done
+
 cat >"$TMP/singular_green_run" <<'EOF'
 INFO: Analyzed 1 target
 Executed 1 out of 1 test: 1 test passes.
