@@ -17,6 +17,8 @@ tests:
         values: "0+10x10"
       - series: 'session_mesh_revocation_cut_ms_bucket{le="+Inf"}'
         values: "0+10x10"
+      - series: 'session_mesh_envoy_lease_valid{instance="mesh-0"}'
+        values: "1x10"
       - series: 'session_mesh_idp_propagation_lag_ms{instance="mesh-0"}'
         values: "2000x10"
       - series: 'session_mesh_wake_circuit_open{instance="mesh-0"}'
@@ -48,6 +50,9 @@ tests:
         exp_alerts: []
       - eval_time: 10m
         alertname: SessionMeshRevocationCutSlow
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SessionMeshEnvoyLeaseDown
         exp_alerts: []
       - eval_time: 10m
         alertname: SessionMeshIdpLagHigh
@@ -84,6 +89,8 @@ tests:
         values: "0+10x10"
       - series: 'session_mesh_revocation_cut_ms_bucket{le="+Inf"}'
         values: "0+10x10"
+      - series: 'session_mesh_envoy_lease_valid{instance="mesh-0"}'
+        values: "0x10"
       - series: 'session_mesh_idp_propagation_lag_ms{instance="mesh-0"}'
         values: "15000x10"
       - series: 'session_mesh_wake_circuit_open{instance="mesh-0"}'
@@ -130,6 +137,18 @@ tests:
               threshold: "15000"
               graph: "histogram_quantile(0.99, sum by (le) (rate(session_mesh_revocation_cut_ms_bucket[5m])))"
               runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshRevocationCutSlow"
+      - eval_time: 10m
+        alertname: SessionMeshEnvoyLeaseDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: mesh-0
+            exp_annotations:
+              summary: "Envoy has had no lease from mesh-0 for 1 minute, so it refuses every request (MESH-8)"
+              action: "Check the session-mesh control plane log for envoy_module lines, then the control socket and route authority."
+              threshold: "1"
+              graph: "min(session_mesh_envoy_lease_valid)"
+              runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshEnvoyLeaseDown"
       - eval_time: 10m
         alertname: SessionMeshIdpLagHigh
         exp_alerts:

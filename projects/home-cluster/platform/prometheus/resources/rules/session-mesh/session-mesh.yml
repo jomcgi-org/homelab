@@ -21,6 +21,17 @@ groups:
           threshold: "15000"
           graph: "histogram_quantile(0.99, sum by (le) (rate(session_mesh_revocation_cut_ms_bucket[5m])))"
           runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshRevocationCutSlow"
+      - alert: SessionMeshEnvoyLeaseDown
+        expr: session_mesh_envoy_lease_valid == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Envoy has had no lease from {{ $labels.instance }} for 1 minute, so it refuses every request (MESH-8)'
+          action: "Check the session-mesh control plane log for envoy_module lines, then the control socket and route authority."
+          threshold: "1"
+          graph: "min(session_mesh_envoy_lease_valid)"
+          runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshEnvoyLeaseDown"
       - alert: SessionMeshIdpLagHigh
         expr: max(session_mesh_idp_propagation_lag_ms) > 10000
         labels:

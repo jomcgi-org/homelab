@@ -1,0 +1,13 @@
+{
+  "graph": "min(session_mesh_envoy_lease_valid)",
+  "check": "min(session_mesh_envoy_lease_valid)",
+  "condition": "ge",
+  "limit": 1,
+  "steps": "Check the session-mesh control plane logs for envoy_module errors, verify the shared UDS control socket mount (/run/mesh-envoy/control.sock), and confirm route-store authority health (MESH-8).",
+  "links": [
+    {
+      "label": "session-mesh Envoy dynamic module",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/session-mesh/envoy-module/README.md"
+    }
+  ]
+}

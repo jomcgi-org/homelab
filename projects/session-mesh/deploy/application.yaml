@@ -114,6 +114,10 @@ spec:
                 port: 8080
                 adminPort: 9901
                 xffNumTrustedHops: 1
+                dynamicModule:
+                  enabled: true
+                  fastPath: true
+                  upstreamClusterAddress: "atenet-router.ate-system.svc"
                 resources:
                   requests:
                     cpu: "50m"
