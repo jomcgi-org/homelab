@@ -164,7 +164,7 @@ A review or scan turn writes `coverage.json`: a status, the target, inspected an
 - The coverage is `complete`, with no skipped file and no degraded reason over every target file.
 - A claim of the child itself, such as `closure_eligible: true`, has no effect.
 
-`author-apply` checks only the coverage of the review before the push. The gate is the review after the push, and it does not use a result of the first one yet.
+`author-apply` runs the same `FACT-10` bundle check (including the committed manifest digest and commit/tree match) before it stores pre-push findings in `candidate_review_v1`. `review-apply` can reuse those findings when `basis_hash` and the reread GitHub facts match, and still computes the verdict, gates and model checks itself.
 
 ### Session resume
 
@@ -224,7 +224,7 @@ stateDiagram-v2
 - **Fresh at each publish:** the rules and the invariants on the base branch, required checks, human gates, approval of the exact head (`FACT-11`), merge-group checks and the model runs that the review names. When the PR, its rules or its invariants changed after the review read them, there is no check, and the run reads the PR again.
 - **Hold:** the merge queue does not wait for a turn. So a check that passes fails before the next turn, or during it, when the PR needs a person.
 - **Failures:** after an outage the same round starts again in 1 to 10 minutes, or at the next signal. After 3 turns in a row without a complete report, the check says "No review report", and the next turn comes after a longer wait.
-- **Reuse:** `candidate_review_v1` stores the findings of a review. It reuses findings only, and never a verdict or an approval. One prompt builder serves both reviews, and it leaves out the PR number, the URL and the pull ref. The two reviews do not share a result yet, because only the work item sets the binding name that `basis_hash` covers.
+- **Reuse:** `candidate_review_v1` stores the findings of a review. It reuses findings only, and never a verdict or an approval. One prompt builder serves both reviews, and it leaves out the PR number, the URL and the pull ref. The review after the push uses the findings of the review before it when both have the same `basis_hash`. A trusted comment on the PR, or a change of its rules on `main`, starts a new review.
 - **Rules (`FACT-9`):** the root `AGENTS.md` and `REVIEW.md`, and the `REVIEW.md` of each directory above a changed path, also above the old path of a rename. An `Includes:` line adds more files, 10 for each file and five levels deep. All are from the base branch. A failed read stops the review, and so does a changed path with `..` or a control character.
 - **`basis_hash`:** covers each input that can change a review: repository, role, model, effort, image, prompts, title, body, verified maintainer, trusted comments, base rules, invariants at the merge base, prior findings and scope (`v2/worker/review/basis.go`). No caller fills in the effort, the image or the prior findings yet. The commit, tree, branch, merge base and author App must match too, and the coverage must be complete. Any difference starts a new review.
 

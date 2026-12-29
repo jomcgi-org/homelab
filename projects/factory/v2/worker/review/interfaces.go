@@ -37,12 +37,17 @@ type GitHubWriter interface {
 	UpsertReviewComment(ctx context.Context, owner, repo string, prNumber int, req CommentWrite) (int64, error)
 }
 
+// BlobReader reads the blobs of a turn.
+type BlobReader interface {
+	GetBlob(ctx context.Context, turnID, name string) ([]byte, error)
+}
+
 // ArtifactsStore accesses factory-artifacts internal storage endpoints for
 // turn input staging, committed blob reading, candidate_review_v1 caching,
 // and shadow-diff persistence.
 type ArtifactsStore interface {
+	BlobReader
 	PutInput(ctx context.Context, turnID, name string, data []byte, contentType string) (activities.InputRef, error)
-	GetBlob(ctx context.Context, turnID, name string) ([]byte, error)
 	FetchCandidate(ctx context.Context, basisHash string) (*CandidateReview, bool, error)
 	SaveCandidate(ctx context.Context, cand CandidateReview) error
 	RecordShadowDiff(ctx context.Context, rec ShadowDiffRecord) (string, error)

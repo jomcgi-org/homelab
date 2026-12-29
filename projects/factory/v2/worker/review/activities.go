@@ -24,14 +24,17 @@ import (
 	"time"
 
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/temporal"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 )
 
 const (
-	defaultPromptRevision = "v2-1"
-	reviewCommentMarker   = "<!-- factory-review-v2 -->"
+	reviewCommentMarker = "<!-- factory-review-v2 -->"
+
+	// patchPath is the combined diff in the workspace of the reviewer.
+	patchPath = ".factory-review/pr.patch"
 
 	// helmDiffMarker starts the comment that CI posts from a person's account.
 	helmDiffMarker = "<!-- helm-manifest-diff -->"
@@ -39,6 +42,10 @@ const (
 	// maxTargetFilesBytes leaves room in a 16 KiB payload for its other fields.
 	maxTargetFilesBytes = 8 * 1024
 )
+
+// ErrorTypeChangedPath is the type of the error for a PR with a path that names no
+// file of a repository. Only a new commit can change that.
+const ErrorTypeChangedPath = "InvalidChangedPath"
 
 type reviewModelSpec struct {
 	name   string
@@ -127,7 +134,7 @@ func (a *ReviewApplyActivities) rulesFilePaths() []string {
 func (a *ReviewApplyActivities) basisHash(in BasisInput, pr *PullRequest, files []PullRequestFile, trusted []BasisComment) string {
 	in.ReviewerRole = firstNonEmpty(in.ReviewerRole, "reviewer")
 	in.Model = firstNonEmpty(in.Model, a.ReviewerModel, "default")
-	in.SystemPrompt, in.PromptRevision, in.ModelCheckConfig = a.SystemPrompt, defaultPromptRevision, "disabled"
+	in.SystemPrompt, in.PromptRevision, in.ModelCheckConfig = a.SystemPrompt, ReviewPromptVersion, BasisModelCheckConfig
 	in.Title, in.Body, in.TrustedComments = pr.Title, pr.Body, trusted
 	for _, f := range files {
 		in.ReviewScope = append(in.ReviewScope, BasisScopeFile{
@@ -316,7 +323,7 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 	// Read authoritative base-branch rules & merge-base invariant files (FACT-9).
 	rulesMap, _, err := a.readBaseRules(ctx, in.Owner, in.Repo, pr.BaseRef, files)
 	if err != nil {
-		return PrepareReviewResult{}, fmt.Errorf("read base rules: %w", err)
+		return PrepareReviewResult{}, baseRulesError(err)
 	}
 	res.RulesDigest = ComputeDigest(rulesMap)
 
@@ -541,7 +548,7 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 
 	rulesMap, rulesExcerpts, err := a.readBaseRules(ctx, in.Owner, in.Repo, pr.BaseRef, files)
 	if err != nil {
-		return StageReviewInputsResult{}, fmt.Errorf("read base rules: %w", err)
+		return StageReviewInputsResult{}, baseRulesError(err)
 	}
 	rulesDigest := ComputeDigest(rulesMap)
 	trusted := filterTrustedComments(a.Policy, comments)
@@ -609,6 +616,61 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 	}, nil
 }
 
+// combinedPatch joins the diffs of the files, in the order of their paths.
+func combinedPatch(files []PullRequestFile) string {
+	sorted := slices.Clone(files)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Path < sorted[j].Path })
+	var b strings.Builder
+	for _, f := range sorted {
+		if p := strings.TrimSpace(normalizeLineEndings(f.Patch)); p != "" {
+			fmt.Fprintf(&b, "diff --git a/%s b/%s\n%s\n\n", f.Path, f.Path, p)
+		}
+	}
+	return b.String()
+}
+
+// ownsReviewDir says if a change has its own .factory-review. Its checkout can
+// have a symbolic link there, so pr.patch must not go into that checkout.
+func ownsReviewDir(files []PullRequestFile) bool {
+	return slices.ContainsFunc(files, func(f PullRequestFile) bool {
+		return f.Path == ".factory-review" || strings.HasPrefix(f.Path, ".factory-review/")
+	})
+}
+
+// PatchArchive is an untracked.tar.gz with .factory-review/pr.patch alone, for a
+// reviewer with a checkout. It is empty for a change without a diff or one that
+// touches .factory-review.
+func PatchArchive(files []PullRequestFile) ([]byte, error) {
+	if ownsReviewDir(files) {
+		return nil, nil
+	}
+	// turn-agent takes an archive of 8 MiB.
+	const maxPatchBytes = 6 * 1024 * 1024
+	patch := combinedPatch(files)
+	if patch == "" {
+		return nil, nil
+	}
+	if len(patch) > maxPatchBytes {
+		patch = strings.ToValidUTF8(patch[:maxPatchBytes], "") + "\n... (cut; read the files in /workspace)\n"
+	}
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	hdr := &tar.Header{Name: patchPath, Mode: 0o644, Size: int64(len(patch)), ModTime: time.Unix(0, 0).UTC()}
+	if err := tw.WriteHeader(hdr); err != nil {
+		return nil, err
+	}
+	if _, err := tw.Write([]byte(patch)); err != nil {
+		return nil, err
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// buildReviewWorkspaceArchive packs the changed files and their diffs, for a
+// reviewer without the repository.
 func (a *ReviewApplyActivities) buildReviewWorkspaceArchive(
 	ctx context.Context,
 	owner, repo, headSHA string,
@@ -629,7 +691,6 @@ func (a *ReviewApplyActivities) buildReviewWorkspaceArchive(
 
 	var totalRaw int
 	written := 0
-	var patchBuf strings.Builder
 
 	addEntry := func(relPath string, data []byte) error {
 		clean := cleanRepoPath(relPath)
@@ -657,9 +718,6 @@ func (a *ReviewApplyActivities) buildReviewWorkspaceArchive(
 	}
 
 	for _, f := range sortedFiles {
-		if p := strings.TrimSpace(normalizeLineEndings(f.Patch)); p != "" {
-			fmt.Fprintf(&patchBuf, "diff --git a/%s b/%s\n%s\n\n", f.Path, f.Path, p)
-		}
 		if f.Status == "removed" {
 			continue
 		}
@@ -681,8 +739,8 @@ func (a *ReviewApplyActivities) buildReviewWorkspaceArchive(
 		}
 	}
 
-	if patchBuf.Len() > 0 {
-		if err := addEntry(".factory-review/pr.patch", []byte(patchBuf.String())); err != nil {
+	if patch := combinedPatch(files); patch != "" {
+		if err := addEntry(patchPath, []byte(patch)); err != nil {
 			_ = tw.Close()
 			_ = gz.Close()
 			return nil, err
@@ -791,7 +849,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	if in.BasisHash != "" && !in.AuthorApproved {
 		rules, _, err := a.readBaseRules(ctx, in.Owner, in.Repo, pr.BaseRef, files)
 		if err != nil {
-			return VerifyAndPublishResult{}, fmt.Errorf("read base rules: %w", err)
+			return VerifyAndPublishResult{}, baseRulesError(err)
 		}
 		rulesDigest, invariantDigest = ComputeDigest(rules), ComputeDigest(invariants)
 		if in.BasisHash != a.basisHash(BasisInput{
@@ -850,6 +908,9 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		findings, modelRuns = cand.Findings, cand.ModelRuns
 	default:
 		bundle, err := VerifyTurnBundle(ctx, a.Artifacts, in.TurnID, in.ManifestSHA256, compactTargetFiles(files))
+		if err == nil {
+			err = bundle.CheckCommit(pr.HeadSHA, treeSHA)
+		}
 		if err != nil {
 			return VerifyAndPublishResult{}, rejects(fmt.Errorf("FACT-10 turn verification failed: %w", err))
 		}
@@ -1225,6 +1286,17 @@ func (a *ReviewApplyActivities) fetchModelBlobs(ctx context.Context, owner, repo
 
 func (a *ReviewApplyActivities) readBaseRules(ctx context.Context, owner, repo, baseRef string, files []PullRequestFile) (map[string][]byte, []RuleExcerpt, error) {
 	return loadRules(ctx, a.GitHubReader, owner, repo, baseRef, a.rulesFilePaths(), extractChangedPaths(files))
+}
+
+// baseRulesError is the error of readBaseRules. A retry reads the same invalid path
+// again, so that error ends the activity. Temporal looks for the mark only on the
+// outermost error, so do not wrap this one.
+func baseRulesError(err error) error {
+	err = fmt.Errorf("read base rules: %w", err)
+	if errors.Is(err, ErrChangedPath) {
+		return temporal.NewNonRetryableApplicationError(err.Error(), ErrorTypeChangedPath, err)
+	}
+	return err
 }
 
 // evaluateInvariants reads the invariant files of the merge base, and names

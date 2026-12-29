@@ -85,9 +85,18 @@ type canonicalBasisPayload struct {
 	VerifiedAuthor           string              `json:"verified_author,omitempty"`
 }
 
+// BasisModelCheckConfig is the model_check_config of each review. A stored review
+// has no verdict about its models: VerifyAndPublishReview runs them again.
+const BasisModelCheckConfig = "verified-at-publish"
+
 // ComputeBasisHash computes the canonical SHA-256 hex basis_hash for candidate_review_v1.
 // It fails closed (returns "") if required policy/runtime identity fields are absent
 // so incomplete inputs can never match a cached candidate.
+//
+// The review before the push reads the change from Git, and the review after it
+// from GitHub. So the hash leaves out what differs between the two: an empty
+// binding is the name of the repository, a removed file has no SHA, and space
+// around the title and the body does not count.
 func ComputeBasisHash(in BasisInput) string {
 	if strings.TrimSpace(in.Repository) == "" ||
 		strings.TrimSpace(in.Model) == "" ||
@@ -138,6 +147,9 @@ func ComputeBasisHash(in BasisInput) string {
 			Status:       strings.TrimSpace(s.Status),
 			SHA:          strings.TrimSpace(s.SHA),
 		})
+		if last := &scope[len(scope)-1]; last.Status == "removed" {
+			last.SHA = ""
+		}
 	}
 	sort.Slice(scope, func(i, j int) bool {
 		if scope[i].Path != scope[j].Path {
@@ -148,7 +160,7 @@ func ComputeBasisHash(in BasisInput) string {
 
 	payload := canonicalBasisPayload{
 		Schema:                   "candidate_review_v1",
-		Binding:                  strings.TrimSpace(in.Binding),
+		Binding:                  firstNonEmpty(in.Binding, path.Base(in.Repository)),
 		Repository:               strings.ToLower(strings.TrimSpace(in.Repository)),
 		ReviewerRole:             strings.TrimSpace(in.ReviewerRole),
 		Model:                    strings.TrimSpace(in.Model),
@@ -158,8 +170,8 @@ func ComputeBasisHash(in BasisInput) string {
 		PromptRevision:           strings.TrimSpace(in.PromptRevision),
 		PromptFingerprint:        fp,
 		ModelCheckConfig:         strings.TrimSpace(in.ModelCheckConfig),
-		Title:                    normalizeLineEndings(in.Title),
-		Body:                     normalizeLineEndings(in.Body),
+		Title:                    strings.TrimSpace(normalizeLineEndings(in.Title)),
+		Body:                     strings.TrimSpace(normalizeLineEndings(in.Body)),
 		TrustedComments:          comments,
 		RulesDigest:              strings.TrimSpace(in.RulesDigest),
 		MergeBaseInvariantDigest: strings.TrimSpace(in.MergeBaseInvariantDigest),
