@@ -52,7 +52,7 @@ database role and no backend route.
 - **Published posts pass a content gate.** `projects/jomcgi-site/posts/public_content.py`
   fails the posts generator on in-cluster hostnames, private addresses, node
   and brick names, bucket URIs, 1Password references and secret-shaped
-  assignments. The PR content scan in `buildbuddy.yaml` reports the same
+  assignments. The PR content scan in `pr-checks.yml` reports the same
   markers. Only the 1Password admission list may add vault item paths
   ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1515#comment-23162)),
   and only the Home Assistant manifest may add private IPv4 addresses for LAN

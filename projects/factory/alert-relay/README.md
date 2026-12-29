@@ -1,10 +1,9 @@
 # Alert relay image
 
 HOME-335 criterion 4 requires the alert-relay image to build in CI.
-On pull requests and merge-queue candidates, the required `pr-checks` job runs
-`bazel build //bazel/images:push_all --config=ci`. The job log records the
-result of this build for the commit under review. See the
-[CI workflow](../../../buildbuddy.yaml).
+On pull requests and merge-queue candidates, the required `pr-checks` job
+builds the image for the `image_build_test` below. See the
+[CI workflow](../../../.github/workflows/pr-checks.yml).
 
 The [image index](../../../bazel/images/BUILD) includes
 `//projects/factory/alert-relay/image:image.push` in `push_all`.

@@ -42,7 +42,7 @@ py_test(
     ],
 )
 
-# The PR content scan in buildbuddy.yaml imports public_content.py.
+# The PR content scan in pr-checks.yml imports public_content.py.
 exports_files(
     ["public_content.py"],
     visibility = ["//bazel/tools/ci:__pkg__"],

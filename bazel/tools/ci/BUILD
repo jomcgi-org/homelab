@@ -125,8 +125,6 @@ sh_test(
         "ratchets.sh",
         "runner-resources.env",
         "//:buildbuddy.yaml",
-        "//:docs/templates/bundles.yaml",
-        "//bazel/tools/format/document_bundles:check_bundles.py",
         "//bazel/tools/git:check-commit-msg-ascii.sh",
     ],
 )
@@ -168,12 +166,7 @@ sh_test(
 sh_test(
     name = "shared_runners_test",
     srcs = ["shared_runners_test.sh"],
-    data = [
-        "affected-targets.sh",
-        "local-affected-test.sh",
-        "ratchets.sh",
-        "//:buildbuddy.yaml",
-    ],
+    data = ["ratchets.sh"],
 )
 
 py_test(
@@ -228,14 +221,5 @@ sh_test(
     data = [
         "shellcheck_test.sh",
         "@multitool//tools/shellcheck",
-    ],
-)
-
-sh_test(
-    name = "merge_preview_test",
-    srcs = ["merge_preview_test.sh"],
-    data = [
-        "merge-preview.sh",
-        "//:buildbuddy.yaml",
     ],
 )

@@ -645,8 +645,8 @@ access and the chart version commits of CI.
 [`.github/workflows/pr-checks.yml`](../../.github/workflows/pr-checks.yml)
 defines `pr-checks` for PRs and merge groups. The human gate covers the
 workflow and its local actions ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2737#comment-39245)).
-On pushes to `main`, [BuildBuddy](../../buildbuddy.yaml) runs tests, publishes
-images and writes back chart updates. It also runs `factory-merge-preview/*` replays.
+On pushes to `main`, [BuildBuddy](../../buildbuddy.yaml) tests the release
+charts, publishes images and charts, and writes back chart versions.
 
 ### Verdict
 

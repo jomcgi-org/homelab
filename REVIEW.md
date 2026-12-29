@@ -363,8 +363,8 @@ finding still blocks as before.
   - `.github/workflows/pr-checks.yml` and `.github/actions/**`. The gate
     also covers each local action or reusable workflow that `pr-checks` calls
     ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2737#comment-39245)).
-  - `buildbuddy.yaml` controls CI on `main`, image publishing, chart
-    write-back and `factory-merge-preview/*` runs.
+  - `buildbuddy.yaml` controls image and chart publishing and the chart
+    write-back on `main`.
   - `bazel/tools/ci/local-affected-test.sh`, `affected-targets.sh` and
     `ratchets.sh` select tests and run CI checks.
   - `AGENTS.md`

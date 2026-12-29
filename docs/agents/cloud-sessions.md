@@ -18,9 +18,9 @@ enqueue, report the transport blocker and PR state.
 - **State, mergeability, head:** `GET /repos/{owner}/{repo}/pulls/{n}`, fields
   `state`, `mergeable_state` and `head.sha`. Compare `head.sha` with
   `git rev-parse HEAD` after a push.
-- **CI:** `GET /repos/{owner}/{repo}/commits/{sha}/status`, context
-  `pr-checks`. Its `target_url` is the BuildBuddy invocation;
-  `docs/agents/ci-triage.md` says how to read its log without the MCP.
+- **CI:** `GET /repos/{owner}/{repo}/commits/{sha}/check-runs`, name
+  `pr-checks`. It is a GitHub Actions job; `docs/agents/ci-triage.md` says how
+  to read its log.
 
 The proxy also exposes `ccr` routes for what REST lacks, all under
 `/repos/{owner}/{repo}/pulls/{n}/ccr/`:

@@ -1,5 +1,7 @@
 actions:
-  # One required runner for PRs, queue and main. History: bazel/ARCHITECTURE.md#ci-runner-history
+  # Publishes images and charts from main. PR and merge-queue checks run in
+  # .github/workflows/pr-checks.yml. History: bazel/ARCHITECTURE.md#ci-runner-history
+  # The action name is part of the snapshot key, so it stays "pr-checks".
   - name: "pr-checks"
     container_image: "ubuntu-24.04"
     max_retries: 1
@@ -8,40 +10,21 @@ actions:
       cpu: "8"
       memory: "10GB"
       disk: "120GB"
-    # Full history for chart-version and commit guards; see CI runner history.
+    # Full history for chart-version.sh; see CI runner history.
     git_fetch_depth: 0
-    # Shared two-hour ceiling; historical timeout evidence is in CI runner history.
+    # Allows a wide cold image rebuild; see CI runner history.
     timeout: "2h"
     triggers:
-      # Pull requests and merge-queue candidates run on GitHub Actions
-      # (.github/workflows/pr-checks.yml) backed by gVisor-fork + NativeLink RBE.
-      # BuildBuddy stays the main-branch test, image publish, and chart
-      # write-back runner (plus explicit factory-merge-preview/* replays).
       push:
         branches:
-          - "factory-merge-preview/*"
           - "main"
     steps:
       - run: |
           # Any failed stage must stop this single workflow shell.
           set -eu
 
-          # Between-stage samples understate peaks; see CI runner history.
-
-          # ---- snapshot hygiene ------------------------------------------
-          if [[ ${GIT_BRANCH:-} =~ ^factory-merge-preview/([0-9]+)-([0-9a-f]{40})$ ]]; then
-            test "$(git rev-parse HEAD)" = "${BASH_REMATCH[2]}"
-            export GIT_PR_NUMBER="${BASH_REMATCH[1]}" GIT_BASE_BRANCH=main
-          fi
-          finish_checks() {
-            rc=$?
-            rm -rf /home/buildbuddy/workspace/output-base/sandbox/sandbox_stash 2>/dev/null || true
-            if [[ $rc != 0 && ${GIT_BRANCH:-} != factory-merge-preview/* ]]; then
-              ./bazel/tools/ci/merge-preview.sh || true
-            fi
-            exit "$rc"
-          }
-          trap finish_checks EXIT
+          # Keep old sandbox stashes out of the runner snapshot.
+          trap 'rm -rf /home/buildbuddy/workspace/output-base/sandbox/sandbox_stash 2>/dev/null || true' EXIT
 
           workspace_breakdown() {
             echo "WORKSPACE $1:"
@@ -53,6 +36,35 @@ actions:
           echo "DISK pr-checks start:"; df -h /
           workspace_breakdown "pr-checks start"
 
+          # A fork branch can also have the name main, so check the PR number.
+          if ! [ -n "${GIT_BRANCH:-}" ] ||
+             ! [ "${GIT_BRANCH:-}" = "${GIT_REPO_DEFAULT_BRANCH:-}" ] ||
+             ! [ "${GIT_PR_NUMBER:-0}" = "0" ]; then
+            echo "ERROR: this workflow publishes from a push to the default branch only (branch '${GIT_BRANCH:-}', default '${GIT_REPO_DEFAULT_BRANCH:-}', PR '${GIT_PR_NUMBER:-0}')." >&2
+            exit 1
+          fi
+
+          # The run that wrote chart versions back already published this tree.
+          # NUL records preserve filenames; without rename detection a source
+          # outside the allowed paths stays visible.
+          write_back_only() {
+            local path paths
+            mapfile -d '' -t paths < <(git diff --no-renames --name-only -z HEAD~1 HEAD --)
+            wait "$!" || return 1
+            [ "${#paths[@]}" -gt 0 ] || return 1
+            for path in "${paths[@]}"; do
+              [[ "$path" =~ ^projects/([A-Za-z0-9_-]+/)+(chart/Chart\.yaml|deploy/application\.yaml)$ ]] || return 1
+            done
+          }
+          case "$(git log -1 --format=%s)" in
+            "chore(charts): publish"*)
+              if write_back_only; then
+                echo "Version-only chart write-back: nothing to publish."
+                exit 0
+              fi
+              ;;
+          esac
+
           # Registry logins retry with backoff: ghcr.io answered EOF during
           # the GitHub incident of 2026-12-02 (bazel/ARCHITECTURE.md).
           printf '%s\n' "$GHCR_TOKEN" | ./bazel/tools/ci/registry-login.sh ghcr.io jomcgi
@@ -62,380 +74,28 @@ actions:
             printf '%s\n' "$DOCKERHUB_TOKEN" | ./bazel/tools/ci/registry-login.sh docker.io "${DOCKERHUB_USERNAME:-}"
           fi
 
-          # ---- 0. classify the run -----------------------------------------
-          ON_MAIN=false
-          SKIP_MAIN_PUBLISH=false
-          WRITE_BACK_ONLY=false
-          if [ -n "${GIT_BRANCH:-}" ] &&
-             [ "${GIT_BRANCH:-}" = "${GIT_REPO_DEFAULT_BRANCH:-}" ] &&
-             [ "${GIT_PR_NUMBER:-0}" = "0" ]; then
-            ON_MAIN=true
-            COMMIT_SUBJECT="$(git log -1 --format=%s)"
-            case "$COMMIT_SUBJECT" in
-              "chore(charts): publish"*)
-                SKIP_MAIN_PUBLISH=true
-                # Read the complete first-parent diff before classifying. NUL
-                # records preserve filenames; disabling rename detection keeps
-                # an outside source path visible even when its destination fits.
-                write_back_paths=$(mktemp)
-                if git diff --no-renames --name-only -z HEAD~1 HEAD -- > "$write_back_paths"; then
-                  write_back_seen=false
-                  write_back_allowed=true
-                  while IFS= read -r -d '' write_back_path; do
-                    write_back_seen=true
-                    if [[ ! "$write_back_path" =~ ^projects/([A-Za-z0-9_-]+/)+(chart/Chart\.yaml|deploy/application\.yaml)$ ]]; then
-                      write_back_allowed=false
-                    fi
-                  done < "$write_back_paths"
-                  if [ "$write_back_seen" = true ] && [ "$write_back_allowed" = true ]; then
-                    WRITE_BACK_ONLY=true
-                    echo "Version-only main write-back: skipping tests and images; retaining head guards."
-                  fi
-                fi
-                rm -f "$write_back_paths"
-                ;;
-              *)
-                echo "On ${GIT_BRANCH}: full gate plus publish."
-                ;;
-            esac
-          fi
-
-          # ---- 1. PR guards ----------------------------------------------
-          base_ref="origin/${GIT_REPO_DEFAULT_BRANCH:-main}"
-          git fetch origin "${GIT_REPO_DEFAULT_BRANCH:-main}" --quiet
-          base_ref="$(git merge-base "$base_ref" HEAD)"
-
-          if [ "${GIT_PR_NUMBER:-0}" != "0" ]; then
-            scan_base="$base_ref"
-            if [ -n "${GIT_BASE_BRANCH:-}" ] && [ "$GIT_BASE_BRANCH" != "${GIT_REPO_DEFAULT_BRANCH:-main}" ]; then
-              git fetch --quiet origin "refs/heads/$GIT_BASE_BRANCH"
-              scan_base="$(git rev-parse FETCH_HEAD)"
-            fi
-            PYTHONPATH=projects/jomcgi-site/posts python3 bazel/tools/ci/pr_content_scan.py "$scan_base" HEAD
-          fi
-
-          # Shared ordered guards stop at the first failure.
-          ./bazel/tools/ci/ratchets.sh "$base_ref" HEAD
-
-          # Exercise the real Alpine installation when browser tooling changes.
-          if ! git diff --quiet "$base_ref" HEAD -- projects/factory/toolchain projects/factory/browser-comparison; then
-            (
-              set -o pipefail
-              git archive HEAD projects/factory/toolchain projects/factory/browser-comparison \
-                bazel/tools package.json projects/jomcgi-site/web/package.json |
-                docker run --rm -i alpine:3.22 sh -ec '
-                  mkdir /repo && cd /repo && tar xf -
-                  apk add --no-cache bash coreutils ca-certificates
-                  bash projects/factory/toolchain/bootstrap.sh --require-browser
-                  bash -ec "source ~/.cache/homelab-sandbox-tools/env.sh && bash projects/factory/toolchain/browser_test.sh"
-                '
-            )
-          fi
-
-          # Generate git-ignored module, image, and ephemeral Go BUILD files before any Bazel invocation.
+          # Generate git-ignored BUILD files before any Bazel invocation.
           ./bazel/sync/sync-all.sh
           export BAZEL_SYNC_DONE=1
 
-          # Compare the render inputs with Applications in the full checkout.
-          bazel run --config=ci //projects/home-cluster/platform/network-policy:consumer_dns_inventory -- "$PWD/projects"
+          # pr-checks.yml defers these image-backed chart tests to this run.
+          bazel test --config=ci \
+            //projects/factory/chart:release_package_test \
+            //projects/home-cluster/platform/otel-collector/chart:release_collector_optin_test
 
-          # Validate every tracked invariant file with the reviewer's parser.
-          invariant_list=$(mktemp)
-          git ls-files -z -- ':(glob)**/INVARIANTS.yaml' > "$invariant_list"
-          invariant_files=()
-          while IFS= read -r -d '' file; do
-            invariant_files+=("$PWD/$file")
-          done < "$invariant_list"
-          rm -f "$invariant_list"
-          bazel run //projects/factory/reviewer/cmd/check-invariants --config=ci -- "${invariant_files[@]}"
+          # Publish changed images and charts, then write chart versions back.
+          ./bazel/images/push/push-changed.sh
+          echo "DISK pr-checks after publish:"; df -h /
+          git remote set-url origin "https://x-access-token:${GHCR_TOKEN}@github.com/jomcgi-org/homelab.git"
+          ./bazel/helm/write-back-versions.sh .chart-version-records --record-publication
 
-          commit_format_drift() {
-            format_commit_subject="$1"
-            shift
-            if git diff --exit-code && [ "$#" -eq 0 ]; then
-              echo "All files formatted correctly"
-            elif [ "$ON_MAIN" = true ]; then
-              # Main stays read-only after publish.
-              echo "ERROR: Code not formatted or BUILD files out of sync."
-              echo "Run 'ci lint' and 'ci regen' on a PR branch; its Format stage auto-commits BUILD changes."
-              git --no-pager diff
-              exit 1
-            else
-              # Push drift only on writable PR refs; require checks on the new head.
-              echo "Auto-committing formatting fixes..."
-              current_branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
-              # Queue refs are read-only; repair drift on the PR branch.
-              case "${GIT_BRANCH:-$current_branch}" in
-                gh-readonly-queue/* | factory-merge-preview/*)
-                  echo "Format drift on merge-queue candidate ${GIT_BRANCH:-$current_branch}; commit it on the PR branch and re-enqueue."
-                  git diff --stat
-                  exit 1
-                  ;;
-              esac
-              git config user.name "ci-format-bot"
-              git config user.email "ci-format-bot@users.noreply.github.com"
-              git remote set-url origin "https://x-access-token:${GHCR_TOKEN}@github.com/jomcgi-org/homelab.git"
-              git add -u
-              if [ "$#" -gt 0 ]; then
-                git add -- "$@"
-              fi
-              # Keep the head's Activation trailer: the connector reads it
-              # as the last entry of the head commit's final trailer block.
-              # Copy from the first Activation line to the end of that block,
-              # so a duplicate stays visible and the connector still rejects it.
-              activation_trailer=$(git log -1 --format=%B | awk 'BEGIN { RS = "" } { last = $0 } END { print last }' |
-                awk '/^Activation:/ { on = 1 } on { buf = buf (buf == "" ? "" : "\n") $0 } END { if (on) print buf }')
-              case "$activation_trailer" in
-                Activation:*) git commit -m "$format_commit_subject" -m "$activation_trailer" ;;
-                *) git commit -m "$format_commit_subject" ;;
-              esac
-              git push origin HEAD:"$current_branch"
-              echo "Pushed to $current_branch; the new head runs the full pipeline."
-              # Fail the superseded head; only the new head can pass the gate.
-              exit 1
-            fi
-          }
-
-          # ---- 1b. tracked Python test reachability -----------------------
-          python3 ./bazel/tools/ci/test_source_reachability.py
-
-          # Check locks with sibling helper files available in the checkout.
-          bazel run --config=ci //bazel/tla:drift -- check --observe
-
-          # An edit to this unanchored source must select zero spec tests.
-          selected=$(bazel query --config=ci 'let specs = kind(".*_test rule", filter("/specs[/:]", //projects/...)) in $specs intersect rdeps($specs, //projects/factory/connector/dispatch:activation.go)')
-          if [ -n "$selected" ]; then
-            echo "Unanchored dispatch source selects spec tests: $selected" >&2
-            exit 1
-          fi
-
-          if ! git diff --quiet "$base_ref" HEAD -- projects/home-cluster/platform/grafana; then
-            bash projects/home-cluster/platform/grafana/tests/bootstrap.sh
-          fi
-
-          if ! git diff --quiet "$base_ref" HEAD -- projects/home-cluster/platform/edge; then
-            bash projects/home-cluster/platform/edge/tests/oidc/kind.sh
-          fi
-
-          if ! git diff --quiet "$base_ref" HEAD -- projects/home-cluster/platform/onepassword projects/home-cluster/platform/onepassword/chart; then
-            bash projects/home-cluster/platform/onepassword/tests/isolated.sh
-          fi
-
-          # Exercise the source flow in the pinned image on the Docker runner.
-          # For main pushes origin/main is already HEAD.
-          social_base="$base_ref"
-          if [ "$ON_MAIN" = true ]; then social_base=HEAD~1; fi
-          if ! git diff --quiet "$social_base" HEAD -- projects/home-cluster/platform/authentik/chart/factory-blueprints projects/home-cluster/platform/authentik/chart/runtime projects/home-cluster/platform/authentik/chart/values-factory.yaml; then
-            factory_values="$PWD/projects/home-cluster/platform/authentik/chart/values-factory.yaml"
-            FACTORY_TEST_IMAGE=$(bazel run --config=ci @multitool//tools/yq -- -r '.authentik.global.image | .repository + ":" + .tag + "@" + .digest' "$factory_values")
-            export FACTORY_TEST_IMAGE
-            projects/home-cluster/platform/authentik/chart/runtime/check.sh
-          fi
-
-          # ---- 2. tests ---------------------------------------------------
-          # A binding change needs a new matching receipt (reviewer_test).
-          # Compare serving pins only at promotion, after prerequisite rollouts.
-          if ! git diff --quiet "$base_ref" HEAD -- projects/factory/chart/files/push-discovery.json; then
-            bazel test --config=ci --test_env=FACTORY_DISCOVERY_PROMOTION=1 \
-              --test_arg=-k --test_arg='shared_push_binding_matches_reviewed_discovery or guarded_promotion_matches_rendered_gateway' \
-              //projects/factory/chart:reviewer_test //projects/home-cluster/platform/substrate/resources:resources_test
-          fi
-          # A factory Go-only edit must not select either chart render test.
-          # Query their actual transitive inputs after preparing the build graph.
-          chart_tests='//projects/factory/chart:package_test //projects/home-cluster/platform/otel-collector/chart:collector_optin_test'
-          factory_go=$(bazel query --config=ci "filter('^//projects/factory/.*[.]go$', deps(set($chart_tests)))")
-          if [[ -n "$factory_go" ]]; then
-            echo "Factory Go sources select a chart render test: $factory_go" >&2
-            exit 1
-          fi
-          # Run the stress check on pull requests that change the dispatch
-          # package. pr-checks then reports each pass count.
-          if [ "${GIT_PR_NUMBER:-0}" != "0" ] && ! git diff --quiet "$scan_base...HEAD" -- projects/factory/connector/dispatch; then
-            bazel test --config=ci //projects/factory/connector/dispatch/internal/admissionread:admissionread_test \
-              --test_arg=-test.v --test_arg=-test.count=200 --test_arg=-test.failfast --flaky_test_attempts=1 --test_output=errors \
-              --remote_download_regex='(^|/)projects/factory/connector/dispatch/internal/admissionread/admissionread_test/test[.]log$'
-            deadline_log=bazel-testlogs/projects/factory/connector/dispatch/internal/admissionread/admissionread_test/test.log
-            passes=$(awk '$1 == "---" && $2 == "PASS:" && $3 == "TestAdmissionReadDeadlines" { n++ } END { print n+0 }' "$deadline_log")
-            echo "$(git rev-parse HEAD) TestAdmissionReadDeadlines: $passes/200 passed"
-            test "$passes" -eq 200
-            bazel test --config=ci //projects/factory/connector/dispatch:admission_deadline_test \
-              --test_arg=-test.v --test_arg=-test.count=200 --test_arg=-test.failfast --flaky_test_attempts=1 --test_output=errors \
-              --remote_download_regex='(^|/)projects/factory/connector/dispatch/admission_deadline_test/test[.]log$'
-            deadline_log=bazel-testlogs/projects/factory/connector/dispatch/admission_deadline_test/test.log
-            passes=$(awk '$1 == "---" && $2 == "PASS:" && $3 == "TestTraversalRefreshesReadDeadlines" { n++ } END { print n+0 }' "$deadline_log")
-            echo "$(git rev-parse HEAD) TestTraversalRefreshesReadDeadlines: $passes/200 passed"
-            test "$passes" -eq 200
-            dispatch_dir=bazel-testlogs/projects/factory/connector/dispatch/dispatch_test
-            # Drop logs left by a previous shard layout on a reused runner.
-            rm -rf "$dispatch_dir"
-            bazel test --config=ci //projects/factory/connector/dispatch:dispatch_test \
-              --test_arg='-test.run=^(TestBlockedAdmissionReadKeepsLease|TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome|TestLegacyPlaceholderWaitsForIssueBeforeRetry)$' \
-              --test_arg=-test.v --test_arg=-test.count=200 --test_arg=-test.failfast --test_arg=-test.timeout=80m \
-              --remote_download_regex='(^|/)projects/factory/connector/dispatch/dispatch_test(/shard_[0-9]+_of_[0-9]+)?/test[.]log$' \
-              --test_timeout=5100 --flaky_test_attempts=1 --test_output=errors
-            dispatch_logs=()
-            for log in "$dispatch_dir"/test.log "$dispatch_dir"/shard_[0-9]*_of_[0-9]*/test.log; do
-              if [ -f "$log" ]; then dispatch_logs+=("$log"); fi
-            done
-            if [ "${#dispatch_logs[@]}" -eq 0 ]; then
-              echo "No dispatch stress test.log found under $dispatch_dir" >&2
-              exit 1
-            fi
-            for name in TestBlockedAdmissionReadKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
-              passes=$(awk -v name="$name" '$1 == "---" && $2 == "PASS:" && $3 == name { n++ } END { print n+0 }' "${dispatch_logs[@]}")
-              echo "$(git rev-parse HEAD) $name: $passes/200 passed"
-              test "$passes" -eq 200
-            done
-          fi
-          # Benchmark the transition to six dispatch shards with fresh remote results.
-          dispatch_dir=projects/factory/connector/dispatch
-          if [ "${GIT_PR_NUMBER:-0}" != "0" ] && git diff -U0 "$base_ref" HEAD -- "$dispatch_dir/BUILD" |
-              grep -E '^[+][[:space:]]*shard_count = 6,([[:space:]]*(#.*)?)$' >/dev/null; then
-            dispatch_events=$(mktemp)
-            dispatch_output=$(mktemp)
-            bazel test --config=ci --nocache_test_results --test_arg=-test.v --test_output=all \
-              --build_event_json_file="$dispatch_events" "//$dispatch_dir:dispatch_test" >"$dispatch_output" 2>&1 || {
-              cat "$dispatch_output"
-              exit 1
-            }
-            python3 bazel/tools/ci/report_dispatch_shards.py "$base_ref" "$dispatch_events" "$dispatch_output"
-            rm -f "$dispatch_events" "$dispatch_output"
-          fi
-          if ! git diff --quiet "$base_ref" HEAD -- MODULE.bazel bazel/tools/http; then
-            bazel build --config=ci @goose//:amd64 @goose//:arm64 @goose//:tar_amd64 @goose//:tar_arm64
-            bazel test --config=ci //bazel/tools/http/test:archive_mode_test
-          fi
-          if [ "$WRITE_BACK_ONLY" = true ]; then
-            : # The publishing run already exercised this source tree.
-          elif [[ "${GIT_BRANCH:-}" =~ ^gh-readonly-queue/ ]] || [ "${GIT_PR_NUMBER:-0}" = "0" ]; then
-            bazel test //... --config=ci
-            bazel test --config=ci //projects/factory/chart:release_package_test //projects/home-cluster/platform/otel-collector/chart:release_collector_optin_test
-          else
-            export REGRESSION_CONTAINER_NAME="regression-$(cat /proc/sys/kernel/random/uuid)"
-            timeout -k 10s 5m python3 bazel/tools/ci/regression_probe.py "$base_ref" || echo "Regression comparison unavailable" >&2
-            timeout -k 2s 10s docker rm -f "$REGRESSION_CONTAINER_NAME" >/dev/null 2>&1 || true
-            ./bazel/tools/ci/local-affected-test.sh "$base_ref"
-          fi
-
-          # ---- 3. deploy on main, prove images everywhere else ------------
-          # Upstream charts mirrored to GHCR by a pinned lock (bazel/helm/mirror-chart.py).
+          # Mirror upstream charts and images last, so a registry or upstream
+          # outage cannot hold back the publish above.
           mapfile -t chart_mirrors < <(git ls-files -- ':(glob)projects/**/chart-mirror.json')
-          if [ "$ON_MAIN" = true ] && [ "$SKIP_MAIN_PUBLISH" = false ]; then
-            # Publish changed images before chart versions are written back.
-            ./bazel/images/push/push-changed.sh
-
-            echo "DISK pr-checks after publish:"; df -h /
-
-            # Keep the existing authenticated chart-writeback path on main only.
-            git remote set-url origin "https://x-access-token:${GHCR_TOKEN}@github.com/jomcgi-org/homelab.git"
-            ./bazel/helm/write-back-versions.sh .chart-version-records --record-publication
-
-            # Last, so a GHCR or upstream outage cannot hold back the publish
-            # above: push each absent locked chart, then require its digest.
-            if [ "${#chart_mirrors[@]}" -gt 0 ]; then
-              python3 ./bazel/helm/mirror-chart.py push "${chart_mirrors[@]}"
-            fi
-            ./bazel/helm/mirror-cilium-images.sh true "$base_ref"
-          elif [ "$ON_MAIN" = false ]; then
-            # A changed lock is rebuilt from upstream; GHCR tags must match their locks.
-            if [ "${#chart_mirrors[@]}" -gt 0 ]; then
-              mirror_source=()
-              if ! git diff --quiet "$base_ref" HEAD -- "${chart_mirrors[@]}" bazel/helm/mirror-chart.py; then
-                mirror_source=(--source)
-              fi
-              python3 ./bazel/helm/mirror-chart.py check "${mirror_source[@]}" "${chart_mirrors[@]}"
-            fi
-
-            ./bazel/helm/mirror-cilium-images.sh false "$base_ref"
-
-            # PR and queue prove image builds without publishing.
-            bazel build //bazel/images:push_all --config=ci
-
-            # Reject newly duplicated container environment names.
-            ./bazel/helm/ci-diff-manifests.sh
-          else
-            echo "Skipping publish for the chart-version write-back: $COMMIT_SUBJECT"
+          if [ "${#chart_mirrors[@]}" -gt 0 ]; then
+            python3 ./bazel/helm/mirror-chart.py push "${chart_mirrors[@]}"
           fi
-
-          # After whichever image stage ran, normally the fattest point.
-          echo "DISK pr-checks after images:"; df -h /
-
-          # ---- 4. format, generators, drift -------------------------------
-          # Recognized main write-backs retain the existing format/publish
-          # skip, including mixed-file heads that still require stage 2 tests.
-          if [ "$ON_MAIN" = true ] && [ "$SKIP_MAIN_PUBLISH" = true ]; then
-            echo "Skipping format for generated main commit."
-          else
-            # Document bundles are checked on every PR head, format-bot
-            # heads included: the author and subject prove nothing.
-            python3 ./bazel/tools/format/document_bundles/check_bundles.py
-            bazel run //bazel/tools/format/mermaid:check_mermaid --config=ci
-
-            bazel run //bazel/tools/format/invariants:check_invariants --config=ci -- --base "$base_ref" --target "origin/${GIT_REPO_DEFAULT_BRANCH:-main}"
-            # Format-bot heads skip formatting only; tests still gate them.
-            AUTHOR="$(git log -1 --format='%an')"
-            if [ "$AUTHOR" = "ci-format-bot" ] &&
-               [ "$(git log -1 --format=%s)" = "style: auto-format" ]; then
-              echo "HEAD is the ci-format-bot commit; formatting already ran, skipping the format pass."
-            else
-              # Run all formatters before source generation and drift writeback.
-              bazel run //bazel/tools/format:format --config=ci
-
-              # Verify closed-world generated BUILD/module files and private publisher allowlist.
-              ./bazel/sync/bazel-sync --post-gazelle
-              ./bazel/sync/bazel-sync --check
-              ./bazel/tools/mandoline/check-publishers.sh
-
-              # Enforce linear, unique Atlas migration versions.
-              ./bazel/tools/format/check-migration-ordering.sh
-
-              # Enforce ASCII commit messages for Cloudflare compatibility.
-              ./bazel/tools/git/check-commit-msg-ascii.sh --all origin/main
-
-              # Hook scripts must exist and be executable.
-              ./bazel/tools/hooks/validate-hooks-executable.sh
-
-              # Validate root README structural claims against the working tree.
-              python3 ./bazel/tools/format/readme_structure/check_readme_structure.py
-
-              # Check working-tree links, including on full-history clones.
-              bazel run //bazel/tools/format/doc_links:check_doc_links --config=ci
-
-              # Check vendored Helm dependencies and Bazel image tag invariants.
-              python3 ./bazel/tools/format/helm_deps/check_helm_deps.py
-
-              commit_format_drift "style: auto-format"
-            fi
-          fi
-
-          # Verified version-only paths cannot change generated sources. Keep
-          # acceptance on every other head, including formatter-bot and queue.
-          if [ "$WRITE_BACK_ONLY" = false ]; then
-            bazel test --config=ci //bazel/helm/gazelle:gazelle_test
-          fi
-
-          # STPA freshness remains advisory, including checker errors.
-          stpa_freshness_rc=0
-          python3 ./bazel/tools/format/check_stpa_freshness.py || stpa_freshness_rc=$?
-          case "$stpa_freshness_rc" in
-            0) ;;
-            1) echo "STPA FRESHNESS: advisory review nudge only; this check does not block merges" ;;
-            *) echo "STPA FRESHNESS: informational result unavailable (exit $stpa_freshness_rc); this check does not block merges" ;;
-          esac
-
-          # ---- 5. pnpm frozen-lockfile validation -----------------------
-          git fetch origin "${GIT_REPO_DEFAULT_BRANCH:-main}" --quiet
-          if git diff --name-only \
-            "origin/${GIT_REPO_DEFAULT_BRANCH:-main}" HEAD -- \
-            .npmrc pnpm-lock.yaml pnpm-workspace.yaml package.json bazel/patches/ \
-            ':(glob)**/package.json' | grep -q .; then
-            bazel run @pnpm//:pnpm --config=ci -- \
-              --dir "$PWD" install --frozen-lockfile --ignore-scripts
-          else
-            echo "No pnpm inputs changed; skipping frozen-lockfile validation"
-          fi
+          ./bazel/helm/mirror-cilium-images.sh true HEAD
 
           echo "DISK pr-checks end:"; df -h /
           workspace_breakdown "pr-checks end"
-
-  # Separate publish-action history is recorded in bazel/ARCHITECTURE.md#ci-runner-history.
