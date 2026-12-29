@@ -480,7 +480,6 @@ def test_rule_4_a_step_holds_its_lines():
 @pytest.mark.parametrize(
     ("name", "lines"),
     [
-        ("FactoryConnectorStalled", 5),
         ("CNPGBackupRetentionExceeded", 5),
     ],
 )

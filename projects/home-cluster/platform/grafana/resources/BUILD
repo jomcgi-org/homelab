@@ -12,7 +12,6 @@ load("//projects/shared/design-system/kit:blocks.bzl", "kit_block_test")
 exports_files([
     "kustomization.yaml",
     "runbooks-route.yaml",
-    "runbooks/FactoryItsaplanOutage.json",
 ])
 
 filegroup(

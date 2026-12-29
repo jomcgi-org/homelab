@@ -592,7 +592,7 @@ test_data = ["@postgres_test//:postgres"]
 test_data = ["@postgres_test//:postgres"]
 
 [go.packages."projects/factory/connector/cmd/connector"]
-test_data = [":connector", "//projects/home-cluster/platform/prometheus/resources:rules/factory/factory-connector.yml", "@postgres_test//:postgres", "@promtool_3_15_1_linux_amd64//:binary"]
+test_data = [":connector", "@postgres_test//:postgres", "@promtool_3_15_1_linux_amd64//:binary"]
 test_env = { CONNECTOR_BIN = "$(rootpath :connector)", PROMTOOL = "$(rootpath @promtool_3_15_1_linux_amd64//:binary)" }
 
 [go.packages."projects/factory/connector/cmd/github-receiver"]
