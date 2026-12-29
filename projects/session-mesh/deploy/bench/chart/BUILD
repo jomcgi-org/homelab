@@ -6,6 +6,7 @@ helm_chart(
     images = {
         "image": "//projects/session-mesh/image:image.info",
         "runner": "//projects/session-mesh/benchmarks/image:image.info",
+        "wedges.ingress.envoySidecar.dynamicModule.image": "//projects/session-mesh/image/envoy:image.info",
     },
     lint = False,
     publish = True,
