@@ -90,6 +90,7 @@ func main() {
 		authorBaseRepoDirFlag      = flag.String("author-base-repo-dir", envOr("FACTORY_V2_AUTHOR_BASE_REPO_DIR", ""), "Optional local bare repository mirror for bundle verification")
 		reconcileSchedulesFlag     = flag.Bool("reconcile-schedules", envBool("FACTORY_V2_RECONCILE_SCHEDULES"), "Idempotently reconcile Temporal Schedules on startup")
 		schedulesPausedFlag        = flag.Bool("schedules-paused", envBool("FACTORY_V2_SCHEDULES_PAUSED"), "Create/update reconciled Temporal Schedules in paused state")
+		factoryOrchestratorFlag    = flag.Bool("factory-orchestrator-enabled", envBool("FACTORY_V2_FACTORY_ORCHESTRATOR_ENABLED"), "Let the factory orchestrator pick the work instead of itsaplan-reconcile")
 		intsecItsaplanKeyFileFlag  = flag.String("intsec-itsaplan-key-file", envOr("FACTORY_V2_INTSEC_ITSAPLAN_KEY_FILE", ""), "Private INTSEC project itsaplan API key file")
 		homeFixItsaplanKeyFileFlag = flag.String("home-fix-itsaplan-key-file", envOr("FACTORY_V2_HOME_FIX_ITSAPLAN_KEY_FILE", ""), "Neutral HOME fix ticket itsaplan API key file")
 	)
@@ -150,6 +151,7 @@ func main() {
 		authorBaseRepoDir:      *authorBaseRepoDirFlag,
 		reconcileSchedules:     *reconcileSchedulesFlag,
 		schedulesPaused:        *schedulesPausedFlag,
+		factoryOrchestrator:    *factoryOrchestratorFlag,
 		intsecItsaplanKeyFile:  *intsecItsaplanKeyFileFlag,
 		homeFixItsaplanKeyFile: *homeFixItsaplanKeyFileFlag,
 	})
@@ -270,7 +272,7 @@ func main() {
 	}
 
 	w := worker.New(temporalClient, cfg.TaskQueue, workerOpts)
-	if err := registerRoleHandlersWithClient(w, cfg, ateClient, temporalClient, meter); err != nil {
+	if err := registerRoleHandlersWithClient(w, cfg, ateClient, temporalClient, meter, reg); err != nil {
 		logger.Error("register worker role handlers failed", "role", string(cfg.Role), "err", err)
 		os.Exit(1)
 	}
@@ -278,6 +280,12 @@ func main() {
 	if err := reconcileWorkerSchedules(ctx, schedules.WrapTemporalScheduleClient(temporalClient.ScheduleClient()), cfg, logger); err != nil {
 		logger.Error("reconcile temporal schedules failed", "role", string(cfg.Role), "namespace", cfg.Namespace, "err", err)
 		os.Exit(1)
+	}
+
+	// The other workflows do not need the singleton, so a failure stops nothing.
+	// The next start of a worker tries again.
+	if err := reconcileFactoryOrchestrator(ctx, temporalClient, cfg); err != nil {
+		logger.Error("reconcile the factory orchestrator failed", "enabled", cfg.FactoryOrchestratorEnabled, "err", err)
 	}
 
 	logger.Info("starting factory v2 worker",
@@ -305,10 +313,10 @@ func main() {
 }
 
 func registerRoleHandlers(w worker.Worker, cfg roles.Config, ateClient ateapi.ControlClient) error {
-	return registerRoleHandlersWithClient(w, cfg, ateClient, nil, nil)
+	return registerRoleHandlersWithClient(w, cfg, ateClient, nil, nil, prometheus.NewRegistry())
 }
 
-func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient ateapi.ControlClient, temporalClient workflowStarter, meter author.BudgetMeter) error {
+func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient ateapi.ControlClient, temporalClient workflowStarter, meter author.BudgetMeter, reg prometheus.Registerer) error {
 	runnerActs := &activities.RunnerActivities{
 		ATEClient:              ateClient,
 		ArtifactsURL:           cfg.ArtifactsURL,
@@ -325,6 +333,7 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 	case roles.RoleAuthorRunner:
 		w.RegisterWorkflow(workflows.WorkItemWorkflow)
 		w.RegisterWorkflow(workflows.FeatureWorkflow)
+		w.RegisterWorkflow(workflows.FactoryOrchestratorWorkflow)
 		w.RegisterWorkflow(workflows.ScheduledPassWorkflow)
 		w.RegisterWorkflow(workflows.PilotTurnWorkflow)
 		w.RegisterActivity(runnerActs)
@@ -350,6 +359,12 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 		}
 		authorActs.Meter = meter
 		authorActs.WorkItems = &liveWorkItemRunner{Temporal: temporalClient}
+		authorActs.Features = &liveFeatureRunner{Temporal: temporalClient}
+		authorActs.Outcomes = author.NewOutcomeMetrics(reg)
+		authorActs.MaxQuotaPercent = cfg.CodexCoderMaxUsedPercent
+		if base := strings.TrimRight(strings.TrimSpace(cfg.BrokerURL), "/"); base != "" {
+			authorActs.Quota = &liveBrokerQuotaClient{BaseURL: base, TokenFile: cfg.BrokerTokenFile}
+		}
 		w.RegisterActivity(authorActs)
 		w.RegisterActivity(buildAuthorApplyPassActivities(cfg, temporalClient, meter))
 		w.RegisterActivity(runnerActs.ExecuteScheduledPass)
@@ -391,6 +406,7 @@ func reconcileWorkerSchedules(ctx context.Context, sc schedules.ScheduleClient, 
 			"paused", cfg.SchedulesPaused,
 			"created", res.Created,
 			"updated", res.Updated,
+			"retired", res.Retired,
 		)
 		if len(res.PausedByPerson) > 0 {
 			logger.Warn("a person paused these passes, and they stay paused", "passes", res.PausedByPerson)
@@ -531,7 +547,7 @@ func buildAuthorApplyPassActivities(cfg roles.Config, temporalClient workflowSta
 		}
 	}
 	det := liveDeterministicPassRunner{}
-	return &schedules.PassActivities{
+	acts := &schedules.PassActivities{
 		GitHubReconciler: &liveGitHubReconciler{
 			GitHub:   ghREST,
 			Temporal: temporalClient,
@@ -583,6 +599,10 @@ func buildAuthorApplyPassActivities(cfg roles.Config, temporalClient workflowSta
 			ClaudeShedOnWarning: cfg.ClaudeShedOnWarning,
 		},
 	}
+	if cfg.FactoryOrchestratorEnabled {
+		acts.ItsaplanReconciler = pausedItsaplanReconciler{}
+	}
+	return acts
 }
 
 func buildIntsecRunnerActivities(cfg roles.Config, runnerActs *activities.RunnerActivities, ateClient ateapi.ControlClient) (*intsec.RunnerActivities, error) {
@@ -888,6 +908,7 @@ type overrideValues struct {
 	authorBaseRepoDir      string
 	reconcileSchedules     bool
 	schedulesPaused        bool
+	factoryOrchestrator    bool
 	intsecItsaplanKeyFile  string
 	homeFixItsaplanKeyFile string
 }
@@ -1039,6 +1060,9 @@ func applyOverrides(cfg *roles.Config, o overrideValues) {
 	}
 	if o.schedulesPaused {
 		cfg.SchedulesPaused = true
+	}
+	if o.factoryOrchestrator {
+		cfg.FactoryOrchestratorEnabled = true
 	}
 	if o.intsecItsaplanKeyFile != "" {
 		cfg.IntsecItsaplanKeyFile = o.intsecItsaplanKeyFile

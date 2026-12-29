@@ -38,7 +38,7 @@ type ControlPlanePassResult struct {
 }
 
 // PrepareAgentPassInput checks cooldown/minInterval/input readiness for a
-// Systrap direct-ATE pass (9 planners, Fable, Arbiter, factory-memory-audit,
+// Systrap direct-ATE pass (8 planners, Fable, Arbiter, factory-memory-audit,
 // storyboard-narrative) without placing raw prompts into Temporal history.
 type PrepareAgentPassInput struct {
 	PassName     string `json:"pass_name"`
@@ -371,6 +371,7 @@ func (a *PassActivities) ApplyAgentPassOutcome(ctx context.Context, in ApplyAgen
 type ScheduleHandle interface {
 	Describe(ctx context.Context) (*client.ScheduleDescription, error)
 	Update(ctx context.Context, options client.ScheduleUpdateOptions) error
+	Delete(ctx context.Context) error
 }
 
 // ScheduleClient is the minimal subset of Temporal's client.ScheduleClient used
@@ -438,6 +439,7 @@ type ReconcileSchedulesOptions struct {
 type ReconcileSchedulesResult struct {
 	Created        int
 	Updated        int
+	Retired        []string // the passes whose schedules it deleted
 	PausedByPerson []string
 }
 
@@ -532,6 +534,20 @@ func ReconcileSchedules(ctx context.Context, sc ScheduleClient, opts ReconcileSc
 		default:
 			return res, fmt.Errorf("describe schedule %q: %w", schedOpts.ID, descErr)
 		}
+	}
+	if len(opts.Passes) > 0 {
+		return res, nil
+	}
+	for _, name := range retiredPasses[ns] {
+		id := PassSpec{Name: name}.ScheduleID()
+		err := sc.GetHandle(ctx, id).Delete(ctx)
+		if isNotFoundErr(err) {
+			continue
+		}
+		if err != nil {
+			return res, fmt.Errorf("delete retired schedule %q: %w", id, err)
+		}
+		res.Retired = append(res.Retired, name)
 	}
 	return res, nil
 }

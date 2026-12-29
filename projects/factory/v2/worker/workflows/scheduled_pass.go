@@ -105,7 +105,7 @@ type ScheduledPassResult struct {
 //   - deterministic control-plane passes (GitHub reconcile, itsaplan reconcile,
 //     SweepOrphanActors, HOME-1572-1 Closes scan, HOME-1520-1..4 escaped-defect
 //     scan, HOME-1522-1..4 fix_verdicts, tla-checks, semgrep-sync);
-//   - scale-to-zero Systrap direct-ATE agent passes (9 planners, Fable, Arbiter,
+//   - scale-to-zero Systrap direct-ATE agent passes (8 planners, Fable, Arbiter,
 //     factory-memory-audit, storyboard-narrative);
 //   - isolated INTSEC passes inside Temporal namespace factory-intsec on
 //     intsec-runner and intsec-apply (intsec-triage, intsec-audit).

@@ -13,6 +13,7 @@ import (
 
 	"go.temporal.io/sdk/temporal"
 
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 )
 
@@ -43,6 +44,7 @@ const (
 	RefusedBudgetCap   = "ChildBudgetCapExceeded"        // more than twice the initial envelope
 	RefusedBudgetEmpty = "ParentBudgetExhausted"         // the parent envelope has no free units
 	RefusedAcceptance  = "FeatureAcceptanceNotSatisfied" // VAL-5
+	RefusedForNow      = "PortfolioStartDeferred"        // VAL-4 or a busy area: a later wake can do it
 
 	maxIntents = 10
 	// maxFeatureChildren and the limits on areas keep the state of a feature
@@ -66,7 +68,7 @@ func Refusal(err error) (kind, text string) {
 		return "", ""
 	}
 	switch app.Type() {
-	case RefusedTurn, RefusedIntent, RefusedBudgetCap, RefusedBudgetEmpty, RefusedAcceptance:
+	case RefusedTurn, RefusedIntent, RefusedBudgetCap, RefusedBudgetEmpty, RefusedAcceptance, RefusedForNow:
 		return app.Type(), app.Message()
 	}
 	return "", ""
@@ -403,56 +405,91 @@ func (a *AuthorApplyActivities) ReadOrchestratorIntents(ctx context.Context, ref
 	return out, nil
 }
 
-// committedIntents reads the intents of a turn from factory-artifacts. The
-// manifest must have the digest of the commit and the orchestrator zone, and
-// must name the digest of result.json.
+// TurnGrant is what factory-artifacts recorded when author-runner reserved the
+// grant of a turn. The actor cannot change it.
+type TurnGrant struct {
+	Role     string `json:"role"`
+	Atespace string `json:"atespace"`
+}
+
+// GrantReader is an artifacts store that can read the grant of a turn.
+type GrantReader interface {
+	TurnGrant(ctx context.Context, turnID string) (TurnGrant, error)
+}
+
+// committedIntents reads the intents of a turn of a feature orchestrator.
 func (a *AuthorApplyActivities) committedIntents(ctx context.Context, ref OrchestratorTurnRef) (orchestratorIntents, error) {
-	var none orchestratorIntents
-	if a.Artifacts == nil {
-		return none, errors.New("author-apply: artifacts store not configured")
+	if !homeIssue.MatchString(ref.FeatureKey) {
+		return orchestratorIntents{}, refuse(RefusedTurn, "the turn has no feature")
 	}
-	if ref.TurnID == "" || ref.ManifestSHA256 == "" || !homeIssue.MatchString(ref.FeatureKey) {
-		return none, refuse(RefusedTurn, "the turn, its manifest digest and its feature are required")
-	}
-	raw, sum, err := a.blob(ctx, ref.TurnID, "manifest.json")
+	text, err := a.committedText(ctx, ref.TurnID, ref.ManifestSHA256, OrchestratorRole)
 	if err != nil {
-		return none, err
+		return orchestratorIntents{}, err
 	}
-	if len(raw) == 0 || !strings.EqualFold(sum, ref.ManifestSHA256) {
-		return none, refuse(RefusedTurn, "manifest.json does not have the committed digest")
+	intents, err := parseIntents(text, ref.FeatureKey, ref.Purpose)
+	if err != nil {
+		return orchestratorIntents{}, refuse(RefusedTurn, "%v", err)
+	}
+	return intents, nil
+}
+
+// committedText reads the last message of a turn from factory-artifacts. The
+// manifest must have the digest of the commit, and must name the digest of
+// result.json. The grant and the manifest must both have the role. The actor
+// writes the manifest, so the grant is the proof.
+func (a *AuthorApplyActivities) committedText(ctx context.Context, turnID, manifestSHA256, role string) (string, error) {
+	if a.Artifacts == nil {
+		return "", errors.New("author-apply: artifacts store not configured")
+	}
+	if turnID == "" || manifestSHA256 == "" {
+		return "", refuse(RefusedTurn, "the turn and its manifest digest are required")
+	}
+	if reader, ok := a.Artifacts.(GrantReader); ok {
+		grant, err := reader.TurnGrant(ctx, turnID)
+		switch {
+		case errors.Is(err, conflict.ErrNotFound):
+			return "", refuse(RefusedTurn, "the turn has no grant")
+		case err != nil:
+			return "", fmt.Errorf("read the grant of turn %s: %w", turnID, err)
+		case grant.Role != role:
+			return "", refuse(RefusedTurn, "the grant has the zone %q, and these intents need %q", CutText(grant.Role, 64), role)
+		}
+	}
+	raw, sum, err := a.blob(ctx, turnID, "manifest.json")
+	if err != nil {
+		return "", err
+	}
+	if len(raw) == 0 || !strings.EqualFold(sum, manifestSHA256) {
+		return "", refuse(RefusedTurn, "manifest.json does not have the committed digest")
 	}
 	var manifest review.TurnManifest
 	if err := json.Unmarshal(raw, &manifest); err != nil {
-		return none, refuse(RefusedTurn, "manifest.json: %v", err)
+		return "", refuse(RefusedTurn, "manifest.json: %v", err)
 	}
 	switch {
-	case manifest.TurnID != ref.TurnID:
-		return none, refuse(RefusedTurn, "manifest.json is of another turn")
-	case manifest.Role != OrchestratorRole:
-		return none, refuse(RefusedTurn, "the zone %q cannot use orchestrator intents", CutText(manifest.Role, 64))
+	case manifest.TurnID != turnID:
+		return "", refuse(RefusedTurn, "manifest.json is of another turn")
+	case manifest.Role != role:
+		return "", refuse(RefusedTurn, "the zone %q cannot use these intents", CutText(manifest.Role, 64))
 	case manifest.TimedOut || manifest.ExitCode != 0:
-		return none, refuse(RefusedTurn, "the turn ended with exit code %d (timed out: %t)", manifest.ExitCode, manifest.TimedOut)
+		return "", refuse(RefusedTurn, "the turn ended with exit code %d (timed out: %t)", manifest.ExitCode, manifest.TimedOut)
 	}
 	i := slices.IndexFunc(manifest.Artifacts, func(e review.ArtifactEntry) bool { return e.Name == "result.json" })
 	if i < 0 {
-		return none, refuse(RefusedTurn, "manifest.json has no result.json")
+		return "", refuse(RefusedTurn, "manifest.json has no result.json")
 	}
-	raw, sum, err = a.blob(ctx, ref.TurnID, "result.json")
+	raw, sum, err = a.blob(ctx, turnID, "result.json")
 	if err != nil {
-		return none, err
+		return "", err
 	}
 	if len(raw) == 0 || !strings.EqualFold(sum, manifest.Artifacts[i].SHA256) {
-		return none, refuse(RefusedTurn, "result.json does not have the digest of the manifest")
+		return "", refuse(RefusedTurn, "result.json does not have the digest of the manifest")
 	}
 	var result review.TurnResult
 	if err := json.Unmarshal(raw, &result); err != nil {
-		return none, refuse(RefusedTurn, "result.json: %v", err)
+		return "", refuse(RefusedTurn, "result.json: %v", err)
 	}
-	intents, err := parseIntents(result.FinalText, ref.FeatureKey, ref.Purpose)
-	if err != nil {
-		return none, refuse(RefusedTurn, "%v", err)
-	}
-	return intents, nil
+	return result.FinalText, nil
 }
 
 // theIntent returns the only intent of type T in a turn.

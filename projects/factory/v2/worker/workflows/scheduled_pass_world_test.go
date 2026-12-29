@@ -377,6 +377,14 @@ func (w *passWorld) Describe(context.Context) (*client.ScheduleDescription, erro
 	return &client.ScheduleDescription{Schedule: *w.schedule}, nil
 }
 
+func (w *passWorld) Delete(context.Context) error {
+	if w.schedule == nil {
+		return serviceerror.NewNotFound("no schedule")
+	}
+	w.schedule = nil
+	return nil
+}
+
 func (w *passWorld) Update(ctx context.Context, o client.ScheduleUpdateOptions) error {
 	desc, err := w.Describe(ctx)
 	if err != nil {

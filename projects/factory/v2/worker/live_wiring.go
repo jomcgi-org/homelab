@@ -1358,7 +1358,7 @@ func (liveDeterministicPassRunner) SyncSemgrepFindings(_ context.Context, bucket
 	}, nil
 }
 
-// --- 5. LiveAgentPassBackend (9 planners + Fable + Arbiter + Memory Audit) --
+// --- 5. LiveAgentPassBackend (8 planners + Fable + Arbiter + Memory Audit) --
 
 type liveAgentPassBackend struct {
 	Artifacts           *review.HTTPArtifactsStore

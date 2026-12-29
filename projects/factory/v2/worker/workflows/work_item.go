@@ -161,6 +161,8 @@ type WorkItemInput struct {
 	DeliveryPollSeconds   int                      `json:"delivery_poll_seconds,omitempty"`
 	BlockerPollSeconds    int                      `json:"blocker_poll_seconds,omitempty"`
 	ForceContinueAsNew    bool                     `json:"force_continue_as_new,omitempty"`
+	FactoryWorkflowID     string                   `json:"factory_workflow_id,omitempty"` // the factory orchestrator, which gets the outcome
+	BaselineUnits         uint64                   `json:"baseline_units,omitempty"`      // what older runs of the item spent
 }
 
 // WorkItemResult is the compact terminal receipt of WorkItemWorkflow.
@@ -173,6 +175,7 @@ type WorkItemResult struct {
 	PRNumber         int    `json:"pr_number,omitempty"`
 	HeadSHA          string `json:"head_sha,omitempty"`
 	RequeueCount     int    `json:"requeue_count,omitempty"`
+	ReviewRounds     int    `json:"review_rounds,omitempty"` // rounds after the first push
 	Status           string `json:"status"`
 	Reason           string `json:"reason,omitempty"`
 	CompensatedCount int    `json:"compensated_count,omitempty"`
@@ -231,6 +234,12 @@ func shortRunToken(runID string) string {
 // (StopSettled in ../specs/work_item_stop).
 func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, error) {
 	var settleStop func() (settled bool, res WorkItemResult, err error)
+	outcome := startOutcome(ctx, author.OutcomeInput{
+		Kind: author.OutcomePR, IssueKey: in.IssueKey, FeatureKey: in.FeatureKey, BudgetEnabled: in.BudgetEnabled, BaselineUnits: in.BaselineUnits,
+	}, in.FactoryWorkflowID)
+	if outcome != nil {
+		in.BaselineUnits = outcome.BaselineUnits
+	}
 	res, err := deliverWorkItem(ctx, in, &settleStop)
 	if workflow.IsContinueAsNewError(err) {
 		return res, err
@@ -241,6 +250,19 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 		}
 	}
 	tellFeature(ctx, in, res, err)
+	if outcome != nil {
+		outcome.Outcome = author.OutcomeAbandoned
+		if err == nil && res.Status == "completed" {
+			outcome.Outcome = author.OutcomeMerged
+		} else if err == nil && res.Status == "stopped" {
+			outcome.Outcome = author.OutcomeStopped
+		}
+		outcome.ReviewRounds = res.ReviewRounds
+		settled := recordOutcome(ctx, *outcome)
+		tellFactory(ctx, in.FactoryWorkflowID, SignalFactoryWorkItemCompleted, WorkItemCompletedSignal{
+			IssueKey: in.IssueKey, FeatureKey: in.FeatureKey, Outcome: outcome.Outcome, ReviewRounds: res.ReviewRounds, SettledUnits: settled,
+		})
+	}
 	return res, err
 }
 
@@ -283,6 +305,7 @@ func deliverWorkItem(
 	settleStop *func() (bool, WorkItemResult, error),
 ) (result WorkItemResult, retErr error) {
 	state := in
+	defer func() { result.ReviewRounds = state.ReviewCap.ReviewRounds }()
 	if state.Repository == "" {
 		state.Repository = "jomcgi-org/homelab"
 	}

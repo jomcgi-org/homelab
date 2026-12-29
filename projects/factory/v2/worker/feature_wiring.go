@@ -15,10 +15,12 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/schedules"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
 )
 
-// memoBudgetRun names the request that started a run of a sub-issue.
+// memoBudgetRun names the request that started a run of a sub-issue or of a
+// top-level issue.
 const memoBudgetRun = "budget_run_id"
 
 // homelabWorkItem is a work item with the actors and the operators of the
@@ -52,16 +54,16 @@ type workflowDescriber interface {
 	SignalWorkflow(ctx context.Context, workflowID, runID, signalName string, arg any) error
 }
 
-// liveWorkItemRunner gives author-apply the runs of the sub-issues of a feature.
+// liveWorkItemRunner gives author-apply the runs of the work items.
 type liveWorkItemRunner struct {
 	Temporal workflowStarter
 }
 
 var _ author.WorkItemRunner = (*liveWorkItemRunner)(nil)
 
-// latest reads the latest run of a work item. ok is false when it has none.
-func (r *liveWorkItemRunner) latest(ctx context.Context, id string) (open bool, budgetRunID string, ok bool, err error) {
-	describer, can := r.Temporal.(workflowDescriber)
+// latestRun reads the latest run of a workflow. ok is false when it has none.
+func latestRun(ctx context.Context, temporal workflowStarter, id string) (open bool, budgetRunID string, ok bool, err error) {
+	describer, can := temporal.(workflowDescriber)
 	if !can {
 		return false, "", false, errors.New("the Temporal client cannot read a workflow")
 	}
@@ -88,38 +90,45 @@ func memoText(p *commonpb.Payload, out *string) error {
 
 func (r *liveWorkItemRunner) StartWorkItem(ctx context.Context, in author.WorkItemStart) (bool, error) {
 	id := workflows.WorkItemWorkflowID(in.Binding, in.Project, in.IssueKey)
-	open, budgetRunID, ok, err := r.latest(ctx, id)
+	item := homelabWorkItem(in.Project, in.IssueKey, in.IssueID, in.Title)
+	item.Binding, item.Repository, item.BaseRef = in.Binding, in.Repository, in.BaseRef
+	item.FeatureKey, item.FeatureWorkflowID, item.FactoryWorkflowID = in.FeatureKey, in.FeatureWorkflowID, in.FactoryWorkflowID
+	item.BudgetEnabled, item.BudgetRunID = in.BudgetEnabled, in.BudgetRunID
+	if len(in.AllowedOperators) > 0 {
+		item.AllowedOperators = in.AllowedOperators
+	}
+	return startOnce(ctx, r.Temporal, id, in.BudgetRunID, workflows.WorkItemWorkflow, item)
+}
+
+// startOnce starts a workflow for one request. It reports false when a run of
+// another request is open. An empty request only starts a workflow that is not
+// open.
+func startOnce(ctx context.Context, temporal workflowStarter, id, request string, workflow, input any) (bool, error) {
+	open, started, ok, err := latestRun(ctx, temporal, id)
 	if err != nil {
 		return false, err
 	}
-	if ok && budgetRunID == in.BudgetRunID {
+	if ok && request != "" && started == request {
 		return true, nil // an earlier attempt of this request started it
 	}
 	if open {
 		return false, nil
 	}
-	item := homelabWorkItem(in.Project, in.IssueKey, in.IssueID, in.Title)
-	item.Binding, item.Repository, item.BaseRef = in.Binding, in.Repository, in.BaseRef
-	item.FeatureKey, item.FeatureWorkflowID = in.FeatureKey, in.FeatureWorkflowID
-	item.BudgetEnabled, item.BudgetRunID = in.BudgetEnabled, in.BudgetRunID
-	if len(in.AllowedOperators) > 0 {
-		item.AllowedOperators = in.AllowedOperators
-	}
-	_, err = r.Temporal.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
+	_, err = temporal.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
 		ID:                                       id,
 		TaskQueue:                                string(roles.RoleAuthorRunner),
 		WorkflowIDReusePolicy:                    enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
 		WorkflowExecutionErrorWhenAlreadyStarted: true,
-		Memo:                                     map[string]any{memoBudgetRun: in.BudgetRunID},
-	}, workflows.WorkItemWorkflow, item)
+		Memo:                                     map[string]any{memoBudgetRun: request},
+	}, workflow, input)
 	var already *serviceerror.WorkflowExecutionAlreadyStarted
 	if errors.As(err, &already) {
 		// The reconciler or an attempt with a lost reply was first.
-		_, budgetRunID, _, err := r.latest(ctx, id)
-		return err == nil && budgetRunID == in.BudgetRunID, err
+		_, started, _, err := latestRun(ctx, temporal, id)
+		return err == nil && started == request, err
 	}
 	if err != nil {
-		return false, fmt.Errorf("start WorkItemWorkflow %s: %w", id, err)
+		return false, fmt.Errorf("start %s: %w", id, err)
 	}
 	return true, nil
 }
@@ -139,6 +148,72 @@ func (r *liveWorkItemRunner) StopWorkItem(ctx context.Context, binding, project,
 }
 
 func (r *liveWorkItemRunner) WorkItemRunning(ctx context.Context, binding, project, issueKey string) (bool, error) {
-	open, _, _, err := r.latest(ctx, workflows.WorkItemWorkflowID(binding, project, issueKey))
+	open, _, _, err := latestRun(ctx, r.Temporal, workflows.WorkItemWorkflowID(binding, project, issueKey))
 	return open, err
+}
+
+// liveFeatureRunner gives author-apply the runs of the features.
+type liveFeatureRunner struct {
+	Temporal workflowStarter
+}
+
+var _ author.FeatureRunner = (*liveFeatureRunner)(nil)
+
+func (r *liveFeatureRunner) StartFeature(ctx context.Context, in author.FeatureStart) (bool, error) {
+	id := workflows.FeatureWorkflowID(in.Binding, in.Project, in.IssueKey)
+	return startOnce(ctx, r.Temporal, id, in.RunKey, workflows.FeatureWorkflow, workflows.FeatureInput{
+		Binding: in.Binding, Project: in.Project, IssueKey: in.IssueKey, IssueID: in.IssueID, Repository: in.Repository, BaseRef: in.BaseRef,
+		FactoryWorkflowID: in.FactoryWorkflowID, AllowedOperators: in.AllowedOperators, BudgetEnabled: in.BudgetEnabled, BudgetUnits: in.BudgetUnits,
+	})
+}
+
+func (r *liveFeatureRunner) FeatureRunning(ctx context.Context, binding, project, issueKey string) (bool, error) {
+	open, _, _, err := latestRun(ctx, r.Temporal, workflows.FeatureWorkflowID(binding, project, issueKey))
+	return open, err
+}
+
+// QuotaPressure reads the windows of all providers. No answer is an error, so
+// that nothing starts without the quota gate (VAL-4).
+func (q *liveBrokerQuotaClient) QuotaPressure(ctx context.Context) (map[string]author.QuotaPressure, error) {
+	var out map[string]author.QuotaPressure
+	if !q.read(ctx, "/quota/pressure", &out) {
+		return nil, errors.New("factory-broker gave no quota pressure")
+	}
+	return out, nil
+}
+
+// pausedItsaplanReconciler takes the place of itsaplan-reconcile when the
+// factory orchestrator picks the work, so that only one of them starts it.
+type pausedItsaplanReconciler struct{}
+
+func (pausedItsaplanReconciler) ReconcileItsaplan(context.Context, string, string) (schedules.ControlPlanePassResult, error) {
+	return schedules.ControlPlanePassResult{Status: "skipped:factory_orchestrator"}, nil
+}
+
+// reconcileFactoryOrchestrator starts the singleton when it is enabled, and
+// stops it when it is not. A second call changes nothing.
+func reconcileFactoryOrchestrator(ctx context.Context, temporal workflowStarter, cfg roles.Config) error {
+	if cfg.Role != roles.RoleAuthorRunner {
+		return nil
+	}
+	id := workflows.FactoryOrchestratorWorkflowID("homelab")
+	if cfg.FactoryOrchestratorEnabled {
+		_, err := startOnce(ctx, temporal, id, "", workflows.FactoryOrchestratorWorkflow, workflows.FactoryOrchestratorInput{
+			Binding: "homelab", Project: defaultHomeProject, Repository: defaultRepoFull, BaseRef: defaultBaseBranch,
+			AllowedOperators: []string{"jomcgi"}, BudgetEnabled: true,
+		})
+		return err
+	}
+	describer, can := temporal.(workflowDescriber)
+	if !can {
+		return errors.New("the Temporal client cannot signal a workflow")
+	}
+	err := describer.SignalWorkflow(ctx, id, "", workflows.SignalFactoryStop, workflows.FactoryStopSignal{
+		RequestedBy: "author-runner", Reason: "factoryOrchestratorEnabled is off",
+	})
+	var notFound *serviceerror.NotFound
+	if errors.As(err, &notFound) {
+		return nil
+	}
+	return err
 }

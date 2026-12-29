@@ -16,7 +16,11 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 )
 
-const maxItsaplanBodyBytes = 1 << 20
+const (
+	maxItsaplanBodyBytes = 1 << 20
+	// A list has the full description of each issue of a column.
+	maxItsaplanListBytes = 16 << 20
+)
 
 // ItsaplanClient calls the keyed Factory v2 upsert and decision routes in
 // projects/factory/chart/files/itsaplan/factory.ts. Every HTTP 409 Conflict is
@@ -347,6 +351,7 @@ type FeatureTracker interface {
 	IssueCompleter
 	GetProject(ctx context.Context, projectKey string) (*TrackerProject, error)
 	GetTrackerIssue(ctx context.Context, issueID int64) (*TrackerIssue, error)
+	ListTrackerIssues(ctx context.Context, projectKey string, columnID int64) ([]TrackerIssue, error)
 	PatchIssue(ctx context.Context, issueID int64, fields map[string]any) error
 	BlockIssue(ctx context.Context, blockerID, issueID int64) error
 	CreateLabel(ctx context.Context, projectKey, name string) (int64, error)
@@ -383,6 +388,7 @@ type TrackerIssueRef struct {
 type TrackerIssue struct {
 	TrackerIssueRef
 	Description    string            `json:"description"`
+	Priority       *string           `json:"priority"`
 	AssigneeUserID *string           `json:"assigneeUserId"`
 	ArchivedAt     *string           `json:"archivedAt"`
 	LabelIDs       []int64           `json:"labelIds"`
@@ -426,6 +432,20 @@ func (c *ItsaplanClient) GetTrackerIssue(ctx context.Context, issueID int64) (*T
 		return nil, err
 	}
 	return &out, nil
+}
+
+// ListTrackerIssues lists the issues of one column. A row has no links and no
+// sub-issues, so read an issue with GetTrackerIssue before a decision on it.
+func (c *ItsaplanClient) ListTrackerIssues(ctx context.Context, projectKey string, columnID int64) ([]TrackerIssue, error) {
+	if strings.TrimSpace(projectKey) == "" || columnID <= 0 {
+		return nil, errors.New("itsaplan: projectKey and columnID are required")
+	}
+	var out []TrackerIssue
+	path := fmt.Sprintf("/projects/%s/issues?columnId=%d&limit=500", url.PathEscape(strings.TrimSpace(projectKey)), columnID)
+	if err := c.doJSONUpTo(ctx, maxItsaplanListBytes, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *ItsaplanClient) PatchIssue(ctx context.Context, issueID int64, fields map[string]any) error {
@@ -526,6 +546,10 @@ func (c *ItsaplanClient) PutComment(ctx context.Context, issueID int64, idempote
 }
 
 func (c *ItsaplanClient) doJSON(ctx context.Context, method, path string, body any, out any) error {
+	return c.doJSONUpTo(ctx, maxItsaplanBodyBytes, method, path, body, out)
+}
+
+func (c *ItsaplanClient) doJSONUpTo(ctx context.Context, maxBytes int64, method, path string, body any, out any) error {
 	base := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
 	if base == "" {
 		return errors.New("itsaplan base URL not configured")
@@ -564,7 +588,7 @@ func (c *ItsaplanClient) doJSON(ctx context.Context, method, path string, body a
 	}
 	defer resp.Body.Close()
 
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxItsaplanBodyBytes))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes))
 	if err != nil {
 		return fmt.Errorf("itsaplan read response: %w", err)
 	}

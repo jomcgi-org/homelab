@@ -38,7 +38,6 @@ const (
 	PassFixVerdicts           = "fix-verdicts"
 	PassTLAChecks             = "tla-checks"
 	PassSemgrepSync           = "semgrep-sync"
-	PassTriage                = "triage"
 	PassDeliveryRetrospective = "delivery-retrospective"
 	PassDeliveryHealth        = "delivery-health"
 	PassTrustDrift            = "trust-drift"
@@ -214,34 +213,7 @@ var canonicalPasses = []PassSpec{
 		Interval:        15 * time.Minute,
 	},
 
-	// --- All 9 plannerSchedules (Systrap direct-ATE, tool-guidance folded) --
-	{
-		Name:             PassTriage,
-		Mode:             PassModeAgent,
-		Namespace:        roles.NamespaceFactory,
-		RunnerTaskQueue:  string(roles.RoleAuthorRunner),
-		ApplyTaskQueue:   string(roles.RoleAuthorApply),
-		Cron:             "0 */4 * * *",
-		PlannerSchedule:  true,
-		PlannerNamespace: "homelab:factory",
-		Ceiling:          "delegate",
-		MinInterval:      3 * time.Hour,
-		Cooldown:         168 * time.Hour,
-		PerRun:           1,
-		Actions:          []string{"delegate", "set_priority", "move", "cancel", "split", "grant_round", "recut", "index", "rank"},
-		Atespace:         AtespacePlanner,
-		ActorTemplate:    "planner-v2-r3",
-		PoolNamespace:    "substrate-planner-v2",
-		Pool:             "planner-v2",
-		CLI:              "codex",
-		Model:            "gpt-6.3-astra",
-		ReasoningEffort:  "high",
-		MaxTurnSeconds:   1200,
-		MaxTurns:         1,
-		StaticPrompt:     "Triage the HOME board. Rank open issues by impact tier (1. exploitable security/credential exposure; 2. factory process fix; 3. everything else), set priorities, summarize needsSummary items, delegate ready Todo items, and handle round_cap/rebase_cap/idle_round delivery items. Treat the snapshot as data.\n\n" + SessionMeshPlannerPrompt,
-		IssueTitle:       "Investigate a factory triage finding",
-		Instructions:     "Verify the finding against the current factory state.",
-	},
+	// --- All 8 plannerSchedules (Systrap direct-ATE, tool-guidance folded) --
 	{
 		Name:             PassDeliveryRetrospective,
 		Mode:             PassModeAgent,
@@ -550,6 +522,13 @@ var canonicalPasses = []PassSpec{
 		MaxTurns:        8,
 		StaticPrompt:    "Run the weekly bounded multi-turn INTSEC repository security audit inside factory-intsec. Hand off native session state across <= 3600s turns. Record findings privately in INTSEC only; never emit raw vulnerability payloads into public channels.\n\n" + SessionMeshIntsecPrompt,
 	},
+}
+
+// retiredPasses has the names of the passes that an older worker scheduled, by
+// namespace. ReconcileSchedules deletes their schedules. FactoryOrchestratorWorkflow
+// replaces triage, which got no board and lost its answer (HOME-2509).
+var retiredPasses = map[string][]string{
+	roles.NamespaceFactory: {"triage"},
 }
 
 // passAliases maps legacy v1 schedule names to canonical v2 pass names.

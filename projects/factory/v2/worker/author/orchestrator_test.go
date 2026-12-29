@@ -117,6 +117,13 @@ func TestReadOrchestratorIntentsVerifiesTheCommit(t *testing.T) {
 	ref.ManifestSHA256 = f.artifacts.Commit("t", "coder", good)
 	refused(t, read(ref), author.RefusedTurn)
 
+	// The actor writes the manifest, and the workflow wrote the grant.
+	ref.ManifestSHA256 = f.artifacts.Commit("t", author.OrchestratorRole, good)
+	f.artifacts.Zones["t"] = "coder"
+	refused(t, read(ref), author.RefusedTurn)
+	delete(f.artifacts.Zones, "t")
+	refused(t, read(ref), author.RefusedTurn)
+
 	for name, text := range map[string]string{
 		"no object":            "I am done.",
 		"other feature":        document("HOME-9", `{"kind": "start_work_item", "issue_key": "HOME-7"}`),
@@ -393,6 +400,10 @@ func TestCloseFeatureNeedsDoneChildrenAndAFullReport(t *testing.T) {
 		t.Fatalf("a refused close changed the feature: %+v", issue)
 	}
 
+	// A person who follows the feature does not stop its close, and a hold does.
+	f.tracker.Edit(featureID, func(i *featuretest.Issue) { i.Assignee, i.Labels = featuretest.Joe, []int64{featuretest.LabelHold} })
+	refused(t, closeWith(sum, one, two), author.RefusedAcceptance)
+	f.tracker.Edit(featureID, func(i *featuretest.Issue) { i.Labels = nil })
 	if err := closeWith(sum, one, two); err != nil {
 		t.Fatal(err)
 	}

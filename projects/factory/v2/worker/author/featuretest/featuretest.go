@@ -24,6 +24,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 )
@@ -36,10 +37,12 @@ const (
 	Doing    int64 = 2
 	Done     int64 = 3
 	Canceled int64 = 4
+	Backlog  int64 = 5
 
 	LabelHuman    int64 = 11
 	LabelHold     int64 = 12
 	LabelSecurity int64 = 13
+	LabelDeferred int64 = 14
 
 	Joe = "user-joe"
 	Bot = "agent-bot"
@@ -50,6 +53,7 @@ type Issue struct {
 	ID          int64
 	Title       string
 	Description string
+	Priority    string
 	Column      int64
 	Parent      int64
 	Labels      []int64
@@ -77,11 +81,12 @@ type Tracker struct {
 func NewTracker(t testing.TB, feature Issue) *Tracker {
 	tr := &Tracker{
 		issues: map[int64]*Issue{}, keyed: map[string]string{}, made: map[string]int64{}, next: feature.ID,
-		labels: map[int64]string{LabelHuman: "human", LabelHold: "hold", LabelSecurity: "security"},
+		labels: map[int64]string{LabelHuman: "human", LabelHold: "hold", LabelSecurity: "security", LabelDeferred: "deferred"},
 	}
 	tr.Add(feature)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /projects/HOME", tr.project)
+	mux.HandleFunc("GET /projects/HOME/issues", tr.list)
 	mux.HandleFunc("POST /projects/HOME/labels", tr.createLabel)
 	mux.HandleFunc("PUT /projects/HOME/factory-human-gates/{key}", tr.createIssue)
 	mux.HandleFunc("GET /issues/{id}", tr.issue)
@@ -172,6 +177,7 @@ func (tr *Tracker) project(w http.ResponseWriter, _ *http.Request) {
 			{"id": Doing, "name": "In progress", "stateType": "started"},
 			{"id": Done, "name": "Done", "stateType": "completed"},
 			{"id": Canceled, "name": "Canceled", "stateType": "canceled"},
+			{"id": Backlog, "name": "Backlog", "stateType": "backlog"},
 		},
 		"labels": labels,
 		"assignees": []obj{
@@ -182,6 +188,35 @@ func (tr *Tracker) project(w http.ResponseWriter, _ *http.Request) {
 
 func (tr *Tracker) ref(i *Issue) obj {
 	return obj{"id": i.ID, "identifier": i.Key(), "title": i.Title, "columnId": i.Column, "archived": false}
+}
+
+// row is an issue in a list, which has no links and no sub-issues.
+func (tr *Tracker) row(i *Issue) obj {
+	out := tr.ref(i)
+	out["description"], out["labelIds"], out["assigneeUserId"] = i.Description, append([]int64{}, i.Labels...), nil
+	if i.Assignee != "" {
+		out["assigneeUserId"] = i.Assignee
+	}
+	if i.Priority != "" {
+		out["priority"] = i.Priority
+	}
+	if i.Parent != 0 {
+		out["parentId"] = i.Parent
+	}
+	return out
+}
+
+func (tr *Tracker) list(w http.ResponseWriter, r *http.Request) {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	column, _ := strconv.ParseInt(r.URL.Query().Get("columnId"), 10, 64)
+	rows := []obj{}
+	for id := int64(1); id <= tr.next; id++ {
+		if i := tr.issues[id]; i != nil && i.Column == column {
+			rows = append(rows, tr.row(i))
+		}
+	}
+	reply(w, 200, rows)
 }
 
 func (tr *Tracker) find(w http.ResponseWriter, r *http.Request) *Issue {
@@ -200,13 +235,9 @@ func (tr *Tracker) issue(w http.ResponseWriter, r *http.Request) {
 	if i == nil {
 		return
 	}
-	out := tr.ref(i)
-	out["description"], out["labelIds"], out["assigneeUserId"] = i.Description, append([]int64{}, i.Labels...), nil
-	if i.Assignee != "" {
-		out["assigneeUserId"] = i.Assignee
-	}
+	out := tr.row(i)
 	if p := tr.issues[i.Parent]; p != nil {
-		out["parentId"], out["parent"] = p.ID, tr.ref(p)
+		out["parent"] = tr.ref(p)
 	}
 	var subtasks, links []obj
 	for _, c := range tr.children(i.ID) {
@@ -401,23 +432,17 @@ func (m *Meter) move(id, from, to string, units uint64, all bool) (uint64, error
 	if units > source.Available {
 		return 0, status.Error(codes.ResourceExhausted, "not enough free units")
 	}
-	// Up from the source and down to the target. Only a direct parent and child,
-	// or the pool and a grandchild, move units in these tests.
+	// Up from the source to the account that has both, and down to the target.
 	source.Available -= units
 	target.Available += units
-	switch {
-	case parentOf(to) == from:
-		source.Allocated += units
-		target.Funded += units
-	case parentOf(from) == to:
-		source.Funded -= units
-		target.Allocated -= units
-	default:
-		middle := m.accounts[parentOf(to)]
-		source.Allocated += units
-		middle.Funded += units
-		middle.Allocated += units
-		target.Funded += units
+	has := func(path, child string) bool { return path == child || strings.HasPrefix(child, path+"/") }
+	for n := from; !has(n, to); n = parentOf(n) {
+		m.accounts[n].Funded -= units
+		m.accounts[parentOf(n)].Allocated -= units
+	}
+	for n := to; !has(n, from); n = parentOf(n) {
+		m.accounts[n].Funded += units
+		m.accounts[parentOf(n)].Allocated += units
 	}
 	m.requests[id] = request
 	return units, nil
@@ -469,10 +494,11 @@ type Artifacts struct {
 	mu     sync.Mutex
 	Inputs map[string][]byte
 	Blobs  map[string][]byte
+	Zones  map[string]string // the role in the grant of each turn
 }
 
 func NewArtifacts() *Artifacts {
-	return &Artifacts{Inputs: map[string][]byte{}, Blobs: map[string][]byte{}}
+	return &Artifacts{Inputs: map[string][]byte{}, Blobs: map[string][]byte{}, Zones: map[string]string{}}
 }
 
 func digest(data []byte) string {
@@ -504,6 +530,17 @@ func (a *Artifacts) GetBlob(_ context.Context, turnID, name string) ([]byte, str
 	return data, digest(data), nil
 }
 
+// TurnGrant reads the grant that the workflow reserved for a turn.
+func (a *Artifacts) TurnGrant(_ context.Context, turnID string) (author.TurnGrant, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	zone, ok := a.Zones[turnID]
+	if !ok {
+		return author.TurnGrant{}, conflict.WrapHTTPStatus(http.StatusNotFound, "factory-artifacts", "grant_not_found")
+	}
+	return author.TurnGrant{Role: zone}, nil
+}
+
 func (*Artifacts) SaveReviewCandidate(context.Context, review.CandidateReview) error { return nil }
 
 // Commit commits a turn with the last message of its model, and returns the
@@ -516,5 +553,6 @@ func (a *Artifacts) Commit(turnID, role, finalText string) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.Blobs[turnID+"/result.json"], a.Blobs[turnID+"/manifest.json"] = result, manifest
+	a.Zones[turnID] = role
 	return digest(manifest)
 }

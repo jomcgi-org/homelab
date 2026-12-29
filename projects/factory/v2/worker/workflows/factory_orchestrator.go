@@ -1,0 +1,837 @@
+package workflows
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/workflow"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
+)
+
+const (
+	SignalFactoryFeatureCompleted  = "factory-orchestrator-feature-completed"
+	SignalFactoryWorkItemCompleted = "factory-orchestrator-work-item-completed"
+	SignalFactoryBudgetEscalation  = "factory-orchestrator-budget-escalation"
+	SignalFactoryStop              = "factory-orchestrator-stop"
+	UpdateFactorySteer             = "factory-orchestrator-human-steer"
+	QueryFactoryStatus             = "factory-orchestrator-status"
+
+	defaultFactoryHeartbeat = 60 * time.Minute
+	defaultFactoryMaxActive = 4
+	limitFactoryMaxActive   = 8
+
+	// maxFactoryTries is how many runs an issue gets before a person decides.
+	maxFactoryTries = 3
+	// maxEscalationWakes is how many wakes can leave an escalation open before a
+	// person decides.
+	maxEscalationWakes = 2
+
+	// The limits of the state. ContinueAsNew carries it in one payload of at most
+	// 16 KiB, and the input of a snapshot has most of it.
+	maxFactoryState       = 12 << 10
+	maxFactoryNotes       = 1500
+	maxFactoryEscalations = 8
+	maxFactoryAttempts    = 24
+)
+
+// FeatureCompletedSignal reports the end of a FeatureWorkflow. ReviewRounds has
+// the acceptance checks that found missing work.
+type FeatureCompletedSignal struct {
+	FeatureKey   string `json:"feature_key"`
+	Outcome      string `json:"outcome"` // done, stopped or abandoned
+	ReviewRounds int    `json:"review_rounds,omitempty"`
+	SettledUnits uint64 `json:"settled_microdollars"`
+}
+
+// WorkItemCompletedSignal reports the end of a WorkItemWorkflow. FeatureKey is
+// empty for an item that has no feature.
+type WorkItemCompletedSignal struct {
+	IssueKey     string `json:"issue_key"`
+	FeatureKey   string `json:"feature_key,omitempty"`
+	Outcome      string `json:"outcome"` // merged, stopped or abandoned
+	ReviewRounds int    `json:"review_rounds,omitempty"`
+	SettledUnits uint64 `json:"settled_microdollars"`
+}
+
+// BudgetEscalationSignal is the ask of a feature for more budget.
+type BudgetEscalationSignal = FeatureEscalation
+
+// FactoryStopSignal ends the factory orchestrator. The runs that it started go on.
+type FactoryStopSignal struct {
+	RequestedBy string `json:"requested_by"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+// HumanSteerUpdate carries an authenticated operator instruction. An instruction
+// that names an issue also lets the factory start that issue again.
+type HumanSteerUpdate struct {
+	Operator         string `json:"operator"`
+	ExpectedRevision *int   `json:"expected_revision,omitempty"` // no check when nil
+	IdempotencyKey   string `json:"idempotency_key"`
+	Action           string `json:"action,omitempty"` // "stop", "wake" or empty
+	Instructions     string `json:"instructions,omitempty"`
+}
+
+// FactoryAttempts counts the runs of an issue that the factory started.
+type FactoryAttempts struct {
+	IssueKey string `json:"issue_key"`
+	Count    int    `json:"count"`
+	Stopped  bool   `json:"stopped,omitempty"` // an operator ended the last run
+}
+
+// FactoryEscalation is an open ask of a feature.
+type FactoryEscalation struct {
+	author.PortfolioEscalation
+	RequestKey string `json:"request_key"`
+	WorkflowID string `json:"workflow_id"`
+	Kind       string `json:"kind"`
+	Wakes      int    `json:"wakes,omitempty"`
+}
+
+// FactoryOrchestratorInput is the compact state carried across runs.
+type FactoryOrchestratorInput struct {
+	Binding          string        `json:"binding"`
+	Project          string        `json:"project"`
+	Repository       string        `json:"repository,omitempty"`
+	BaseRef          string        `json:"base_ref,omitempty"`
+	AllowedOperators []string      `json:"allowed_operators,omitempty"`
+	BudgetEnabled    bool          `json:"budget_enabled,omitempty"`
+	MaxActive        int           `json:"max_active,omitempty"`
+	Heartbeat        time.Duration `json:"heartbeat_interval,omitempty"`
+	MaxHistoryEvents int           `json:"max_history_events,omitempty"` // MaxHistoryLength when zero
+
+	OrchestratorAtespace string `json:"orchestrator_atespace,omitempty"`
+	OrchestratorTemplate string `json:"orchestrator_template,omitempty"`
+	OrchestratorPool     string `json:"orchestrator_pool,omitempty"`
+	OrchestratorCLI      string `json:"orchestrator_cli,omitempty"`
+	OrchestratorModel    string `json:"orchestrator_model,omitempty"`
+	MaxTurnSeconds       int    `json:"max_turn_seconds,omitempty"`
+
+	// The fields below are the state of the run. A caller leaves them empty.
+	RunID        string                  `json:"run_id,omitempty"` // the first run, which names the requests
+	Wakes        int                     `json:"wakes,omitempty"`
+	TurnSequence int                     `json:"turn_sequence,omitempty"`
+	RequestSeq   int                     `json:"request_seq,omitempty"`
+	Revision     int                     `json:"revision,omitempty"`
+	LastSteerKey string                  `json:"last_steer_key,omitempty"`
+	Notes        string                  `json:"notes,omitempty"`    // for the next turn
+	Steered      bool                    `json:"steered,omitempty"`  // an operator instruction waits for a turn
+	Due          bool                    `json:"due,omitempty"`      // an event waits for a wake
+	NextWake     time.Time               `json:"next_wake,omitzero"` // the heartbeat, or the retry of a failed wake
+	Failures     int                     `json:"failures,omitempty"` // failed wakes in a row
+	Active       []author.PortfolioRun   `json:"active,omitempty"`   // open runs
+	Attempts     []FactoryAttempts       `json:"attempts,omitempty"` // of issues that are in Todo or run
+	Escalations  []FactoryEscalation     `json:"escalations,omitempty"`
+	Days         []author.OutcomeDay     `json:"days,omitempty"`
+	LastDecision string                  `json:"last_decision,omitempty"`
+	Metrics      author.PortfolioMetrics `json:"metrics,omitzero"`
+}
+
+// FactoryOrchestratorStatus answers the factory-orchestrator-status query.
+type FactoryOrchestratorStatus struct {
+	Wakes        int                     `json:"wakes"`
+	TurnSequence int                     `json:"turn_sequence"`
+	Revision     int                     `json:"revision"`
+	NextWake     time.Time               `json:"next_wake"`
+	Failures     int                     `json:"failures,omitempty"`
+	Active       []author.PortfolioRun   `json:"active,omitempty"`
+	Attempts     []FactoryAttempts       `json:"attempts,omitempty"`
+	Escalations  []FactoryEscalation     `json:"escalations,omitempty"`
+	LastDecision string                  `json:"last_decision,omitempty"`
+	Metrics      author.PortfolioMetrics `json:"metrics"`
+	Outcomes     author.OutcomeSummary   `json:"outcomes"`
+}
+
+// FactoryOrchestratorResult is the receipt of an operator stop.
+type FactoryOrchestratorResult struct {
+	Wakes  int    `json:"wakes"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// FactoryOrchestratorWorkflow is the singleton that decides what the factory
+// starts next (RFC 3 section 4):
+//
+//	timer, signal or update -> snapshot -> bounded turn -> checked intents -> wait
+//
+// The actor only commits intents, and author-apply checks and applies them
+// (VAL-2). A wake that fails is tried again later, so only a stop or a cancel
+// ends the singleton.
+func FactoryOrchestratorWorkflow(ctx workflow.Context, in FactoryOrchestratorInput) (FactoryOrchestratorResult, error) {
+	f := &factoryRun{ctx: ctx, state: in}
+	f.defaults()
+	if err := f.handlers(); err != nil {
+		return FactoryOrchestratorResult{}, err
+	}
+	return f.run()
+}
+
+type factoryRun struct {
+	ctx        workflow.Context
+	state      FactoryOrchestratorInput
+	workflowID string
+	runner     *activities.RunnerActivities
+	apply      *author.AuthorApplyActivities
+
+	featureCh, itemCh, askCh, stopCh workflow.ReceiveChannel
+	steerCh                          workflow.Channel // an accepted update wakes the selector
+
+	activeUpdates int
+	stopped       bool
+	stopReason    string
+}
+
+func (f *factoryRun) defaults() {
+	s := &f.state
+	info := workflow.GetInfo(f.ctx)
+	f.workflowID = info.WorkflowExecution.ID
+	s.RunID = cmp.Or(s.RunID, info.WorkflowExecution.RunID)
+	s.Repository = cmp.Or(s.Repository, "jomcgi-org/homelab")
+	s.BaseRef = cmp.Or(s.BaseRef, "main")
+	s.MaxActive = min(cmp.Or(max(s.MaxActive, 0), defaultFactoryMaxActive), limitFactoryMaxActive)
+	s.Heartbeat = cmp.Or(max(s.Heartbeat, 0), defaultFactoryHeartbeat)
+	s.MaxHistoryEvents = cmp.Or(max(s.MaxHistoryEvents, 0), MaxHistoryLength)
+	s.MaxTurnSeconds = cmp.Or(max(s.MaxTurnSeconds, 0), defaultFeatureTurnSeconds)
+	if s.NextWake.IsZero() {
+		s.NextWake = workflow.Now(f.ctx)
+	}
+	f.featureCh = workflow.GetSignalChannel(f.ctx, SignalFactoryFeatureCompleted)
+	f.itemCh = workflow.GetSignalChannel(f.ctx, SignalFactoryWorkItemCompleted)
+	f.askCh = workflow.GetSignalChannel(f.ctx, SignalFactoryBudgetEscalation)
+	f.stopCh = workflow.GetSignalChannel(f.ctx, SignalFactoryStop)
+	f.steerCh = workflow.NewBufferedChannel(f.ctx, 1)
+}
+
+// --- Signals, the update and the query. --------------------------------------
+
+func (f *factoryRun) handlers() error {
+	if err := workflow.SetQueryHandler(f.ctx, QueryFactoryStatus, func() (FactoryOrchestratorStatus, error) {
+		s := f.state
+		return FactoryOrchestratorStatus{
+			Wakes: s.Wakes, TurnSequence: s.TurnSequence, Revision: s.Revision, NextWake: s.NextWake, Failures: s.Failures,
+			Active: s.Active, Attempts: s.Attempts, Escalations: s.Escalations, LastDecision: s.LastDecision, Metrics: s.Metrics,
+			Outcomes: author.SummarizeOutcomes(s.Days, workflow.Now(f.ctx)),
+		}, nil
+	}); err != nil {
+		return err
+	}
+	return workflow.SetUpdateHandlerWithOptions(f.ctx, UpdateFactorySteer, f.steer,
+		workflow.UpdateHandlerOptions{Validator: func(_ workflow.Context, req HumanSteerUpdate) error {
+			switch action := strings.ToLower(strings.TrimSpace(req.Action)); {
+			case action != "" && action != "stop" && action != "wake":
+				return fmt.Errorf("unknown action %q", author.CutText(req.Action, 64))
+			case action == "" && strings.TrimSpace(req.Instructions) == "":
+				return errors.New("instructions are required")
+			}
+			expected := f.state.Revision
+			if req.ExpectedRevision != nil && req.IdempotencyKey != f.state.LastSteerKey {
+				expected = *req.ExpectedRevision
+			}
+			return author.ValidateOperatorUpdate(author.OperatorUpdateValidationInput{
+				Operator: req.Operator, AllowedOperators: f.state.AllowedOperators, IdempotencyKey: req.IdempotencyKey,
+				ExpectedRevision: expected, CurrentRevision: f.state.Revision,
+			})
+		}},
+	)
+}
+
+var issueKeys = regexp.MustCompile(`\bHOME-[1-9][0-9]*\b`)
+
+// steer takes a valid operator update. It does not block.
+func (f *factoryRun) steer(_ workflow.Context, req HumanSteerUpdate) (FeatureUpdateAck, error) {
+	f.activeUpdates++
+	defer func() { f.activeUpdates-- }()
+	s := &f.state
+	if req.IdempotencyKey == s.LastSteerKey {
+		return FeatureUpdateAck{Accepted: true, IdempotencyKey: req.IdempotencyKey, Revision: s.Revision, Replayed: true}, nil
+	}
+	s.Revision++
+	s.LastSteerKey = req.IdempotencyKey
+	if strings.EqualFold(strings.TrimSpace(req.Action), "stop") {
+		f.stopped, f.stopReason = true, author.CutText(cmp.Or(strings.TrimSpace(req.Instructions), "operator stop"), 500)
+	} else {
+		s.Due = true
+		if text := strings.TrimSpace(req.Instructions); text != "" {
+			f.note("The operator says:\n" + text)
+			s.Steered = true
+			for _, key := range issueKeys.FindAllString(text, -1) {
+				f.forget(key)
+			}
+		}
+	}
+	f.steerCh.SendAsync(true)
+	return FeatureUpdateAck{Accepted: true, IdempotencyKey: req.IdempotencyKey, Revision: s.Revision}, nil
+}
+
+// note adds text for the next turn, and keeps the newest text.
+func (f *factoryRun) note(text string) {
+	notes := strings.TrimSpace(f.state.Notes + "\n\n" + strings.TrimSpace(text))
+	if over := len(notes) - maxFactoryNotes; over > 0 {
+		notes = strings.ToValidUTF8(notes[over:], "")
+	}
+	f.state.Notes = notes
+}
+
+func (f *factoryRun) attempts(key string) *FactoryAttempts {
+	for i := range f.state.Attempts {
+		if f.state.Attempts[i].IssueKey == key {
+			return &f.state.Attempts[i]
+		}
+	}
+	return nil
+}
+
+func (f *factoryRun) forget(key string) {
+	f.state.Attempts = slices.DeleteFunc(f.state.Attempts, func(a FactoryAttempts) bool { return a.IssueKey == key })
+}
+
+func (f *factoryRun) active(key string) bool {
+	return slices.ContainsFunc(f.state.Active, func(r author.PortfolioRun) bool { return r.IssueKey == key })
+}
+
+func (f *factoryRun) escalation(key string) *FactoryEscalation {
+	for i := range f.state.Escalations {
+		if f.state.Escalations[i].FeatureKey == key {
+			return &f.state.Escalations[i]
+		}
+	}
+	return nil
+}
+
+// ended records the end of a run in the rolling summary.
+func (f *factoryRun) ended(key string, in author.OutcomeInput, settled uint64) {
+	s := &f.state
+	s.Days = author.AddOutcome(s.Days, workflow.Now(f.ctx), in, settled)
+	s.Active = slices.DeleteFunc(s.Active, func(r author.PortfolioRun) bool { return r.IssueKey == key })
+	if a := f.attempts(key); a != nil {
+		a.Stopped = in.Outcome == author.OutcomeStopped
+	}
+	s.Due = true
+}
+
+// The receive functions take one signal each, and report whether there was one.
+
+func (f *factoryRun) receiveFeature() bool {
+	var sig FeatureCompletedSignal
+	if !f.featureCh.ReceiveAsync(&sig) {
+		return false
+	}
+	f.ended(sig.FeatureKey, author.OutcomeInput{Kind: author.OutcomeFeature, Outcome: sig.Outcome, ReviewRounds: sig.ReviewRounds}, sig.SettledUnits)
+	f.dropEscalation(sig.FeatureKey)
+	return true
+}
+
+func (f *factoryRun) receiveItem() bool {
+	var sig WorkItemCompletedSignal
+	if !f.itemCh.ReceiveAsync(&sig) {
+		return false
+	}
+	key := sig.IssueKey
+	if sig.FeatureKey != "" {
+		key = "" // the feature owns the sub-issue
+	}
+	f.ended(key, author.OutcomeInput{Kind: author.OutcomePR, Outcome: sig.Outcome, ReviewRounds: sig.ReviewRounds}, sig.SettledUnits)
+	return true
+}
+
+func (f *factoryRun) receiveAsk() bool {
+	var sig BudgetEscalationSignal
+	if !f.askCh.ReceiveAsync(&sig) {
+		return false
+	}
+	s := &f.state
+	if !issueKeys.MatchString(sig.FeatureKey) || sig.RequestKey == "" || sig.WorkflowID != FeatureWorkflowID(s.Binding, s.Project, sig.FeatureKey) {
+		workflow.GetLogger(f.ctx).Warn("ignored a budget escalation that is not from a feature", "feature", sig.FeatureKey)
+		return true
+	}
+	f.dropEscalation(sig.FeatureKey) // a feature has one open ask
+	if len(s.Escalations) >= maxFactoryEscalations {
+		// Drop one that a person has already, else the oldest.
+		at := max(slices.IndexFunc(s.Escalations, func(e FactoryEscalation) bool { return e.Asked }), 0)
+		s.Escalations = slices.Delete(s.Escalations, at, at+1)
+	}
+	ask := FactoryEscalation{RequestKey: sig.RequestKey, WorkflowID: sig.WorkflowID, Kind: sig.Kind}
+	ask.FeatureKey, ask.AmountUnits, ask.Reason = sig.FeatureKey, sig.AmountUnits, author.CutText(sig.Reason, 200)
+	if sig.Kind == EscalateChildCap {
+		ask.ChildKey = sig.IssueKey
+	}
+	s.Escalations = append(s.Escalations, ask)
+	if !f.active(sig.FeatureKey) {
+		s.Active = append(s.Active, author.PortfolioRun{IssueKey: sig.FeatureKey, Kind: author.OutcomeFeature})
+	}
+	s.Due = true
+	return true
+}
+
+func (f *factoryRun) dropEscalation(key string) {
+	f.state.Escalations = slices.DeleteFunc(f.state.Escalations, func(e FactoryEscalation) bool { return e.FeatureKey == key })
+}
+
+func (f *factoryRun) receiveStop() bool {
+	var sig FactoryStopSignal
+	if !f.stopCh.ReceiveAsync(&sig) {
+		return false
+	}
+	f.stopped, f.stopReason = true, author.CutText(cmp.Or(sig.Reason, "stop signal"), 500)
+	return true
+}
+
+func (f *factoryRun) drain() {
+	for f.receiveStop() || f.receiveFeature() || f.receiveItem() || f.receiveAsk() || f.steerCh.ReceiveAsync(nil) {
+	}
+}
+
+// wait returns after d, or when a signal or an update arrives.
+func (f *factoryRun) wait(d time.Duration) error {
+	ctx, cancel := workflow.WithCancel(f.ctx)
+	defer cancel()
+	sel := workflow.NewSelector(ctx)
+	sel.AddFuture(workflow.NewTimer(ctx, d), func(workflow.Future) {})
+	sel.AddReceive(f.stopCh, func(workflow.ReceiveChannel, bool) { f.receiveStop() })
+	sel.AddReceive(f.featureCh, func(workflow.ReceiveChannel, bool) { f.receiveFeature() })
+	sel.AddReceive(f.itemCh, func(workflow.ReceiveChannel, bool) { f.receiveItem() })
+	sel.AddReceive(f.askCh, func(workflow.ReceiveChannel, bool) { f.receiveAsk() })
+	sel.AddReceive(f.steerCh, func(c workflow.ReceiveChannel, _ bool) { c.ReceiveAsync(nil) })
+	sel.AddReceive(f.ctx.Done(), func(workflow.ReceiveChannel, bool) {})
+	sel.Select(ctx)
+	f.drain()
+	return f.ctx.Err()
+}
+
+func (f *factoryRun) do(act, in, out any) error {
+	return applyThroughOutage(f.ctx, act, in, out, f.wait, func() bool { return f.stopped })
+}
+
+// --- The loop. ---------------------------------------------------------------
+
+func (f *factoryRun) run() (FactoryOrchestratorResult, error) {
+	s := &f.state
+	for {
+		f.drain()
+		if f.stopped {
+			f.handOver()
+			return FactoryOrchestratorResult{Wakes: s.Wakes, Reason: f.stopReason}, nil
+		}
+		if ShouldContinueAsNew(f.ctx) || workflow.GetInfo(f.ctx).GetCurrentHistoryLength() >= s.MaxHistoryEvents {
+			if err := DrainHandlersAndSignals(f.ctx, &f.activeUpdates); err != nil {
+				return FactoryOrchestratorResult{}, err
+			}
+			f.drain()
+			if f.stopped {
+				continue
+			}
+			f.trim()
+			return FactoryOrchestratorResult{}, workflow.NewContinueAsNewError(f.ctx, FactoryOrchestratorWorkflow, *s)
+		}
+		now := workflow.Now(f.ctx)
+		if !s.Due && now.Before(s.NextWake) {
+			if err := f.wait(s.NextWake.Sub(now)); err != nil {
+				return FactoryOrchestratorResult{}, err
+			}
+			continue
+		}
+		s.Due = false
+		s.Wakes++
+		s.NextWake = now.Add(s.Heartbeat)
+		err := f.wake()
+		if f.ctx.Err() != nil {
+			return FactoryOrchestratorResult{}, f.ctx.Err()
+		}
+		if err == nil || f.stopped {
+			s.Failures = 0
+			continue
+		}
+		s.Failures++
+		_, text := author.Refusal(err)
+		s.LastDecision = author.CutText("The wake failed: "+cmp.Or(text, err.Error()), 500)
+		s.NextWake = workflow.Now(f.ctx).Add(min(5*time.Minute<<min(s.Failures-1, 6), s.Heartbeat))
+		workflow.GetLogger(f.ctx).Warn("factory orchestrator wake failed", "wake", s.Wakes, "error", err)
+	}
+}
+
+// trim keeps the state inside one payload. The next snapshot reads the areas
+// again from the tracker.
+func (f *factoryRun) trim() {
+	s := &f.state
+	size := func() int {
+		raw, _ := json.Marshal(s)
+		return len(raw)
+	}
+	for i := 0; i < len(s.Active) && size() > maxFactoryState; i++ {
+		s.Active[i].Areas = nil
+	}
+	if size() > maxFactoryState {
+		s.Notes = strings.ToValidUTF8(s.Notes[len(s.Notes)/2:], "")
+	}
+}
+
+func (f *factoryRun) portfolioInput(turnID string) author.PortfolioInput {
+	f.trim()
+	s := &f.state
+	in := author.PortfolioInput{
+		TurnID: turnID, Binding: s.Binding, Project: s.Project, Repository: s.Repository, BaseRef: s.BaseRef, MaxActive: s.MaxActive,
+		Active: s.Active, Outcomes: author.SummarizeOutcomes(s.Days, workflow.Now(f.ctx)), Notes: s.Notes,
+	}
+	for _, a := range s.Attempts {
+		in.Watch = append(in.Watch, a.IssueKey)
+		if a.Stopped || a.Count >= maxFactoryTries {
+			in.Spent = append(in.Spent, a.IssueKey)
+		}
+	}
+	for _, e := range s.Escalations {
+		in.Escalations = append(in.Escalations, e.PortfolioEscalation)
+	}
+	return in
+}
+
+// observe takes over what a snapshot found.
+func (f *factoryRun) observe(st author.PortfolioState) {
+	s := &f.state
+	s.Active, s.Metrics = st.Active, st.Metrics
+	for _, key := range st.Gone {
+		f.forget(key)
+	}
+	s.Escalations = slices.DeleteFunc(s.Escalations, func(e FactoryEscalation) bool { return !f.active(e.FeatureKey) })
+}
+
+// wake is one pass of the pipeline.
+func (f *factoryRun) wake() error {
+	s := &f.state
+	var st author.PortfolioState
+	if err := f.do(f.apply.InspectPortfolio, f.portfolioInput(""), &st); err != nil {
+		return err
+	}
+	f.observe(st)
+	f.askAboutFailures()
+	// Each escalation that is still open after this wake gets nearer to a person.
+	defer f.askAboutOldEscalations()
+
+	open := slices.ContainsFunc(s.Escalations, func(e FactoryEscalation) bool { return !e.Asked })
+	if s.Metrics.Ready == 0 && !open && !s.Steered {
+		s.LastDecision = "Nothing to decide."
+		return nil
+	}
+	return f.turn()
+}
+
+// askAboutFailures gives an issue to a person when its runs deliver nothing.
+// needs-human then holds the issue, and the count starts again after it.
+func (f *factoryRun) askAboutFailures() {
+	for _, a := range slices.Clone(f.state.Attempts) {
+		if a.Stopped || a.Count < maxFactoryTries || f.active(a.IssueKey) || f.stopped {
+			continue
+		}
+		err := f.do(f.apply.RequestPortfolioChoice, author.RequestPortfolioChoiceInput{
+			Project: f.state.Project, IssueKey: a.IssueKey, RequestKey: f.request(a.IssueKey),
+			Reason: fmt.Sprintf("The factory ran %s %d times and it is still in Todo. What should happen with it?", a.IssueKey, a.Count),
+		}, nil)
+		if err != nil {
+			workflow.GetLogger(f.ctx).Warn("the question about an issue failed", "issue", a.IssueKey, "error", err)
+			continue
+		}
+		f.forget(a.IssueKey)
+	}
+}
+
+func (f *factoryRun) askAboutOldEscalations() {
+	for _, e := range slices.Clone(f.state.Escalations) {
+		open := f.escalation(e.FeatureKey)
+		if open == nil || open.Asked || f.stopped || f.ctx.Err() != nil {
+			continue
+		}
+		if open.Wakes++; open.Wakes >= maxEscalationWakes {
+			f.askBudget(open, "The factory orchestrator found no budget for it.", nil, 0)
+		}
+	}
+}
+
+// handOver gives the open escalations to a person before the singleton ends,
+// because their features wait for an answer.
+func (f *factoryRun) handOver() {
+	for i := range f.state.Escalations {
+		if e := &f.state.Escalations[i]; !e.Asked {
+			f.askBudget(e, "The factory orchestrator stopped.", nil, 0)
+		}
+	}
+}
+
+// askBudget asks a person about an escalation. The feature gets the marks of the
+// question, and it waits for the answer.
+func (f *factoryRun) askBudget(e *FactoryEscalation, why string, turn *author.FactoryTurnRef, index int) {
+	target := e.FeatureKey
+	if e.ChildKey != "" {
+		target = e.ChildKey + " in " + target
+	}
+	ask := *e
+	var marks author.FeatureChoiceMarks
+	err := f.do(f.apply.RequestPortfolioChoice, author.RequestPortfolioChoiceInput{
+		Turn: turn, Index: index, Project: f.state.Project, IssueKey: ask.FeatureKey, RequestKey: ask.RequestKey, Escalation: true,
+		Reason: author.CutText(fmt.Sprintf("%s needs $%.2f more. %s Its reason: %s", target, float64(ask.AmountUnits)/1e6, why, ask.Reason), 1000),
+	}, &marks)
+	if err != nil {
+		// The next wake asks again.
+		workflow.GetLogger(f.ctx).Warn("the question about a budget failed", "feature", ask.FeatureKey, "error", err)
+		return
+	}
+	f.grant(ask, FeatureBudgetGrant{RequestKey: ask.RequestKey, Reason: why, Marks: &marks})
+	// The signals that came in the meantime can move the entry.
+	if open := f.escalation(ask.FeatureKey); open != nil && open.RequestKey == ask.RequestKey {
+		open.Asked = true
+	}
+}
+
+func (f *factoryRun) grant(e FactoryEscalation, grant FeatureBudgetGrant) {
+	if err := workflow.SignalExternalWorkflow(f.ctx, e.WorkflowID, "", SignalFeatureBudgetGranted, grant).Get(f.ctx, nil); err != nil {
+		workflow.GetLogger(f.ctx).Warn("the feature did not get its answer", "feature", e.FeatureKey, "error", err)
+	}
+}
+
+func (f *factoryRun) request(key string) string {
+	f.state.RequestSeq++
+	return fmt.Sprintf("%s-%s-%d", f.state.RunID, key, f.state.RequestSeq)
+}
+
+// --- The turn. ---------------------------------------------------------------
+
+// FactoryTurnID derives the turn ID of a factory orchestrator turn. It names no
+// envelope, so the turn charges the factory pool.
+func FactoryTurnID(project, runID string, turnSeq int) string {
+	return fmt.Sprintf("factory-%s-%s-t%d", project, shortRunToken(runID), turnSeq)
+}
+
+func (f *factoryRun) turn() error {
+	s := &f.state
+	s.TurnSequence++
+	ref := author.FactoryTurnRef{TurnID: FactoryTurnID(s.Project, s.RunID, s.TurnSequence)}
+	revision, notes := s.Revision, s.Notes
+	pool := cmp.Or(s.OrchestratorPool, "orchestrator-v2")
+	in := f.portfolioInput(ref.TurnID)
+	var staged author.StagePortfolioResult
+	commit, err := stoppableActorTurn(f.ctx, f.runner, activities.ReserveGrantInput{
+		TurnID:         ref.TurnID,
+		WorkflowID:     f.workflowID,
+		TurnSeq:        s.TurnSequence,
+		Generation:     s.TurnSequence,
+		Atespace:       cmp.Or(s.OrchestratorAtespace, "factory-r-homelab-factory-orchestrator"),
+		ActorTemplate:  cmp.Or(s.OrchestratorTemplate, "factory-orchestrator-v2-r1"),
+		Pool:           pool,
+		PoolName:       pool,
+		Role:           author.FactoryOrchestratorRole,
+		ModelAllowlist: modelAllowlist(s.OrchestratorModel),
+		Assignment: &activities.TurnAssignment{
+			CLI:                cmp.Or(s.OrchestratorCLI, "claude"),
+			Model:              s.OrchestratorModel,
+			MaxLifetimeSeconds: s.MaxTurnSeconds,
+			Interactive:        true,
+		},
+	}, func(ctx workflow.Context) error {
+		return workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, featureApplyOptions), f.apply.StagePortfolio, in).Get(ctx, &staged)
+	}, stopWatch{
+		stopped: func() bool { return f.stopped },
+		pending: func() bool { return f.stopCh.Len() > 0 },
+		drain:   f.drain,
+	})
+	if f.stopped || f.ctx.Err() != nil {
+		return f.ctx.Err()
+	}
+	if err != nil {
+		return err
+	}
+	ref.ManifestSHA256 = commit.ManifestSHA256
+	var intents author.ReadFactoryIntentsResult
+	if err := f.do(f.apply.ReadFactoryIntents, ref, &intents); err != nil {
+		if kind, text := author.Refusal(err); kind != "" {
+			f.note("The factory did not take your last result: " + text)
+		}
+		return err
+	}
+	if s.Revision != revision {
+		// The operator steered the turn after its start. Run it again with that.
+		s.Due = true
+		return nil
+	}
+	s.Notes, s.Steered = strings.TrimSpace(strings.TrimPrefix(s.Notes, notes)), false
+	f.applyIntents(ref, intents)
+	return f.ctx.Err()
+}
+
+// applyIntents applies the intents in order. They are independent, so a refusal
+// stops only its own intent, and the next turn gets the reason.
+func (f *factoryRun) applyIntents(ref author.FactoryTurnRef, turn author.ReadFactoryIntentsResult) {
+	s := &f.state
+	applied := 0
+	var reserved uint64 // features that start take their envelope a little later
+	for _, in := range turn.Intents {
+		if f.stopped || f.ctx.Err() != nil {
+			return
+		}
+		var err error
+		switch in.Kind {
+		case author.IntentStartFeature, author.IntentStartWorkItem:
+			var started bool
+			if started, err = f.start(in, reserved); started && in.Kind == author.IntentStartFeature {
+				reserved += cmp.Or(in.AmountUnits, author.FeatureBudgetMicros)
+			}
+		case author.IntentTransferBudget:
+			err = f.transfer(in)
+		case author.IntentRequestHumanChoice:
+			err = f.ask(ref, in)
+		}
+		if err == nil {
+			applied++
+			continue
+		}
+		kind, text := author.Refusal(err)
+		if kind == "" {
+			workflow.GetLogger(f.ctx).Warn("an intent failed", "kind", in.Kind, "issue", in.IssueKey, "error", err)
+			text = err.Error()
+		}
+		f.note(fmt.Sprintf("Not done, %s %s: %s", in.Kind, in.IssueKey, author.CutText(text, 300)))
+	}
+	s.LastDecision = author.CutText(fmt.Sprintf("%d of %d intents applied. %s", applied, len(turn.Intents), turn.Summary), 500)
+}
+
+func (f *factoryRun) start(in author.FactoryIntentSummary, reserved uint64) (bool, error) {
+	s := &f.state
+	if a := f.attempts(in.IssueKey); a != nil && (a.Stopped || a.Count >= maxFactoryTries) {
+		return false, errors.New("its runs ended without a delivery, so an operator must name it in a steer")
+	}
+	if f.active(in.IssueKey) {
+		return false, errors.New("it has an open run")
+	}
+	if len(s.Active) >= s.MaxActive {
+		return false, fmt.Errorf("%d runs are open, and that is the limit", len(s.Active))
+	}
+	var res author.StartPortfolioIssueResult
+	if err := f.do(f.apply.StartPortfolioIssue, author.StartPortfolioIssueInput{
+		Kind: in.Kind, Binding: s.Binding, Project: s.Project, IssueKey: in.IssueKey, Areas: in.Areas, Repository: s.Repository, BaseRef: s.BaseRef,
+		FactoryWorkflowID: f.workflowID, RunKey: f.request(in.IssueKey), BudgetEnabled: s.BudgetEnabled, AmountUnits: in.AmountUnits, ReservedUnits: reserved,
+		AllowedOperators: s.AllowedOperators, Active: s.Active,
+	}, &res); err != nil {
+		return false, err
+	}
+	s.Active = append(s.Active, res.Run)
+	if !res.Started {
+		return false, errors.New("another run has it")
+	}
+	if a := f.attempts(in.IssueKey); a != nil {
+		a.Count++
+		return true, nil
+	}
+	if len(s.Attempts) >= maxFactoryAttempts {
+		s.Attempts = slices.Delete(s.Attempts, 0, 1)
+	}
+	s.Attempts = append(s.Attempts, FactoryAttempts{IssueKey: in.IssueKey, Count: 1})
+	return true, nil
+}
+
+// transfer moves units and answers the escalation of the feature. When the pool
+// cannot pay, a person decides (VAL-3).
+func (f *factoryRun) transfer(in author.FactoryIntentSummary) error {
+	s := &f.state
+	if !s.BudgetEnabled {
+		return errors.New("the factory runs without a budget")
+	}
+	child := in.ChildKey
+	ask := FactoryEscalation{WorkflowID: FeatureWorkflowID(s.Binding, s.Project, in.IssueKey)}
+	ask.FeatureKey = in.IssueKey
+	if open := f.escalation(in.IssueKey); open != nil {
+		ask, child = *open, open.ChildKey
+	}
+	key := f.request(in.IssueKey)
+	err := f.do(f.apply.TransferPortfolioBudget, author.TransferPortfolioBudgetInput{
+		Binding: s.Binding, Project: s.Project, FromKey: in.FromKey, ToKey: in.IssueKey, ChildKey: child,
+		RequestKey: key, AmountUnits: in.AmountUnits, Reason: in.Reason,
+	}, nil)
+	if kind, _ := author.Refusal(err); kind == author.RefusedBudgetEmpty && in.FromKey == author.PoolKey {
+		if open := f.escalation(in.IssueKey); open != nil && !open.Asked {
+			f.askBudget(open, "The factory pool cannot pay for it inside the daily limit.", nil, 0)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	f.grant(ask, FeatureBudgetGrant{RequestKey: cmp.Or(ask.RequestKey, key), AmountUnits: in.AmountUnits, Reason: in.Reason})
+	if open := f.escalation(in.IssueKey); open != nil && open.RequestKey == ask.RequestKey {
+		f.dropEscalation(in.IssueKey)
+	}
+	return nil
+}
+
+func (f *factoryRun) ask(ref author.FactoryTurnRef, in author.FactoryIntentSummary) error {
+	if open := f.escalation(in.IssueKey); open != nil {
+		if !open.Asked {
+			f.askBudget(open, "", &ref, in.Index)
+		}
+		return nil
+	}
+	if f.active(in.IssueKey) {
+		return errors.New("its own run asks for it")
+	}
+	return f.do(f.apply.RequestPortfolioChoice, author.RequestPortfolioChoiceInput{
+		Turn: &ref, Index: in.Index, Project: f.state.Project, IssueKey: in.IssueKey, RequestKey: f.request(in.IssueKey),
+	}, nil)
+}
+
+// --- The outcome of a delivery run. ------------------------------------------
+
+var outcomeOptions = workflow.ActivityOptions{
+	TaskQueue:              AuthorApplyTaskQueue,
+	StartToCloseTimeout:    30 * time.Second,
+	ScheduleToCloseTimeout: 3 * time.Minute,
+	RetryPolicy:            &temporal.RetryPolicy{InitialInterval: 2 * time.Second, BackoffCoefficient: 2, MaximumInterval: time.Minute},
+}
+
+// startOutcome opens the outcome of a run that has a budget or a factory
+// orchestrator. It returns nil for each other run. The meter is not a gate here:
+// without an answer, the outcome also has the spend of older runs.
+func startOutcome(ctx workflow.Context, in author.OutcomeInput, factoryWorkflowID string) *author.OutcomeInput {
+	if (!in.BudgetEnabled && factoryWorkflowID == "") || workflow.GetVersion(ctx, "delivery-outcome", workflow.DefaultVersion, 1) < 1 {
+		return nil
+	}
+	info := workflow.GetInfo(ctx)
+	in.RunID = cmp.Or(info.FirstRunID, info.WorkflowExecution.RunID)
+	if in.BudgetEnabled && info.ContinuedExecutionRunID == "" {
+		var apply *author.AuthorApplyActivities
+		var spend author.OutcomeSpend
+		if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, outcomeOptions), apply.OutcomeBaseline, in).Get(ctx, &spend); err != nil {
+			workflow.GetLogger(ctx).Warn("the spend of older runs is unknown", "issue", in.IssueKey, "error", err)
+		}
+		in.BaselineUnits = spend.SettledUnits
+	}
+	return &in
+}
+
+// recordOutcome exports the outcome and returns the settled spend. A failure
+// does not change the result of the run.
+func recordOutcome(ctx workflow.Context, in author.OutcomeInput) uint64 {
+	ctx, cancel := workflow.NewDisconnectedContext(ctx)
+	defer cancel()
+	var apply *author.AuthorApplyActivities
+	var spend author.OutcomeSpend
+	if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, outcomeOptions), apply.RecordOutcome, in).Get(ctx, &spend); err != nil {
+		workflow.GetLogger(ctx).Warn("the outcome was not recorded", "issue", in.IssueKey, "error", err)
+	}
+	return spend.SettledUnits
+}
+
+// tellFactory sends the end of a run to the factory orchestrator, which also
+// reads the open runs at each wake.
+func tellFactory(ctx workflow.Context, factoryWorkflowID, signal string, event any) {
+	if factoryWorkflowID == "" {
+		return
+	}
+	ctx, cancel := workflow.NewDisconnectedContext(ctx)
+	defer cancel()
+	if err := workflow.SignalExternalWorkflow(ctx, factoryWorkflowID, "", signal, event).Get(ctx, nil); err != nil {
+		workflow.GetLogger(ctx).Warn("the factory orchestrator did not get the end of the run", "signal", signal, "error", err)
+	}
+}

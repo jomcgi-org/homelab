@@ -30,8 +30,6 @@ const (
 	SignalFeatureChildEvent = "feature-child-event"
 	// SignalFeatureBudgetGranted answers an escalation of the feature.
 	SignalFeatureBudgetGranted = "feature-budget-granted"
-	// SignalFeatureEscalation goes to the factory orchestrator.
-	SignalFeatureEscalation = "feature-escalation"
 
 	UpdateFeatureSteer  = "feature-steer"
 	UpdateFeatureDecide = "feature-decide"
@@ -77,7 +75,7 @@ type FeatureInput struct {
 	IssueID           int64    `json:"issue_id"`
 	Repository        string   `json:"repository,omitempty"`
 	BaseRef           string   `json:"base_ref,omitempty"`
-	FactoryWorkflowID string   `json:"factory_workflow_id,omitempty"` // gets the escalations
+	FactoryWorkflowID string   `json:"factory_workflow_id,omitempty"` // gets the escalations and the outcomes
 	AllowedOperators  []string `json:"allowed_operators,omitempty"`
 
 	BudgetEnabled    bool   `json:"budget_enabled,omitempty"`
@@ -113,6 +111,8 @@ type FeatureInput struct {
 	Turns          int                       `json:"turns,omitempty"`
 	TurnFailures   int                       `json:"turn_failures,omitempty"`
 	VerifyRounds   int                       `json:"verify_rounds,omitempty"`
+	Reworks        int                       `json:"reworks,omitempty"`        // all acceptance checks that found missing work
+	BaselineUnits  uint64                    `json:"baseline_units,omitempty"` // what older runs of the feature spent
 	Children       []FeatureChildState       `json:"children,omitempty"`
 }
 
@@ -149,14 +149,17 @@ type FeatureChildEvent struct {
 }
 
 // FeatureBudgetGrant reports that the factory orchestrator added units to the
-// envelope of the feature, or to the child that it asked for.
+// envelope of the feature, or to the child that it asked for. With Marks it is
+// no answer: a person has the question now, and the feature waits for them.
 type FeatureBudgetGrant struct {
-	RequestKey  string `json:"request_key"`
-	AmountUnits uint64 `json:"amount_units"`
-	Reason      string `json:"reason,omitempty"`
+	RequestKey  string                     `json:"request_key"`
+	AmountUnits uint64                     `json:"amount_units"`
+	Reason      string                     `json:"reason,omitempty"`
+	Marks       *author.FeatureChoiceMarks `json:"marks,omitempty"`
 }
 
-// FeatureEscalation asks the factory orchestrator for budget.
+// FeatureEscalation asks the factory orchestrator for budget. IssueKey is the
+// sub-issue that needs it.
 type FeatureEscalation struct {
 	RequestKey  string `json:"request_key"`
 	WorkflowID  string `json:"workflow_id"`
@@ -234,8 +237,15 @@ func FeatureWorkflow(ctx workflow.Context, in FeatureInput) (res FeatureResult, 
 	defer func() {
 		if !workflow.IsContinueAsNewError(retErr) {
 			f.cleanup()
+			f.settle(res, retErr)
 		}
 	}()
+	f.outcome = startOutcome(ctx, author.OutcomeInput{
+		Kind: author.OutcomeFeature, IssueKey: in.IssueKey, BudgetEnabled: in.BudgetEnabled, BaselineUnits: in.BaselineUnits,
+	}, in.FactoryWorkflowID)
+	if f.outcome != nil {
+		f.state.BaselineUnits = f.outcome.BaselineUnits
+	}
 	return f.run()
 }
 
@@ -253,6 +263,7 @@ type featureRun struct {
 	stopped       bool
 	stopBy        string
 	stopReason    string
+	outcome       *author.OutcomeInput // nil when nobody reads the outcome
 }
 
 func (f *featureRun) defaults() {
@@ -427,6 +438,12 @@ func (f *featureRun) drain() {
 		if grant.RequestKey == "" || grant.RequestKey == f.state.LastGrantKey {
 			continue
 		}
+		if grant.Marks != nil {
+			if f.state.Escalation != nil && f.state.Escalation.RequestKey == grant.RequestKey {
+				f.state.Marks, f.state.WaitReason = *grant.Marks, "a person decides on more budget: "+author.CutText(grant.Reason, 300)
+			}
+			continue
+		}
 		f.state.LastGrantKey = grant.RequestKey
 		f.note(fmt.Sprintf("The factory orchestrator granted %d units. %s", grant.AmountUnits, author.CutText(grant.Reason, 300)))
 		if f.state.Escalation != nil {
@@ -466,25 +483,30 @@ var featureApplyOptions = workflow.ActivityOptions{
 	},
 }
 
-var errFeatureStopped = errors.New("the feature stopped")
+var errFeatureStopped = errors.New("an operator stopped the run")
 
-// do runs an author-apply activity until it succeeds, for as long as an outage
-// can last. A refusal returns at once, and a stop ends the wait.
 func (f *featureRun) do(act, in, out any) error {
-	ctx := workflow.WithActivityOptions(f.ctx, featureApplyOptions)
-	start := workflow.Now(f.ctx)
+	return applyThroughOutage(f.ctx, act, in, out, f.wait, func() bool { return f.stopped })
+}
+
+// applyThroughOutage runs an author-apply activity until it succeeds, for as
+// long as an outage can last. A refusal returns at once, and a stop ends the
+// wait. wait returns early when a signal or an update arrives.
+func applyThroughOutage(ctx workflow.Context, act, in, out any, wait func(time.Duration) error, stopped func() bool) error {
+	options := workflow.WithActivityOptions(ctx, featureApplyOptions)
+	start := workflow.Now(ctx)
 	for pause := 30 * time.Second; ; pause = min(2*pause, 5*time.Minute) {
-		err := workflow.ExecuteActivity(ctx, act, in).Get(f.ctx, out)
+		err := workflow.ExecuteActivity(options, act, in).Get(ctx, out)
 		var app *temporal.ApplicationError
-		if err == nil || f.ctx.Err() != nil || (errors.As(err, &app) && app.NonRetryable()) ||
-			workflow.Now(f.ctx).Sub(start) > workItemOutageWindow {
+		if err == nil || ctx.Err() != nil || (errors.As(err, &app) && app.NonRetryable()) ||
+			workflow.Now(ctx).Sub(start) > workItemOutageWindow {
 			return err
 		}
-		for until := workflow.Now(f.ctx).Add(pause); workflow.Now(f.ctx).Before(until); {
-			if err := f.wait(until.Sub(workflow.Now(f.ctx))); err != nil {
+		for until := workflow.Now(ctx).Add(pause); workflow.Now(ctx).Before(until); {
+			if err := wait(until.Sub(workflow.Now(ctx))); err != nil {
 				return err
 			}
-			if f.stopped {
+			if stopped() {
 				return errFeatureStopped
 			}
 		}
@@ -732,17 +754,6 @@ func (f *featureRun) stopInput(c *FeatureChildState, reason string) author.StopF
 	}
 }
 
-func areasOverlap(a, b []string) bool {
-	for _, x := range a {
-		for _, y := range b {
-			if x == y || strings.HasPrefix(x, y+"/") || strings.HasPrefix(y, x+"/") {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // dispatch starts the sub-issues that can run now. waits reports that a person
 // or an issue outside the feature must act first.
 func (f *featureRun) dispatch(children []author.FeatureChild, active int) (started int, waits bool, err error) {
@@ -768,7 +779,7 @@ func (f *featureRun) dispatch(children []author.FeatureChild, active int) (start
 			})
 			continue
 		}
-		if active+started >= s.MaxParallel || areasOverlap(c.Areas, busy) {
+		if active+started >= s.MaxParallel || author.AreasOverlap(c.Areas, busy) {
 			continue
 		}
 		ok, err := f.start(c, active+started)
@@ -807,7 +818,7 @@ func (f *featureRun) start(c author.FeatureChild, active int) (bool, error) {
 	}
 	in := author.StartFeatureWorkItemInput{
 		Binding: s.Binding, Project: s.Project, FeatureKey: s.IssueKey, FeatureIssueID: s.IssueID, FeatureWorkflowID: f.workflowID,
-		IssueKey: c.IssueKey, IssueID: c.IssueID, Repository: s.Repository, BaseRef: s.BaseRef, AllowedOperators: s.AllowedOperators,
+		FactoryWorkflowID: s.FactoryWorkflowID, IssueKey: c.IssueKey, IssueID: c.IssueID, Repository: s.Repository, BaseRef: s.BaseRef, AllowedOperators: s.AllowedOperators,
 		BudgetEnabled: s.BudgetEnabled, BudgetRunID: st.BudgetRunID, InitialUnits: s.ChildBudgetUnits,
 	}
 	if s.BudgetEnabled {
@@ -871,6 +882,10 @@ func (f *featureRun) turn(purpose string, children []author.FeatureChild) error 
 	ref := author.OrchestratorTurnRef{
 		TurnID: FeatureTurnID(s.Project, s.IssueKey, s.RunID, s.TurnSequence), FeatureKey: s.IssueKey, Purpose: purpose,
 	}
+	if s.BudgetEnabled {
+		// broker-meter reads the envelope from the turn ID of the grant.
+		ref.TurnID += ".feature." + s.IssueKey
+	}
 	var intents author.ReadOrchestratorIntentsResult
 	commit, err := f.runTurn(ref)
 	if err == nil {
@@ -910,8 +925,8 @@ func (f *featureRun) turn(purpose string, children []author.FeatureChild) error 
 	return f.wait(workItemRoundBackoff)
 }
 
-// FeatureTurnID derives the turn ID of an orchestrator turn. It has no ".wi."
-// marker, because the turn is not a work item.
+// FeatureTurnID derives the turn ID of an orchestrator turn. A metered turn also
+// has the envelope of the feature behind it.
 func FeatureTurnID(project, issueKey, runID string, turnSeq int) string {
 	return fmt.Sprintf("feature-%s-%s-%s-t%d", project, issueKey, shortRunToken(runID), turnSeq)
 }
@@ -938,45 +953,66 @@ func (f *featureRun) runTurn(ref author.OrchestratorTurnRef) (activities.AwaitTu
 		in.Balance = &balance
 	}
 
-	ctx, cancel := workflow.WithCancel(f.ctx)
-	defer cancel()
 	pool := firstNonEmpty(s.OrchestratorPool, "orchestrator-v2")
-	var res activities.AwaitTurnCommitResult
-	var err error
+	return stoppableActorTurn(f.ctx, f.runner, activities.ReserveGrantInput{
+		TurnID:         ref.TurnID,
+		WorkflowID:     f.workflowID,
+		TurnSeq:        s.TurnSequence,
+		Generation:     s.TurnSequence,
+		Atespace:       firstNonEmpty(s.OrchestratorAtespace, "factory-r-homelab-orchestrator"),
+		ActorTemplate:  firstNonEmpty(s.OrchestratorTemplate, "orchestrator-v2-r1"),
+		Pool:           pool,
+		PoolName:       pool,
+		Role:           author.OrchestratorRole,
+		ModelAllowlist: modelAllowlist(s.OrchestratorModel),
+		Assignment: &activities.TurnAssignment{
+			CLI:                firstNonEmpty(s.OrchestratorCLI, "claude"),
+			Model:              s.OrchestratorModel,
+			MaxLifetimeSeconds: s.MaxTurnSeconds,
+			Interactive:        true,
+		},
+	}, func(ctx workflow.Context) error {
+		return workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, featureApplyOptions), f.apply.StageOrchestratorInputs, in).Get(ctx, nil)
+	}, stopWatch{
+		stopped: func() bool { return f.stopped },
+		pending: func() bool { return f.stopCh.Len() > 0 },
+		drain:   f.drain,
+	})
+}
+
+// stopWatch tells a turn about a stop of its workflow.
+type stopWatch struct {
+	stopped func() bool
+	pending func() bool // a stop signal waits for drain
+	drain   func()
+}
+
+// stoppableActorTurn runs one actor turn, and cancels it when its workflow
+// stops. It returns after the actor and its grant are gone.
+func stoppableActorTurn(
+	parent workflow.Context,
+	runner *activities.RunnerActivities,
+	grant activities.ReserveGrantInput,
+	stage func(workflow.Context) error,
+	watch stopWatch,
+) (res activities.AwaitTurnCommitResult, err error) {
+	ctx, cancel := workflow.WithCancel(parent)
+	defer cancel()
 	done := false
 	workflow.Go(ctx, func(ctx workflow.Context) {
 		defer func() { done = true }()
-		res, err = executeActorTurn(ctx, f.runner, activities.ReserveGrantInput{
-			TurnID:         ref.TurnID,
-			WorkflowID:     f.workflowID,
-			TurnSeq:        s.TurnSequence,
-			Generation:     s.TurnSequence,
-			Atespace:       firstNonEmpty(s.OrchestratorAtespace, "factory-r-homelab-orchestrator"),
-			ActorTemplate:  firstNonEmpty(s.OrchestratorTemplate, "orchestrator-v2-r1"),
-			Pool:           pool,
-			PoolName:       pool,
-			Role:           author.OrchestratorRole,
-			ModelAllowlist: modelAllowlist(s.OrchestratorModel),
-			Assignment: &activities.TurnAssignment{
-				CLI:                firstNonEmpty(s.OrchestratorCLI, "claude"),
-				Model:              s.OrchestratorModel,
-				MaxLifetimeSeconds: s.MaxTurnSeconds,
-				Interactive:        true,
-			},
-		}, func() error {
-			return workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, featureApplyOptions), f.apply.StageOrchestratorInputs, in).Get(ctx, nil)
-		})
+		res, err = executeActorTurn(ctx, runner, grant, func() error { return stage(ctx) })
 	})
-	for !done && !f.stopped {
-		if err := workflow.Await(f.ctx, func() bool { return done || f.stopped || f.stopCh.Len() > 0 }); err != nil {
+	for !done && !watch.stopped() {
+		if err := workflow.Await(parent, func() bool { return done || watch.stopped() || watch.pending() }); err != nil {
 			break // a cancel of the workflow also cancels the turn
 		}
-		f.drain()
+		watch.drain()
 	}
 	if !done {
-		// The actor and its grant must be gone before the feature ends.
+		// The actor and its grant must be gone before the workflow ends.
 		cancel()
-		clean, stopClean := workflow.NewDisconnectedContext(f.ctx)
+		clean, stopClean := workflow.NewDisconnectedContext(parent)
 		defer stopClean()
 		if err := workflow.Await(clean, func() bool { return done }); err != nil {
 			return res, err
@@ -999,6 +1035,7 @@ func (f *featureRun) applyIntents(ref author.OrchestratorTurnRef, intents []auth
 		case author.IntentSyncSubtasks:
 			if ref.Purpose == author.PurposeVerify {
 				s.VerifyRounds++
+				s.Reworks++
 				if s.VerifyRounds >= maxFeatureVerifyRounds {
 					return f.ask(nil, fmt.Sprintf("The acceptance check found missing work %d times.", s.VerifyRounds))
 				}
@@ -1083,7 +1120,7 @@ func (f *featureRun) escalate(kind, issueKey string, units uint64, reason string
 		Kind: kind, IssueKey: issueKey, AmountUnits: units, Reason: author.CutText(reason, 500),
 	}
 	if s.FactoryWorkflowID != "" {
-		err := workflow.SignalExternalWorkflow(f.ctx, s.FactoryWorkflowID, "", SignalFeatureEscalation, *s.Escalation).Get(f.ctx, nil)
+		err := workflow.SignalExternalWorkflow(f.ctx, s.FactoryWorkflowID, "", SignalFactoryBudgetEscalation, *s.Escalation).Get(f.ctx, nil)
 		if err == nil {
 			s.State, s.WaitReason = FeatureAwaitChoice, "the factory orchestrator decides on more budget: "+s.Escalation.Reason
 			return nil
@@ -1114,6 +1151,26 @@ func (f *featureRun) ask(turn *author.OrchestratorTurnRef, reason string) error 
 }
 
 // --- The end of the feature. -------------------------------------------------
+
+// settle records the outcome after the cleanup returned the unspent units.
+func (f *featureRun) settle(res FeatureResult, err error) {
+	if f.outcome == nil {
+		return
+	}
+	f.outcome.Outcome = author.OutcomeAbandoned
+	switch {
+	case err != nil:
+	case res.State == FeatureDone:
+		f.outcome.Outcome = author.OutcomeDone
+	case res.State == FeatureStopped:
+		f.outcome.Outcome = author.OutcomeStopped
+	}
+	f.outcome.ReviewRounds = f.state.Reworks
+	settled := recordOutcome(f.ctx, *f.outcome)
+	tellFactory(f.ctx, f.state.FactoryWorkflowID, SignalFactoryFeatureCompleted, FeatureCompletedSignal{
+		FeatureKey: f.state.IssueKey, Outcome: f.outcome.Outcome, ReviewRounds: f.state.Reworks, SettledUnits: settled,
+	})
+}
 
 // cleanup stops the open sub-issues, waits for them, and returns the unspent
 // units. The order matters: a child returns its units to the feature, and only
