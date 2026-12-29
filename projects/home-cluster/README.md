@@ -698,10 +698,10 @@ Before use, check that unauthenticated requests to the UI, API and WebSocket
 start sign-in, and that an authenticated `factory-operators` account without
 `authentik Admins` receives 403. Confirm that an admin can pair and reconnect
 from the browser, and that mobile pairing still works. To withdraw the
-cluster relay, use `sudo systemctl disable --now t3-cluster.socket t3-pair.socket`
-and
+cluster relay, use `sudo systemctl disable --now t3-cluster.socket`,
+`sudo systemctl disable --now t3-pair.socket` and
 `sudo systemctl stop t3-cluster.service`. To withdraw only the pair-me link,
-use `sudo systemctl disable --now t3-pair.socket`. Revert the Git change to withdraw
+disable only `t3-pair.socket`. Revert the Git change to withdraw
 the route and DNS.
 
 ### kubectl through Authentik
