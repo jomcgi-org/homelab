@@ -77,7 +77,7 @@ defmodule Mesh.Config do
               wake_retry_max_ms: 60_000,
               wake_failure_cooldown_ms: 3_600_000,
               empty_wake_cooldown_ms: 3_600_000,
-              wake_attach_timeout_ms: 120_000,
+              wake_attach_timeout_ms: 150_000,
               wake_suspend_grace_ms: 5_000,
               followup_hop_ttl_ms: 900_000,
               wakes_per_hour: 6,

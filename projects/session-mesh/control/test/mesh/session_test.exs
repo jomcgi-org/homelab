@@ -24,7 +24,7 @@ defmodule Mesh.SessionTest do
     for _ <- 1..10, do: assert({:ok, _} = Session.notify(a, "b", "more", opts))
     assert {:ok, %{wake: :pending}} = Session.info(pid)
     refute_receive {:waking, _, _, _}, 50
-    send(task, {:finish, {:error, :unavailable}})
+    send(task, {:finish, {:error, :invalid_wake_response}})
 
     assert_eventually(fn ->
       match?({:ok, %{wake_failures: 1, wake: :idle}}, Session.info(pid))
@@ -32,14 +32,19 @@ defmodule Mesh.SessionTest do
 
     assert {:ok, _} = Session.notify(a, "b", "last", opts)
     assert_receive {:waking, "uid-b", "first", second}
-    send(second, {:finish, {:error, :unavailable}})
+    send(second, {:finish, {:error, :invalid_wake_response}})
     assert_eventually(fn -> match?({:ok, %{wake_failures: 2}}, Session.info(pid)) end)
     assert {:error, :overloaded} = Session.notify(a, "b", "blocked", opts)
   end
 
   test "a timed-out runtime opens the shared wake circuit until cooldown" do
     %{a: a, b: b, c: c, opts: opts} =
-      wake_mesh(%{wake_timeout_ms: 100, wake_breaker_threshold: 1, wake_breaker_cooldown_ms: 200})
+      wake_mesh(%{
+        wake_timeout_ms: 100,
+        wake_retry_base_ms: 350,
+        wake_breaker_threshold: 1,
+        wake_breaker_cooldown_ms: 200
+      })
 
     {:ok, first} = SessionSup.attach(b, opts)
     {:ok, second} = SessionSup.attach(c, opts)
@@ -51,9 +56,8 @@ defmodule Mesh.SessionTest do
     assert {:ok, _} = Session.notify(a, "c", "two", opts)
     assert_eventually(fn -> match?({:ok, %{wake_failures: 1}}, Session.info(second)) end)
     refute_receive {:waking, _, _, _}, 50
-    Process.sleep(200)
     assert {:ok, _} = Session.notify(a, "c", "again", opts)
-    assert_receive {:waking, "uid-c", "first", task}
+    assert_receive {:waking, "uid-c", "first", task}, 1_000
     send(
       task,
       {:finish,
