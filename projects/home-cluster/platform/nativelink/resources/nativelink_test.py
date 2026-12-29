@@ -1,9 +1,16 @@
 """Tests for the NativeLink platform manifests, LRU bounds and trust isolation."""
 
+import asyncio
+import functools
+import importlib.util
 import math
 import os
 import re
+import signal
+import socket
+import struct
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -49,6 +56,10 @@ def test_kustomize_renders_expected_resources(rendered):
     assert ("Deployment", "bb-remote-asset") in objs
     assert ("Deployment", "oci-mirror") in objs
     assert ("Deployment", "athens") in objs
+    assert ("ServiceAccount", "nativelink-session-forward") in objs
+    assert ("StatefulSet", "nativelink-session-forward") in objs
+    assert ("Service", "nativelink-session-forward") in objs
+    assert ("CiliumNetworkPolicy", "nativelink-session-forward") in objs
     assert ("Service", "nativelink") in objs
     assert ("Service", "nativelink-trusted") in objs
     assert ("Service", "nativelink-asset") in objs
@@ -84,6 +95,7 @@ def test_workloads_are_digest_pinned_and_restricted(rendered):
         ("Deployment", "bb-remote-asset"),
         ("Deployment", "oci-mirror"),
         ("Deployment", "athens"),
+        ("StatefulSet", "nativelink-session-forward"),
     ):
         pod_spec = objs[key]["spec"]["template"]["spec"]
         selector = {"factory.jomcgi.dev/agents": "true"}
@@ -106,7 +118,7 @@ def test_workloads_are_digest_pinned_and_restricted(rendered):
                 assert affinity["nodeAffinity"][preferred] == [
                     {"weight": 50, "preference": term}
                 ]
-            if key[1] != "athens":
+            if key[1] not in ("athens", "nativelink-session-forward"):
                 assert affinity["podAntiAffinity"][preferred] == [
                     {
                         "weight": 100,
@@ -117,7 +129,9 @@ def test_workloads_are_digest_pinned_and_restricted(rendered):
                     }
                 ]
             scratch = [v["emptyDir"] for v in pod_spec["volumes"] if "emptyDir" in v]
-            assert scratch and all(v["medium"] == "Memory" for v in scratch)
+            # The forwarder writes no file, so it has no scratch volume.
+            assert bool(scratch) == (key[1] != "nativelink-session-forward")
+            assert all(v["medium"] == "Memory" for v in scratch)
         assert pod_spec["nodeSelector"] == selector
         assert pod_spec["automountServiceAccountToken"] is False
         pod_sc = pod_spec["securityContext"]
@@ -154,6 +168,7 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
         "nativelink-config",
         "bb-remote-asset-config",
         "oci-mirror-config",
+        "nativelink-session-forward",
     }
     data = config_maps["nativelink-config"]["data"]
     server_cfg = data["server.json5"]
@@ -344,7 +359,8 @@ def test_network_policies_isolate_pr_workers_from_trusted_ac_and_scheduler(rende
         {"matchLabels": {"app.kubernetes.io/name": "bb-remote-asset"}}
     ]
 
-    # :50051 (public read-only AC + PR_SCHEDULER) admits PR workers and egress.
+    # :50051 (public read-only AC + PR_SCHEDULER) admits PR workers, the
+    # session forwarder and egress.
     port_50051 = _ingress_rules_for_port("50051")
     assert len(port_50051) == 1
     assert {
@@ -353,6 +369,15 @@ def test_network_policies_isolate_pr_workers_from_trusted_ac_and_scheduler(rende
             "app": "atenet-egress",
         }
     } in port_50051[0]["fromEndpoints"]
+    forwarder = {
+        "matchLabels": {"app.kubernetes.io/name": "nativelink-session-forward"}
+    }
+    assert [r for r in server_np["ingress"] if forwarder in r["fromEndpoints"]] == (
+        port_50051
+    )
+    assert port_50051[0]["toPorts"] == [
+        {"ports": [{"port": "50051", "protocol": "TCP"}]}
+    ]
 
     # PR worker egress is strictly :50051 + :50062 (no :50052, no :50061).
     assert "ingress" not in pr_worker_np
@@ -560,13 +585,16 @@ def test_deployments_fit_namespace_quota_during_rollout(rendered):
     }
     totals = {"pods": 0}
     for doc in rendered:
-        if doc["kind"] != "Deployment":
+        if doc["kind"] not in ("Deployment", "StatefulSet"):
             continue
         spec = doc["spec"]
         name = doc["metadata"]["name"]
         replicas = maxima.get(name, spec["replicas"])
         strategy = spec.get("strategy", {})
-        if strategy.get("type", "RollingUpdate") == "RollingUpdate":
+        if (
+            doc["kind"] == "Deployment"
+            and strategy.get("type", "RollingUpdate") == "RollingUpdate"
+        ):
             surge = strategy.get("rollingUpdate", {}).get("maxSurge", "25%")
             if isinstance(surge, str):
                 surge = math.ceil(replicas * int(surge.removesuffix("%")) / 100)
@@ -790,3 +818,226 @@ def test_pull_through_cache_network_policies_are_strict_and_dns_matched(rendered
         "sum.golang.org",
         "storage.googleapis.com",
     }
+
+
+def _forward_module():
+    spec = importlib.util.spec_from_file_location(
+        "session_forward", RESOURCES / "session-forward/forward.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_session_forward_is_loopback_only_with_a_fixed_read_only_upstream(rendered):
+    objs = _by_kind_name(rendered)
+    name = "nativelink-session-forward"
+    labels = {"app.kubernetes.io/name": name}
+
+    # RBAC names nativelink-session-forward-0
+    # (kube-access/resources/sessions.yaml).
+    sts = objs["StatefulSet", name]
+    assert sts["metadata"]["namespace"] == "nativelink"
+    assert sts["spec"]["replicas"] == 1
+    assert sts["spec"]["serviceName"] == name
+    assert sts["spec"]["podManagementPolicy"] == "Parallel"
+    assert "volumeClaimTemplates" not in sts["spec"]
+    assert sts["spec"]["selector"] == {"matchLabels": labels}
+    template = sts["spec"]["template"]
+    # Only this label: nativelink-client would add ingress to other pods.
+    assert template["metadata"]["labels"] == labels
+    assert objs["ServiceAccount", name]["automountServiceAccountToken"] is False
+    service = objs["Service", name]["spec"]
+    assert service["clusterIP"] == "None"
+    assert service["selector"] == labels
+
+    pod = template["spec"]
+    assert pod["serviceAccountName"] == name
+    assert pod["securityContext"] == {
+        "runAsNonRoot": True,
+        "runAsUser": 1000,
+        "runAsGroup": 1000,
+        "seccompProfile": {"type": "RuntimeDefault"},
+    }
+    assert "initContainers" not in pod
+    (container,) = pod["containers"]
+    (ca_copy,) = [
+        c
+        for c in objs["Deployment", "nativelink"]["spec"]["template"]["spec"][
+            "initContainers"
+        ]
+        if c["name"] == "copy-ca-certs"
+    ]
+    assert container["image"] == ca_copy["image"]
+    assert container["command"] == ["python3", "/opt/session-forward/forward.py"]
+    assert "args" not in container
+    # The kubelet cannot reach the pod's loopback with a tcpSocket probe.
+    for probe in ("readinessProbe", "livenessProbe"):
+        assert container[probe]["exec"]["command"] == [
+            "nc",
+            "-z",
+            "-w",
+            "2",
+            "127.0.0.1",
+            "50051",
+        ]
+    (volume,) = pod["volumes"]
+    assert set(volume) == {"name", "configMap"}
+    config_map = objs["ConfigMap", volume["configMap"]["name"]]
+    assert set(config_map["data"]) == {"forward.py"}
+
+    policy = objs["CiliumNetworkPolicy", name]["spec"]
+    assert policy == {
+        "endpointSelector": {"matchLabels": labels},
+        "egress": [
+            {
+                "toEndpoints": [
+                    {"matchLabels": {"app.kubernetes.io/name": "nativelink"}}
+                ],
+                "toPorts": [{"ports": [{"port": "50051", "protocol": "TCP"}]}],
+            },
+            {
+                "toEndpoints": [
+                    {
+                        "matchLabels": {
+                            "k8s:io.kubernetes.pod.namespace": "kube-system",
+                            "k8s:k8s-app": "kube-dns",
+                        }
+                    }
+                ],
+                "toPorts": [
+                    {
+                        "ports": [{"port": "53", "protocol": "ANY"}],
+                        "rules": {
+                            "dns": [
+                                {"matchPattern": "nativelink.nativelink.svc.cluster.*"}
+                            ]
+                        },
+                    }
+                ],
+            },
+        ],
+    }
+
+    module = _forward_module()
+    assert module.LISTEN == ("127.0.0.1", 50051)
+    assert module.PORT == 50051
+    env = {e["name"]: e["value"] for e in container["env"]}
+    assert env["UPSTREAM_HOST"] == "nativelink"
+
+
+def test_session_forward_relays_streams_and_leaves_no_task():
+    module = _forward_module()
+    connections = 0
+
+    async def echo(reader, writer):
+        nonlocal connections
+        connections += 1
+        try:
+            while data := await reader.read(65536):
+                writer.write(data)
+                await writer.drain()
+            # Only a client half-close leads here, so the client must still read.
+            writer.write(b"trailer")
+            await writer.drain()
+        except OSError:
+            pass
+        finally:
+            writer.close()
+
+    async def exchange(port, index):
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        # Bidirectional: each message returns before the next one starts.
+        for step in range(20):
+            message = struct.pack(">II", index, step) * 16
+            writer.write(message)
+            assert await reader.readexactly(len(message)) == message
+        # Bulk: larger than the buffers, with reads and writes at the same time.
+        bulk = bytes([index]) * (4 * 1024**2)
+        writer.write(bulk)
+        writer.write_eof()
+        assert await reader.read(-1) == bulk + b"trailer"
+        writer.close()
+        await writer.wait_closed()
+
+    async def scenario():
+        upstream = await asyncio.start_server(echo, "127.0.0.1", 0)
+        target = upstream.sockets[0].getsockname()
+
+        proxy = await asyncio.start_server(
+            functools.partial(module.handle, target), "127.0.0.1", 0
+        )
+        port = proxy.sockets[0].getsockname()[1]
+        await asyncio.gather(*(exchange(port, index) for index in range(16)))
+        assert connections == 16
+
+        # A probe connects and sends nothing, so it opens no upstream connection.
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write_eof()
+        assert await reader.read() == b""
+        writer.close()
+        assert connections == 16
+
+        # A client reset ends both directions.
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(b"x")
+        assert await reader.readexactly(1) == b"x"
+        writer.get_extra_info("socket").setsockopt(
+            socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)
+        )
+        writer.transport.abort()
+
+        # A refused upstream closes the client and leaves the listener open.
+        upstream.close()
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(b"x")
+        with pytest.raises((ConnectionError, asyncio.IncompleteReadError)):
+            await reader.readexactly(1)
+        writer.close()
+        proxy.close()
+
+        async with asyncio.timeout(10):
+            while len(asyncio.all_tasks()) > 1:
+                await asyncio.sleep(0.01)
+
+    async def bounded():
+        async with asyncio.timeout(60):
+            await scenario()
+
+    asyncio.run(bounded())
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT])
+def test_session_forward_stops_on_a_signal_with_an_open_connection(number):
+    # Run main() on a free port, with an upstream that never answers.
+    with socket.create_server(("127.0.0.1", 0)) as upstream:
+        with socket.create_server(("127.0.0.1", 0)) as free:
+            port = free.getsockname()[1]
+        code = (
+            "import asyncio, runpy, sys\n"
+            "main = runpy.run_path(sys.argv[1])['main']\n"
+            "ports = map(int, sys.argv[2:])\n"
+            "asyncio.run(main(*(('127.0.0.1', port) for port in ports)))\n"
+        )
+        script = RESOURCES / "session-forward/forward.py"
+        ports = (str(upstream.getsockname()[1]), str(port))
+        process = subprocess.Popen(
+            [sys.executable, "-c", code, script, *ports],
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert process.stderr.readline().startswith("forwarding ")
+            with socket.create_connection(("127.0.0.1", port), timeout=10) as client:
+                client.sendall(b"x")
+                upstream.settimeout(10)
+                accepted, _ = upstream.accept()
+                with accepted:
+                    process.send_signal(number)
+                    _, stderr = process.communicate(timeout=10)
+            assert process.returncode == 0, stderr
+            assert "Traceback" not in stderr
+        finally:
+            process.kill()
+            process.wait()

@@ -524,7 +524,7 @@ test_nativelink() {
 		# Let kubectl bind a free port atomically. It reports the port after listen().
 		if command -v kubectl >/dev/null && [[ -f "$config" ]]; then
 			: >"$run_dir/forward"
-			KUBECONFIG="$config" kubectl -n nativelink port-forward svc/nativelink :50051 >"$run_dir/forward" 2>&1 &
+			KUBECONFIG="$config" kubectl -n nativelink port-forward pod/nativelink-session-forward-0 :50051 >"$run_dir/forward" 2>&1 &
 			forward_pid=$!
 			local i port
 			for ((i = 0; i < 50; i++)); do
@@ -539,7 +539,7 @@ test_nativelink() {
 		fi
 		if [[ -z "$endpoint" ]]; then
 			[[ ! -f "$run_dir/forward" ]] || cat "$run_dir/forward" >&2
-			err "ci test: cannot reach NativeLink. Set CI_NATIVELINK_ENDPOINT or run kubectl -n nativelink port-forward svc/nativelink 50051:50051"
+			err "ci test: cannot reach NativeLink. Set CI_NATIVELINK_ENDPOINT or run kubectl -n nativelink port-forward pod/nativelink-session-forward-0 50051:50051"
 			return 1
 		fi
 	fi

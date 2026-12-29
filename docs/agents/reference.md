@@ -23,7 +23,8 @@ helm template <rel> projects/<svc>/chart/ -f projects/<svc>/deploy/values.yaml
   when you set `CI_NATIVELINK_ENDPOINT` or `127.0.0.1:50051` is open.
   Otherwise it uses BuildBuddy. Set `CI_TEST_BACKEND=bb` to force BuildBuddy.
   `CI_TEST_BACKEND=nativelink ci test` can start a temporary port forward
-  with `kubectl` and `${KUBECONFIG:-$HOME/.kube/factory-sessions.yaml}`.
+  to `pod/nativelink-session-forward-0` with `kubectl` and
+  `${KUBECONFIG:-$HOME/.kube/factory-sessions.yaml}`.
 - Use `ci`, not bare `bazel` or `bazelisk`: a Mac has no matching remote
   executors. `bb remote` is allowed, but a direct call gets neither the runner
   image of PR CI nor the generated BUILD files: for tests, use

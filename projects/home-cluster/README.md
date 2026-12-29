@@ -805,7 +805,8 @@ for a ten-minute token for `kube-system/factory-node1-sessions`, then returns
 the token and its expiry to kubectl. The account reuses the
 `factory-sessions` roles. Its grants cover cluster reads of the kinds named in
 [sessions.yaml](platform/kube-access/resources/sessions.yaml), the tracker
-relay, `pods/portforward` on `jomcgi-site-dev/site-preview-0` (HOME-877),
+relay, `pods/portforward` on `jomcgi-site-dev/site-preview-0` (HOME-877)
+and `nativelink/nativelink-session-forward-0` (read-only NativeLink),
 the named tracker Secret and read-only Prometheus queries. A kind from a
 later install or upgrade stays denied until the role names it. The
 helper uses the root-only k3s kubeconfig with a fixed TokenRequest and

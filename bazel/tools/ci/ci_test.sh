@@ -616,12 +616,12 @@ echo 'Executed 0 out of 2 tests: 2 tests pass.' >"$TMP/native-cached"
 FIXTURE="$TMP/native-cached" native_case native_cached 0 nativelink "$endpoint"
 grep -q '#5538' "$TRACE.out"
 native_case missing_config 1 nativelink ""
-grep -qF 'kubectl -n nativelink port-forward svc/nativelink 50051:50051' "$TRACE.out"
+grep -qF 'kubectl -n nativelink port-forward pod/nativelink-session-forward-0 50051:50051' "$TRACE.out"
 touch "$TMP/native-config"
 TEST_STATUS=7 native_case native_forward 7 nativelink ""
 grep -qF -- '--remote_executor=grpc://127.0.0.1:43210 --remote_cache=grpc://127.0.0.1:43210' "$TRACE"
 read -r pid forward_args <"$TRACE.forward"
-[[ "$forward_args" == "$TMP/native-config -n nativelink port-forward svc/nativelink :50051" ]]
+[[ "$forward_args" == "$TMP/native-config -n nativelink port-forward pod/nativelink-session-forward-0 :50051" ]]
 if kill -0 "$pid" 2>/dev/null; then fail native_forward "kubectl still running"; fi
 
 cat >"$TMP/singular_green_run" <<'EOF'

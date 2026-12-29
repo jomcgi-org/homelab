@@ -4,7 +4,8 @@ _Reviewed against commit ba14c060c. The diagram, the GitHub row and the three
 factory rows were reviewed again against commit a2594a2f1f on 2026-12-23. The
 render gate row was reviewed against commit 02e694ee9e on 2026-12-25. The T3
 usage row was reviewed against commit fbcf7fbe8a on 2026-12-26, with the change
-that adds it (HOME-2750)._
+that adds it (HOME-2750). The NativeLink row was reviewed against commit 5d69d191a6 on
+2026-12-29, with the change that adds it._
 
 This page holds the structure of the threat model for the factory home
 cluster: what is worth protecting, who attacks it, and where untrusted input
@@ -80,6 +81,7 @@ permanent ID.
 | Shared data plane: Postgres, Garage, Hindsight | A compromised application pod; recalled memory text | Default-deny network policy (PF `network-policy/resources/baseline.yaml`); bucket claims by authorized namespace (PF `garage/resources/claim-admission.yaml`); library workload defaults (LIB `chart/templates/_workloads.tpl`) | None yet |
 | Workstation node | A home LAN device; an operator session | Secrets encrypted at rest (FC `nodes/k3s-config.yaml`); nodes hold no `ghcr.io` credential (FC `nodes/registries.yaml`); pods meet the baseline Pod Security level outside the exempt namespaces (FC `nodes/pod-security.yaml`); agent workers and `garage-snapshots` isolate to `factory.jomcgi.dev/agents=true` nodes (`atelet` runs on all nodes); `t3.jomcgi.dev` relays to the operator workstation over a VAP-guarded `/run/t3-cluster` Unix socket | None yet |
 | Workstation to the storyboard's T3 usage ingest to the public story | The token counts and model names of T3 sessions; an operator session | The pod listens on its loopback, and only the node session may forward a port to it (PF `kube-access/resources/sessions.yaml`); the policy of the pod has no ingress rule and allows egress to Garage only, and its one credential is a key that can only write the bucket of this usage (`HOME-2750-2`, `projects/factory-storyboard/chart/templates/ingest.yaml`). The pod and the publisher both refuse an unknown field and each text that is not a day, a time or a model name of a fixed list, and the story gets only sums and the newest day (`HOME-2750-1`, `projects/factory-storyboard/t3_usage_source.py`) | None yet |
+| Workstation to the PR endpoint of NativeLink | Bazel actions, cache reads and CAS uploads; an operator session | Only the node session may forward a port, and only to the pod `nativelink-session-forward-0` (PF `kube-access/resources/sessions.yaml`). The pod listens on its loopback, relays to one fixed upstream and holds no credential (PF `nativelink/resources/session-forward.yaml`). Its policy has no ingress rule and allows egress to NativeLink `:50051` and DNS only (PF `nativelink/resources/network-policy.yaml`). That port has a read-only Action Cache, a CAS that verifies each upload, and the scheduler of the PR workers (PF `nativelink/resources/server.json5`) | None yet |
 | jomcgi-site Worker as the public output path | Data that the factory publishes | The `data/sources.json` list of published objects ([jomcgi-site README](../projects/jomcgi-site/README.md)); `public_content.py` in the CI Format stage | None yet |
 
 The factory has no STPA security lens yet.

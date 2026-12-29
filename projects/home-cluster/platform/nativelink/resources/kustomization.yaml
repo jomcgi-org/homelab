@@ -13,6 +13,7 @@ resources:
   - remote-asset.yaml
   - oci-mirror.yaml
   - athens.yaml
+  - session-forward.yaml
 
 configMapGenerator:
   - name: nativelink-config
@@ -26,3 +27,6 @@ configMapGenerator:
   - name: oci-mirror-config
     files:
       - config.json=oci-mirror-config.json
+  - name: nativelink-session-forward
+    files:
+      - session-forward/forward.py
