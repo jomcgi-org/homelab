@@ -95,7 +95,7 @@ func (b *Bridge) addReminderTools(t *turnTools, turn toolTurn) {
 			if b.operatorChannel(ctx, turn.guildID, turn.channelID) {
 				return nil, &toolError{"operator_channel", "Reminders are off in this channel."}
 			}
-			text, err := reminderCleanText(a.Text)
+			text, err := cleanText("text", a.Text, maxReminderText)
 			if err != nil {
 				return nil, err
 			}
@@ -170,25 +170,31 @@ func reminderDue(s string, now time.Time) (time.Time, error) {
 	return due, nil
 }
 
-// reminderCleanText validates and normalizes reminder text, refusing control
+// cleanText validates and normalizes a text of the calling model, refusing control
 // characters and reserved bridge markers that history or catch-up readers act on.
-func reminderCleanText(raw string) (string, error) {
+func cleanText(name, raw string, limit int) (string, error) {
 	raw = strings.ReplaceAll(raw, "\r\n", "\n")
 	raw = strings.ReplaceAll(raw, "\r", "\n")
-	text, err := toolText("text", raw, maxReminderText)
+	text, err := toolText(name, raw, limit)
 	if err != nil {
 		return "", err
 	}
 	for _, r := range text {
 		if unicode.IsControl(r) && r != '\n' {
-			return "", &toolError{"bad_arguments", "text holds a character that is not allowed."}
+			return "", &toolError{"bad_arguments", name + " holds a character that is not allowed."}
 		}
 	}
-	if strings.Contains(text, unsafeMarker) || strings.Contains(text, liveMarker) || strings.Contains(text, ReplyBlocked) {
-		return "", &toolError{"bad_arguments", "text holds a reserved marker."}
+	for _, marker := range reservedMarkers {
+		if strings.Contains(text, marker) {
+			return "", &toolError{"bad_arguments", name + " holds a reserved marker."}
+		}
 	}
 	return text, nil
 }
+
+// reservedMarkers are texts of the bridge itself. The readers of a channel's
+// history or catch-up act on a message of Bosun that has one.
+var reservedMarkers = []string{unsafeMarker, liveMarker, ReplyBlocked, "🥊 Gloves off until ", ReplyGlovesOn}
 
 // operatorChannel reports whether a channel is one of the operator's, or a thread
 // under one. When the channel is in the operator's server and not yet cached, it
@@ -296,21 +302,28 @@ func (b *Bridge) deliverOneReminder(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
+// latePostRefused says why the bridge may not post in a channel some time after
+// the turn that asked for the post, or "" when it may.
+func (b *Bridge) latePostRefused(ctx context.Context, guildID, channelID string) string {
+	g, listed := b.Config.Guilds[guildID]
+	switch {
+	case !listed:
+		return "server_not_allowed"
+	case len(g.Channels) > 0 && !contains(g.Channels, channelID):
+		return "channel_not_allowed"
+	case b.operatorChannel(ctx, guildID, channelID):
+		return "operator_channel"
+	}
+	return ""
+}
+
 // deliverReminder posts one reminder in the channel where its author set it. The
 // policy can have changed since then, so the bridge checks it again.
 // invariant: HOME-2681-2
 func (b *Bridge) deliverReminder(ctx context.Context, r archive.Reminder) {
 	l := b.Log.With("reminder", r.ID, "guild", r.GuildID, "channel", r.ChannelID)
-	g, listed := b.Config.Guilds[r.GuildID]
-	switch {
-	case !listed:
-		l.WarnContext(ctx, "reminder skipped", "reason", "server_not_allowed")
-		return
-	case len(g.Channels) > 0 && !contains(g.Channels, r.ChannelID):
-		l.WarnContext(ctx, "reminder skipped", "reason", "channel_not_allowed")
-		return
-	case b.operatorChannel(ctx, r.GuildID, r.ChannelID):
-		l.WarnContext(ctx, "reminder skipped", "reason", "operator_channel")
+	if reason := b.latePostRefused(ctx, r.GuildID, r.ChannelID); reason != "" {
+		l.WarnContext(ctx, "reminder skipped", "reason", reason)
 		return
 	}
 	send := func(replyTo string) error {

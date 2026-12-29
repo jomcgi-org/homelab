@@ -120,11 +120,16 @@ func wireOpenRouter(log *slog.Logger, b *discord.Bridge) error {
 		return fmt.Errorf("the policy sets openrouter: %w", err)
 	}
 	base := firstEnv("OPENROUTER_BASE_URL")
-	b.Agent = &discord.OpenRouterAgent{Config: *cfg, BaseURL: base, KeyFile: key, Tools: b}
+	agent := &discord.OpenRouterAgent{Config: *cfg, BaseURL: base, KeyFile: key, Tools: b}
+	b.Agent = agent
 	log.Info("default turns call OpenRouter", "model", cfg.Model, "providers", cfg.Provider.Only)
+	if cfg.WebSearch {
+		b.WebSearch, b.Researcher = agent, agent
+		log.Info("openrouter web search and research on")
+	}
 	if cfg.Peers {
 		peerCfg := *cfg
-		peerCfg.Peers, peerCfg.SystemPrompt = false, peerOpenRouterSystemPrompt
+		peerCfg.Peers, peerCfg.WebSearch, peerCfg.SystemPrompt = false, false, peerOpenRouterSystemPrompt
 		b.PeerAgent = &discord.OpenRouterAgent{Config: peerCfg, BaseURL: base, KeyFile: key, Timeout: peerTurnTimeout}
 		log.Info("openrouter peer tools on")
 	}
