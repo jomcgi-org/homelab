@@ -96,6 +96,8 @@ data:
     vaults/k8s-homelab/items/r2-s3-public-read
   session-mesh: |-
     vaults/k8s-homelab/items/ghcr-read-permissions
+  session-mesh-bench: |-
+    vaults/k8s-homelab/items/ghcr-read-permissions
   stars-forecast: |-
     vaults/k8s-homelab/items/ghcr-read-permissions
     vaults/k8s-homelab/items/r2-s3-public-read
