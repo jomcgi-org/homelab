@@ -274,7 +274,8 @@
         "review": {
           "type": "object",
           "properties": {
-            "quotaPauseEnabled": { "type": "boolean" }
+            "quotaPauseEnabled": { "type": "boolean" },
+            "fullCheckout": { "type": "boolean" }
           }
         },
         "quota": {

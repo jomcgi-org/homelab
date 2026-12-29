@@ -54,6 +54,11 @@ func (f *fakeArtifactsStore) GetBlob(_ context.Context, turnID, name string) ([]
 	return data, nil
 }
 
+func (f *fakeArtifactsStore) PutBlob(_ context.Context, turnID, name string, data []byte, _ string) (string, error) {
+	f.blobs[turnID+"/"+name] = append([]byte(nil), data...)
+	return "", nil
+}
+
 func (f *fakeArtifactsStore) FetchCandidate(_ context.Context, basisHash string) (*review.CandidateReview, bool, error) {
 	c, ok := f.candidates[basisHash]
 	return c, ok, nil

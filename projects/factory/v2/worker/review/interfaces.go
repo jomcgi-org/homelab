@@ -48,6 +48,7 @@ type BlobReader interface {
 type ArtifactsStore interface {
 	BlobReader
 	PutInput(ctx context.Context, turnID, name string, data []byte, contentType string) (activities.InputRef, error)
+	PutBlob(ctx context.Context, turnID, name string, data []byte, contentType string) (string, error)
 	FetchCandidate(ctx context.Context, basisHash string) (*CandidateReview, bool, error)
 	SaveCandidate(ctx context.Context, cand CandidateReview) error
 	RecordShadowDiff(ctx context.Context, rec ShadowDiffRecord) (string, error)

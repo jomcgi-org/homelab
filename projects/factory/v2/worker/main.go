@@ -736,6 +736,8 @@ func buildReviewApplyActivities(cfg roles.Config) *review.ReviewApplyActivities 
 		GitHubReader:      ghClient,
 		GitHubWriter:      ghClient,
 		Artifacts:         artifactsStore,
+		FullCheckout:      cfg.ReviewFullCheckout,
+		Tokens:            tokenSrc,
 		ModelVerifier:     modelVerifier,
 		ClaudeQuota:       claudeQuota,
 		CheckName:         cfg.ReviewCheckName,
