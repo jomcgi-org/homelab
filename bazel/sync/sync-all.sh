@@ -12,6 +12,15 @@ repo_config="$workspace/bazel/generated.go_repo_config.WORKSPACE"
 kept_gazelle="$workspace/bazel/.homelab-gazelle"
 kept_stamp="$workspace/bazel/.gazelle-binary.stamp"
 
+bazel_config_flags=(--config=ci)
+if [[ -n "${NATIVELINK_ENDPOINT:-}" ]]; then
+	bazel_config_flags=(
+		--config=nativelink
+		"--remote_executor=$NATIVELINK_ENDPOINT"
+		"--remote_cache=$NATIVELINK_ENDPOINT"
+	)
+fi
+
 bazel_cmd() {
 	if command -v bazel >/dev/null 2>&1; then
 		printf 'bazel\n'
@@ -82,7 +91,7 @@ resolve_gazelle_bin() {
 		# --remote_download_toplevel ensures the binary is materialized locally even
 		# when --config=ci enables --remote_download_outputs=minimal. A failed build
 		# leaves the previous binary in place, and it must not get the new stamp.
-		"$bazel_bin" build --config=ci --remote_download_toplevel //:gazelle_binary >&2 || return 1
+		"$bazel_bin" build "${bazel_config_flags[@]}" --remote_download_toplevel //:gazelle_binary >&2 || return 1
 		if [[ -x "$built" ]]; then
 			cp -fL "$built" "$kept_gazelle.tmp"
 			chmod 0755 "$kept_gazelle.tmp"
@@ -125,7 +134,7 @@ elif [[ "$gazelle_mode" == "dirs" && "${#gazelle_dirs[@]}" -gt 0 ]]; then
 			"$gazelle_bin" update -bzlmod -repo_config "$repo_config" -lang=go,proto -r=false "${gazelle_dirs[@]}"
 	else
 		bazel_bin="$(bazel_cmd)"
-		"$bazel_bin" run //:gazelle --config=ci --remote_download_toplevel -- -lang=go,proto -r=false "${gazelle_dirs[@]}"
+		"$bazel_bin" run //:gazelle "${bazel_config_flags[@]}" --remote_download_toplevel -- -lang=go,proto -r=false "${gazelle_dirs[@]}"
 	fi
 else
 	if [[ -f "$repo_config" ]] && gazelle_bin="$(resolve_gazelle_bin)"; then
@@ -133,7 +142,7 @@ else
 			"$gazelle_bin" update -bzlmod -repo_config "$repo_config" -lang=go,proto
 	else
 		bazel_bin="$(bazel_cmd)"
-		"$bazel_bin" run //:gazelle --config=ci --remote_download_toplevel -- -lang=go,proto
+		"$bazel_bin" run //:gazelle "${bazel_config_flags[@]}" --remote_download_toplevel -- -lang=go,proto
 	fi
 fi
 

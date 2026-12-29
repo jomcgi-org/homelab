@@ -545,7 +545,7 @@ test_nativelink() {
 	fi
 
 	log "test: NativeLink (linux/amd64)"
-	./bazel/sync/sync-all.sh || return $?
+	NATIVELINK_ENDPOINT="$endpoint" ./bazel/sync/sync-all.sh || return $?
 	local -a targets=("$@")
 	local status=0 merge_base
 	if [[ $# == 0 ]]; then

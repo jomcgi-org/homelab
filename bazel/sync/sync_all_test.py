@@ -72,7 +72,7 @@ class Workspace:
         with (self.root / rel).open("a") as file:
             file.write("# changed\n")
 
-    def sync(self) -> tuple[int, int]:
+    def sync(self, extra_env: dict[str, str] | None = None) -> tuple[int, int]:
         """Runs the script and returns the builds and runs of Gazelle so far."""
         logs = {"BUILDS": self.root / "builds", "RUNS": self.root / "runs"}
         subprocess.run(
@@ -83,6 +83,7 @@ class Workspace:
                 # No other directory: it could hold an installed homelab-gazelle.
                 "PATH": f"{self.root}/bin",
                 **{name: str(path) for name, path in logs.items()},
+                **(extra_env or {}),
             },
             check=True,
         )
@@ -180,3 +181,15 @@ esac
     workspace.write("gazelle_plan", "skip\n")
     assert workspace.sync() == (1, 1)
     assert (workspace.root / "synced").is_file()
+
+
+def test_nativelink_endpoint_builds_gazelle_through_nativelink(
+    workspace: Workspace,
+) -> None:
+    endpoint = "grpc://127.0.0.1:43210"
+    assert workspace.sync({"NATIVELINK_ENDPOINT": endpoint}) == (1, 1)
+    builds = (workspace.root / "builds").read_text().splitlines()
+    assert builds == [
+        f"build --config=nativelink --remote_executor={endpoint} "
+        f"--remote_cache={endpoint} --remote_download_toplevel //:gazelle_binary"
+    ]

@@ -528,7 +528,7 @@ exec sleep 30
 EOF
 cat >"$FAKE_ROOT/bazel/sync/sync-all.sh" <<'EOF'
 #!/usr/bin/env bash
-echo sync >>"$TRACE"
+echo "sync ${NATIVELINK_ENDPOINT:-}" >>"$TRACE"
 exit "${SYNC_STATUS:-0}"
 EOF
 cat >"$FAKE_ROOT/bazel/tools/ci/affected-targets.sh" <<'EOF'
@@ -585,9 +585,9 @@ grep -qF -- '--remote_executor=grpc://127.0.0.1:50051' "$TRACE"
 flags="test --config=nativelink --remote_executor=$endpoint --remote_cache=$endpoint --build_tests_only --test_output=errors --test_summary=short --test_tag_filters=-no-remote-exec,-manual,-no-nativelink"
 for backend in auto nativelink; do
 	ARCH=amd64 native_case "${backend}_explicit" 0 "$backend" "$endpoint" -- //pkg:a //pkg:b
-	diff -u <(printf '%s\n' sync "$flags //pkg:a //pkg:b") "$TRACE"
+	diff -u <(printf '%s\n' "sync $endpoint" "$flags //pkg:a //pkg:b") "$TRACE"
 	native_case "${backend}_affected" 0 "$backend" "$endpoint"
-	diff -u <(printf '%s\n' sync "query bazel resolved-merge-base HEAD -- --config=nativelink --remote_cache=$endpoint" \
+	diff -u <(printf '%s\n' "sync $endpoint" "query bazel resolved-merge-base HEAD -- --config=nativelink --remote_cache=$endpoint" \
 		"$flags --target_pattern_file=FILE" //affected:test) <(sed 's|--target_pattern_file=.*|--target_pattern_file=FILE|' "$TRACE")
 done
 # Node-1 can have only the bb wrapper. Exclude host Bazel installations.
