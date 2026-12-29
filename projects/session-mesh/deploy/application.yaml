@@ -86,7 +86,7 @@ spec:
                 claimZones: ["coder"]
               proxyPort: 4001
               callerCacheTtlMs: 5000
-              endpointStaleWhileRevalidateMs: 20000
+              endpointStaleWhileRevalidateMs: 23000
               interstitialEnabled: false
               meshIssuer: "homelab-session-mesh"
               oidcAuthorizeUrl: "https://factory-auth.jomcgi.dev/application/o/authorize/"

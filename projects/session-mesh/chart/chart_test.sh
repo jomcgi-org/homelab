@@ -293,9 +293,9 @@ both=$("$helm" template test "$chart" --show-only templates/statefulset.yaml \
 [[ $defaults != *caller_cache_ttl_ms* && $defaults != *endpoint_stale_while_revalidate_ms* ]]
 cached=$("$helm" template test "$chart" --show-only templates/configmap.yaml \
 	--set wedges.ingress.enabled=true --set wedges.ingress.callerCacheTtlMs=5000 \
-	--set wedges.ingress.endpointStaleWhileRevalidateMs=20000)
+	--set wedges.ingress.endpointStaleWhileRevalidateMs=23000)
 [[ $(grep -Fxc '        caller_cache_ttl_ms: 5000' <<<"$cached") == 1 ]]
-[[ $(grep -Fxc '        endpoint_stale_while_revalidate_ms: 20000' <<<"$cached") == 1 ]]
+[[ $(grep -Fxc '        endpoint_stale_while_revalidate_ms: 23000' <<<"$cached") == 1 ]]
 
 monitor=$("$helm" template test "$chart" --set metrics.serviceMonitor.enabled=true \
 	--show-only templates/servicemonitor.yaml)
@@ -326,7 +326,7 @@ if [[ -n ${APPLICATION_YAML:-} ]]; then
 		"$helm" template session-mesh "$chart" --namespace session-mesh -f - --set-string "image.digest=$digest")
 	[[ $rendered_app != *'kind: ServiceMonitor'* ]]
 	[[ $rendered_app != *'kind: Secret'* && $rendered_app != *'cert-manager.io/'* ]]
-	[[ $rendered_app == *'caller_cache_ttl_ms: 5000'* && $rendered_app == *'endpoint_stale_while_revalidate_ms: 20000'* ]]
+	[[ $rendered_app == *'caller_cache_ttl_ms: 5000'* && $rendered_app == *'endpoint_stale_while_revalidate_ms: 23000'* ]]
 	[[ $rendered_app == *'replicas: 3'* && $rendered_app == *'mode: "ext_authz"'* ]]
 	[[ $rendered_app == *'secretName: "mesh-dist-tls"'* && $rendered_app == *'secretName: "mesh-reply-keys"'* ]]
 	grep -A4 'name: RELEASE_COOKIE' <<<"$rendered_app" | grep -F 'name: "mesh-dist-cookie"' >/dev/null

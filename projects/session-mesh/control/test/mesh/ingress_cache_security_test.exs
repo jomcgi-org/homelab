@@ -821,6 +821,367 @@ defmodule Mesh.IngressCacheSecurityTest do
     end
   end
 
+  describe "endpoint checks of a peer" do
+    @incremental {RouteSync, :incremental}
+    @endpoint_freshness {RouteSync, :endpoint_freshness}
+
+    setup do
+      pg = Module.concat(__MODULE__, :"PG_#{System.unique_integer([:positive])}")
+      start_supervised!(%{id: pg, start: {:pg, :start_link, [pg]}})
+
+      agent =
+        ControlledRuntime.start_state(%{
+          callers: %{},
+          resolve_fn: fn _, _, _ -> resolved_endpoint() end
+        })
+
+      %{pg: pg, agent: agent}
+    end
+
+    defp resolved_endpoint do
+      {:ok,
+       %{
+         runtime_binding: %{actor_uid: "app", activation_id: "act-1", runtime_ref: "app/1"},
+         upstream_uri: "http://192.0.2.10:80",
+         parked: false
+       }}
+    end
+
+    defp start_replica(ctx, incarnation, extra \\ []) do
+      table = Module.concat(__MODULE__, :"Peer_#{System.unique_integer([:positive])}")
+
+      opts =
+        Keyword.merge(
+          [
+            name: nil,
+            route_table: table,
+            pg: ctx.pg,
+            node_incarnation: incarnation,
+            sandbox_domain: @domain,
+            # The next pull comes after a quarter of this time.
+            lease_ttl_ms: 400,
+            endpoint_ttl_ms: 5_000,
+            endpoint_stale_while_revalidate_ms: 20_000,
+            runtime: {ControlledRuntime, [agent: ctx.agent]}
+          ],
+          extra
+        )
+
+      sync = start_supervised!({RouteSync, opts}, id: table)
+      [route_sync: sync] ++ Keyword.drop(opts, [:name])
+    end
+
+    defp aged(ms), do: %{endpoint_verified_at_ms: System.system_time(:millisecond) - ms}
+
+    defp verified_at(opts) do
+      {:ok, route} = RouteSync.lookup_route(@route_id, opts)
+      route.endpoint_verified_at_ms
+    end
+
+    defp hint(route, age, change \\ %{}) do
+      route = Map.merge(route, change)
+
+      {:endpoint_verified, route.route_id, route.route_epoch, route.activation_id, route.runtime_ref,
+       route.upstream_url, age}
+    end
+
+    defp members(opts), do: :sys.get_state(opts[:route_sync]).peers
+    defp freshness_peers(opts), do: :sys.get_state(opts[:route_sync]).freshness_peers
+
+    defp join_as_peer(ctx, opts, pid \\ self()) do
+      :ok = :pg.join(ctx.pg, {RouteSync, :owners}, pid)
+      wait_until(fn -> is_map_key(members(opts), pid) end)
+    end
+
+    defp advertise(opts, known, pid \\ self()),
+      do: send(opts[:route_sync], {:pull, pid, known, make_ref()})
+
+    # A route of the test is past its TTL, so this makes a real check.
+    defp check(route, opts), do: assert({:ok, _} = RouteSync.ensure_endpoint(route, opts))
+
+    defp forwarder(parent) do
+      spawn(fn -> forward(parent) end)
+    end
+
+    defp forward(parent) do
+      receive do
+        message ->
+          send(parent, {:peer, self(), message})
+          forward(parent)
+      end
+    end
+
+    test "only a member that names the capability gets the result", ctx do
+      opts = start_replica(ctx, "one")
+      route = seed_route(opts, aged(10_000))
+      both = %{@incremental => true, @endpoint_freshness => true}
+
+      # A process that is not a member gets nothing.
+      advertise(opts, both)
+      check(route, opts)
+      assert freshness_peers(opts) == MapSet.new()
+      refute_receive {:endpoint_verified, _, _, _, _, _, _}, 50
+
+      join_as_peer(ctx, opts)
+      sync = opts[:route_sync]
+      assert_receive {:pull, ^sync, known, _}, 1_000
+      assert known[@endpoint_freshness] == true and known[@incremental] == true
+
+      # The previous release has no clause for the message.
+      advertise(opts, %{@incremental => true})
+      Process.sleep(5)
+      check(route, opts)
+      refute_receive {:endpoint_verified, _, _, _, _, _, _}, 50
+
+      capable = forwarder(self())
+      join_as_peer(ctx, opts, capable)
+      advertise(opts, both, capable)
+      assert freshness_peers(opts) == MapSet.new([capable])
+      Process.sleep(5)
+      check(route, opts)
+
+      assert_receive {:peer, ^capable,
+                      {:endpoint_verified, @route_id, 1, "act-1", "app/1", "http://192.0.2.10:80", age}},
+                     1_000
+
+      assert age in 0..1_000
+      refute_receive {:endpoint_verified, _, _, _, _, _, _}, 50
+    end
+
+    test "the age counts from the start of the check, and an older check sends nothing", ctx do
+      opts = start_replica(ctx, "one")
+      route = seed_route(opts, aged(10_000))
+      join_as_peer(ctx, opts)
+      advertise(opts, %{@endpoint_freshness => true})
+
+      refresh = fn age ->
+        assert {:ok, _} = GenServer.call(opts[:route_sync], {:refresh, route, Map.merge(route, aged(age))})
+      end
+
+      refresh.(3_000)
+      assert_receive {:endpoint_verified, @route_id, 1, _, _, _, age}, 1_000
+      assert age in 3_000..4_000
+
+      # The table keeps the later time, which can be that of a peer.
+      refresh.(6_000)
+      refute_receive {:endpoint_verified, _, _, _, _, _, _}, 50
+    end
+
+    test "a check on one replica gives the other the new time, and it ends there", ctx do
+      one = start_replica(ctx, "one")
+      two = start_replica(ctx, "two")
+      wait_until(fn -> MapSet.size(freshness_peers(one)) == 1 and MapSet.size(freshness_peers(two)) == 1 end)
+
+      route = seed_route(one, aged(10_000))
+      # The second replica makes its own first check.
+      wait_until(fn ->
+        match?({:ok, %{endpoint_verified_at_ms: at}} when is_integer(at), RouteSync.lookup_route(@route_id, two))
+      end)
+
+      wait_until(fn -> :sys.get_state(two[:route_sync]).refreshing == %{} end)
+      # This process is a peer of the second replica, so it would see an echo.
+      :ok = :pg.join(ctx.pg, {RouteSync, :owners}, self())
+      wait_until(fn -> is_map_key(members(two), self()) end)
+      advertise(two, %{@endpoint_freshness => true})
+      assert MapSet.member?(freshness_peers(two), self())
+
+      :ok = RouteSync.watch(self(), two)
+      before = verified_at(two)
+      calls = ControlledRuntime.get(ctx.agent, & &1.resolve_calls)
+      Process.sleep(20)
+      check(route, one)
+
+      assert_receive {:mesh_route_verified, @route_id}, 1_000
+      assert verified_at(two) > before
+      assert verified_at(two) <= System.system_time(:millisecond)
+      assert ControlledRuntime.get(ctx.agent, & &1.resolve_calls) == calls + 1
+      # The grant is the same, so no stream ends.
+      refute_receive {:mesh_route_changed, _}, 50
+      refute_receive {:endpoint_verified, _, _, _, _, _, _}, 50
+    end
+
+    test "the receiver uses its own clock and never goes back", ctx do
+      opts = start_replica(ctx, "one")
+      route = seed_route(opts, aged(10_000))
+      :ok = RouteSync.watch(self(), opts)
+
+      started = System.system_time(:millisecond)
+      send(opts[:route_sync], hint(route, 2_000))
+      assert_receive {:mesh_route_verified, @route_id}, 1_000
+      at = verified_at(opts)
+      assert at in (started - 2_000)..(System.system_time(:millisecond) - 2_000)
+
+      send(opts[:route_sync], hint(route, 9_000))
+      assert verified_at_after(opts) == at
+      refute_receive {:mesh_route_verified, _}, 50
+    end
+
+    # The call puts the read after each message that this process sent.
+    defp verified_at_after(opts) do
+      :sys.get_state(opts[:route_sync])
+      [{_, route}] = :ets.lookup(opts[:route_table], @route_id)
+      route.endpoint_verified_at_ms
+    end
+
+    defp assert_ignored(opts, messages) do
+      before = verified_at_after(opts)
+
+      for message <- messages do
+        send(opts[:route_sync], message)
+        assert {verified_at_after(opts), message} == {before, message}
+      end
+
+      refute_receive {:mesh_route_verified, _}, 50
+    end
+
+    test "another grant, a bad age or an unknown route changes nothing", ctx do
+      opts = start_replica(ctx, "one")
+      route = seed_route(opts, aged(10_000))
+      :ok = RouteSync.watch(self(), opts)
+
+      assert_ignored(opts, [
+        hint(route, 0, %{route_epoch: 0}),
+        hint(route, 0, %{route_epoch: 2}),
+        hint(route, 0, %{activation_id: "act-2"}),
+        hint(route, 0, %{activation_id: nil}),
+        hint(route, 0, %{runtime_ref: "app/2"}),
+        hint(route, 0, %{runtime_ref: nil}),
+        hint(route, 0, %{upstream_url: "http://192.0.2.20:80"}),
+        hint(route, 0, %{upstream_url: nil}),
+        hint(route, 0, %{route_id: @other}),
+        # A key of the table that is not a route.
+        hint(route, 0, %{route_id: :vector}),
+        hint(route, 0, %{route_id: {:expired, @route_id}}),
+        hint(route, -1),
+        hint(route, 25_000),
+        hint(route, 1.0),
+        hint(route, nil)
+      ])
+
+      # The same message with nothing wrong has an effect.
+      send(opts[:route_sync], hint(route, 0))
+      assert_receive {:mesh_route_verified, @route_id}, 1_000
+    end
+
+    test "the age limit is the TTL and the stale window", ctx do
+      opts = start_replica(ctx, "one")
+      route = seed_route(opts, aged(60_000))
+      assert_ignored(opts, [hint(route, 25_000)])
+      send(opts[:route_sync], hint(route, 24_999))
+      assert verified_at_after(opts) > route.endpoint_verified_at_ms
+    end
+
+    test "a route without a check by this node, or with a failed one, stays as it is", ctx do
+      opts = start_replica(ctx, "one")
+      :ok = RouteSync.watch(self(), opts)
+
+      for {at, epoch} <- [{nil, 1}, {0, 2}] do
+        route = seed_route(opts, %{endpoint_verified_at_ms: at, route_epoch: epoch})
+        # The new grant itself.
+        assert_receive {:mesh_route_verified, @route_id}, 1_000
+        assert_ignored(opts, [hint(route, 0)])
+        assert verified_at_after(opts) == at
+      end
+    end
+
+    test "a parked route and a killed tenant stay as they are, and a retired route stays gone", ctx do
+      opts = start_replica(ctx, "one")
+      :ok = RouteSync.watch(self(), opts)
+
+      parked = seed_route(opts, Map.put(aged(10_000), :parked, true))
+      assert_receive {:mesh_route_verified, @route_id}, 1_000
+      assert_ignored(opts, [hint(parked, 0)])
+
+      live = seed_route(opts, Map.put(aged(10_000), :route_epoch, 2))
+      assert_receive {:mesh_route_verified, @route_id}, 1_000
+      {:ok, _} = RouteSync.kill_tenant("t", opts)
+      # The grant is still in the table, and only the deny refuses it.
+      assert_ignored(opts, [hint(live, 0)])
+
+      {:ok, _} = RouteSync.revoke_route("t", @route_id, opts)
+      send(opts[:route_sync], hint(live, 0))
+      :sys.get_state(opts[:route_sync])
+      assert :ets.lookup(opts[:route_table], @route_id) == []
+      refute_receive {:mesh_route_verified, _}, 50
+    end
+
+    test "endpoint_ttl_ms: 0 neither sends nor takes a result", ctx do
+      opts = start_replica(ctx, "one", endpoint_ttl_ms: 0)
+      route = seed_route(opts, aged(10_000))
+      :ok = RouteSync.watch(self(), opts)
+      assert_ignored(opts, [hint(route, 0)])
+
+      join_as_peer(ctx, opts)
+      advertise(opts, %{@endpoint_freshness => true})
+      check(route, opts)
+      assert_receive {:mesh_route_verified, @route_id}, 1_000
+      refute_receive {:endpoint_verified, _, _, _, _, _, _}, 50
+    end
+
+    test "a result of a peer cannot hide the failure of a check that runs here", ctx do
+      opts = start_replica(ctx, "one")
+      route = seed_route(opts, aged(10_000))
+      parent = self()
+
+      ControlledRuntime.update(ctx.agent, fn state ->
+        %{
+          state
+          | resolve_fn: fn _, _, _ ->
+              send(parent, {:in_flight, self()})
+
+              receive do
+                :fail -> {:error, :not_found}
+              end
+            end
+        }
+      end)
+
+      :ok = RouteSync.refresh_endpoint_async(route, opts)
+      assert_receive {:in_flight, worker}, 1_000
+      assert_ignored(opts, [hint(route, 0)])
+      send(worker, :fail)
+
+      wait_until(fn ->
+        match?(
+          {:ok, %{upstream_url: nil, endpoint_verified_at_ms: 0, route_epoch: 2}},
+          RouteSync.lookup_route(@route_id, opts)
+        )
+      end)
+
+      # The epoch of the message is now old.
+      assert_ignored(opts, [hint(route, 0)])
+    end
+
+    test "a peer that leaves, retires or gets a new PID must name the capability again", ctx do
+      opts = start_replica(ctx, "one")
+      route = seed_route(opts, aged(10_000))
+      known = %{@endpoint_freshness => true}
+
+      first = forwarder(self())
+      join_as_peer(ctx, opts, first)
+      advertise(opts, known, first)
+      assert freshness_peers(opts) == MapSet.new([first])
+      Process.exit(first, :kill)
+      wait_until(fn -> freshness_peers(opts) == MapSet.new() end)
+
+      second = forwarder(self())
+      join_as_peer(ctx, opts, second)
+      assert freshness_peers(opts) == MapSet.new()
+      check(route, opts)
+      refute_receive {:peer, _, {:endpoint_verified, _, _, _, _, _, _}}, 50
+      advertise(opts, known, second)
+      assert freshness_peers(opts) == MapSet.new([second])
+      check(route, opts)
+      assert_receive {:peer, ^second, {:endpoint_verified, @route_id, 1, _, _, _, _}}, 1_000
+
+      send(opts[:route_sync], {:mesh_peer_retired, {second, "second"}})
+      assert freshness_peers(opts) == MapSet.new()
+      # A late pull of a peer that is no longer a member does not add it.
+      advertise(opts, known, second)
+      assert freshness_peers(opts) == MapSet.new()
+    end
+  end
+
   defp wait_until(fun, attempts \\ 50)
   defp wait_until(fun, 0), do: assert(fun.())
 
