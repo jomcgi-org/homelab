@@ -352,6 +352,7 @@ cmd_test() {
 	done
 
 	local backend="${CI_TEST_BACKEND:-auto}" endpoint="${CI_NATIVELINK_ENDPOINT:-}" bazel_bin
+	local kubeconfig="${KUBECONFIG:-$HOME/.kube/factory-sessions.yaml}"
 	case "$backend" in
 	bb) ;;
 	auto | nativelink)
@@ -360,7 +361,8 @@ cmd_test() {
 			if [[ -z "$endpoint" ]] && timeout 0.3 bash -c 'exec 3<>/dev/tcp/127.0.0.1/50051' 2>/dev/null; then
 				endpoint=grpc://127.0.0.1:50051
 			fi
-			if [[ -n "$endpoint" || "$backend" == nativelink ]]; then
+			if [[ -n "$endpoint" || "$backend" == nativelink ]] ||
+				{ command -v kubectl >/dev/null && [[ -f "$kubeconfig" ]]; }; then
 				test_nativelink "$bazel_bin" "$endpoint" "${targets[@]}"
 				return
 			fi
@@ -539,7 +541,7 @@ test_nativelink() {
 		fi
 		if [[ -z "$endpoint" ]]; then
 			[[ ! -f "$run_dir/forward" ]] || cat "$run_dir/forward" >&2
-			err "ci test: cannot reach NativeLink. Set CI_NATIVELINK_ENDPOINT or run kubectl -n nativelink port-forward pod/nativelink-session-forward-0 50051:50051"
+			err "ci test: cannot reach NativeLink. Set CI_NATIVELINK_ENDPOINT, run kubectl -n nativelink port-forward pod/nativelink-session-forward-0 50051:50051, or set CI_TEST_BACKEND=bb"
 			return 1
 		fi
 	fi
