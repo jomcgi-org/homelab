@@ -116,6 +116,30 @@ def test_prune_removes_a_symlink_and_keeps_its_target(output_base, tmp_path):
     assert not {"+local+dead", "+local+dangling"} & entries(output_base)
 
 
+def test_prune_unlinks_dead_vendored_repos_only(output_base, tmp_path, capsys):
+    """With --vendor_dir, external/<repo> is a link through .vendor to the
+    read-only bazel-deps image, and its marker is in the image."""
+    external, vendor = output_base / "external", tmp_path / ".vendor"
+    vendor.mkdir()
+    # The link of a vendored repository can point at nothing in a newer image.
+    for name in ("+live+repo", "+live+gone", "+dead+repo", "+dead+gone"):
+        if name.endswith("repo"):
+            (tmp_path / "bazel-deps" / name).mkdir(parents=True)
+            (tmp_path / "bazel-deps" / name / "BUILD").write_text("keep")
+        (vendor / name).symlink_to(tmp_path / "bazel-deps" / name)
+        (external / name).symlink_to(vendor / name)
+
+    live = {"+live+repo", "+live+gone"}
+    assert run(output_base, listing(tmp_path, [*ACTIVE, *live])) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert f"pruned {len(DEAD) + 2} dead external repos" in captured.out
+    assert {name for name in entries(output_base) if "live" in name} == live
+    assert not {"+dead+repo", "+dead+gone"} & entries(output_base)
+    for name in ("+live+repo", "+dead+repo"):
+        assert (tmp_path / "bazel-deps" / name / "BUILD").read_text() == "keep"
+
+
 def test_a_failed_deletion_leaves_no_marker(output_base, tmp_path, monkeypatch, capsys):
     """Bazel would trust a marker beside a partly deleted directory."""
 

@@ -105,6 +105,7 @@ py_test(
     name = "shadow_checks_test",
     srcs = ["shadow_checks_test.py"],
     data = [
+        "ate-remote-test.sh",
         "//:.github/workflows/pr-checks.yml",
         "//projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh:bazel-warm.sh",
         "//projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh:prune_external.py",

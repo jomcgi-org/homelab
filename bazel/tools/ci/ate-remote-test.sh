@@ -46,6 +46,27 @@ EOF
 	)
 fi
 
+# The read-only bazel-deps image. Keep this block equal to bazel-warm.sh.
+deps_dir="${BAZEL_DEPS_DIR:-/bazel-deps}"
+vendor_flags=()
+if [[ -f "${deps_dir}/VENDOR.bazel" ]]; then
+	vendor_dir="${out_root}/.vendor"
+	mkdir -p "${vendor_dir}"
+	for link in "${vendor_dir}"/*; do
+		name="${link##*/}"
+		if [[ -L "${link}" && "${name}" != bazel-external && ! -e "${deps_dir}/${name}" ]]; then
+			rm -f "${link}"
+		fi
+	done
+	for entry in "${deps_dir}"/*; do
+		name="${entry##*/}"
+		if [[ "${name}" != bazel-external && ! "${vendor_dir}/${name}" -ef "${entry}" ]]; then
+			ln -sfn "${entry}" "${vendor_dir}/${name}"
+		fi
+	done
+	vendor_flags=("--vendor_dir=${vendor_dir}")
+fi
+
 BUILD_WORKSPACE_DIRECTORY="$ws" HOMELAB_GAZELLE_BIN="$gazelle" NATIVELINK_ENDPOINT="$endpoint" ./bazel/sync/sync-all.sh
 
 # Use the same server and client environment for affected-targets.sh and test.
@@ -82,7 +103,7 @@ if [[ $# == 0 ]]; then
 	# affected-targets.sh forwards these flags to each query. The nativelink
 	# config also enables local downloader fallback for the test command.
 	BAZEL="$warm_bazel" ./bazel/tools/ci/affected-targets.sh "$base_sha" HEAD -- \
-		--config=nativelink "--remote_cache=$endpoint" "${downloader_flags[@]}" \
+		--config=nativelink "--remote_cache=$endpoint" "${downloader_flags[@]}" "${vendor_flags[@]}" \
 		--experimental_remote_downloader_local_fallback >"$run_dir/targets"
 	if [[ ! -s "$run_dir/targets" ]]; then
 		echo "ci-local-affected: no Bazel targets affected; skipping bazel test"
@@ -98,6 +119,7 @@ status=0
 	"--remote_executor=$endpoint" \
 	"--remote_cache=$endpoint" \
 	"${downloader_flags[@]}" \
+	"${vendor_flags[@]}" \
 	--build_tests_only \
 	--lockfile_mode=update \
 	--repository_cache= \

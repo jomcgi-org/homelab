@@ -142,6 +142,28 @@ jobs:
             )
           fi
 
+          # The read-only bazel-deps image. Keep this block equal to
+          # bazel-warm.sh, or --vendor_dir invalidates the warm graph.
+          deps_dir="${BAZEL_DEPS_DIR:-/bazel-deps}"
+          vendor_flags=()
+          if [[ -f "${deps_dir}/VENDOR.bazel" ]]; then
+            vendor_dir="${out_root}/.vendor"
+            mkdir -p "${vendor_dir}"
+            for link in "${vendor_dir}"/*; do
+              name="${link##*/}"
+              if [[ -L "${link}" && "${name}" != bazel-external && ! -e "${deps_dir}/${name}" ]]; then
+                rm -f "${link}"
+              fi
+            done
+            for entry in "${deps_dir}"/*; do
+              name="${entry##*/}"
+              if [[ "${name}" != bazel-external && ! "${vendor_dir}/${name}" -ef "${entry}" ]]; then
+                ln -sfn "${entry}" "${vendor_dir}/${name}"
+              fi
+            done
+            vendor_flags=("--vendor_dir=${vendor_dir}")
+          fi
+
           # ---- 1. Fetch PR delta into warm /ws checkout --------------------
           t0=$(date +%s)
           if [[ "${EVENT_NAME}" == "pull_request" || "${EVENT_NAME}" == "merge_group" ]]; then
@@ -242,6 +264,7 @@ jobs:
               --experimental_remote_downloader_local_fallback \
               "--downloader_config=\${WARM_BAZEL_DOWNLOADER_CFG}" \
               "--repo_env=GOPROXY=\${WARM_BAZEL_GOPROXY}" \
+              ${vendor_flags[@]@Q} \
               "\$@"
           fi
           exec "\${bazel_env[@]}" /usr/local/bin/bazel \
@@ -270,6 +293,7 @@ jobs:
             "--remote_executor=${endpoint}"
             "--remote_cache=${endpoint}"
             "${downloader_flags[@]}"
+            "${vendor_flags[@]}"
             --build_tests_only
             --lockfile_mode=update
             --repository_cache=
@@ -337,6 +361,7 @@ jobs:
             "--remote_executor=${endpoint}"
             "--remote_cache=${endpoint}"
             "${downloader_flags[@]}"
+            "${vendor_flags[@]}"
             --lockfile_mode=update
             --repository_cache=
             --repo_contents_cache=

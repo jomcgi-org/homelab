@@ -14,6 +14,7 @@ WORKFLOW = ROOT / ".github/workflows/pr-checks.yml"
 WARM = ROOT / (
     "projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh/bazel-warm.sh"
 )
+REMOTE_TEST = ROOT / "bazel/tools/ci/ate-remote-test.sh"
 
 
 @pytest.fixture(scope="module")
@@ -117,7 +118,7 @@ def test_a_tag_refresh_leaves_what_the_jobs_look_for(jobs):
         assert "${HOMELAB_GAZELLE_BIN:-/usr/bin/homelab-gazelle}" in step["run"]
 
 
-def bazel_command(tmp_path, text, start, end):
+def bazel_command(tmp_path, text, start, end, vendor_flags=""):
     """Run a part of a script with a stand-in for Bazel, and return its last call."""
     call, bazel = tmp_path / "call", tmp_path / "bazel"
     bazel.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" >'{call}'\n")
@@ -126,7 +127,7 @@ def bazel_command(tmp_path, text, start, end):
     part = part.replace("/usr/local/bin/bazel", str(bazel))
     part = part.replace("/tmp/warm-bazel", str(tmp_path / "warm-bazel"))
     subprocess.run(
-        ["bash", "-euc", part],
+        ["bash", "-euc", f"vendor_flags=({vendor_flags})\n{part}"],
         cwd=tmp_path,
         env={
             "PATH": os.environ["PATH"],
@@ -145,7 +146,8 @@ def bazel_command(tmp_path, text, start, end):
     return call.read_text().splitlines()
 
 
-def test_checks_run_the_command_that_warmed_the_snapshot(jobs, tmp_path):
+@pytest.mark.parametrize("vendor", [[], ["--vendor_dir=/bazel-out/.vendor"]])
+def test_checks_run_the_command_that_warmed_the_snapshot(jobs, tmp_path, vendor):
     # A different startup option restarts the server and loses its state.
     checks_step = step_by_name(
         jobs["pr-checks"],
@@ -154,11 +156,106 @@ def test_checks_run_the_command_that_warmed_the_snapshot(jobs, tmp_path):
     run, warm = checks_step["run"], WARM.read_text()
     checks = [
         arg
-        for arg in bazel_command(tmp_path, run, 'warm_bazel="', "t_test=")
+        for arg in bazel_command(tmp_path, run, 'warm_bazel="', "t_test=", *vendor)
         if not arg.startswith("--profile=")
     ]
     assert "test" in checks and "//projects/..." in checks
-    assert checks == bazel_command(tmp_path, warm, "bazel_cmd=(", "|| warm_rc=")
+    assert [arg for arg in checks if "vendor" in arg] == vendor
+    assert checks == bazel_command(
+        tmp_path, warm, "bazel_cmd=(", "|| warm_rc=", *vendor
+    )
+
+
+def vendor_shim(text):
+    """Return the block that links the bazel-deps image into .vendor."""
+    (block,) = re.findall(
+        r"^( *)(deps_dir=\"\$\{BAZEL_DEPS_DIR:-/bazel-deps\}\"\n.*?^\1fi\n)",
+        text,
+        re.MULTILINE | re.DOTALL,
+    )
+    return [line.strip() for line in block[1].splitlines()]
+
+
+def test_every_warm_runner_has_the_same_vendor_shim(jobs):
+    checks = step_by_name(
+        jobs["pr-checks"], "Run PR checks on warm gVisor-fork Bazel runner"
+    )["run"]
+    warm = vendor_shim(WARM.read_text())
+    assert vendor_shim(checks) == warm
+    assert vendor_shim(REMOTE_TEST.read_text()) == warm
+
+
+def run_vendor_shim(tmp_path):
+    script = "\n".join(vendor_shim(WARM.read_text()))
+    result = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", script + '\necho "${vendor_flags[@]}"'],
+        env={
+            "PATH": os.environ["PATH"],
+            "out_root": str(tmp_path / "out"),
+            "BAZEL_DEPS_DIR": str(tmp_path / "deps"),
+        },
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    return result.stdout.strip()
+
+
+def test_vendor_shim_links_the_deps_image(tmp_path):
+    deps, vendor = tmp_path / "deps", tmp_path / "out/.vendor"
+    for name in ("+ext+repo", "_registries"):
+        (deps / name).mkdir(parents=True)
+    for name in ("VENDOR.bazel", "@+ext+repo.marker"):
+        (deps / name).touch()
+    (deps / "bazel-external").symlink_to("/bazel-out/.vendor/bazel-external")
+    # What an earlier image and Bazel leave behind.
+    vendor.mkdir(parents=True)
+    (vendor / "+ext+old").symlink_to(deps / "+ext+old")
+    (vendor / "_registries").symlink_to(tmp_path)
+    (vendor / "bazel-external").symlink_to(tmp_path / "output-base/external")
+
+    for _ in range(2):
+        assert run_vendor_shim(tmp_path) == f"--vendor_dir={vendor}"
+        assert {path.name: os.readlink(path) for path in vendor.iterdir()} == {
+            "bazel-external": str(tmp_path / "output-base/external"),
+            **{
+                name: str(deps / name)
+                for name in (
+                    *("+ext+repo", "@+ext+repo.marker"),
+                    *("_registries", "VENDOR.bazel"),
+                )
+            },
+        }
+
+
+@pytest.mark.parametrize("deps_dir", [False, True])
+def test_vendor_shim_does_nothing_without_a_deps_image(tmp_path, deps_dir):
+    if deps_dir:
+        (tmp_path / "deps/+ext+repo").mkdir(parents=True)
+    assert run_vendor_shim(tmp_path) == ""
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("vendor", [[], ["--vendor_dir=/bazel out/.vendor"]])
+def test_parity_queries_use_the_vendor_directory(jobs, tmp_path, vendor):
+    """A query without the flag drops the vendored repositories from Skyframe."""
+    run = step_by_name(
+        jobs["pr-checks"], "Run PR checks on warm gVisor-fork Bazel runner"
+    )["run"]
+    wrapper = run[run.index('warm_bazel="') : run.index("# ---- 4. Fast stdlib")]
+    call = bazel_command(
+        tmp_path,
+        wrapper
+        + """export WARM_BAZEL_REMOTE_DOWNLOADER=grpc://d WARM_BAZEL_GOPROXY=p
+        WARM_BAZEL_DOWNLOADER_CFG=/cfg "${warm_bazel}" query //some:target
+        # end""",
+        'warm_bazel="',
+        "# end",
+        *(f"'{flag}'" for flag in vendor),
+    )
+    assert call[-1] == "//some:target"
+    assert [arg for arg in call if "vendor" in arg] == vendor
 
 
 def test_warm_and_pr_share_sanitized_bazel_client_env(jobs):
@@ -212,6 +309,7 @@ def run_warm_part(tmp_path, start, end, bazel, **env):
             "pipefail",
             "-c",
             f"bazel_cmd=('{stand_in}')\ndownloader_flags=(--repo_env=GOPROXY=x)\n"
+            "vendor_flags=(--vendor_dir=/bazel-out/.vendor)\n"
             + warm[warm.index(start) : warm.index(end)]
             + "\necho the script goes on",
         ],
@@ -302,6 +400,7 @@ def test_warm_prunes_what_bazel_no_longer_lists(tmp_path):
         "--config=nativelink",
         "--remote_cache=grpc://localhost:1",
         "--repo_env=GOPROXY=x",
+        "--vendor_dir=/bazel-out/.vendor",
         "--lockfile_mode=update",
         "--repository_cache=",
         "--repo_contents_cache=",
