@@ -73,13 +73,17 @@ defmodule Mesh.Cluster3NodeTest do
     true = rpc_call(a, Process, :exit, [owner, :kill])
     :ok = rpc_call(a, Application, :stop, [:session_mesh])
     group = {:topic, "t", "repo", "src"}
-    eventually(fn ->
-      case rpc_call(b, :pg, :get_members, [:mesh_pg, group]) do
-        [pid] -> node(pid) in [b.name, c.name]
-        _ -> false
-      end
-    end)
-    [restored] = rpc_call(b, :pg, :get_members, [:mesh_pg, group])
+    agreed_member([b, c], group)
+
+    # Both survivors can load the row before one sees the other. An election then
+    # keeps one session. A loader that answers has no load in flight, so the next
+    # agreement is final.
+    for peer <- [b, c] do
+      [loader] = rpc_call(peer, :pg, :get_local_members, [:mesh_pg, Mesh.ParkedLoader])
+      rpc_call(peer, :sys, :get_state, [loader])
+    end
+
+    restored = agreed_member([b, c], group)
     wait_owner([b, c], reviewer, restored)
     assert {:ok, %{state: :parked, principal: ^short}} = rpc_call(c, Session, :info, [restored])
     assert {200, _} = mcp(c, client, "ask", %{target: "reviewer", payload: "work"}, opts)
@@ -336,6 +340,22 @@ defmodule Mesh.Cluster3NodeTest do
 
     for peer <- peers do
       eventually(fn -> rpc_call(peer, :pg, :get_members, [:mesh_pg, group]) == [pid] end)
+    end
+  end
+
+  # The only member of the group, on one of the peers and in the view of each.
+  defp agreed_member(peers, group, attempts \\ 250) do
+    views = for peer <- peers, uniq: true, do: rpc_call(peer, :pg, :get_members, [:mesh_pg, group])
+
+    with [[pid]] <- views, true <- Enum.any?(peers, &(&1.name == node(pid))) do
+      pid
+    else
+      _ when attempts > 0 ->
+        Process.sleep(20)
+        agreed_member(peers, group, attempts - 1)
+
+      _ ->
+        flunk("no agreed member of #{inspect(group)}: #{inspect(views)}")
     end
   end
 
