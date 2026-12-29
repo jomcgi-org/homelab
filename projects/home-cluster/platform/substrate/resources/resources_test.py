@@ -1040,8 +1040,8 @@ _FORK_OBJECTS = {
     ("CiliumNetworkPolicy", "ate-system", "code-runner-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-code-runner-provision"),
     ("Job", "ate-system", "code-runner-provision-1"),
-    ("Job", "ate-system", "code-runner-provision-10"),
-    ("Job", "ate-system", "code-runner-provision-11"),
+    ("Job", "ate-system", "code-runner-provision-12"),
+    ("Job", "ate-system", "code-runner-provision-13"),
     ("CiliumNetworkPolicy", "ate-system", "factory-v2-fork-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-factory-v2-fork-provision"),
     ("Job", "ate-system", "factory-v2-fork-provision-29"),
@@ -1511,8 +1511,8 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
     # plane.
     for job_name, cli_tag in (
         ("gvisor-fork-conformance-9", _CONFORMANCE_CLI_TAG),
-        ("code-runner-provision-10", _FORK_TAG),
-        ("code-runner-provision-11", _FORK_TAG),
+        ("code-runner-provision-12", _FORK_TAG),
+        ("code-runner-provision-13", _FORK_TAG),
         ("factory-v2-fork-provision-29", _FORK_TAG),
     ):
         job = _one(docs, "Job", job_name)
@@ -1555,7 +1555,7 @@ def test_pilot_systrap_replicas_are_ignored_by_argocd() -> None:
 def test_code_runner_template_digest_and_ateapi_fork_flags() -> None:
     docs = _docs()
     # The code-runner template image digest matches the Bazel build output.
-    provision_job = _one(docs, "Job", "code-runner-provision-10")
+    provision_job = _one(docs, "Job", "code-runner-provision-12")
     (cfg_vol,) = [
         v
         for v in provision_job["spec"]["template"]["spec"]["volumes"]

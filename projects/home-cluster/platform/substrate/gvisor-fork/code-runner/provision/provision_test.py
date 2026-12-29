@@ -32,7 +32,7 @@ _CLI_IMAGE = (
 _EDITOR = "user:system:serviceaccount:factory:factory-run"
 _TEMPLATE = (_HERE / "template.yaml").read_text()
 _TEMPLATE_JSON = (_HERE / "template.json").read_text()
-_PROVISION_JOB = "code-runner-provision-10"
+_PROVISION_JOB = "code-runner-provision-12"
 
 
 def _load():
@@ -231,7 +231,7 @@ def test_template_checks_pass_and_catch_edits() -> None:
     ("job_name", "wave", "prefix", "cli_image"),
     [
         ("code-runner-provision-1", "2", "legacy-", _LEGACY_CLI_IMAGE),
-        ("code-runner-provision-11", "5", "v3-", _CLI_IMAGE),
+        ("code-runner-provision-13", "5", "v3-", _CLI_IMAGE),
         (_PROVISION_JOB, "5", "", _CLI_IMAGE),
     ],
 )
