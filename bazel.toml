@@ -307,6 +307,7 @@ exclude_dirs = [
     "projects/home-cluster/platform/edge/chart/files",
     "projects/home-cluster/platform/edge/tests/oidc",
     "projects/home-cluster/platform/grafana/resources/runbooks",
+    "projects/home-cluster/platform/nativelink/resources/session-forward",
     "projects/home-cluster/platform/substrate/gvisor-fork/assets",
     "projects/home-cluster/platform/substrate/gvisor-fork/conformance",
     "projects/home-cluster/platform/substrate/gvisor-fork/latency",

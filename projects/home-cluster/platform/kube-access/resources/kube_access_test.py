@@ -442,6 +442,7 @@ def test_node_session_role_bindings():
         ("factory", "factory-node1-storyboard-ingest"),
         ("factory", "factory-sessions"),
         ("jomcgi-site-dev", "factory-sessions"),
+        ("nativelink", "factory-sessions"),
         ("prometheus", "factory-sessions"),
     ]
 
@@ -714,6 +715,61 @@ def test_storyboard_ingest_port_forward(
 )
 def test_bazel_refresh_trigger_port_forward(
     subject, verb, resource, name, namespace, allowed
+):
+    assert _allows(subject, verb, resource, name, namespace) == allowed
+
+
+# The NativeLink session forwarder's named port-forward is the node session's
+# alone. A port-forward to the nativelink pod opens its trusted ports.
+def test_nativelink_session_forward_role():
+    (role,) = [
+        d for d in by_kind("Role") if d["metadata"].get("namespace") == "nativelink"
+    ]
+    assert role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["pods/portforward"],
+            "resourceNames": ["nativelink-session-forward-0"],
+            "verbs": ["get", "create"],
+        }
+    ]
+    (binding,) = [
+        d
+        for d in by_kind("RoleBinding")
+        if d["metadata"].get("namespace") == "nativelink"
+    ]
+    assert binding["subjects"] == [NODE_SESSION]
+
+
+@pytest.mark.parametrize("verb", ["get", "create"])
+@pytest.mark.parametrize(
+    "subject,resource,name,namespace,allowed",
+    [
+        (NODE_SESSION["name"], resource, name, namespace, allowed)
+        for resource, name, namespace, allowed in [
+            ("pods/portforward", "nativelink-session-forward-0", "nativelink", True),
+            ("pods/portforward", "nativelink-session-forward-1", "nativelink", False),
+            ("pods/portforward", "nativelink-5fb565dd74-example", "nativelink", False),
+            ("pods/portforward", "nativelink-session-forward-0", "default", False),
+            ("pods/exec", "nativelink-session-forward-0", "nativelink", False),
+            ("pods/attach", "nativelink-session-forward-0", "nativelink", False),
+            ("pods/proxy", "nativelink-session-forward-0", "nativelink", False),
+            ("services/proxy", "nativelink", "nativelink", False),
+            ("secrets", "nativelink-cas-s3", "nativelink", False),
+        ]
+    ]
+    + [
+        (
+            SESSIONS,
+            "pods/portforward",
+            "nativelink-session-forward-0",
+            "nativelink",
+            False,
+        )
+    ],
+)
+def test_nativelink_session_port_forward(
+    verb, subject, resource, name, namespace, allowed
 ):
     assert _allows(subject, verb, resource, name, namespace) == allowed
 

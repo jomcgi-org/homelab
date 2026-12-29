@@ -85,4 +85,11 @@ if [[ $whoami == system:serviceaccount:kube-system:factory-node1-sessions ]]; th
 	expect_denied -n prometheus create services/prometheus:9090 --subresource=proxy
 	expect_denied -n prometheus get services/alertmanager:9093 --subresource=proxy
 	expect_denied -n prometheus get services/alert-relay:8080 --subresource=proxy
+	# The node session reaches NativeLink through the read-only forwarder alone.
+	for verb in get create; do
+		"${session[@]}" -n nativelink "$verb" pods/nativelink-session-forward-0 --subresource=portforward --quiet
+		expect_denied -n nativelink "$verb" pods/other --subresource=portforward
+	done
+else
+	expect_denied -n nativelink create pods/nativelink-session-forward-0 --subresource=portforward
 fi

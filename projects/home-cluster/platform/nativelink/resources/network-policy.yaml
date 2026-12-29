@@ -15,6 +15,9 @@
 #     (:5000); egress to CoreDNS (:53) and Docker Hub / GHCR HTTPS (:443) only.
 #   - athens: ingress strictly from atenet-egress (:3000); egress to Garage S3
 #     (:3900), CoreDNS (:53) and Go proxy/sumdb HTTPS (:443) origins.
+#   - nativelink-session-forward: no ingress (kubectl port-forward to its
+#     loopback only); egress to nativelink :50051 and CoreDNS (:53) only. Never
+#     reaches :50052, :50053, :50061 or :50062.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -31,6 +34,8 @@ spec:
     - fromEndpoints:
         - matchLabels:
             app.kubernetes.io/name: nativelink-worker
+        - matchLabels:
+            app.kubernetes.io/name: nativelink-session-forward
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: ate-system
             app: atenet-egress
@@ -390,3 +395,38 @@ spec:
         - ports:
             - port: "443"
               protocol: TCP
+---
+# Session forwarder: kubectl port-forward reaches its loopback listener without
+# an ingress rule. It reaches the read-only NativeLink endpoint (:50051) only.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+  name: nativelink-session-forward
+  namespace: nativelink
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: nativelink-session-forward
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: nativelink
+      toPorts:
+        - ports:
+            - port: "50051"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              # The first name that the DNS search list makes of `nativelink`.
+              # A `*` matches one label.
+              - matchPattern: nativelink.nativelink.svc.cluster.*

@@ -358,6 +358,39 @@ subjects:
     name: factory-node1-sessions
     namespace: kube-system
 ---
+# The NativeLink session forwarder (projects/home-cluster/platform/nativelink/
+# resources/session-forward.yaml) listens on the loopback of pod
+# nativelink-session-forward-0 and relays only to nativelink:50051: the
+# read-only Action Cache, verified CAS and PR_SCHEDULER. `ci test` on the
+# session host reaches it with kubectl port-forward. Never name the nativelink
+# pod here: a port-forward to it also opens the writable Action Cache (:50052)
+# and TRUSTED_SCHEDULER (:50061). Only the node session gets it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: factory-sessions
+  namespace: nativelink
+rules:
+  - apiGroups: [""]
+    resources: [pods/portforward]
+    resourceNames: [nativelink-session-forward-0]
+    # kubectl port-forward over WebSocket authorizes as get; SPDY as create.
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: factory-sessions
+  namespace: nativelink
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: factory-sessions
+subjects:
+  - kind: ServiceAccount
+    name: factory-node1-sessions
+    namespace: kube-system
+---
 # Read-only alert state for the node session, from Prometheus only
 # ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1180#comment-18670)).
 # The API server maps the proxied HTTP method to the verb: GET and HEAD to

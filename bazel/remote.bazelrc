@@ -69,7 +69,7 @@ build:ci --extra_toolchains=@buildbuddy_toolchain//:ubuntu_cc_toolchain
 # worker pool (projects/home-cluster/platform/nativelink/).
 #
 # Local usage via port-forward:
-#   kubectl -n nativelink port-forward svc/nativelink 50051:50051
+#   kubectl -n nativelink port-forward pod/nativelink-session-forward-0 50051:50051
 #   bazel test --config=nativelink //path/to:target
 #
 # In-cluster clients pass --remote_executor and --remote_cache from their
