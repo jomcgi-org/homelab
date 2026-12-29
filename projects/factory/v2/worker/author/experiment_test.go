@@ -192,6 +192,48 @@ func TestExperimentBudgetIsConserved(t *testing.T) {
 	}
 }
 
+func TestExperimentSecondRunTopUpCap(t *testing.T) {
+	f := newFeature(t)
+	exp1 := author.ExperimentBudget{IssueKey: featureKey, RunID: "run1", AmountUnits: 30 * usd}
+	e1Run1 := author.ExperimentBudget{IssueKey: featureKey, RunID: "run1", Explorer: "e1", AmountUnits: 10 * usd}
+	for _, in := range []author.ExperimentBudget{exp1, e1Run1} {
+		if err := f.AllocateExperimentBudget(t.Context(), in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Run 1 spends its whole initial envelope and reclaims.
+	f.meter.Spend(expPath+"/explorer=e1", 10*usd)
+	for _, in := range []author.ExperimentBudget{e1Run1, exp1} {
+		if err := f.ReclaimExperimentBudget(t.Context(), in); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Run 2 opens fresh envelopes on the same issue path.
+	exp2 := author.ExperimentBudget{IssueKey: featureKey, RunID: "run2", AmountUnits: 30 * usd}
+	e1Run2 := author.ExperimentBudget{IssueKey: featureKey, RunID: "run2", Explorer: "e1", AmountUnits: 10 * usd}
+	for _, in := range []author.ExperimentBudget{exp2, e1Run2} {
+		if err := f.AllocateExperimentBudget(t.Context(), in); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Without prior-spend accounting, the cap rejects a valid run-2 top-up.
+	top := author.ExplorerBudgetTransferInput{
+		IssueKey: featureKey, Explorer: "e1", RequestKey: "run2-1",
+		InitialAmountUnits: 10 * usd, FundedUnits: 20 * usd, PriorUsedUnits: 10 * usd, AmountUnits: 10 * usd,
+	}
+	if err := f.TransferExplorerBudget(t.Context(), top); err != nil {
+		t.Fatalf("valid second-run top-up failed: %v", err)
+	}
+	// A further unit exceeds twice the run-2 envelope even with PriorUsedUnits.
+	top.RequestKey, top.FundedUnits, top.AmountUnits = "run2-2", 30*usd, 1
+	refused(t, f.TransferExplorerBudget(t.Context(), top), author.RefusedBudgetCap)
+	// Claiming more prior spend than the meter actually recorded cannot bypass the cap.
+	top.RequestKey, top.PriorUsedUnits = "run2-3", 25*usd
+	refused(t, f.TransferExplorerBudget(t.Context(), top), author.RefusedBudgetCap)
+}
+
 func TestExperimentObjectClient(t *testing.T) {
 	var calls []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

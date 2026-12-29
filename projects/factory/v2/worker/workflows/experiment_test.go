@@ -348,8 +348,10 @@ func TestExperimentRunsTwoExplorersToAPlateau(t *testing.T) {
 			m.takes = 25 * time.Minute // the abort ends it
 			return m
 		case explorer == "e1" && nth == 3:
-			if !strings.Contains(prompt, "The orchestrator ended your last turn: a dead end") || !strings.Contains(prompt, "a faster loop") {
-				x.broken("the turn after the abort does not know it, or has no log")
+			if !strings.Contains(prompt, "The orchestrator ended your last turn: a dead end ## injected") ||
+				strings.Contains(prompt, "\n## injected") ||
+				!strings.Contains(prompt, "a faster loop") {
+				x.broken("the turn after the abort does not know it, broke a line, or has no log")
 			}
 		}
 		return idea(explorer, nth)
@@ -363,7 +365,7 @@ func TestExperimentRunsTwoExplorersToAPlateau(t *testing.T) {
 				x.broken("the coordinate turn has no %q", want)
 			}
 		}
-		return `{"kind": "cancel_work_item", "explorer": "e1", "mode": "abort_turn", "reason": "a dead end"}`
+		return `{"kind": "cancel_work_item", "explorer": "e1", "mode": "abort_turn", "reason": "a dead end\n## injected"}`
 	}
 	res := x.finish(t, expInput(), workflows.ExperimentPlateau)
 
@@ -649,5 +651,109 @@ func TestExperimentStatusShowsTheQueue(t *testing.T) {
 	x.finish(t, expInput(), workflows.ExperimentPlateau)
 	if !seen {
 		t.Fatal("the status did not show one evaluation and one candidate that waits")
+	}
+}
+
+// A second experiment on the same issue starts with earlier spent units still on
+// the envelope path. Its first trial logs only its own spend, and its top-up cap
+// counts only the units funded in the second run.
+func TestExperimentSecondRunIgnoresPriorSpend(t *testing.T) {
+	meter := featuretest.NewMeter(poolUnits)
+
+	x1 := newExpWorld(t)
+	x1.meter = meter
+	x1.play = func(explorer string, nth int, _ string) *move {
+		m := idea(explorer, nth)
+		m.cost = 10 * featUnit
+		return m
+	}
+	x1.finish(t, expInput(), workflows.ExperimentBudget)
+
+	x2 := newExpWorld(t)
+	x2.meter = meter
+	x2.spent = x1.spent // pool already reflects run 1's spend
+	x2.play = func(explorer string, nth int, _ string) *move {
+		m := idea(explorer, nth)
+		if explorer == "e1" && nth == 1 {
+			m.cost = 10 * featUnit
+			m.Files = map[string]string{experimenttest.SpeedFile: "80\n"}
+			return m
+		}
+		if explorer == "e1" {
+			m.cost = 2 * featUnit
+		}
+		return m
+	}
+	x2.brain = func(_ int, prompt string) string {
+		if strings.Contains(prompt, "e1 used its trial budget") {
+			return `{"kind": "transfer_budget", "explorer": "e1", "amount_units": 5000000, "reason": "run 2 top-up"}`
+		}
+		return ""
+	}
+	in2 := expInput()
+	in2.RunID = "second-run-id-1234567890"
+	in2.StartedAt = time.Date(2026, 12, 29, 16, 0, 0, 0, time.UTC)
+	res2 := x2.finish(t, in2, workflows.ExperimentPlateau)
+
+	log := x2.lab.Log(res2.ExpID)
+	if len(log) == 0 || log[0].Explorer != "exp-HOME-100-e1" || log[0].Microdollars != 10*featUnit {
+		t.Fatalf("first trial of run 2 = %+v, want %d microdollars", log, 10*featUnit)
+	}
+	if x2.started["TransferExplorerBudget"] == 0 || x2.turns["e1"] < 2 {
+		t.Fatalf("run 2 top-up did not take effect: transfers = %d, turns = %v", x2.started["TransferExplorerBudget"], x2.turns)
+	}
+}
+
+// If the loop halts while an explorer is inside GetExperimentBudgetBalance after
+// InspectExplorerTurn, the explorer must not queue onto a stopped evaluator and
+// hang the experiment.
+func TestExperimentHaltDuringBalanceDoesNotHang(t *testing.T) {
+	x := newExpWorld(t)
+	x.play = func(explorer string, nth int, _ string) *move {
+		if explorer == "e1" && nth == 1 {
+			return gain("80")
+		}
+		m := idea(explorer, nth)
+		if explorer == "e2" && nth == 1 {
+			// Finish after e1's turn (10m) and evaluation (10m) so evaluator is idle
+			// and exits immediately when the stop signal fires during balance.
+			m.takes = 21 * time.Minute
+		}
+		return m
+	}
+	inspectedAfterTrial := false
+	delayed := false
+	baseAround := x.around
+	x.around = func(ctx context.Context, info *activity.Info, body func(context.Context) (any, error)) (any, error) {
+		out, err := baseAround(ctx, info, body)
+		switch info.ActivityType.Name {
+		case "InspectExplorerTurn":
+			// Baseline is evals[0]; e1's kept trial is evals[1]. Wait until e1's
+			// trial finished so evaluator is idle when e2 reaches balance.
+			if len(x.evals) >= 2 && !x.evals[1].end.IsZero() {
+				inspectedAfterTrial = true
+			}
+		case "GetExperimentBudgetBalance":
+			if inspectedAfterTrial && !delayed && err == nil {
+				delayed = true
+				token := info.TaskToken
+				// Stop the loop before this balance call returns so evaluator exits first.
+				x.at(time.Minute, func() {
+					x.env.SignalWorkflow(workflows.SignalExperimentStop, workflows.ExperimentStopSignal{RequestedBy: "joe", Reason: "halt race"})
+				})
+				x.after(5*time.Minute, func() {
+					_ = x.env.CompleteActivity(token, out, nil)
+				})
+				return nil, activity.ErrResultPending
+			}
+		}
+		return out, err
+	}
+	res := x.finish(t, expInput(), workflows.ExperimentStopped)
+	if !delayed {
+		t.Fatal("test did not hit the balance-during-halt window")
+	}
+	if res.BestMetrics["speed"] != 80 || x.github.PRs != 1 {
+		t.Fatalf("result = %+v, PRs = %d", res, x.github.PRs)
 	}
 }

@@ -106,6 +106,8 @@ type ExplorerState struct {
 	Status     string         `json:"status"`
 	Reason     string         `json:"reason,omitempty"` // of the end
 	Funded     bool           `json:"funded,omitempty"`
+	PriorSet   bool           `json:"prior_set,omitempty"`
+	PriorUsed  uint64         `json:"prior_used,omitempty"` // spent in earlier runs on the same envelope
 	UsedUnits  uint64         `json:"used_units,omitempty"` // when its last trial started
 	Trials     int            `json:"trials,omitempty"`
 	Gate1Fails int            `json:"gate1_fails,omitempty"` // in sequence
@@ -186,16 +188,17 @@ type experimentRun struct {
 	apply      *author.AuthorApplyActivities
 	acts       *experiment.Activities
 
-	reason     string // why the loop ended
-	draining   bool   // for ContinueAsNew: no new turn starts
-	loops      int    // coroutines that run
-	exploring  int    // of them, the explorers
-	busy       int    // explorers whose turn or candidate can become a trial
-	queue      []*submission
-	evaluating int
-	raised     int // events of this run, and how many of them the orchestrator saw
-	handled    int
-	cleaned    bool
+	reason        string // why the loop ended
+	draining      bool   // for ContinueAsNew: no new turn starts
+	loops         int    // coroutines that run
+	exploring     int    // of them, the explorers
+	busy          int    // explorers whose turn or candidate can become a trial
+	queue         []*submission
+	evaluating    int
+	evaluatorDone bool
+	raised        int // events of this run, and how many of them the orchestrator saw
+	handled       int
+	cleaned       bool
 }
 
 // submission is the candidate of one turn. done reports its decision.
@@ -514,7 +517,7 @@ func (x *experimentRun) turn(ctx workflow.Context, e *ExplorerState) error {
 	}
 	switch {
 	case e.aborted != "" && !seen.Candidate:
-		e.Idle, e.Note = 0, "The orchestrator ended your last turn: "+e.aborted
+		e.Idle, e.Note = 0, "The orchestrator ended your last turn: "+author.OneLine(e.aborted)
 		return nil
 	case !seen.Candidate:
 		e.Idle++
@@ -535,13 +538,22 @@ func (x *experimentRun) turn(ctx workflow.Context, e *ExplorerState) error {
 	if err != nil {
 		return err
 	}
+	if x.halted() || x.evaluatorDone {
+		return nil
+	}
 	c := &submission{explorer: e, turn: turn}
 	if used.UsedUnits > e.UsedUnits {
 		c.spent = used.UsedUnits - e.UsedUnits
 	}
 	e.UsedUnits = used.UsedUnits
 	x.queue = append(x.queue, c)
-	return workflow.Await(ctx, func() bool { return c.done })
+	return workflow.Await(ctx, func() bool { return c.done || x.evaluatorDone })
+}
+
+func (e *ExplorerState) recordPrior(used uint64) {
+	if !e.PriorSet {
+		e.PriorSet, e.PriorUsed, e.UsedUnits = true, used, used
+	}
 }
 
 // affordable reports whether the explorer can pay for one more turn. When it
@@ -553,6 +565,7 @@ func (x *experimentRun) affordable(ctx workflow.Context, e *ExplorerState) (bool
 		if err != nil {
 			return false, err
 		}
+		e.recordPrior(balance.UsedUnits)
 		if balance.AvailableUnits >= x.state.MinTrialUnits {
 			return true, nil
 		}
@@ -631,6 +644,7 @@ func (x *experimentRun) watch(stopped func() bool) stopWatch {
 
 // evaluator decides about one candidate at a time, in the order of their turns.
 func (x *experimentRun) evaluator(ctx workflow.Context) {
+	defer func() { x.evaluatorDone = true }()
 	for {
 		if err := workflow.Await(ctx, func() bool { return len(x.queue) > 0 || x.exploring == 0 || x.halted() }); err != nil || x.halted() || len(x.queue) == 0 {
 			for _, c := range x.queue {
@@ -824,10 +838,11 @@ func (x *experimentRun) applyIntent(ctx workflow.Context, turn author.Experiment
 		if err != nil {
 			return err
 		}
+		e.recordPrior(balance.UsedUnits)
 		s.RequestSeq++
 		return x.do(ctx, x.apply.TransferExplorerBudget, author.ExplorerBudgetTransferInput{
 			IssueKey: s.IssueKey, Explorer: e.ID, RequestKey: fmt.Sprintf("%s-%d", s.RunID, s.RequestSeq),
-			InitialAmountUnits: s.ExplorerUnits, FundedUnits: balance.FundedUnits, AmountUnits: in.AmountUnits, Reason: in.Reason,
+			InitialAmountUnits: s.ExplorerUnits, FundedUnits: balance.FundedUnits, PriorUsedUnits: e.PriorUsed, AmountUnits: in.AmountUnits, Reason: in.Reason,
 		}, nil)
 	}
 	cancel := author.CancelExplorerInput{
@@ -838,7 +853,7 @@ func (x *experimentRun) applyIntent(ctx workflow.Context, turn author.Experiment
 			return err
 		}
 		// The coroutine of the explorer ends its turn, its actor and its envelope.
-		e.stop, e.Reason = true, author.CutText("the orchestrator stopped it: "+in.Reason, maxFeatureNote)
+		e.stop, e.Reason = true, author.CutText("the orchestrator stopped it: "+author.OneLine(in.Reason), maxFeatureNote)
 		return nil
 	}
 	if !e.inTurn {
@@ -853,7 +868,7 @@ func (x *experimentRun) applyIntent(ctx workflow.Context, turn author.Experiment
 		return nil
 	}
 	// The commit of the aborted turn can arrive before the answer of the abort.
-	e.aborted = in.Reason
+	e.aborted = author.OneLine(in.Reason)
 	done := false
 	err := x.do(ctx, x.apply.AbortExplorerTurn, cancel, &done)
 	if err != nil || !done {
