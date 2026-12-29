@@ -127,7 +127,7 @@ run_case() {
 
 echo "verify-published-images.sh"
 
-# Run the factory branch with ten independent repository identities.
+# Run the factory branch with eleven independent repository identities.
 setup factory
 cd "$CASE_DIR"
 mkdir -p projects/factory/chart bazel-bin/projects/factory/chart
@@ -147,6 +147,7 @@ paths = (
     "v2.artifacts.image",
     "v2.seeds.claudeImage",
     "v2.seeds.codexImage",
+    "v2.seeds.evaluatorImage",
     "v2.temporal.image",
     "v2.worker.image",
 )
@@ -191,14 +192,16 @@ else
 	fail "factory candidate digest mismatch diagnostics" "$out"
 fi
 for defect in missing swapped; do
+	key=broker.image
+	if [[ "$defect" == missing ]]; then key=v2.seeds.evaluatorImage; fi
 	case "$defect" in
-	missing) sed '/^broker:/,/^factoryRun:/{ /digest:/d; }' projects/factory/chart/values.yaml ;;
+	missing) sed '/^    evaluatorImage:/,/^  temporal:/{ /digest:/d; }' projects/factory/chart/values.yaml ;;
 	swapped) sed 's@homelab/broker-image$@homelab/observe-image@' projects/factory/chart/values.yaml ;;
 	esac >"$factory_archive"
 	cp "$factory_archive" final.values
 	if out=$(run_case); then
 		fail "factory $defect pin" "matching invalid artifacts passed"
-	elif [[ "$out" == *"broker.image"* && "$out" == *"per-key pin verification failed"* ]]; then
+	elif [[ "$out" == *"$key"* && "$out" == *"per-key pin verification failed"* ]]; then
 		pass "factory $defect pin"
 	else
 		fail "factory $defect pin diagnostics" "$out"

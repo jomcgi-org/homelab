@@ -74,8 +74,7 @@ class TemplateSpec:
     filename: str
     fork: bool
     wait_seed: bool
-    # None: the container is not a turn-agent. expected_command and expected_env
-    # then name what it runs.
+    # Templates without a model CLI specify their command and environment.
     expected_cli: str | None
     expected_overlay_bytes: str | None
     expected_max_lifetime: int | None
@@ -351,7 +350,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab",
-        name="coder-v2-systrap-r3",
+        name="coder-v2-systrap-r4",
         workload="coder-v2-systrap",
         filename="coder-v2-systrap",
         fork=False,
@@ -363,7 +362,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab",
-        name="coder-v2-systrap-claude-r3",
+        name="coder-v2-systrap-claude-r4",
         workload="coder-v2-systrap",
         filename="coder-v2-systrap-claude",
         fork=False,
@@ -399,7 +398,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab-orchestrator",
-        name="orchestrator-v2-r4",
+        name="orchestrator-v2-r5",
         workload="orchestrator-v2",
         filename="orchestrator-v2",
         fork=False,
@@ -411,7 +410,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab-factory-orchestrator",
-        name="factory-orchestrator-v2-r4",
+        name="factory-orchestrator-v2-r5",
         workload="orchestrator-v2",
         filename="factory-orchestrator-v2",
         fork=False,
@@ -420,6 +419,28 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
         expected_overlay_bytes=None,
         expected_max_lifetime=None,
         expected_probe_timeout=30,
+    ),
+    TemplateSpec(
+        atespace="factory-r-homelab-evaluator",
+        name="evaluator-v2-r1",
+        workload="evaluator-v2",
+        filename="evaluator-v2",
+        fork=False,
+        wait_seed=False,
+        expected_cli=None,
+        expected_overlay_bytes=None,
+        expected_max_lifetime=None,
+        expected_probe_timeout=30,
+        expected_command=("/usr/local/bin/turn-agent", "--mode=direct"),
+        expected_env=(
+            ("TURN_AGENT_WORKSPACE", "/workspace"),
+            ("TURN_AGENT_WORK", "/work"),
+            (
+                "FACTORY_ARTIFACTS_URL",
+                f"http://factory-artifacts.factory.svc.{CLUSTER_DOMAIN}:8080",
+            ),
+            ("NODE_EXTRA_CA_CERTS", "/etc/substrate/ca/egress-mitm.crt"),
+        ),
     ),
     TemplateSpec(
         atespace="t3-operator",
@@ -796,12 +817,19 @@ def template_is_pinned(text: str) -> bool:
     return bool(found) and all(set(d) != {"0"} for d in found)
 
 
-def server_checks(spec: TemplateSpec, text: str) -> list[str]:
-    """Validate the command and the fixed env of a template without a turn-agent."""
+def fixed_command_checks(spec: TemplateSpec, text: str) -> list[str]:
+    """Validate the command and environment of a template without a model CLI."""
     if not spec.expected_command or not spec.expected_env:
         return [f"{spec.name}: a template without a CLI needs a command and env"]
     problems: list[str] = []
-    if "turn-agent" in text or "TURN_AGENT_" in text:
+    if spec.workload == "evaluator-v2":
+        env = "".join(
+            f"      - name: {name}\n        value: {value}\n"
+            for name, value in spec.expected_env
+        )
+        if f"    env:\n{env}    volumeMounts:" not in text:
+            problems.append(f"{spec.name}: unexpected evaluator environment")
+    elif "turn-agent" in text or "TURN_AGENT_" in text:
         problems.append(f"{spec.name}: a server template must not run turn-agent")
     command = "".join(rf"\s+- {re.escape(arg)}\n" for arg in spec.expected_command)
     if not re.search(rf"(?m)^    command:\n{command}    env:$", text):
@@ -877,7 +905,7 @@ def template_checks(spec: TemplateSpec, text: str) -> list[str]:
             ]
         )
     else:
-        problems.extend(server_checks(spec, text))
+        problems.extend(fixed_command_checks(spec, text))
     required.extend(
         [
             (

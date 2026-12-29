@@ -13,7 +13,7 @@
 #      - pilot-systrap/pilot-systrap-v2 (scale-to-zero Systrap direct-ATE)
 #   4. Wait for coder-v2, coder-v2-claude, reviewer-v2, and reviewer-v2-claude
 #      seeds to report RUNNING on WorkerPool/coder-v2 and WorkerPool/reviewer-v2
-#      (skips pilot-systrap because it scales to zero).
+#      (skips pools that scale to zero).
 #
 # Runs once as ate-system/ate-client (global owner, set in
 # ../../resources/kustomization.yaml).
@@ -23,7 +23,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: factory-v2-fork-provision-34
+  name: factory-v2-fork-provision-35
   namespace: ate-system
   annotations:
     argocd.argoproj.io/sync-wave: "5"

@@ -47,6 +47,8 @@ configMapGenerator:
       - orchestrator-v2.json=orchestrator-v2.json
       - factory-orchestrator-v2.yaml=factory-orchestrator-v2.yaml
       - factory-orchestrator-v2.json=factory-orchestrator-v2.json
+      - evaluator-v2.yaml=evaluator-v2.yaml
+      - evaluator-v2.json=evaluator-v2.json
       - t3-operator.yaml=t3-operator.yaml
       - t3-operator.json=t3-operator.json
       - live-app.yaml=live-app.yaml

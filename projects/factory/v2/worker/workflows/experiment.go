@@ -38,7 +38,7 @@ const (
 	explorerRunning = "running"
 	explorerStopped = "stopped"
 
-	defaultExplorerTemplate   = "coder-v2-systrap-claude-r3"
+	defaultExplorerTemplate   = "coder-v2-systrap-claude-r4"
 	defaultExplorerPool       = "coder-v2-systrap"
 	defaultExperimentTurn     = 30 * 60
 	defaultMinTrialUnits      = 500_000 // $0.50
@@ -799,7 +799,7 @@ func (x *experimentRun) coordinate(ctx workflow.Context, events []string) error 
 		TurnSeq:        s.TurnSequence,
 		Generation:     s.TurnSequence,
 		Atespace:       firstNonEmpty(s.OrchestratorAtespace, defaultFeatureAtespace),
-		ActorTemplate:  firstNonEmpty(s.OrchestratorTemplate, "orchestrator-v2-r4"),
+		ActorTemplate:  firstNonEmpty(s.OrchestratorTemplate, "orchestrator-v2-r5"),
 		Pool:           poolName,
 		PoolName:       poolName,
 		Role:           author.OrchestratorRole,

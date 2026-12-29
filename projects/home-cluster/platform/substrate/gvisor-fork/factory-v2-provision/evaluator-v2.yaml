@@ -1,0 +1,45 @@
+# RFC 4 evaluator. Keep evaluator-v2.json in sync for the provisioner.
+metadata:
+  atespace: factory-r-homelab-evaluator
+  name: evaluator-v2-r1
+workerSelector:
+  matchLabels:
+    workload: evaluator-v2
+containers:
+  - name: evaluator
+    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/evaluator:2026.12.29.21.27.17-f26e559be@sha256:12219b7870e0dc7b25079066378f85123c0a2e3eef6fe97841f0beec8c56cd4d # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
+    command:
+      - /usr/local/bin/turn-agent
+      - --mode=direct
+    env:
+      - name: TURN_AGENT_WORKSPACE
+        value: /workspace
+      - name: TURN_AGENT_WORK
+        value: /work
+      - name: FACTORY_ARTIFACTS_URL
+        value: http://factory-artifacts.factory.svc.${CLUSTER_DOMAIN}:8080
+      - name: NODE_EXTRA_CA_CERTS
+        value: /etc/substrate/ca/egress-mitm.crt
+    volumeMounts:
+      - name: egress-mitm-ca
+        mountPath: /etc/substrate/ca
+    wakeupProbe:
+      httpGet:
+        path: /healthz
+        port: 80
+      timeoutSeconds: 30
+volumes:
+  - name: egress-mitm-ca
+    systemInfo:
+      dataSources:
+        - trustBundle:
+            names:
+              - egress-mitm.ate.dev
+            path: egress-mitm.crt
+resources:
+  limits:
+    cpuMillicores: 3000
+    memoryBytes: 6442450944
+snapshotConfig:
+  goldenSnapshotConfig:
+    mode: GOLDEN_SNAPSHOT_MODE_DISABLED

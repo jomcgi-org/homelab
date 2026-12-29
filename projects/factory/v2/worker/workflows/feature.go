@@ -984,7 +984,7 @@ func (f *featureRun) runTurn(ref author.OrchestratorTurnRef) (residentTurn, erro
 		TurnSeq:        s.TurnSequence,
 		Generation:     s.TurnSequence,
 		Atespace:       firstNonEmpty(s.OrchestratorAtespace, defaultFeatureAtespace),
-		ActorTemplate:  firstNonEmpty(s.OrchestratorTemplate, "orchestrator-v2-r4"),
+		ActorTemplate:  firstNonEmpty(s.OrchestratorTemplate, "orchestrator-v2-r5"),
 		Pool:           pool,
 		PoolName:       pool,
 		Role:           author.OrchestratorRole,

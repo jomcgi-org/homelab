@@ -40,16 +40,30 @@ _REVIEWER_CLAUDE_SEED_IMAGE = (
     "2026.12.29.01.49.01-bd26542fe"
     "@sha256:8807e2ffc8eeac7e509c5e8961971f22c2c115efd59fcec4e6ea17f2d989321d"
 )
-# The Systrap and orchestrator templates use the seeds with the resident mode.
-_CODEX_RESIDENT_SEED_IMAGE = (
+_CODEX_REVIEWER_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:"
     "2026.12.29.08.55.33-75592fc0f"
     "@sha256:398d32f66fd58219756b91f5d79ecf9b99ce0d8275d642eb41e54edad5dface8"
 )
-_CLAUDE_RESIDENT_SEED_IMAGE = (
+_CLAUDE_REVIEWER_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:"
     "2026.12.29.08.55.33-75592fc0f"
     "@sha256:f5a6d2764d82433e3390ad82c831774365783acc7dc32b2b6fc9bae4a9ff2b00"
+)
+_CODEX_RESIDENT_SEED_IMAGE = (
+    "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:"
+    "2026.12.29.21.27.17-f26e559be"
+    "@sha256:ac7511aa598aad8e2447a062cf58843166846d46ef20de5b6f7251249e3d17a2"
+)
+_CLAUDE_RESIDENT_SEED_IMAGE = (
+    "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:"
+    "2026.12.29.21.27.17-f26e559be"
+    "@sha256:7b0d0a53e3d77a111147fe95f18938fa4515c1ffab72f6fcf9236773bc2ae60d"
+)
+_EVALUATOR_SEED_IMAGE = (
+    "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/evaluator:"
+    "2026.12.29.21.27.17-f26e559be"
+    "@sha256:12219b7870e0dc7b25079066378f85123c0a2e3eef6fe97841f0beec8c56cd4d"
 )
 _T3_OPERATOR_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:"
@@ -65,7 +79,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-34"
+_PROVISION_JOB = "factory-v2-fork-provision-35"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -84,6 +98,7 @@ _TEMPLATE_NAMES = (
     "reviewer-v2-systrap-claude",
     "orchestrator-v2",
     "factory-orchestrator-v2",
+    "evaluator-v2",
     "t3-operator",
     "live-app",
     "bosun-app",
@@ -238,14 +253,14 @@ def _pool(filename: str, pool_name: str) -> dict:
         (
             "coder-v2-systrap",
             "factory-r-homelab",
-            "coder-v2-systrap-r3",
+            "coder-v2-systrap-r4",
             "coder-v2-systrap",
             _CODEX_RESIDENT_SEED_IMAGE,
         ),
         (
             "coder-v2-systrap-claude",
             "factory-r-homelab",
-            "coder-v2-systrap-claude-r3",
+            "coder-v2-systrap-claude-r4",
             "coder-v2-systrap",
             _CLAUDE_RESIDENT_SEED_IMAGE,
         ),
@@ -254,28 +269,35 @@ def _pool(filename: str, pool_name: str) -> dict:
             "factory-r-homelab-review",
             "reviewer-v2-systrap-r3",
             "reviewer-v2-systrap",
-            _CODEX_RESIDENT_SEED_IMAGE,
+            _CODEX_REVIEWER_SEED_IMAGE,
         ),
         (
             "reviewer-v2-systrap-claude",
             "factory-r-homelab-review",
             "reviewer-v2-systrap-claude-r3",
             "reviewer-v2-systrap",
-            _CLAUDE_RESIDENT_SEED_IMAGE,
+            _CLAUDE_REVIEWER_SEED_IMAGE,
         ),
         (
             "orchestrator-v2",
             "factory-r-homelab-orchestrator",
-            "orchestrator-v2-r4",
+            "orchestrator-v2-r5",
             "orchestrator-v2",
             _CLAUDE_RESIDENT_SEED_IMAGE,
         ),
         (
             "factory-orchestrator-v2",
             "factory-r-homelab-factory-orchestrator",
-            "factory-orchestrator-v2-r4",
+            "factory-orchestrator-v2-r5",
             "orchestrator-v2",
             _CLAUDE_RESIDENT_SEED_IMAGE,
+        ),
+        (
+            "evaluator-v2",
+            "factory-r-homelab-evaluator",
+            "evaluator-v2-r1",
+            "evaluator-v2",
+            _EVALUATOR_SEED_IMAGE,
         ),
     ],
 )
@@ -625,7 +647,7 @@ def test_rule_check_rejects_disallowed_volumes_and_secret_env() -> None:
 def test_template_checks_pass_and_catch_edits() -> None:
     mod = _load()
     loaded = mod.load_and_validate_templates(_HERE)
-    assert len(loaded) == len(mod.TEMPLATES) == 25
+    assert len(loaded) == len(mod.TEMPLATES) == 26
 
     coder_spec = next(s for s in mod.TEMPLATES if s.name == "coder-v2-r12")
     coder_text = (_HERE / "coder-v2.yaml").read_text()
@@ -645,10 +667,36 @@ def test_template_checks_pass_and_catch_edits() -> None:
     )
 
 
+def test_evaluator_runs_without_model_or_mesh_access() -> None:
+    mod = _load()
+    spec = next(s for s in mod.TEMPLATES if s.filename == "evaluator-v2")
+    assert not spec.wait_seed
+    text = mod.render_template_text((_HERE / "evaluator-v2.yaml").read_text())
+    assert mod.template_checks(spec, text) == []
+    (container,) = yaml.safe_load(text)["containers"]
+    assert container["command"] == ["/usr/local/bin/turn-agent", "--mode=direct"]
+    assert {e["name"]: e["value"] for e in container["env"]} == {
+        "TURN_AGENT_WORKSPACE": "/workspace",
+        "TURN_AGENT_WORK": "/work",
+        "FACTORY_ARTIFACTS_URL": f"http://factory-artifacts.factory.svc.{mod.CLUSTER_DOMAIN}:8080",
+        "NODE_EXTRA_CA_CERTS": "/etc/substrate/ca/egress-mitm.crt",
+    }
+    for name in (
+        "TURN_AGENT_CLI",
+        "OPENAI_BASE_URL",
+        "ANTHROPIC_BASE_URL",
+        "SESSION_MESH_URL",
+    ):
+        extra = f"      - name: {name}\n        value: unexpected\n"
+        assert mod.template_checks(
+            spec, text.replace("    env:\n", "    env:\n" + extra)
+        )
+
+
 def test_server_template_checks_catch_edits_and_keep_the_cli_checks() -> None:
     mod = _load()
-    # Only the live apps run without a turn-agent.
     assert [s.name for s in mod.TEMPLATES if s.expected_cli is None] == [
+        "evaluator-v2-r1",
         "live-app-r4",
         "bosun-app-r1",
     ]
@@ -794,6 +842,7 @@ def test_worker_pools_fit_provisioned_seeds_and_children() -> None:
         ("reviewer-v2-systrap-claude", "reviewer-v2-systrap"),
         ("orchestrator-v2", "orchestrator-v2"),
         ("factory-orchestrator-v2", "orchestrator-v2"),
+        ("evaluator-v2", "evaluator-v2"),
     ):
         pool = _pool(f"{pool_name}-pool.yaml", pool_name)
         tmpl = json.loads((_HERE / f"{name}.json").read_text())
@@ -1249,7 +1298,7 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
                 "members": ["user:system:serviceaccount:factory:author-runner"],
             },
         ]
-    # All 5 v2 templates were created with CLUSTER_DOMAIN expanded.
+    # All v2 templates were created with CLUSTER_DOMAIN expanded.
     for spec in mod.TEMPLATES:
         created = state["templates"][(spec.atespace, spec.name)]
         env_vals = {e["name"]: e["value"] for e in created["containers"][0]["env"]}
@@ -1257,7 +1306,7 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
         if spec.atespace == "bosun-apps":
             assert not [n for n in env_vals if n.endswith("_URL")]
             continue
-        if spec.expected_cli is None:
+        if spec.filename == "live-app":
             assert f".{mod.CLUSTER_DOMAIN}:8081/" in env_vals["LIVE_APP_LLM_URL"]
             continue
         assert env_vals["FACTORY_ARTIFACTS_URL"].endswith(f".{mod.CLUSTER_DOMAIN}:8080")
