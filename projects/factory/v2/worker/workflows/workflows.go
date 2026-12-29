@@ -47,6 +47,11 @@ func FeatureWorkflowID(binding, project, issueKey string) string {
 	return fmt.Sprintf("feature/%s/%s/%s", binding, project, issueKey)
 }
 
+// FactoryOrchestratorWorkflowID formats factory-orchestrator/{binding}.
+func FactoryOrchestratorWorkflowID(binding string) string {
+	return "factory-orchestrator/" + binding
+}
+
 // ScheduledPassWorkflowID formats pass/{name}/{bucket}.
 func ScheduledPassWorkflowID(name, bucket string) string {
 	return fmt.Sprintf("pass/%s/%s", name, bucket)
@@ -94,6 +99,8 @@ func DrainHandlersAndSignals(ctx workflow.Context, activeUpdates *int, drainFns 
 // WorkItemWorkflow and its types live in work_item.go.
 
 // FeatureWorkflow and its types live in feature.go.
+
+// FactoryOrchestratorWorkflow and its types live in factory_orchestrator.go.
 
 // ScheduledPassWorkflow and its types live in scheduled_pass.go.
 

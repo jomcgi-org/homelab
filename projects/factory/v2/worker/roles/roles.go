@@ -205,6 +205,11 @@ type Config struct {
 	SchedulesPaused    bool     `yaml:"schedulesPaused"`
 	OrphanAtespaces    []string `yaml:"orphanAtespaces"`
 
+	// FactoryOrchestratorEnabled lets FactoryOrchestratorWorkflow pick the work of
+	// the portfolio (RFC 3 section 4). author-runner then starts the singleton,
+	// and itsaplan-reconcile on author-apply starts nothing. Set it on both roles.
+	FactoryOrchestratorEnabled bool `yaml:"factoryOrchestratorEnabled"`
+
 	// Optional subscription quota guardrails (checked pre-dispatch on author-apply).
 	// Zero leaves only the priority limits and provider exhaustion checks.
 	CodexScheduledMaxUsedPercent int  `yaml:"codexScheduledMaxUsedPercent"`

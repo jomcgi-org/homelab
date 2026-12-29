@@ -11,12 +11,11 @@ import (
 
 func TestCatalogCompletenessAndPlannerSchedules(t *testing.T) {
 	planners := schedules.PlannerSchedules()
-	if len(planners) != 9 {
-		t.Fatalf("len(PlannerSchedules) = %d, want 9", len(planners))
+	if len(planners) != 8 {
+		t.Fatalf("len(PlannerSchedules) = %d, want 8", len(planners))
 	}
 
 	wantPlanners := []string{
-		schedules.PassTriage,
 		schedules.PassDeliveryRetrospective,
 		schedules.PassDeliveryHealth,
 		schedules.PassTrustDrift,

@@ -1,0 +1,465 @@
+package workflows_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/mock"
+	"go.temporal.io/sdk/workflow"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/author/featuretest"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
+)
+
+// portfolioWorld is what FactoryOrchestratorWorkflow meets outside a run. The
+// real author-apply activities run in it. HOME-100 is in Todo.
+type portfolioWorld struct {
+	*world
+	tracker   *featuretest.Tracker
+	meter     *featuretest.Meter
+	artifacts *featuretest.Artifacts
+
+	brain    func(turn int, prompt string) string // the intents of a turn
+	quota    int
+	peers    []author.AreaPeer
+	turns    int
+	history  int                            // events
+	features map[string]author.FeatureStart // open runs
+	items    map[string]author.WorkItemStart
+	grants   []workflows.FeatureBudgetGrant
+}
+
+type portfolioRunner struct {
+	worldRunner
+	p *portfolioWorld
+}
+
+func (r *portfolioRunner) AwaitTurnCommit(ctx context.Context, in activities.AwaitTurnCommitInput) (activities.AwaitTurnCommitResult, error) {
+	res, err := r.worldRunner.AwaitTurnCommit(ctx, in)
+	if err != nil {
+		return res, err
+	}
+	r.p.turns++
+	res.ManifestSHA256 = r.p.artifacts.Commit(in.TurnID, author.FactoryOrchestratorRole, fmt.Sprintf(`{"schema": %q, "summary": "s", "intents": [%s]}`,
+		author.FactoryIntentsSchema, r.p.brain(r.p.turns, string(r.p.artifacts.Inputs[in.TurnID+"/prompt.md"]))))
+	return res, nil
+}
+
+func newPortfolioWorld(t *testing.T) *portfolioWorld {
+	p := &portfolioWorld{
+		world: newWorld(t), meter: featuretest.NewMeter(poolUnits), artifacts: featuretest.NewArtifacts(), quota: 10,
+		features: map[string]author.FeatureStart{}, items: map[string]author.WorkItemStart{},
+		tracker: featuretest.NewTracker(t, featuretest.Issue{ID: featID, Title: "Top", Priority: "medium"}),
+	}
+	p.commit = func(string) error { return nil }
+	p.begin = func(in activities.ReserveGrantInput) {
+		if in.Role != author.FactoryOrchestratorRole || !in.Assignment.Interactive || in.Atespace != "factory-r-homelab-factory-orchestrator" || in.Pool != "orchestrator-v2" {
+			p.broken("the grant is %+v", in)
+		}
+	}
+	p.runner = &portfolioRunner{worldRunner{p.world}, p}
+	p.brain = func(int, string) string { return "" }
+	return p
+}
+
+func (p *portfolioWorld) StartFeature(_ context.Context, in author.FeatureStart) (bool, error) {
+	p.features[in.IssueKey] = in
+	return true, nil
+}
+
+func (p *portfolioWorld) FeatureRunning(_ context.Context, _, _, key string) (bool, error) {
+	_, ok := p.features[key]
+	return ok, nil
+}
+
+func (p *portfolioWorld) StartWorkItem(_ context.Context, in author.WorkItemStart) (bool, error) {
+	p.items[in.IssueKey] = in
+	return true, nil
+}
+
+func (p *portfolioWorld) StopWorkItem(context.Context, string, string, string, string, string) error {
+	return errors.New("the factory orchestrator stops no work item")
+}
+
+func (p *portfolioWorld) WorkItemRunning(_ context.Context, _, _, key string) (bool, error) {
+	_, ok := p.items[key]
+	return ok, nil
+}
+
+func (p *portfolioWorld) QuotaPressure(context.Context) (map[string]author.QuotaPressure, error) {
+	return map[string]author.QuotaPressure{"codex": {MaxUsedPercent: &p.quota}}, nil
+}
+
+func (p *portfolioWorld) AreaPeers(context.Context) ([]author.AreaPeer, error) { return p.peers, nil }
+
+func (p *portfolioWorld) start(in workflows.FactoryOrchestratorInput) error {
+	in.Binding, in.Project, in.BudgetEnabled, in.AllowedOperators = "homelab", "HOME", true, []string{"jomcgi"}
+	env := p.newEnv(func(string, int) {})
+	env.RegisterWorkflow(workflows.FactoryOrchestratorWorkflow)
+	env.RegisterActivity(&author.AuthorApplyActivities{
+		Meter: p.meter, Artifacts: p.artifacts, WorkItems: p, Features: p, Quota: p, Peers: p,
+		Tracker: &author.ItsaplanClient{BaseURL: p.tracker.URL, APIKey: "key"},
+	})
+	env.SetCurrentHistoryLength(p.history)
+	env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, "", workflows.SignalFeatureBudgetGranted, mock.Anything).Return(
+		func(_, _, _, _ string, arg any) error {
+			p.grants = append(p.grants, arg.(workflows.FeatureBudgetGrant))
+			return nil
+		}).Maybe()
+	return p.runs(workflows.FactoryOrchestratorWorkflow, in)
+}
+
+// play runs the singleton until the stop signal at the time end.
+func (p *portfolioWorld) play(t *testing.T, end time.Duration, setup func()) workflows.FactoryOrchestratorResult {
+	t.Helper()
+	defer p.check(t)
+	newRun := p.onStart
+	first := true
+	p.onStart = func(name string, nth, attempt int) {
+		if first {
+			first = false
+			p.at(end, func() {
+				p.env.SignalWorkflow(workflows.SignalFactoryStop, workflows.FactoryStopSignal{RequestedBy: "jomcgi", Reason: "end"})
+			})
+			if setup != nil {
+				setup()
+			}
+		}
+		if newRun != nil {
+			newRun(name, nth, attempt)
+		}
+	}
+	if err := p.start(workflows.FactoryOrchestratorInput{}); err != nil {
+		t.Fatalf("the singleton failed: %v\n%s", err, strings.Join(p.trace, "\n"))
+	}
+	var res workflows.FactoryOrchestratorResult
+	if err := p.env.GetWorkflowResult(&res); err != nil || res.Reason != "end" {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	if len(p.actors) != 0 {
+		t.Errorf("actors = %v", p.actors)
+	}
+	return res
+}
+
+func (p *portfolioWorld) at(d time.Duration, step func()) {
+	p.env.RegisterDelayedCallback(step, d+500*time.Millisecond)
+}
+
+func (p *portfolioWorld) status() workflows.FactoryOrchestratorStatus {
+	var out workflows.FactoryOrchestratorStatus
+	value, err := p.env.QueryWorkflow(workflows.QueryFactoryStatus)
+	if err == nil {
+		err = value.Get(&out)
+	}
+	if err != nil {
+		p.broken("status: %v", err)
+	}
+	return out
+}
+
+func (p *portfolioWorld) steer(id string, in workflows.HumanSteerUpdate) *updateAnswer {
+	u := &updateAnswer{}
+	p.env.UpdateWorkflow(workflows.UpdateFactorySteer, id, u, in)
+	return u
+}
+
+func startIntent(kind, key, area string) string {
+	return fmt.Sprintf(`{"kind": %q, "issue_key": %q, "areas": [%q], "reason": "r"}`, kind, key, area)
+}
+
+func poolTransfer(units uint64) string {
+	return fmt.Sprintf(`{"kind": "transfer_budget", "from_key": "factory-pool", "to_key": %q, "amount_units": %d, "reason": "r"}`, featKey, units)
+}
+
+func escalation(units uint64) workflows.BudgetEscalationSignal {
+	return workflows.BudgetEscalationSignal{
+		RequestKey: "ask-1", WorkflowID: workflows.FeatureWorkflowID("homelab", "HOME", featKey), FeatureKey: featKey,
+		Kind: workflows.EscalateFeatureBudget, AmountUnits: units, Reason: "the envelope is empty",
+	}
+}
+
+func TestFactoryStartsAFeatureAndAFastPathItem(t *testing.T) {
+	p := newPortfolioWorld(t)
+	small := p.tracker.Add(featuretest.Issue{Title: "Small"})
+	p.tracker.Add(featuretest.Issue{Title: "Later", Column: featuretest.Backlog})
+	p.brain = func(int, string) string {
+		return startIntent("start_feature", featKey, "projects/a") + "," + startIntent("start_work_item", small.Key(), "projects/b")
+	}
+	p.play(t, 90*time.Minute, func() {
+		p.at(30*time.Minute, func() {
+			s := p.status()
+			if s.Wakes != 1 || s.TurnSequence != 1 || len(s.Active) != 2 || !strings.HasPrefix(s.LastDecision, "2 of 2 intents applied") || s.Metrics.Todo != 2 {
+				p.broken("status = %+v", s)
+			}
+		})
+	})
+	if in := p.features[featKey]; in.FactoryWorkflowID == "" || in.BudgetUnits != author.FeatureBudgetMicros {
+		t.Fatalf("feature = %+v", in)
+	}
+	if in := p.items[small.Key()]; in.FeatureKey != "" || in.BudgetRunID == "" || len(p.features) != 1 {
+		t.Fatalf("item = %+v, features = %v", in, p.features)
+	}
+	// Both runs are open at the heartbeat, so no second turn starts.
+	if p.turns != 1 || p.started["InspectPortfolio"] != 2 {
+		t.Fatalf("%d turns, %d snapshots", p.turns, p.started["InspectPortfolio"])
+	}
+}
+
+func TestFactoryNeverStartsBacklogOrSubIssues(t *testing.T) {
+	p := newPortfolioWorld(t)
+	later := p.tracker.Add(featuretest.Issue{Title: "Later", Column: featuretest.Backlog})
+	child := p.tracker.Add(featuretest.Issue{Title: "Child", Parent: featID})
+	p.brain = func(turn int, prompt string) string {
+		if turn == 1 {
+			return startIntent("start_feature", later.Key(), "projects/a") + "," + startIntent("start_work_item", child.Key(), "projects/b")
+		}
+		if !strings.Contains(prompt, later.Key()+" is not in Todo") || !strings.Contains(prompt, child.Key()+" is a sub-issue") {
+			p.broken("the next turn does not know the refusals")
+		}
+		return ""
+	}
+	p.play(t, 90*time.Minute, nil)
+	if len(p.features)+len(p.items) != 0 || p.turns != 2 {
+		t.Fatalf("features = %v, items = %v, turns = %d", p.features, p.items, p.turns)
+	}
+}
+
+func TestFactoryWaitsForQuotaAndAreas(t *testing.T) {
+	p := newPortfolioWorld(t)
+	p.tracker.Edit(featID, func(i *featuretest.Issue) { i.Description = "area:projects/a" })
+	p.quota = 70
+	p.brain = func(int, string) string { return startIntent("start_feature", featKey, "projects/a") }
+	p.play(t, 5*time.Hour, func() {
+		p.after(90*time.Minute, func() {
+			if p.turns != 0 {
+				p.broken("a turn ran at 70%% quota")
+			}
+			p.quota, p.peers = 10, []author.AreaPeer{{Area: "projects/a", Owner: "a session"}}
+		})
+		p.after(150*time.Minute, func() {
+			if p.turns != 0 {
+				p.broken("a turn ran while the area was busy")
+			}
+			p.peers = nil
+		})
+	})
+	if p.turns != 1 || len(p.features) != 1 {
+		t.Fatalf("%d turns, features = %v", p.turns, p.features)
+	}
+}
+
+func TestFactoryGrantsBudgetFromThePool(t *testing.T) {
+	p := newPortfolioWorld(t)
+	p.features[featKey] = author.FeatureStart{IssueKey: featKey}
+	p.brain = func(int, string) string { return poolTransfer(20 * featUnit) }
+	p.play(t, 50*time.Minute, func() {
+		p.at(10*time.Minute, func() { p.env.SignalWorkflow(workflows.SignalFactoryBudgetEscalation, escalation(20*featUnit)) })
+		p.at(20*time.Minute, func() {
+			if s := p.status(); len(s.Escalations) != 0 || s.Wakes != 2 {
+				p.broken("status = %+v", s)
+			}
+		})
+	})
+	if _, _, _, free := p.meter.Balance(featPath); free != 20*featUnit {
+		t.Fatalf("the feature has %d free units", free)
+	}
+	want := workflows.FeatureBudgetGrant{RequestKey: "ask-1", AmountUnits: 20 * featUnit, Reason: "r"}
+	if len(p.grants) != 1 || p.grants[0] != want {
+		t.Fatalf("grants = %+v", p.grants)
+	}
+}
+
+func TestFactoryAsksAPersonWhenThePoolIsEmpty(t *testing.T) {
+	p := newPortfolioWorld(t)
+	p.meter.Spend(featuretest.Pool, 95*featUnit)
+	p.features[featKey] = author.FeatureStart{IssueKey: featKey}
+	p.brain = func(int, string) string { return poolTransfer(20 * featUnit) }
+	p.play(t, 3*time.Hour, func() {
+		p.at(10*time.Minute, func() { p.env.SignalWorkflow(workflows.SignalFactoryBudgetEscalation, escalation(20*featUnit)) })
+	})
+	issue := p.tracker.Get(featID)
+	if len(issue.Comments) != 1 || !strings.Contains(issue.Comments[0], "$20.00 more") || issue.Assignee != featuretest.Joe {
+		t.Fatalf("feature = %+v", issue)
+	}
+	if len(p.grants) != 1 || p.grants[0].AmountUnits != 0 || p.grants[0].Marks == nil || !p.grants[0].Marks.Labelled {
+		t.Fatalf("grants = %+v", p.grants)
+	}
+	if _, _, _, free := p.meter.Balance(featuretest.Pool); free != 5*featUnit || p.turns != 1 {
+		t.Fatalf("the pool has %d free units after %d turns", free, p.turns)
+	}
+}
+
+func TestFactoryAsksAPersonAboutAnOldEscalation(t *testing.T) {
+	p := newPortfolioWorld(t)
+	p.features[featKey] = author.FeatureStart{IssueKey: featKey}
+	p.play(t, 3*time.Hour, func() {
+		p.at(10*time.Minute, func() { p.env.SignalWorkflow(workflows.SignalFactoryBudgetEscalation, escalation(20*featUnit)) })
+	})
+	// The first turn answers nothing, and the second wake gives it to a person.
+	if issue := p.tracker.Get(featID); len(issue.Comments) != 1 || p.turns != 2 || len(p.grants) != 1 {
+		t.Fatalf("feature = %+v, turns = %d, grants = %+v", issue, p.turns, p.grants)
+	}
+}
+
+func TestFactoryStopHandsOverItsEscalations(t *testing.T) {
+	p := newPortfolioWorld(t)
+	p.features[featKey] = author.FeatureStart{IssueKey: featKey}
+	p.play(t, 20*time.Minute, func() {
+		p.at(10*time.Minute, func() { p.env.SignalWorkflow(workflows.SignalFactoryBudgetEscalation, escalation(20*featUnit)) })
+	})
+	if issue := p.tracker.Get(featID); len(issue.Comments) != 1 || len(p.features) != 1 {
+		t.Fatalf("feature = %+v, open = %v", issue, p.features)
+	}
+}
+
+func TestFactoryGivesAFailingIssueToAPerson(t *testing.T) {
+	p := newPortfolioWorld(t)
+	p.brain = func(int, string) string {
+		p.after(10*time.Minute, func() {
+			delete(p.items, featKey)
+			p.env.SignalWorkflow(workflows.SignalFactoryWorkItemCompleted, workflows.WorkItemCompletedSignal{
+				IssueKey: featKey, Outcome: author.OutcomeAbandoned, SettledUnits: 2 * featUnit,
+			})
+		})
+		return startIntent("start_work_item", featKey, "projects/a")
+	}
+	p.play(t, 4*time.Hour, func() {
+		p.at(3*time.Hour, func() {
+			if s := p.status(); s.Outcomes.LostPRs != 3 || s.Outcomes.AbandonRatio != 1 || len(s.Attempts) != 0 {
+				p.broken("status = %+v", s)
+			}
+		})
+	})
+	if issue := p.tracker.Get(featID); p.turns != 3 || len(issue.Comments) != 1 || issue.Assignee != featuretest.Joe {
+		t.Fatalf("%d turns, issue = %+v", p.turns, issue)
+	}
+}
+
+func TestFactoryDoesNotRestartWhatAnOperatorStopped(t *testing.T) {
+	p := newPortfolioWorld(t)
+	p.brain = func(int, string) string { return startIntent("start_feature", featKey, "projects/a") }
+	p.play(t, 5*time.Hour, func() {
+		p.after(10*time.Minute, func() {
+			delete(p.features, featKey)
+			p.env.SignalWorkflow(workflows.SignalFactoryFeatureCompleted, workflows.FeatureCompletedSignal{FeatureKey: featKey, Outcome: author.OutcomeStopped})
+		})
+		p.at(3*time.Hour, func() {
+			if p.turns != 1 {
+				p.broken("%d turns before the steer", p.turns)
+			}
+			p.steer("u", workflows.HumanSteerUpdate{Operator: "jomcgi", IdempotencyKey: "k", Instructions: "Run " + featKey + " again."})
+		})
+	})
+	if p.turns != 2 || len(p.features) != 1 {
+		t.Fatalf("%d turns, features = %v", p.turns, p.features)
+	}
+}
+
+func TestFactorySteerNeedsAnOperator(t *testing.T) {
+	p := newPortfolioWorld(t)
+	p.tracker.Edit(featID, func(i *featuretest.Issue) { i.Column = featuretest.Backlog })
+	p.brain = func(_ int, prompt string) string {
+		if !strings.Contains(prompt, "Look at the docs.") {
+			p.broken("the turn does not know the instruction")
+		}
+		return ""
+	}
+	one := 1
+	bad := map[string]*updateAnswer{}
+	p.play(t, 50*time.Minute, func() {
+		p.at(10*time.Minute, func() {
+			for name, in := range map[string]workflows.HumanSteerUpdate{
+				"another person": {Operator: "mallory", IdempotencyKey: "x", Instructions: "i"},
+				"no key":         {Operator: "jomcgi", Instructions: "i"},
+				"no text":        {Operator: "jomcgi", IdempotencyKey: "x"},
+				"unknown action": {Operator: "jomcgi", IdempotencyKey: "x", Action: "start"},
+				"old revision":   {Operator: "jomcgi", IdempotencyKey: "x", Instructions: "i", ExpectedRevision: &one},
+			} {
+				bad[name] = p.steer(name, in)
+			}
+			good := workflows.HumanSteerUpdate{Operator: "jomcgi", IdempotencyKey: "k", Instructions: "Look at the docs."}
+			p.steer("good", good)
+			p.steer("again", good)
+		})
+		p.at(20*time.Minute, func() {
+			if s := p.status(); s.Revision != 1 || s.Wakes != 2 {
+				p.broken("status = %+v", s)
+			}
+		})
+	})
+	if p.turns != 1 || len(bad) != 5 {
+		t.Fatalf("%d turns", p.turns)
+	}
+	for name, u := range bad {
+		if u.refused == nil {
+			t.Errorf("%s: the update was accepted", name)
+		}
+	}
+}
+
+func TestFactoryLivesThroughAnOutage(t *testing.T) {
+	p := newPortfolioWorld(t)
+	p.commit = func(string) error {
+		if p.turns == 0 && len(p.ends) < 2 {
+			return errDown
+		}
+		return nil
+	}
+	p.brain = func(int, string) string { return startIntent("start_feature", featKey, "projects/a") }
+	res := p.play(t, 50*time.Minute, nil)
+	if res.Wakes < 2 || len(p.features) != 1 {
+		t.Fatalf("result = %+v, features = %v", res, p.features)
+	}
+}
+
+func TestFactoryContinuesAsNewWithItsState(t *testing.T) {
+	p := newPortfolioWorld(t)
+	p.history = 40
+	day := author.OutcomeDay{Day: p.clock.Format(time.DateOnly), Merged: 2, PRUnits: 6 * featUnit}
+	in := workflows.FactoryOrchestratorInput{MaxHistoryEvents: 40, Days: []author.OutcomeDay{day}, Notes: strings.Repeat("n", 1000), LastSteerKey: "k", Revision: 3}
+	for i := range 8 {
+		run := author.PortfolioRun{IssueKey: fmt.Sprintf("HOME-%d", 200+i), Kind: author.OutcomeFeature}
+		for a := range 4 {
+			run.Areas = append(run.Areas, fmt.Sprintf("projects/%s-%d", strings.Repeat("a", 60), a))
+		}
+		in.Active = append(in.Active, run)
+		ask := workflows.FactoryEscalation{RequestKey: strings.Repeat("k", 60), WorkflowID: "feature/homelab/HOME/" + run.IssueKey, Kind: workflows.EscalateChildCap}
+		ask.FeatureKey, ask.Reason = run.IssueKey, strings.Repeat("é", 100)
+		in.Escalations = append(in.Escalations, ask)
+	}
+	for i := range 24 {
+		in.Attempts = append(in.Attempts, workflows.FactoryAttempts{IssueKey: fmt.Sprintf("HOME-%d", 300+i), Count: 1})
+	}
+	for i := range 13 {
+		in.Days = append([]author.OutcomeDay{{
+			Day: p.clock.AddDate(0, 0, -1-i).Format(time.DateOnly), Merged: 10, LostPRs: 10, ReviewRounds: 10, Done: 10, LostFeatures: 10, FirstPass: 10,
+			PRUnits: 1e9, LostPRUnits: 1e9, FeatureUnits: 1e9,
+		}}, in.Days...)
+	}
+	err := p.start(in)
+	var next *workflow.ContinueAsNewError
+	if !errors.As(err, &next) {
+		t.Fatalf("error = %v, want ContinueAsNew", err)
+	}
+	var out workflows.FactoryOrchestratorInput
+	if err := json.Unmarshal(next.Input.Payloads[0].Data, &out); err != nil {
+		t.Fatal(err)
+	}
+	if size := len(next.Input.Payloads[0].Data); size > 13<<10 {
+		t.Errorf("the state has %d bytes", size)
+	}
+	if out.RunID == "" || out.NextWake.IsZero() || out.Revision != 3 || out.LastSteerKey != "k" || len(out.Active) != 8 || len(out.Escalations) != 8 ||
+		len(out.Attempts) != 24 || !slices.Equal(out.Days, in.Days) || out.Notes == "" {
+		t.Fatalf("state = %+v", out)
+	}
+	p.check(t)
+}

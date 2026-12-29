@@ -27,7 +27,7 @@ const (
 	featPath  = featuretest.Pool + "/feature=" + featKey
 	featUnit  = 1_000_000 // $1
 	poolUnits = 100 * featUnit
-	factoryID = "factory/homelab/HOME"
+	factoryID = "factory-orchestrator/homelab"
 )
 
 // featureWorld is what FeatureWorkflow meets outside a run. The real
@@ -390,8 +390,14 @@ func TestFeatureTopsUpAChildAndEscalatesAboveTheCap(t *testing.T) {
 	in := featureInput()
 	in.FactoryWorkflowID = factoryID
 	var asked workflows.FeatureEscalation
+	var ended workflows.FeatureCompletedSignal
 	f.mocks = func() {
-		f.env.OnSignalExternalWorkflow(mock.Anything, factoryID, "", workflows.SignalFeatureEscalation, mock.Anything).Return(
+		f.env.OnSignalExternalWorkflow(mock.Anything, factoryID, "", workflows.SignalFactoryFeatureCompleted, mock.Anything).Return(
+			func(_, _, _, _ string, arg any) error {
+				ended = arg.(workflows.FeatureCompletedSignal)
+				return nil
+			}).Once()
+		f.env.OnSignalExternalWorkflow(mock.Anything, factoryID, "", workflows.SignalFactoryBudgetEscalation, mock.Anything).Return(
 			func(_, _, _, _ string, arg any) error {
 				asked = arg.(workflows.FeatureEscalation)
 				f.at(time.Hour, func() {
@@ -407,6 +413,9 @@ func TestFeatureTopsUpAChildAndEscalatesAboveTheCap(t *testing.T) {
 			})
 	}
 	f.finish(t, in, workflows.FeatureDone)
+	if want := (workflows.FeatureCompletedSignal{FeatureKey: featKey, Outcome: author.OutcomeDone, SettledUnits: f.spent()}); ended != want {
+		t.Fatalf("outcome = %+v, want %+v", ended, want)
+	}
 	if asked.Kind != workflows.EscalateChildCap || asked.IssueKey != child.Key() || asked.AmountUnits != 6*featUnit {
 		t.Fatalf("escalation = %+v", asked)
 	}
@@ -582,8 +591,13 @@ func TestWorkItemOfAFeatureReportsItsEnd(t *testing.T) {
 				env.OnSignalExternalWorkflow(mock.Anything, parent, "", workflows.SignalFeatureChildEvent, mock.MatchedBy(func(e workflows.FeatureChildEvent) bool {
 					return e.IssueKey == "HOME-101" && e.BudgetRunID == "run-1" && e.Kind == kind && e.PRNumber == 1
 				})).Return(lost).Once()
+				outcome := map[string]string{"merged": author.OutcomeMerged, "closed": author.OutcomeAbandoned}[state]
+				env.OnSignalExternalWorkflow(mock.Anything, factoryID, "", workflows.SignalFactoryWorkItemCompleted, workflows.WorkItemCompletedSignal{
+					IssueKey: "HOME-101", FeatureKey: featKey, Outcome: outcome, SettledUnits: testSpend,
+				}).Return(lost).Once()
 				env.ExecuteWorkflow(workflows.WorkItemWorkflow, workflows.WorkItemInput{
-					Binding: "homelab", Project: "HOME", IssueKey: "HOME-101", AwaitingDelivery: true, PRNumber: 1,
+					FactoryWorkflowID: factoryID,
+					Binding:           "homelab", Project: "HOME", IssueKey: "HOME-101", AwaitingDelivery: true, PRNumber: 1,
 					BudgetEnabled: true, BudgetRunID: "run-1", FeatureKey: featKey, FeatureWorkflowID: parent,
 				})
 				if err := env.GetWorkflowError(); err != nil {

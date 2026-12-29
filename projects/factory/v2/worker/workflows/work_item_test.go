@@ -34,8 +34,15 @@ func newGuardedWorkItemEnv(t *testing.T) (*testsuite.TestWorkflowEnvironment, *a
 	env.RegisterWorkflow(workflows.WorkItemWorkflow)
 	env.RegisterActivity(runnerActs)
 	env.RegisterActivity(authorActs)
+	// Each metered run reports its outcome.
+	env.OnActivity(authorActs.OutcomeBaseline, mock.Anything, mock.Anything).Return(author.OutcomeSpend{SettledUnits: 1}, nil).Maybe()
+	env.OnActivity(authorActs.RecordOutcome, mock.Anything, mock.MatchedBy(func(in author.OutcomeInput) bool {
+		return in.Kind == author.OutcomePR && in.RunID != "" && in.BaselineUnits == 1
+	})).Return(author.OutcomeSpend{SettledUnits: testSpend}, nil).Maybe()
 	return env, runnerActs, authorActs
 }
+
+const testSpend = 7
 
 func mockTurnLifecycle(
 	env *testsuite.TestWorkflowEnvironment,

@@ -57,6 +57,10 @@ func (h *fakeScheduleHandle) Update(_ context.Context, opts client.ScheduleUpdat
 	return err
 }
 
+func (h *fakeScheduleHandle) Delete(context.Context) error {
+	return serviceerror.NewNotFound("not found")
+}
+
 type fakeScheduleClient struct {
 	created map[string]client.ScheduleOptions
 }
@@ -167,7 +171,7 @@ func TestBuildAuthorApplyActivitiesWiring(t *testing.T) {
 }
 
 func TestRegisterRoleHandlersAllSixRoles(t *testing.T) {
-	t.Run("author-runner registers WorkItemWorkflow, FeatureWorkflow, ScheduledPassWorkflow, PilotTurnWorkflow, runner and orphan sweep", func(t *testing.T) {
+	t.Run("author-runner registers WorkItemWorkflow, FeatureWorkflow, FactoryOrchestratorWorkflow, ScheduledPassWorkflow, PilotTurnWorkflow, runner and orphan sweep", func(t *testing.T) {
 		rw := &recordingWorker{}
 		cfg := roles.Config{
 			Role:            roles.RoleAuthorRunner,
@@ -177,8 +181,8 @@ func TestRegisterRoleHandlersAllSixRoles(t *testing.T) {
 		if err := registerRoleHandlers(rw, cfg, nil); err != nil {
 			t.Fatalf("registerRoleHandlers: %v", err)
 		}
-		if len(rw.workflows) != 4 {
-			t.Fatalf("workflows registered = %d, want 4", len(rw.workflows))
+		if len(rw.workflows) != 5 {
+			t.Fatalf("workflows registered = %d, want 5", len(rw.workflows))
 		}
 		if len(rw.activities) != 2 {
 			t.Fatalf("activities registered = %d, want 2", len(rw.activities))
@@ -328,6 +332,7 @@ func TestApplyOverridesSlice234Fields(t *testing.T) {
 		schedulesPaused:        true,
 		intsecItsaplanKeyFile:  "/var/run/secrets/itsaplan/apiKey",
 		homeFixItsaplanKeyFile: "/var/run/secrets/itsaplan-fix/apiKey",
+		factoryOrchestrator:    true,
 	})
 	if cfg.ReviewerAtespace != "factory-r-homelab-review" ||
 		cfg.ReviewerTemplate != "reviewer-v2-r5" ||
@@ -337,7 +342,7 @@ func TestApplyOverridesSlice234Fields(t *testing.T) {
 		t.Fatalf("applyOverrides did not set reviewer runtime fields: %+v", cfg)
 	}
 	if cfg.PushGuardURL == "" || cfg.ItsaplanURL == "" || !cfg.ReconcileSchedules || !cfg.SchedulesPaused ||
-		cfg.IntsecItsaplanKeyFile == "" || cfg.HomeFixItsaplanKeyFile == "" {
+		cfg.IntsecItsaplanKeyFile == "" || cfg.HomeFixItsaplanKeyFile == "" || !cfg.FactoryOrchestratorEnabled {
 		t.Fatalf("applyOverrides did not set Slice 3-4 fields: %+v", cfg)
 	}
 	_ = reflect.TypeOf(cfg)

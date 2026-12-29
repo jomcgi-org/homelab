@@ -33,6 +33,7 @@ var (
 	badCounters    = status.Error(codes.FailedPrecondition, "invalid settlement counters")
 	badUsage       = status.Error(codes.InvalidArgument, "invalid usage event")
 	modelName      = regexp.MustCompile("^[a-zA-Z0-9_./:-]{1,256}$")
+	issueKey       = regexp.MustCompile("^HOME-[1-9][0-9]*$")
 )
 
 const (
@@ -63,7 +64,8 @@ type claim struct {
 	Hash, Basis      []byte
 	Cap, Used, Spent uint64
 	ExplicitCap      bool
-	// The grant can bind a work item when the signed token names only the actor.
+	// The grant can bind an envelope when the signed token names only the actor.
+	Feature  string `json:",omitempty"`
 	WorkItem string `json:",omitempty"`
 }
 
@@ -283,26 +285,53 @@ func prefixes(token *chargeClaims) []string {
 	return paths
 }
 
-// The artifact path alphabet excludes '='. Metered author and pre-push
-// grants end in .wi.HOME-N. Older grants have no envelope.
-func grantWorkItem(turnID string, token *chargeClaims) (string, error) {
-	_, item, marked := strings.Cut(turnID, ".wi.")
-	if !marked {
-		return "", nil
+// turnEnvelope returns the keys that the turn ID of a grant names. The artifact
+// path alphabet excludes '=', so the ID ends in one of these suffixes:
+//
+//	.wi.HOME-N                   a work item directly in the factory pool
+//	.feature.HOME-F.wi.HOME-N    a work item of a feature
+//	.feature.HOME-F              the orchestrator of a feature
+//
+// Older grants have no suffix and no envelope.
+func turnEnvelope(turnID string) (feature, item string, err error) {
+	head, item, hasItem := strings.Cut(turnID, ".wi.")
+	_, feature, hasFeature := strings.Cut(head, ".feature.")
+	if hasItem && !issueKey.MatchString(item) || hasFeature && !issueKey.MatchString(feature) {
+		return "", "", denied
 	}
-	if !opaque(item) || !strings.HasPrefix(item, "HOME-") {
-		return "", denied
+	return feature, item, nil
+}
+
+// grantEnvelope returns the keys of the envelope that the grant adds to the
+// signed subjects.
+func grantEnvelope(turnID string, token *chargeClaims) (feature, item string, err error) {
+	feature, item, err = turnEnvelope(turnID)
+	if err != nil || feature == "" && item == "" {
+		return "", "", err
 	}
 	for _, subject := range token.Subjects {
 		if subject.Kind == "feature" || subject.Kind == "wi" {
 			// An explicit signed envelope must agree. prefixes already charges it.
-			if paths := prefixes(token); paths[len(paths)-1] != envelopePath(token.TenantID)+"/wi="+item {
-				return "", denied
+			if paths := prefixes(token); paths[len(paths)-1] != keysPath(token.TenantID, feature, item) {
+				return "", "", denied
 			}
-			return "", nil
+			return "", "", nil
 		}
 	}
-	return item, nil
+	return feature, item, nil
+}
+
+// keysPath is the ledger path of the envelope of a feature, of a work item, or
+// of a work item of a feature.
+func keysPath(tenant, feature, item string) string {
+	path := envelopePath(tenant)
+	if feature != "" {
+		path += "/feature=" + feature
+	}
+	if item != "" {
+		path += "/wi=" + item
+	}
+	return path
 }
 
 // Include outstanding holds in Used. A late debit first consumes its own
@@ -314,8 +343,8 @@ func (c *claim) change(tx ledgerTx, release, debit uint64) error {
 	delta := int64(debit) - int64(release)
 	if delta != 0 {
 		paths := prefixes(c.Token)
-		if c.WorkItem != "" {
-			paths = append(paths, envelopePath(c.Token.TenantID)+"/wi="+c.WorkItem)
+		if c.Feature != "" || c.WorkItem != "" {
+			paths = append(paths, keysPath(c.Token.TenantID, c.Feature, c.WorkItem))
 		}
 		for _, path := range paths {
 			if err := tx.adjust(path, delta); err != nil {
@@ -442,14 +471,14 @@ func (b *bridge) Reserve(ctx context.Context, req *meshv1.ReserveRequest) (*mesh
 			}
 			// Only a verified FACT-12 grant can add this debit. Keep the signed
 			// subjects intact for replay and usage verification.
-			item, err := grantWorkItem(turnID, token)
+			feature, item, err := grantEnvelope(turnID, token)
 			if err != nil {
 				return err
 			}
-			if found && c.WorkItem != item {
+			if found && (c.Feature != feature || c.WorkItem != item) {
 				return conflict
 			}
-			c.WorkItem = item
+			c.Feature, c.WorkItem = feature, item
 		}
 		if err := c.change(tx, 0, grant); err != nil {
 			return err

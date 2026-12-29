@@ -39,16 +39,22 @@ const maxReviewSummaryBytes = 1 << 10
 // AuthorApplyActivities implements the privileged Temporal activities polled on
 // the dedicated "author-apply" task queue.
 type AuthorApplyActivities struct {
-	Meter        BudgetMeter
-	Artifacts    AuthorArtifactsStore
-	Fencing      WorkItemFencingClient
-	GitHub       AuthorGitHubClient
-	PushGuard    GuardedPusher
-	Tracker      KeyedTrackerClient
-	WorkItems    WorkItemRunner
-	Tokens       TokenSource
-	BaseRepoDir  string
-	SystemPrompt string
+	Meter     BudgetMeter
+	Artifacts AuthorArtifactsStore
+	Fencing   WorkItemFencingClient
+	GitHub    AuthorGitHubClient
+	PushGuard GuardedPusher
+	Tracker   KeyedTrackerClient
+	WorkItems WorkItemRunner
+	Features  FeatureRunner   // only the factory orchestrator starts features
+	Quota     QuotaReader     // the provider windows of factory-broker (VAL-4)
+	Peers     PeerLister      // nil without a session-mesh client
+	Outcomes  *OutcomeMetrics // nil counts nothing
+	Tokens    TokenSource
+	// MaxQuotaPercent lowers the limits of VAL-4 when it is above zero.
+	MaxQuotaPercent int
+	BaseRepoDir     string
+	SystemPrompt    string
 	// RulesLoader is review.LoadBaseRules.
 	RulesLoader func(ctx context.Context, req review.RulesRequest) (review.BaseRules, error)
 	// VerifyPatch replaces VerifyBundle in the workflow replay tests, which

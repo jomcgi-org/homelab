@@ -28,7 +28,10 @@ type HTTPArtifactsAdapter struct {
 	Store *review.HTTPArtifactsStore
 }
 
-var _ AuthorArtifactsStore = (*HTTPArtifactsAdapter)(nil)
+var (
+	_ AuthorArtifactsStore = (*HTTPArtifactsAdapter)(nil)
+	_ GrantReader          = (*HTTPArtifactsAdapter)(nil)
+)
 
 func (a *HTTPArtifactsAdapter) PutInput(ctx context.Context, turnID, name string, data []byte, contentType string) (activities.InputRef, error) {
 	if a.Store == nil {
@@ -54,6 +57,18 @@ func (a *HTTPArtifactsAdapter) GetBlob(ctx context.Context, turnID, name string)
 	}
 	sum := sha256.Sum256(data)
 	return data, hex.EncodeToString(sum[:]), nil
+}
+
+// TurnGrant reads the role that author-runner reserved the turn for.
+func (a *HTTPArtifactsAdapter) TurnGrant(ctx context.Context, turnID string) (TurnGrant, error) {
+	if a.Store == nil {
+		return TurnGrant{}, errors.New("author artifacts store not configured")
+	}
+	var out struct {
+		Grant TurnGrant `json:"grant"`
+	}
+	err := a.Store.GetGrant(ctx, turnID, &out)
+	return out.Grant, err
 }
 
 func (a *HTTPArtifactsAdapter) SaveReviewCandidate(ctx context.Context, cand review.CandidateReview) error {

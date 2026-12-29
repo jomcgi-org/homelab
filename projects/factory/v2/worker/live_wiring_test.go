@@ -501,26 +501,26 @@ func TestLiveBrokerQuotaGuardrailsSkipBeforeDispatch(t *testing.T) {
 	}
 
 	// Scheduled Codex pass skips at 65% >= 60% cap (no HPA wake).
-	triageSpec, ok := schedules.LookupPass(schedules.PassTriage)
+	healthSpec, ok := schedules.LookupPass(schedules.PassDeliveryHealth)
 	if !ok {
-		t.Fatal("missing triage spec")
+		t.Fatal("missing delivery-health spec")
 	}
-	prep, err := backend.Prepare(context.Background(), triageSpec, schedules.PrepareAgentPassInput{PassName: schedules.PassTriage})
+	prep, err := backend.Prepare(context.Background(), healthSpec, schedules.PrepareAgentPassInput{PassName: schedules.PassDeliveryHealth})
 	if err != nil {
-		t.Fatalf("Prepare(triage): %v", err)
+		t.Fatalf("Prepare(delivery-health): %v", err)
 	}
 	if prep.Action != "skip" || prep.SkipReason != "codex_quota_cap_65_pct" {
-		t.Fatalf("Prepare(triage at 65%%) = %+v, want skip codex_quota_cap_65_pct", prep)
+		t.Fatalf("Prepare(delivery-health at 65%%) = %+v, want skip codex_quota_cap_65_pct", prep)
 	}
 
 	// Below cap (55% < 60%): runs with tuned ReasoningEffort ("high").
 	codexPct = 55
-	prep, err = backend.Prepare(context.Background(), triageSpec, schedules.PrepareAgentPassInput{PassName: schedules.PassTriage})
+	prep, err = backend.Prepare(context.Background(), healthSpec, schedules.PrepareAgentPassInput{PassName: schedules.PassDeliveryHealth})
 	if err != nil {
-		t.Fatalf("Prepare(triage below cap): %v", err)
+		t.Fatalf("Prepare(delivery-health below cap): %v", err)
 	}
 	if prep.Action != "run" || prep.ReasoningEffort != "high" {
-		t.Fatalf("Prepare(triage at 55%%) = %+v, want run with ReasoningEffort=high", prep)
+		t.Fatalf("Prepare(delivery-health at 55%%) = %+v, want run with ReasoningEffort=high", prep)
 	}
 
 	// Claude pass skips on warning when ClaudeShedOnWarning is enabled.

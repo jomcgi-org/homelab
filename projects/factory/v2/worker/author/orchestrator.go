@@ -31,6 +31,7 @@ type WorkItemStart struct {
 	BaseRef           string
 	FeatureKey        string
 	FeatureWorkflowID string
+	FactoryWorkflowID string // gets the end of the run
 	BudgetEnabled     bool
 	BudgetRunID       string
 	AllowedOperators  []string
@@ -124,15 +125,46 @@ func (p *TrackerProject) owner(issue *TrackerIssue) string {
 	return ""
 }
 
-// hold says why the factory must not work on the issue, or "".
-func (p *TrackerProject) hold(issue *TrackerIssue) string {
+// explicitHold says which label stops all factory work on the issue, or "".
+func (p *TrackerProject) explicitHold(issue *TrackerIssue) string {
 	for _, l := range p.labels(issue) {
 		switch l {
 		case "hold", "security", "deferred":
 			return "label " + l
 		}
 	}
-	return p.owner(issue)
+	return ""
+}
+
+// hold says why the factory must not start work on the issue, or "" (VAL-1).
+func (p *TrackerProject) hold(issue *TrackerIssue) string {
+	return cmp.Or(p.explicitHold(issue), p.owner(issue))
+}
+
+// closeHold says why the factory must not close a feature that it delivered, or
+// "". An assignee alone does not stop it: a person can follow a feature that the
+// factory runs. The labels human and needs-human still do.
+func (p *TrackerProject) closeHold(issue *TrackerIssue) string {
+	for _, l := range p.labels(issue) {
+		if l == "human" || l == labelNeedsHuman {
+			return "label " + l
+		}
+	}
+	return p.explicitHold(issue)
+}
+
+func (i *TrackerIssue) topLevel() bool { return i.ParentID == nil && i.Parent == nil }
+
+// AreasOverlap reports whether one area contains an area of the other list.
+func AreasOverlap(a, b []string) bool {
+	for _, x := range a {
+		for _, y := range b {
+			if x == y || strings.HasPrefix(x, y+"/") || strings.HasPrefix(y, x+"/") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (i *TrackerIssue) isArchived() bool { return i.Archived || i.ArchivedAt != nil }
@@ -736,6 +768,7 @@ type StartFeatureWorkItemInput struct {
 	FeatureKey        string   `json:"feature_key"`
 	FeatureIssueID    int64    `json:"feature_issue_id"`
 	FeatureWorkflowID string   `json:"feature_workflow_id"`
+	FactoryWorkflowID string   `json:"factory_workflow_id,omitempty"`
 	IssueKey          string   `json:"issue_key"`
 	IssueID           int64    `json:"issue_id"`
 	Repository        string   `json:"repository"`
@@ -812,7 +845,7 @@ func (a *AuthorApplyActivities) StartFeatureWorkItem(ctx context.Context, in Sta
 	started, err := a.WorkItems.StartWorkItem(ctx, WorkItemStart{
 		Binding: in.Binding, Project: in.Project, IssueKey: in.IssueKey, IssueID: in.IssueID, Title: child.Title,
 		Repository: in.Repository, BaseRef: in.BaseRef, FeatureKey: in.FeatureKey, FeatureWorkflowID: in.FeatureWorkflowID,
-		BudgetEnabled: in.BudgetEnabled, BudgetRunID: in.BudgetRunID, AllowedOperators: in.AllowedOperators,
+		FactoryWorkflowID: in.FactoryWorkflowID, BudgetEnabled: in.BudgetEnabled, BudgetRunID: in.BudgetRunID, AllowedOperators: in.AllowedOperators,
 	})
 	if err != nil {
 		return none, err
@@ -895,14 +928,28 @@ func (a *AuthorApplyActivities) RequestFeatureChoice(ctx context.Context, in Req
 	if err != nil {
 		return marks, err
 	}
+	return postChoice(ctx, tracker, project, issue, choicePost{
+		project: in.Project, key: "feature-choice-" + in.RequestKey, choice: choice,
+		intro: "Joe, the feature " + in.FeatureKey + " needs a decision.", closing: "The feature waits for `/decide` or `/steer`.",
+	})
+}
+
+type choicePost struct {
+	project, key, intro, closing string
+	choice                       *humanChoiceIntent
+}
+
+// postChoice posts one keyed Choices comment, adds needs-human and assigns Joe.
+func postChoice(ctx context.Context, tracker FeatureTracker, project *TrackerProject, issue *TrackerIssue, in choicePost) (FeatureChoiceMarks, error) {
+	var marks FeatureChoiceMarks
 	joe := project.joe()
 	if joe == "" {
 		return marks, errors.New("itsaplan: project has no member joe")
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Joe, the feature %s needs a decision.\n\n%s\n\n## Choices\n\n", in.FeatureKey, plainText(choice.Question))
-	for i, o := range choice.Options {
+	fmt.Fprintf(&b, "%s\n\n%s\n\n## Choices\n\n", in.intro, plainText(in.choice.Question))
+	for i, o := range in.choice.Options {
 		fmt.Fprintf(&b, "%d. **%s**", i+1, oneLine(o.Label))
 		if o.Recommended {
 			b.WriteString(" (Recommended)")
@@ -912,8 +959,8 @@ func (a *AuthorApplyActivities) RequestFeatureChoice(ctx context.Context, in Req
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("\nThe feature waits for `/decide` or `/steer`.")
-	if _, err := tracker.PutComment(ctx, in.FeatureIssueID, "feature-choice-"+in.RequestKey, CommentRequest{Body: b.String()}); err != nil {
+	b.WriteString("\n" + in.closing)
+	if _, err := tracker.PutComment(ctx, issue.ID, in.key, CommentRequest{Body: b.String()}); err != nil {
 		return marks, err
 	}
 
@@ -921,7 +968,8 @@ func (a *AuthorApplyActivities) RequestFeatureChoice(ctx context.Context, in Req
 	if !slices.Contains(project.labels(issue), labelNeedsHuman) {
 		label := project.labelID(labelNeedsHuman)
 		if label == 0 {
-			if label, err = tracker.CreateLabel(ctx, in.Project, labelNeedsHuman); err != nil {
+			var err error
+			if label, err = tracker.CreateLabel(ctx, in.project, labelNeedsHuman); err != nil {
 				return marks, err
 			}
 		}
@@ -935,7 +983,7 @@ func (a *AuthorApplyActivities) RequestFeatureChoice(ctx context.Context, in Req
 	if len(fields) == 0 {
 		return marks, nil
 	}
-	return marks, tracker.PatchIssue(ctx, in.FeatureIssueID, fields)
+	return marks, tracker.PatchIssue(ctx, issue.ID, fields)
 }
 
 func oneLine(text string) string { return strings.Join(strings.Fields(plainText(text)), " ") }
@@ -1019,7 +1067,7 @@ func (a *AuthorApplyActivities) CloseFeature(ctx context.Context, in CloseFeatur
 	if err != nil {
 		return err
 	}
-	if hold := f.project.hold(f.feature); hold != "" {
+	if hold := f.project.closeHold(f.feature); hold != "" {
 		return refuse(RefusedAcceptance, "%s is held: %s", in.Turn.FeatureKey, hold)
 	}
 	var open []string

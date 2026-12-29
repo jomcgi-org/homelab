@@ -194,6 +194,8 @@ The seeds hold static `settings.json` and `config.toml` files. They turn off plu
 | --- | --- | --- | --- |
 | `PRReviewWorkflow` | `pr-review/{owner}/{repo}/{pr}` | The webhook receiver, and `github-reconcile` | The `factory review` check on each head of a PR |
 | `WorkItemWorkflow` | `wi/{binding}/{project}/{issue_key}` | `itsaplan-reconcile` | A reviewed PR for a delegated `HOME` issue |
+| `FeatureWorkflow` | `feature/{binding}/{project}/{issue_key}` | `FactoryOrchestratorWorkflow` | A feature that its sub-issues deliver ([RFC 3](../../docs/rfc-003-value-delivery-orchestration.md)) |
+| `FactoryOrchestratorWorkflow` | `factory-orchestrator/{binding}` | `author-runner`, when `factoryOrchestratorEnabled` is on | The next feature or work item of the portfolio |
 | `ScheduledPassWorkflow` | `pass/{name}-{start time}` | One Temporal schedule for each pass | One control-plane or agent pass |
 | `PilotTurnWorkflow` | `pilot-turn/{atespace}/{turn_id}` | A manual test | One turn |
 
@@ -258,9 +260,32 @@ stateDiagram-v2
 - **Operator updates:** `work-item-steer` and `work-item-decide` check the operator, the head SHA, the revision and an idempotency key before they write history.
 - **Stop:** a stop first raises the stop generation in PostgreSQL. The push, the write of the PR and the queue entry each reserve an intent under the current generation. The run then takes the PR out of the queue and closes it with a comment (`HOME-138-1`). It tries this for 24 hours, and an accepted stop comes before each other end of the run.
 
+### `FactoryOrchestratorWorkflow`
+
+`staged off`: `factoryOrchestratorEnabled` is false. When it is on, `itsaplan-reconcile` starts nothing.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Wait
+  Wait --> Snapshot: 60 minutes, a signal or an operator update
+  Snapshot --> Wait: nothing to decide
+  Snapshot --> Turn: a candidate, an escalation or an instruction
+  Turn --> Apply: committed intents
+  Turn --> Wait: failed turn, next try after 5 minutes or later
+  Apply --> Wait
+  Wait --> [*]: operator stop
+```
+
+- **Candidates (`VAL-1`):** top-level `Todo` issues without a person, an open blocker or one of the labels `human`, `needs-human`, `hold`, `security` and `deferred`. `Backlog` issues and sub-issues never start here.
+- **Gates (`VAL-4`):** each provider window must be below 90% for `urgent`, 80% for `high` and 65% for each other priority. The factory pool must hold the envelope, and no open run or mesh peer can work on an overlapping area. No answer from `factory-broker` or the meter starts nothing.
+- **Intents (`VAL-2`):** the actor has no credentials. `author-apply` checks each intent again and applies it: `start_feature`, `start_work_item` for one PR, `transfer_budget` and `request_human_choice`.
+- **Escalations (`VAL-3`):** a transfer only moves units inside the pool. When the pool cannot pay, or after two wakes without an answer, Joe gets the question.
+- **Failures:** after three runs without a delivery, Joe gets the issue. The factory does not restart an issue that an operator stopped until a `factory-orchestrator-human-steer` names it.
+- **Outcomes:** each metered run exports `factory_v2_outcomes_total`, its settled microdollars and its review rounds. The snapshot has the last 14 days. A run ID counts once in a worker, so a restart between an attempt and its retry can count it twice.
+
 ### `ScheduledPassWorkflow`
 
-`v2/worker/schedules/catalog.go` holds the 21 passes. Schedules are in UTC.
+`v2/worker/schedules/catalog.go` holds the 20 passes. Schedules are in UTC.
 
 | Pass | Schedule | Effect now |
 | --- | --- | --- |
@@ -270,7 +295,7 @@ stateDiagram-v2
 | `orphan-sweep` | Every 2 minutes | Protocol rule 7 |
 | `fix-verdicts`, `escaped-defect-scan`, `tla-checks` | Every 10 to 60 minutes | None. Each one reports `completed` (HOME-2508) |
 | `semgrep-sync` | Every 15 minutes | None, and it reports `completed` (HOME-2507) |
-| `triage`, `delivery-health`, `delivery-metrics`, `delivery-retrospective`, `trust-drift`, `documentation-drift`, `state-machines` | Every 4 hours to weekly | A Codex turn on `planner-v2` that gets no input data. Nothing reads its answer (HOME-2509) |
+| `delivery-health`, `delivery-metrics`, `delivery-retrospective`, `trust-drift`, `documentation-drift`, `state-machines` | Every 4 hours to weekly | A Codex turn on `planner-v2` that gets no input data. Nothing reads its answer (HOME-2509) |
 | `arbiter`, `factory-memory-audit`, `storyboard-narrative`, `fable` | Every 6 hours to weekly | The same, each on its own pool (HOME-2509) |
 | `intsec-triage` | Every 30 minutes | Finds no new finding, because no pass imports them (HOME-2507) |
 | `intsec-audit` | Sunday 02:00 | Runs its turns and records no finding (HOME-2507) |
@@ -316,7 +341,8 @@ Delete a row when its work is live.
 | Goal check | No review compares a PR with the Done-when list of its issue | HOME-2511 |
 | Model re-run | The prompt does not ask a reviewer to name TLA+ models, so `model-verifier` never runs. Its list of models ([`factory-model`](harness/codex/factory-model)) names no model of v2. `pr-checks` still checks each accepted config | HOME-2504 |
 | Deferred starts | Nothing starts an issue with the label `deferred` on its start date | HOME-2518 |
-| Agent passes | Eleven passes have no effect, so no triage, daily summary or drift finding reaches the tracker or Discord | HOME-2509 |
+| Factory orchestrator | The chart has no value for `factoryOrchestratorEnabled`, and no client lists the areas of mesh peers, so only the open runs show busy areas | HOME-2797 |
+| Agent passes | Ten passes have no effect, so no daily summary or drift finding reaches the tracker or Discord | HOME-2509 |
 | Old seeds | No seed in use has the retries of protocol rule 8. The templates of all Systrap pools except `pilot-systrap` pin the seed of 2026-12-14. Its CLIs keep their own sandbox and permission prompts, so a turn there cannot write files | HOME-2509 |
 | Control-plane passes | Three passes have no effect | HOME-2508 |
 | INTSEC passes | No pass imports security findings, so new ones get no triage. An audit records nothing | HOME-2507 |

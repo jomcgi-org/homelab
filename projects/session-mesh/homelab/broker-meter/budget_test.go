@@ -746,12 +746,69 @@ func TestPostgresEnvelopeRaces(t *testing.T) {
 	}
 }
 
-func TestPostgresWorkItemGrantChargesEnvelope(t *testing.T) {
-	const item = testPool + "/wi=HOME-2795"
-	for _, turn := range []string{"wi-HOME-HOME-2795-12345678-t1", "prepush-HOME-HOME-2795-12345678-t1-r1"} {
+func TestTurnEnvelope(t *testing.T) {
+	const turn = "feature-HOME-HOME-2793-12345678-t1"
+	for id, want := range map[string]struct {
+		feature, item string
+		denied        bool
+	}{
+		turn:                                       {},
+		turn + ".wi.HOME-2795":                     {item: "HOME-2795"},
+		turn + ".feature.HOME-2793":                {feature: "HOME-2793"},
+		turn + ".feature.HOME-2793.wi.HOME-2794":   {feature: "HOME-2793", item: "HOME-2794"},
+		turn + ".wi.":                              {denied: true},
+		turn + ".wi.HOME-0":                        {denied: true},
+		turn + ".wi.HOME-012":                      {denied: true},
+		turn + ".wi.HOME-":                         {denied: true},
+		turn + ".wi.OTHER-1":                       {denied: true},
+		turn + ".wi.HOME-1/wi=HOME-2":              {denied: true},
+		turn + ".wi.HOME-1\n":                      {denied: true},
+		turn + ".wi.HOME-1.wi.HOME-2":              {denied: true},
+		turn + ".wi.HOME-1.feature.HOME-2":         {denied: true},
+		turn + ".feature.":                         {denied: true},
+		turn + ".feature.HOME-0":                   {denied: true},
+		turn + ".feature.home-1":                   {denied: true},
+		turn + ".feature..wi.HOME-1":               {denied: true},
+		turn + ".feature.HOME-1.wi.":               {denied: true},
+		turn + ".feature.HOME-1.wi.x":              {denied: true},
+		turn + ".feature.HOME-1.feature.HOME-2":    {denied: true},
+		turn + ".feature.HOME-1.x.wi.HOME-2":       {denied: true},
+		turn + ".feature.HOME-1.wi.HOME-2.trailer": {denied: true},
+	} {
+		feature, item, err := turnEnvelope(id)
+		if feature != want.feature || item != want.item || (err != nil) != want.denied {
+			t.Errorf("turnEnvelope(%q) = %q, %q, %v, want %+v", id, feature, item, err, want)
+		}
+	}
+}
+
+func TestGrantEnvelopeMatchesSignedSubjects(t *testing.T) {
+	token := testClaims()
+	token.Subjects = append(token.Subjects, chargeSubject{Kind: "feature", ID: "HOME-2793"}, chargeSubject{Kind: "wi", ID: "HOME-2794"})
+	if feature, item, err := grantEnvelope("t.feature.HOME-2793.wi.HOME-2794", &token); err != nil || feature != "" || item != "" {
+		t.Fatalf("same envelope: %q, %q, %v", feature, item, err)
+	}
+	for _, id := range []string{"t.wi.HOME-2794", "t.feature.HOME-2793", "t.feature.HOME-2795.wi.HOME-2794"} {
+		_, _, err := grantEnvelope(id, &token)
+		code(t, err, codes.PermissionDenied)
+	}
+}
+
+func TestPostgresGrantChargesEnvelope(t *testing.T) {
+	const (
+		feature = testPool + "/feature=HOME-2793"
+		child   = feature + "/wi=HOME-2794"
+		item    = testPool + "/wi=HOME-2795"
+	)
+	for turn, tc := range map[string]struct{ parent, path string }{
+		"wi-HOME-HOME-2795-12345678-t1.wi.HOME-2795":                   {testPool, item},
+		"prepush-HOME-HOME-2795-12345678-t1-r1.wi.HOME-2795":           {testPool, item},
+		"feature-HOME-HOME-2793-12345678-t1.feature.HOME-2793":         {testPool, feature},
+		"wi-HOME-HOME-2794-12345678-t1.feature.HOME-2793.wi.HOME-2794": {feature, child},
+	} {
 		t.Run(turn, func(t *testing.T) {
 			f := newEnvelopeFixture(t)
-			if _, err := f.db.Exec(`UPDATE factory_v2.turn_grant SET turn_id=$1`, turn+".wi.HOME-2795"); err != nil {
+			if _, err := f.db.Exec(`UPDATE factory_v2.turn_grant SET turn_id=$1`, turn); err != nil {
 				t.Fatal(err)
 			}
 			b := f.replica()
@@ -760,17 +817,28 @@ func TestPostgresWorkItemGrantChargesEnvelope(t *testing.T) {
 			ctx, q := call.request(t, f.key)
 			_, err := b.Reserve(ctx, q)
 			code(t, err, codes.ResourceExhausted)
-			_, err = b.Allocate(ctx, allocate("open", testPool, item, 40))
+			want := map[string]envelope{testPool: {1000, 0, 40}, tc.path: {40, 40, 0}}
+			if tc.parent != testPool {
+				// An envelope of the same item directly in the pool pays nothing.
+				_, err = b.Allocate(ctx, allocate("other", testPool, testPool+"/wi=HOME-2794", 40))
+				code(t, err, codes.OK)
+				_, err = b.Allocate(ctx, allocate("parent", testPool, tc.parent, 50))
+				code(t, err, codes.OK)
+				want[testPool] = envelope{1000, 0, 90}
+				want[tc.parent] = envelope{50, 0, 40}
+				want[testPool+"/wi=HOME-2794"] = envelope{40, 0, 0}
+			}
+			_, err = b.Allocate(ctx, allocate("open", tc.parent, tc.path, 40))
 			code(t, err, codes.OK)
 			g, err := b.Reserve(ctx, q)
 			code(t, err, codes.OK)
-			f.want(t, map[string]envelope{testPool: {1000, 0, 40}, item: {40, 40, 0}})
+			f.want(t, want)
 			register, final := settlement(g, q.Subjects, call.id, 15)
 			_, err = b.Settle(ctx, register)
 			code(t, err, codes.OK)
 			_, err = f.replica().Settle(ctx, final)
 			code(t, err, codes.OK)
-			back, err := b.Reclaim(ctx, reclaim("close", item))
+			back, err := b.Reclaim(ctx, reclaim("close", tc.path))
 			code(t, err, codes.OK)
 			if back.ReclaimedUnits != 25 {
 				t.Fatalf("reclaimed %d, want 25", back.ReclaimedUnits)

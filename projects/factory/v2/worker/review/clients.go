@@ -1004,6 +1004,34 @@ func (s *HTTPArtifactsStore) PutBlob(ctx context.Context, turnID, name string, d
 	return sumHex, nil
 }
 
+// GetGrant reads the record of a turn grant via GET /internal/v1/grants/{turn_id}.
+func (s *HTTPArtifactsStore) GetGrant(ctx context.Context, turnID string, out any) error {
+	base := strings.TrimRight(strings.TrimSpace(s.BaseURL), "/")
+	if base == "" {
+		return errors.New("factory-artifacts URL not configured")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/internal/v1/grants/"+url.PathEscape(turnID), nil)
+	if err != nil {
+		return err
+	}
+	if err := s.attachBearer(req); err != nil {
+		return err
+	}
+	resp, err := s.client().Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return err
+	}
+	if statusErr := conflict.WrapHTTPStatus(resp.StatusCode, "factory-artifacts", strings.TrimSpace(string(body))); statusErr != nil {
+		return statusErr
+	}
+	return json.Unmarshal(body, out)
+}
+
 // GetBlob downloads a committed turn blob via GET /internal/v1/turns/{turn_id}/blobs/{name}.
 func (s *HTTPArtifactsStore) GetBlob(ctx context.Context, turnID, name string) ([]byte, error) {
 	base := strings.TrimRight(strings.TrimSpace(s.BaseURL), "/")

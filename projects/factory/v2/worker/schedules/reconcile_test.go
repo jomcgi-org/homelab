@@ -56,6 +56,14 @@ func (h *fakeScheduleHandle) Update(_ context.Context, options client.ScheduleUp
 	return nil
 }
 
+func (h *fakeScheduleHandle) Delete(context.Context) error {
+	if _, ok := h.store[h.id]; !ok {
+		return serviceerror.NewNotFound("schedule not found")
+	}
+	delete(h.store, h.id)
+	return nil
+}
+
 type fakeScheduleClient struct {
 	store   map[string]client.ScheduleOptions
 	handles map[string]*fakeScheduleHandle
@@ -82,12 +90,41 @@ func (c *fakeScheduleClient) GetHandle(_ context.Context, scheduleID string) sch
 	return h
 }
 
+func TestReconcileSchedulesDeletesRetiredPasses(t *testing.T) {
+	const retired = "factory-schedule-triage"
+	if _, ok := schedules.LookupPass("triage"); ok {
+		t.Fatal("triage is in the catalog")
+	}
+	sc := newFakeScheduleClient()
+	sc.store[retired] = client.ScheduleOptions{ID: retired}
+	sc.store["another-schedule"] = client.ScheduleOptions{ID: "another-schedule"}
+	for i, want := range [][]string{{"triage"}, nil} {
+		res, err := schedules.ReconcileSchedules(t.Context(), sc, schedules.ReconcileSchedulesOptions{Namespace: roles.NamespaceFactory})
+		if err != nil || !slices.Equal(res.Retired, want) {
+			t.Fatalf("reconcile %d = %+v, %v, want retired %v", i, res, err, want)
+		}
+		if _, ok := sc.store[retired]; ok {
+			t.Fatal("the retired schedule is still there")
+		}
+	}
+	if len(sc.store) != len(schedules.PassesForNamespace(roles.NamespaceFactory))+1 {
+		t.Fatalf("%d schedules, want each pass and the schedule of another owner", len(sc.store))
+	}
+
+	// The other namespace does not own the schedule.
+	sc.store[retired] = client.ScheduleOptions{ID: retired}
+	res, err := schedules.ReconcileSchedules(t.Context(), sc, schedules.ReconcileSchedulesOptions{Namespace: roles.NamespaceFactoryIntsec})
+	if err != nil || len(res.Retired) != 0 {
+		t.Fatalf("intsec reconcile = %+v, %v", res, err)
+	}
+}
+
 // Each worker that starts reconciles the schedules, so a rollout comes after
 // each pause.
 func TestReconcileSchedulesKeepsPauseOfPerson(t *testing.T) {
 	ctx := context.Background()
 	sc := newFakeScheduleClient()
-	pass, _ := schedules.LookupPass(schedules.PassTriage)
+	pass, _ := schedules.LookupPass(schedules.PassDeliveryHealth)
 	reconcile := func(paused bool, kept ...string) client.ScheduleOptions {
 		t.Helper()
 		res, err := schedules.ReconcileSchedules(ctx, sc, schedules.ReconcileSchedulesOptions{
