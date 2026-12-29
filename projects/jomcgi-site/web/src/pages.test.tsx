@@ -13,7 +13,7 @@ function renderPage(page: ReactNode) {
 }
 
 describe("pages", () => {
-  it("shows the home heading and the rows of the Key", () => {
+  it("shows the home heading and the nav of its sections", () => {
     renderPage(<HomePage />);
     expect(
       screen.getByRole("heading", {
@@ -21,7 +21,7 @@ describe("pages", () => {
         name: "Joe McGinley, Scotland.",
       }),
     ).toBeTruthy();
-    const list = screen.getByRole("region", { name: "Key" });
+    const list = screen.getByRole("navigation", { name: "Site" });
     for (const key of HOME_KEYS) {
       expect(
         within(list)

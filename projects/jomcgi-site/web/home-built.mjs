@@ -57,7 +57,7 @@ export function checkHome(dist) {
     [...find(".home").children].map((node) => node.className),
     ["home-margin", "home-title", "home-plate", "home-lists"],
   );
-  assert.equal(find(".home-place").textContent, "Scotland");
+  assert.equal(find(".home-brand").textContent, "jomcgi.dev");
   assert.equal(find(".home-clock").textContent, "--:--:--");
   const order = JSON.parse(source.match(/const ORDER = (\[[^;]+\]);/)[1]);
   const legends = [...source.matchAll(/legend: "([^"]+)"/g)].map(
@@ -69,8 +69,15 @@ export function checkHome(dist) {
     all(".home-key .home-name").map((node) => node.textContent.toLowerCase()),
     [...legends, ...order.filter((slug) => !retired.has(slug))]
       // Homelab replaced Docs on this site; the hub page still says docs.
-      .map((legend) => (legend === "docs" ? "homelab" : legend)),
+      .map((legend) => (legend === "docs" ? "homelab" : legend))
+      // The hub had no key for Scotland.
+      .concat("scotland"),
   );
+  // The rows are the nav of the page, and only a post has a mark: its date.
+  assert.equal(find(".site-header"), null);
+  assert.equal(all("nav").length, 1);
+  assert.equal(find("nav.home-key").getAttribute("aria-label"), "Site");
+  assert.equal(all(".home-key .home-mark").length, 0);
   assert.deepEqual(
     all(".home-writing .home-row").map((node) => [
       node.querySelector("time").textContent,

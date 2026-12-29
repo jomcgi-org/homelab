@@ -48,13 +48,16 @@ function Menu({
 }
 
 /** `current` is the section path the page belongs to (`/hikes`). Its link
- * is marked, and so is the menu that holds it. */
+ * is marked, and so is the menu that holds it. A page with no `header` has a
+ * nav of its own (the home page). */
 export function Shell({
   children,
   current,
+  header = true,
 }: {
   children: ReactNode;
   current?: string;
+  header?: boolean;
 }) {
   const link = (section: ReturnType<typeof sectionsIn>[number]) => (
     <li key={section.path}>
@@ -74,48 +77,50 @@ export function Shell({
        * hold the same rules, and these marks tell Astryx not to add them. */}
       <span id="astryx-layer-slide-rules" hidden />
       <span data-astryx-highlight-styles="" hidden />
-      <header className="site-header">
-        <a className="site-brand" href="/">
-          jomcgi.dev
-        </a>
-        <nav aria-label="Site">
-          <ul className="site-nav">
-            {GROUPS.map((group) => {
-              const sections = sectionsIn(group);
-              const links = sections.map(link);
-              return links.length >= MENU_FROM ? (
-                <li key={group} className="site-wide">
-                  <Menu
-                    label={group}
-                    current={sections.some(({ path }) => path === current)}
-                  >
-                    {links}
-                  </Menu>
-                </li>
-              ) : (
-                links.map((item) => (
-                  <li key={item.key} className="site-wide">
-                    {item.props.children}
+      {header && (
+        <header className="site-header">
+          <a className="site-brand" href="/">
+            jomcgi.dev
+          </a>
+          <nav aria-label="Site">
+            <ul className="site-nav">
+              {GROUPS.map((group) => {
+                const sections = sectionsIn(group);
+                const links = sections.map(link);
+                return links.length >= MENU_FROM ? (
+                  <li key={group} className="site-wide">
+                    <Menu
+                      label={group}
+                      current={sections.some(({ path }) => path === current)}
+                    >
+                      {links}
+                    </Menu>
                   </li>
-                ))
-              );
-            })}
-            {/* A phone shows one Menu that holds every link, so the header
-             * stays one row. A wide screen shows the links themselves. */}
-            <li className="site-narrow">
-              <Menu
-                label="Menu"
-                // It holds every page, so a mark on it would say nothing.
-                // The current link inside it is marked.
-                current={false}
-                className="site-menu-all"
-              >
-                {all.map(link)}
-              </Menu>
-            </li>
-          </ul>
-        </nav>
-      </header>
+                ) : (
+                  links.map((item) => (
+                    <li key={item.key} className="site-wide">
+                      {item.props.children}
+                    </li>
+                  ))
+                );
+              })}
+              {/* A phone shows one Menu that holds every link, so the header
+               * stays one row. A wide screen shows the links themselves. */}
+              <li className="site-narrow">
+                <Menu
+                  label="Menu"
+                  // It holds every page, so a mark on it would say nothing.
+                  // The current link inside it is marked.
+                  current={false}
+                  className="site-menu-all"
+                >
+                  {all.map(link)}
+                </Menu>
+              </li>
+            </ul>
+          </nav>
+        </header>
+      )}
       <main className="site-main">{children}</main>
     </div>
   );

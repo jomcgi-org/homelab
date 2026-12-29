@@ -180,7 +180,7 @@ export function createPortrait({
     goneAt: 0,
     touch: false,
     scrollV: 0,
-    lastScroll: window.scrollY,
+    lastScroll: Math.max(0, window.scrollY),
     lastScrollT: Date.now(),
   };
   let px0 = 0;
@@ -263,7 +263,7 @@ export function createPortrait({
       scatter = Math.max(
         scatter * 0.9,
         clamp((V.speed - 250) / 25, 0, 60),
-        clamp(Math.abs(V.scrollV) / 60, 0, 50),
+        clamp(V.scrollV / 60, 0, 50),
       );
     }
     V.speed *= 0.94;
@@ -470,10 +470,13 @@ export function createPortrait({
   };
   const onScroll = () => {
     const now = Date.now();
+    // The scroll position is less than 0 while a browser bounces at the top.
+    const y = Math.max(0, window.scrollY);
+    // Only a scroll down scatters the print. A scroll up ends at the top,
+    // where the print is in view and must stand still.
     V.scrollV =
-      ((window.scrollY - V.lastScroll) / Math.max(1, now - V.lastScrollT)) *
-      1000;
-    V.lastScroll = window.scrollY;
+      (Math.max(0, y - V.lastScroll) / Math.max(1, now - V.lastScrollT)) * 1000;
+    V.lastScroll = y;
     V.lastScrollT = now;
     V.lastMove = now;
   };

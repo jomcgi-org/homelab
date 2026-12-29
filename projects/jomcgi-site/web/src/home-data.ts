@@ -28,7 +28,8 @@ const key = (section: string, small: string) => ({
   slop: false,
 });
 
-/** Every key the hub's keypad had, in its order, Notes excepted. */
+/** Every key the hub's keypad had, in its order, Notes excepted. Then the
+ * sections that only this site has: the home page has no other link to them. */
 export const ALL_KEYS = [
   {
     section: "Factory",
@@ -44,6 +45,7 @@ export const ALL_KEYS = [
   key("Stars", "Where the sky will be dark and clear tonight."),
   key("Hikes", "Scottish hill walks, planned by day and weather."),
   key("Trips", "A dash-mounted GoPro turned into a browseable journey."),
+  key("Scotland", "An MCP connector for Scottish walks and dark skies."),
 ];
 
 // Only a live section gets a row (HOME-261): the others have no page to open.

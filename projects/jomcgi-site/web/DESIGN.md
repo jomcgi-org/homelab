@@ -69,6 +69,10 @@ A column of numbers and a count that changes have tabular figures.
 - The page gutter is 1rem on a phone and 1.5rem above it.
 - The title is the first thing under the nav. Secondary navigation never
   pushes the title off a phone screen: it becomes one row.
+- The home page has no site header. Its list of sections is the `Site` nav, so
+  each listed section has a row there, and the blog has "All posts".
+- A scroll stops at the top and at the end of a page, with no bounce. A scroll
+  up does not scatter the portrait of the home page.
 - Each corner is 2px (`--radius-*`). A control, a chip, a panel and a switch
   are boxes, not pills. A circle stays where the round form is the mark, such
   as the dot of an event or a point of a chart. Shadows are off.

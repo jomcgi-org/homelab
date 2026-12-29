@@ -61,8 +61,9 @@ describe("home port", () => {
       "utf8",
     );
     for (const key of ALL_KEYS) {
-      // Homelab replaced Docs here and has no readout on the hub page.
-      if (key.section !== "Homelab") expect(source).toContain(key.small);
+      // Homelab replaced Docs here, and the hub page had no key for Scotland.
+      if (!["Homelab", "Scotland"].includes(key.section))
+        expect(source).toContain(key.small);
       const section = SECTIONS.find((section) => section.name === key.section)!;
       // HOME-261: a section that is not live has no page, so no row.
       expect(HOME_KEYS.includes(key)).toBe(section.live);
