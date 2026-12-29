@@ -1,0 +1,54 @@
+# The pilot of RFC 4: a lower p99 of the warm path. The gates run in
+# //projects/factory/v2/seeds/evaluator, which has no network and no Bazel.
+# /opt/envoy-oracle/gate is evaluator/gate, with the judges that CI built.
+schema: experiment_contract_v1
+issue_key: HOME-2806
+target_area: projects/session-mesh/envoy-module
+editable_paths:
+  - projects/session-mesh/envoy-module/src/control.rs
+  - projects/session-mesh/envoy-module/src/fast_path.rs
+  - projects/session-mesh/envoy-module/src/grant.rs
+  - projects/session-mesh/envoy-module/src/headers.rs
+  - projects/session-mesh/envoy-module/src/lib.rs
+  - projects/session-mesh/envoy-module/src/protocol.rs
+  - projects/session-mesh/envoy-module/src/state.rs
+immutable_paths:
+  - projects/session-mesh/envoy-module/experiment.yaml
+  - projects/session-mesh/envoy-module/evaluator
+  - projects/session-mesh/envoy-module/BUILD
+  - projects/session-mesh/envoy-module/Cargo.toml
+  - projects/session-mesh/envoy-module/Cargo.lock
+  - projects/session-mesh/envoy-module/*.bzl
+  - projects/session-mesh/envoy-module/*_test.go
+  - projects/session-mesh/envoy-module/exports.map
+  - projects/session-mesh/envoy-module/src/core.rs
+  - projects/session-mesh/envoy-module/src/*_test.rs
+  - projects/session-mesh/envoy-module/src/test_util.rs
+  - projects/session-mesh/benchmarks
+  - projects/session-mesh/control
+  - projects/session-mesh/specs
+correctness_gate:
+  timeout_s: 900
+  checks:
+    # The unit tests, with the shared requests of fast_path_conformance.json.
+    - { name: conformance, cmd: /opt/envoy-oracle/gate unit }
+    - { name: loom, cmd: /opt/envoy-oracle/gate loom }
+    - { name: envoy, cmd: /opt/envoy-oracle/gate envoy }
+    # everystate on specs/stream_cut. factory-model cannot run a local directory.
+    - { name: stream_cut, cmd: /opt/envoy-oracle/gate spec }
+benchmark_gate:
+  # Six runs of loopback_test share one turn.
+  timeout_s: 480
+  cmd: /opt/envoy-oracle/gate bench
+  metric: warm_fast_path_p99_us
+  direction: min
+  min_delta_pct: 5
+  confirm_runs: 3
+  guard_metrics:
+    - { metric: warm_cookie_path_p99_us, direction: min, max_regression_pct: 10 }
+execution:
+  max_parallel_explorers: 2
+  max_trials: 12
+  plateau_limit: 4
+  max_wall_clock_h: 4
+  budget_microdollars: 15000000

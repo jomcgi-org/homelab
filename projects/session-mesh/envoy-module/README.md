@@ -37,6 +37,12 @@ or asks for a confirmation.
 | `src/headers.rs`          | Host, path, cookie and header rules, as in `headers.ex`                                    |
 | `src/conformance_test.rs` | The Rust side of the [shared requests](../control/test/support/fast_path_conformance.json) |
 
+[`experiment.yaml`](experiment.yaml) is the contract for an automatic search for a
+faster warm path
+([RFC 4](../../../docs/rfc-004-verification-guided-optimization.md)).
+[`evaluator`](evaluator/BUILD) packs its judges. After a change to a file that
+`oracle_inputs` names, an experiment needs the evaluator image of that commit.
+
 ## Switch it on
 
 ```yaml

@@ -13,12 +13,48 @@ exports_files([
     "Cargo.lock",
     "Cargo.toml",
     "clang_include/stddef.h",
+    "experiment.yaml",
 ])
 
 filegroup(
     name = "clang_include",
     srcs = glob(["clang_include/*.h"]),
     visibility = ["//visibility:public"],
+)
+
+# experiment.yaml gives these files to an experiment. The rest judges it.
+MODULE_SRCS = [
+    "src/control.rs",
+    "src/fast_path.rs",
+    "src/grant.rs",
+    "src/headers.rs",
+    "src/lib.rs",
+    "src/protocol.rs",
+    "src/state.rs",
+]
+
+filegroup(
+    name = "module_srcs",
+    srcs = MODULE_SRCS,
+    visibility = ["//projects/session-mesh/envoy-module/evaluator:__pkg__"],
+)
+
+filegroup(
+    name = "oracle_inputs",
+    srcs = [
+        "BUILD",
+        "Cargo.lock",
+        "Cargo.toml",
+        "exports.map",
+        "opt.bzl",
+    ] + glob(
+        [
+            "*_test.go",
+            "src/*.rs",
+        ],
+        exclude = MODULE_SRCS,
+    ),
+    visibility = ["//projects/session-mesh/envoy-module/evaluator:__pkg__"],
 )
 
 CORE_SRCS = [
@@ -54,6 +90,7 @@ rust_library(
 rust_test(
     name = "core_test",
     size = "small",
+    testonly = False,  # evaluator:layer carries its list of tests
     srcs = CORE_SRCS + [
         "src/conformance_test.rs",
         "src/control_test.rs",
@@ -67,6 +104,7 @@ rust_test(
     # The random histories of state_test.rs are slow without it.
     rustc_flags = ["-Copt-level=2"],
     target_compatible_with = LINUX_AMD64,
+    visibility = ["//projects/session-mesh/envoy-module/evaluator:__pkg__"],
     deps = CORE_DEPS,
 )
 
@@ -74,6 +112,7 @@ rust_test(
 rust_test(
     name = "state_loom_test",
     size = "small",
+    testonly = False,  # evaluator:layer carries its list of tests
     srcs = [
         "src/state.rs",
         "src/state_loom_test.rs",
@@ -85,6 +124,7 @@ rust_test(
         "-Copt-level=2",
     ],
     target_compatible_with = LINUX_AMD64,
+    visibility = ["//projects/session-mesh/envoy-module/evaluator:__pkg__"],
     deps = ["@mesh_envoy_crates//:loom"],
 )
 
@@ -133,6 +173,7 @@ genrule(
 go_test(
     name = "envoy_test",
     size = "medium",
+    testonly = False,  # evaluator:layer carries it
     srcs = [
         "bench_test.go",
         "control_test.go",
@@ -151,6 +192,7 @@ go_test(
     },
     rundir = ".",
     target_compatible_with = LINUX_AMD64,
+    visibility = ["//projects/session-mesh/envoy-module/evaluator:__pkg__"],
     deps = [
         "@io_nhooyr_websocket//:websocket",
         "@org_golang_google_grpc//:grpc",

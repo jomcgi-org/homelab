@@ -2,6 +2,15 @@
 
 load("//bazel/tla:lint.bzl", "tla_spec_tests")
 
+filegroup(
+    name = "oracle_inputs",
+    srcs = glob([
+        "*.cfg",
+        "*.tla",
+    ]),
+    visibility = ["//projects/session-mesh/envoy-module/evaluator:__pkg__"],
+)
+
 tla_spec_tests(
     name = "stream_cut_lint_test",
     spec = "stream_cut.tla",

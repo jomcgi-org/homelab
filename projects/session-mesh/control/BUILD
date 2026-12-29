@@ -153,6 +153,7 @@ genrule(
     ],
     visibility = [
         "//projects/session-mesh/benchmarks:__pkg__",
+        "//projects/session-mesh/envoy-module/evaluator:__pkg__",
         "//projects/session-mesh/image:__pkg__",
     ],
 )

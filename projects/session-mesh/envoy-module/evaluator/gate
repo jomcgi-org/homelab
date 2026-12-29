@@ -1,0 +1,96 @@
+#!/bin/sh
+# Judges one tree of the repository, from its root. experiment.yaml runs it as
+#
+#   /opt/envoy-oracle/gate unit|loom|envoy|spec|bench
+#
+# Only the module comes from the tree. The compiler, the crates, the tests in Go,
+# Envoy and the control plane come from this directory, which CI built.
+set -eu
+oracle=$(cd "$(dirname "$0")" && pwd)
+module=projects/session-mesh/envoy-module
+specs=projects/session-mesh/specs/stream_cut
+work=$(mktemp -d "${TMPDIR:-/tmp}/gate.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+# An immutable file that differs means that the image is older or newer than the
+# baseline of the experiment. The workflow already rejects a patch to these files.
+sha256sum --check --quiet "$oracle/oracle.sha256" || {
+	echo "gate: this evaluator image does not belong to this tree: pin the image of the baseline" >&2
+	exit 70
+}
+
+# compile <crates>... -- <arguments of rustc>
+compile() {
+	externs=
+	while [ "$1" != -- ]; do
+		while IFS='=' read -r name file; do
+			externs="$externs --extern $name=$oracle/crates/$file"
+		done <"$oracle/$1.externs"
+		shift
+	done
+	shift
+	# shellcheck disable=SC2086 # no path has a space
+	"$oracle/rust/bin/rustc" --sysroot "$oracle/rust" --edition=2021 \
+		-Clinker=gcc -Clinker-features=-lld -L "dependency=$oracle/crates" $externs "$@"
+}
+
+# rust_test <list> <binary>: runs all tests. A candidate can remove a test module
+# from its source file, so each test that CI knows must still be there.
+rust_test() {
+	"$2" --list --format terse | sed -n 's/: test$//p' | LC_ALL=C sort >"$work/found"
+	missing=$(LC_ALL=C comm -23 "$oracle/$1" "$work/found")
+	if [ -n "$missing" ]; then
+		printf 'gate: tests are missing:\n%s\n' "$missing" >&2
+		exit 1
+	fi
+	"$2"
+}
+
+# build_module writes the library that Envoy loads, as :mesh_envoy does.
+build_module() {
+	compile core -- --crate-name mesh_core --crate-type rlib -Copt-level=3 \
+		"$module/src/core.rs" -o "$work/libmesh_core.rlib"
+	compile glue -- --crate-name mesh_envoy_static --crate-type staticlib -Copt-level=3 \
+		--extern "mesh_core=$work/libmesh_core.rlib" "$module/src/lib.rs" -o "$work/libmesh_envoy.a"
+	gcc -shared -o "$work/libmesh_envoy.so" \
+		"-Wl,--version-script=$module/exports.map" -Wl,--gc-sections \
+		-Wl,--whole-archive "$work/libmesh_envoy.a" -Wl,--no-whole-archive \
+		-static-libgcc -Wl,--as-needed -lm -lc
+	export MESH_MODULE="$work/libmesh_envoy.so" ENVOY_BINARY="$oracle/envoy" TEST_TMPDIR="$work"
+}
+
+case ${1-} in
+unit)
+	compile core -- --test --crate-name mesh_core -Copt-level=2 "$module/src/core.rs" -o "$work/core_test"
+	rust_test core_test.list "$work/core_test"
+	;;
+loom)
+	compile loom -- --test --crate-name state --cfg=loom -Copt-level=2 "$module/src/state.rs" -o "$work/loom_test"
+	rust_test loom_test.list "$work/loom_test"
+	;;
+envoy)
+	build_module
+	"$oracle/envoy_test" -test.v
+	;;
+spec)
+	cp "$specs"/*.tla "$specs"/*.cfg "$work"
+	cd "$work"
+	for name in stream_cut warm_fast_path; do
+		everystate -workers 4 -json -config "$name.cfg" "$name.tla" >"$name.json"
+		python3 -c 'import json, sys
+result = json.load(open(sys.argv[1]))
+sys.exit(None if result.get("status") == "ok" and result.get("queue") == 0 else str(result))' "$name.json"
+	done
+	;;
+bench)
+	build_module
+	# The Erlang of the image runs the release. gate_test.sh has none and sets this.
+	export OTP_INSTALL="${OTP_INSTALL-}"
+	export BASELINE="$oracle/baseline.yaml" RELEASE_TAR="$oracle/session-mesh-release.tar"
+	"$oracle/loopback_test" -test.v -test.run='^TestLoopbackLatency$'
+	;;
+*)
+	echo "usage: gate unit|loom|envoy|spec|bench" >&2
+	exit 64
+	;;
+esac

@@ -112,6 +112,7 @@ allow_manual_build_files = [
     "projects/factory/v2/artifacts/migrations/BUILD",
     "projects/factory/v2/seeds/claude/BUILD",
     "projects/factory/v2/seeds/codex/BUILD",
+    "projects/factory/v2/seeds/evaluator/BUILD",
     "projects/factory/v2/turn-agent/BUILD",
     "projects/factory/v2/worker/specs/pr_review/BUILD",
     "projects/factory/v2/worker/specs/scheduled_pass/BUILD",
@@ -249,6 +250,7 @@ allow_manual_build_files = [
     "projects/session-mesh/deploy/BUILD",
     "projects/session-mesh/deploy/bench/chart/BUILD",
     "projects/session-mesh/envoy-module/BUILD",
+    "projects/session-mesh/envoy-module/evaluator/BUILD",
     "projects/session-mesh/homelab/ate-bridge/BUILD",
     "projects/session-mesh/homelab/ate-bridge/chart/BUILD",
     "projects/session-mesh/homelab/ate-bridge/deploy/BUILD",
@@ -283,6 +285,7 @@ allow_manual_build_files = [
 code_runner_lock = "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner:apko.lock.json"
 discord_gate_lock = "//projects/factory/discord/gate:apko.lock.json"
 discord_render_lock = "//projects/factory/discord/render:apko.lock.json"
+evaluator_seed_lock = "//projects/factory/v2/seeds/evaluator:apko.lock.json"
 factory_landing_lock = "//projects/factory-landing:apko.lock.json"
 itsaplan_web_lock = "//projects/factory/itsaplan-web:apko.lock.json"
 jomcgi_site_lock = "//projects/jomcgi-site:apko.lock.json"
@@ -699,12 +702,16 @@ exports_files = ["work_item.go"]
 exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"]
 
 [go.packages."projects/factory/v2/worker"]
+test_data = ["//projects/session-mesh/envoy-module:experiment.yaml"]
 exports_files = ["live_wiring.go"]
 exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"]
 
 [go.packages."projects/factory/v2/worker/activities"]
 exports_files = ["activities.go"]
 exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"]
+
+[go.packages."projects/factory/v2/worker/experiment"]
+test_data = ["//projects/session-mesh/envoy-module:experiment.yaml"]
 
 [go.packages."projects/factory/v2/worker/author"]
 exports_files = ["activities.go", "compensation.go", "delivery.go", "policy.go", "pushguard.go"]

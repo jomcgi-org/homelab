@@ -83,7 +83,8 @@ actions:
             //projects/factory/chart:release_package_test \
             //projects/home-cluster/platform/otel-collector/chart:release_collector_optin_test \
             //projects/factory/v2/seeds/claude:seed_image_test \
-            //projects/factory/v2/seeds/codex:seed_image_test
+            //projects/factory/v2/seeds/codex:seed_image_test \
+            //projects/factory/v2/seeds/evaluator:seed_image_test
 
           # Publish changed images and charts, then write chart versions back.
           ./bazel/images/push/push-changed.sh

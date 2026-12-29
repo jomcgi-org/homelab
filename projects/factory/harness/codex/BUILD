@@ -76,6 +76,7 @@ tar(
     visibility = [
         "//projects/factory/harness/model:__pkg__",
         "//projects/factory/v2/seeds/codex:__pkg__",
+        "//projects/factory/v2/seeds/evaluator:__pkg__",
     ],
 )
 
