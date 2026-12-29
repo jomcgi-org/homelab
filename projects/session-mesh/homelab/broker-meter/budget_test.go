@@ -427,8 +427,16 @@ func TestPostgresPoolRefill(t *testing.T) {
 	f := newEnvelopeFixture(t)
 	b := f.replica()
 	var funded, daily int64
-	if err := f.db.QueryRow(`SELECT funded,daily_budget FROM factory_v2.mesh_meter_accounts WHERE path='tenant=homelab/factory-pool' AND parent_path IS NULL`).Scan(&funded, &daily); err != nil || funded != 100_000_000 || daily != 100_000_000 {
-		t.Fatalf("seed = %d, %d, %v", funded, daily, err)
+	for _, seeded := range []string{
+		"tenant=homelab/factory-pool",
+		"tenant=homelab/zone=orchestrator",
+		"tenant=homelab/zone=factory_orchestrator",
+		"tenant=homelab/atespace=factory-r-homelab-orchestrator",
+		"tenant=homelab/atespace=factory-r-homelab-factory-orchestrator",
+	} {
+		if err := f.db.QueryRow(`SELECT funded,daily_budget FROM factory_v2.mesh_meter_accounts WHERE path=$1 AND parent_path IS NULL`, seeded).Scan(&funded, &daily); err != nil || funded != 100_000_000 || daily != 100_000_000 {
+			t.Fatalf("seed %s = %d, %d, %v", seeded, funded, daily, err)
+		}
 	}
 	if _, err := f.db.Exec(`UPDATE factory_v2.mesh_meter_accounts SET daily_budget=300 WHERE path=$1`, testPool); err != nil {
 		t.Fatal(err)
