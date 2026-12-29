@@ -36,6 +36,7 @@ flowchart LR
 | `bazel-scaleset-ate-ci-runner-refresh` | `ate-system` | `deploy/values.yaml` (`seedRefresh`) | Reconciles `bazel-seed:main` into `bazel-rbe-gs-*` templates. Keeps the prior template until the new template has a completed tag (HOME-2537). | Registry image manifest digest | `ghcr-imagepull-secret`, `ate-client` API token |
 | `bazel-scaleset-ate-ci-runner-tag-refresh` | `ate-system` | `deploy/values.yaml` (`tagRefresh`) | Tracks `main` on a rolling `bazel-rbe-t-*` tag chain. The immutable `bazel-seed` bootstrap shim syncs `/ws` to `TARGET_REVISION` and execs `../gvisor-fork/bazel-seed-refresh/bazel-warm.sh` from the repository against writable NativeLink `:50052`, suspends asynchronously, verifies `/healthz`, and prunes old tags. | None (reads trusted `main` branch only) | `ate-client` API token, router mTLS cert |
 | `bazel-refresh-trigger` | `ate-system` | `deploy/trigger/` | Loopback-only (`127.0.0.1:8080`, zero ingress) on-demand trigger for `seedRefresh` and `tagRefresh` CronJobs via `kubectl port-forward` from `factory-node1-sessions`. Enforces single-flight and accepts zero user inputs. | None (fixed CronJob allowlist only) | `bazel-refresh-trigger` SA (`get` on the two CronJobs, `list`/`create` on `batch/jobs` in `ate-system`) |
+| `bazel-weekly-rebase` | `ate-system` | `deploy/trigger/` | CronJob, Sundays 03:00 UTC. Creates one Job from the `tagRefresh` template with `--force-rebase` added. It waits for a running refresh, and the Job takes the name of a `tagRefresh` slot, so `concurrencyPolicy: Forbid` starts no other refresh while the rebase runs. | None (zero ingress, fixed arguments) | `bazel-refresh-trigger` SA, egress to the Kubernetes API only |
 | `bazel-remote` | `ate-system` | `deploy/remote-application.yaml`, `deploy/remote-values.yaml` | Runs commands of `ate-ci-runner exec` in warm session actors (`dev-bazel-*`) forked from the newest ready `bazel-rbe-t-*` tag. Holds at most 2 workers, suspends a session after 3 minutes idle and deletes it after 30. Accepts requests without credentials, so its network policy admits only `bazel-remote-session-forward` to `:8080`. | Commands, commits and changed files from the session host | ate API token (`bazel-rbe` editor), router mTLS cert, pod token (`get`, `list`, `patch` on pods in `substrate-bazel-rbe`); no GitHub credential |
 | `bazel-remote-session-forward` | `ate-system` | `deploy/remote-forward/` | Loopback-only (`127.0.0.1:8080`, zero ingress) TCP relay to `bazel-remote-ate-ci-runner:8080`, via `kubectl port-forward` from `factory-node1-sessions`. | HTTP requests from operator sessions | None (`automountServiceAccountToken: false`, egress `bazel-remote` `:8080` + DNS only) |
 | `nativelink` | `nativelink` | `../../nativelink/resources/` | Stays on `factory.jomcgi.dev/bazel-rbe=true` with its `local-path` PVC (`nativelink-cache-v2`). Caches 5 GiB of CAS objects under 4 MiB and 512 MiB of build AC entries in RAM above 17.25 GiB of PVC caches. Serves SHA-256 hash-verified CAS (`verify_size`, `verify_hash`), read-only AC + `PR_SCHEDULER` on `:50051`, writable AC + `TRUSTED_SCHEDULER` on `:50052`, trusted WorkerApi on `:50061`, and PR WorkerApi on `:50062`. | Remote execution and CAS/AC gRPC requests | None (`automountServiceAccountToken: false`) |
@@ -84,6 +85,15 @@ filesystem toward kubelet eviction (HOME-2537).
 - **Eager tag pruning.** `tagRefresh.keepTags: 1` deletes superseded tags from
   Substrate and S3 immediately after the new tag passes `/healthz` (skipping
   any tag still referenced by an active actor).
+- **Prune in place, rebase weekly.** A cold generation-1 rebase takes 15 to 35
+  minutes and empties `external/`, so it does not run at a chain depth reached
+  in a working day. Each refresh deletes the `external/` repos that
+  `bazel mod show_repo --all_repos` no longer lists, removes test logs, runs
+  `git gc --auto`, and restarts a Bazel server above 3.5 GiB of RSS. The repo
+  prune deletes nothing when that list fails or looks wrong, because a warm
+  server does not notice a deleted repo that it still needs.
+  `bazel-weekly-rebase` starts a new chain, and `maxChainDepth: 500` is the
+  safety net.
 - **Single restore per PR.** `.github/workflows/pr-checks.yml` verifies the
   warm seed (failing closed on a cold runner) and executes all PR and
   `merge_group` tests and parity gates inside one `homelab-bazel-fork` job.
