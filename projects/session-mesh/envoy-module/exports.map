@@ -1,0 +1,6 @@
+{
+  global:
+    envoy_dynamic_module_*;
+  local:
+    *;
+};
