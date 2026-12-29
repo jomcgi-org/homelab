@@ -13,14 +13,17 @@ exports_files([
     "arbiter-v2-pool.yaml",
     "bazel-rbe-pool.yaml",
     "coder-v2-pool.yaml",
+    "coder-v2-systrap-pool.yaml",
     "conformance-job.yaml",
     "conformance/conformance.py",
     "fable-v2-pool.yaml",
     "intsec-v2-pool.yaml",
     "memory-audit-v2-pool.yaml",
+    "orchestrator-v2-pool.yaml",
     "pilot-systrap-pool.yaml",
     "planner-v2-pool.yaml",
     "reviewer-v2-pool.yaml",
+    "reviewer-v2-systrap-pool.yaml",
     "storyboard-agent-v2-pool.yaml",
 ])
 

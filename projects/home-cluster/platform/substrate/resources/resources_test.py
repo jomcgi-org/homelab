@@ -975,6 +975,9 @@ _V2_SYSTRAP_POOLS = (
     ("substrate-arbiter-v2", "arbiter-v2"),
     ("substrate-memory-audit-v2", "memory-audit-v2"),
     ("substrate-storyboard-agent-v2", "storyboard-agent-v2"),
+    ("substrate-coder-v2-systrap", "coder-v2-systrap"),
+    ("substrate-reviewer-v2-systrap", "reviewer-v2-systrap"),
+    ("substrate-orchestrator-v2", "orchestrator-v2"),
 )
 _CODE_RUNNER_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/"
@@ -1037,7 +1040,7 @@ _FORK_OBJECTS = {
     ("Job", "ate-system", "code-runner-provision-11"),
     ("CiliumNetworkPolicy", "ate-system", "factory-v2-fork-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-factory-v2-fork-provision"),
-    ("Job", "ate-system", "factory-v2-fork-provision-26"),
+    ("Job", "ate-system", "factory-v2-fork-provision-27"),
 }
 _GVISOR_DEFAULT = "sandboxconfig.ate.dev/is-class-default"
 
@@ -1506,7 +1509,7 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
         ("gvisor-fork-conformance-9", _CONFORMANCE_CLI_TAG),
         ("code-runner-provision-10", _FORK_TAG),
         ("code-runner-provision-11", _FORK_TAG),
-        ("factory-v2-fork-provision-26", _FORK_TAG),
+        ("factory-v2-fork-provision-27", _FORK_TAG),
     ):
         job = _one(docs, "Job", job_name)
         (cli,) = [

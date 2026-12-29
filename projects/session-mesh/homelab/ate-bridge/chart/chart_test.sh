@@ -19,7 +19,9 @@ for required in \
 	'"--metrics-listen=:9090"' \
 	'containerPort: 9090' \
 	'targetPort: metrics' \
-	'--pool-map={\"live-apps\":{\"namespace\":\"live-apps\",\"pool\":\"live-apps\"}}' \
+	'\"factory-r-homelab-orchestrator\":\"orchestrator\"' \
+	'\"factory-r-homelab-factory-orchestrator\":\"factory_orchestrator\"' \
+	'--pool-map={\"factory-r-homelab\":{\"namespace\":\"substrate-coder-v2-systrap\",\"pool\":\"coder-v2-systrap\"},\"factory-r-homelab-factory-orchestrator\":{\"namespace\":\"substrate-orchestrator-v2\",\"pool\":\"orchestrator-v2\"},\"factory-r-homelab-orchestrator\":{\"namespace\":\"substrate-orchestrator-v2\",\"pool\":\"orchestrator-v2\"},\"factory-r-homelab-review\":{\"namespace\":\"substrate-reviewer-v2-systrap\",\"pool\":\"reviewer-v2-systrap\"},\"live-apps\":{\"namespace\":\"live-apps\",\"pool\":\"live-apps\"}}' \
 	'--kube-tokenreview-url=https://kubernetes.default.svc/apis/authentication.k8s.io/v1/tokenreviews' \
 	'runAsNonRoot: true' \
 	'runAsUser: 65532' \

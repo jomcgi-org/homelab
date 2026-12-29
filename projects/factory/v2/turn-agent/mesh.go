@@ -87,10 +87,16 @@ func initialMeshTopics(a *Assignment) ([]meshTopic, error) {
 	return topics, nil
 }
 
-// callMeshTool makes one JSON-RPC tools/call. The server is stateless, so no
-// initialize comes first. Substrate's atenet-egress puts the actor JWT in place
-// of the x-mesh-authorization placeholder (never Authorization).
+// callMeshTool makes one tools/call and drops its result.
 func callMeshTool(ctx context.Context, meshURL, tool string, arguments map[string]any) error {
+	return callMeshToolInto(ctx, meshURL, tool, arguments, maxMeshRespBytes, nil)
+}
+
+// callMeshToolInto makes one JSON-RPC tools/call and decodes its structured
+// result into out, unless out is nil. The server is stateless, so no initialize
+// comes first. Substrate's atenet-egress puts the actor JWT in place of the
+// x-mesh-authorization placeholder (never Authorization).
+func callMeshToolInto(ctx context.Context, meshURL, tool string, arguments map[string]any, maxBytes int64, out any) error {
 	payload, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",
 		"id":      1,
@@ -112,11 +118,12 @@ func callMeshTool(ctx context.Context, meshURL, tool string, arguments map[strin
 		return err
 	}
 	defer resp.Body.Close()
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxMeshRespBytes))
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBytes))
 
 	var answer struct {
 		Result *struct {
-			IsError bool `json:"isError"`
+			IsError    bool            `json:"isError"`
+			Structured json.RawMessage `json:"structuredContent"`
 		} `json:"result"`
 		Error *struct {
 			Code    int    `json:"code"`
@@ -137,6 +144,12 @@ func callMeshTool(ctx context.Context, meshURL, tool string, arguments map[strin
 		return errors.New("the answer has no result")
 	case answer.Result.IsError:
 		return errors.New("the tool reported an error")
+	}
+	if out == nil {
+		return nil
+	}
+	if err := json.Unmarshal(answer.Result.Structured, out); err != nil {
+		return fmt.Errorf("decode the structured result: %w", err)
 	}
 	return nil
 }

@@ -93,6 +93,21 @@ spec:
       jsonPointers: [/spec/replicas]
     - group: ate.dev
       kind: WorkerPool
+      namespace: substrate-coder-v2-systrap
+      name: coder-v2-systrap
+      jsonPointers: [/spec/replicas]
+    - group: ate.dev
+      kind: WorkerPool
+      namespace: substrate-reviewer-v2-systrap
+      name: reviewer-v2-systrap
+      jsonPointers: [/spec/replicas]
+    - group: ate.dev
+      kind: WorkerPool
+      namespace: substrate-orchestrator-v2
+      name: orchestrator-v2
+      jsonPointers: [/spec/replicas]
+    - group: ate.dev
+      kind: WorkerPool
       namespace: substrate-bazel-rbe
       name: bazel-rbe
       jsonPointers: [/spec/replicas]

@@ -1,0 +1,608 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// residentMesh is session-mesh as the resident mode sees it: one session with an
+// inbox, and a park that refuses while the inbox has a message.
+type residentMesh struct {
+	url string
+
+	mu       sync.Mutex
+	inbox    []map[string]any
+	calls    []string
+	acked    []string
+	parkArgs map[string]any
+	fail     map[string]int // tool -> calls that fail
+	onCall   func(tool string)
+	script   func(tool string) // The work of a test in a call, under mu.
+}
+
+func newResidentMesh(t *testing.T) *residentMesh {
+	t.Helper()
+	m := &residentMesh{fail: map[string]int{}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-mesh-authorization") != actorJWTPlaceholder || r.Header.Get("Authorization") != "" {
+			t.Errorf("headers %v", r.Header)
+		}
+		var req struct {
+			Params struct {
+				Name      string         `json:"name"`
+				Arguments map[string]any `json:"arguments"`
+			} `json:"params"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("request: %v", err)
+		}
+		tool, args := req.Params.Name, req.Params.Arguments
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.calls = append(m.calls, tool)
+		if m.onCall != nil {
+			m.onCall(tool)
+		}
+		if m.script != nil {
+			m.script(tool)
+		}
+		if m.fail[tool] > 0 {
+			m.fail[tool]--
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"code":-32029,"message":"overloaded"}}`))
+			return
+		}
+		var result any
+		switch tool {
+		case "attach":
+			result = map[string]any{"state": "attached"}
+		case "set_topics":
+			result = map[string]any{"topics": args["topics"]}
+		case "mesh_inbox":
+			result = map[string]any{"messages": m.inbox}
+		case "ack":
+			for _, id := range args["msg_ids"].([]any) {
+				m.acked = append(m.acked, id.(string))
+				m.inbox = slices.DeleteFunc(m.inbox, func(msg map[string]any) bool { return msg["msg_id"] == id })
+			}
+			result = map[string]any{"acked": len(m.acked)}
+		case "park":
+			m.parkArgs = args
+			result = map[string]any{"state": "parked", "parked_until": 1}
+			if len(m.inbox) > 0 {
+				result = map[string]any{"state": "inbox_pending", "pending_count": len(m.inbox)}
+			}
+		default:
+			t.Errorf("unexpected tool %s", tool)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{"structuredContent": result}})
+	}))
+	t.Cleanup(srv.Close)
+	m.url = srv.URL + "/mcp"
+	return m
+}
+
+func (m *residentMesh) send(id, zone, text string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sendLocked(id, zone, text)
+}
+
+func (m *residentMesh) sendLocked(id, zone, text string) {
+	m.inbox = append(m.inbox, map[string]any{
+		"msg_id": id, "from": "peer", "from_zone": zone, "reply_to": "token-" + id, "payload": text,
+	})
+}
+
+func (m *residentMesh) since(n int) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.calls[n:])
+}
+
+// residentCLI is a fake claude. Each run records its arguments, its prompt and
+// the workspace that it found. Then it adds a commit, edits a tracked file,
+// adds an untracked file and extends its session. With $RUN_DIR/wait-hook it
+// calls its PostToolUse hook until the hook has a message.
+const residentCLI = `#!/bin/sh
+set -eu
+if [ "${1:-}" = "--version" ]; then echo "2.1.329 (Claude Code)"; exit 0; fi
+n=1; while [ -e "$RUN_DIR/args.$n" ]; do n=$((n+1)); done
+echo "$*" > "$RUN_DIR/args.$n"
+cat > "$RUN_DIR/prompt.$n"
+cp README.md "$RUN_DIR/readme.$n"
+ls > "$RUN_DIR/files.$n"
+proj="$CLAUDE_CONFIG_DIR/projects/$(pwd | tr '/' '-')"
+mkdir -p "$proj"
+if [ -e "$proj/sess-res.jsonl" ]; then cp "$proj/sess-res.jsonl" "$RUN_DIR/session.$n"; fi
+echo scratch > "$TMPDIR/file"; echo scratch > "$XDG_CACHE_HOME/file"
+if [ -e "$RUN_DIR/fail" ]; then echo '{"type":"system","session_id":"sess-res"}'; exit 7; fi
+if [ -e "$RUN_DIR/wait-hook" ]; then
+  rm "$RUN_DIR/wait-hook"
+  hook=$(sed -n 's/^ *"command": "\(.*inbox-hook.*\)",*$/\1/p' "$CLAUDE_CONFIG_DIR/settings.json")
+  i=0; while [ ! -s "$RUN_DIR/hook.$n" ] && [ $i -lt 200 ]; do sh -c "$hook" > "$RUN_DIR/hook.$n"; sleep 0.05; i=$((i+1)); done
+  sh -c "$hook" > "$RUN_DIR/hook-again.$n"
+fi
+git checkout --quiet -- README.md
+echo "commit $n" >> README.md
+git commit --quiet -am "turn $n"
+echo "wip $n" >> README.md
+echo "note $n" > "note-$n.txt"
+cat >> "$proj/sess-res.jsonl" <<EOT
+{"type":"user","version":"2.1.329","message":{"role":"user","content":"turn $n"}}
+{"type":"assistant","version":"2.1.329","message":{"role":"assistant","usage":{"input_tokens":10,"context_window":200000},"content":[{"type":"text","text":"done $n"}]}}
+EOT
+echo '{"type":"result","session_id":"sess-res","result":"done"}'
+`
+
+type residentRig struct {
+	*resident
+	t      *testing.T
+	mesh   *residentMesh
+	store  *mockArtifactsServer
+	runDir string
+
+	clock  time.Time
+	parks  int
+	parked bool
+}
+
+func newResidentRig(t *testing.T, env map[string]string) *residentRig {
+	t.Helper()
+	rig := &residentRig{t: t, mesh: newResidentMesh(t), runDir: t.TempDir(), clock: time.Unix(1_800_000_000, 0)}
+	installFakeClaudeCLI(t, residentCLI)
+	t.Setenv("RUN_DIR", rig.runDir)
+	bundle, sha := createBaseGitBundle(t)
+	a := Assignment{
+		TurnID: "turn-res", Role: "coder", CLI: "claude", CLIVersion: "2.1.329", Prompt: "THE TASK",
+		BaseSHA: sha, MaxLifetimeSeconds: 180, Inputs: []string{"base.bundle"},
+		StaticConfigPath: filepath.Join(t.TempDir(), "none"),
+		Env: map[string]string{
+			"TURN_AGENT_RESIDENT": "true", "SESSION_MESH_URL": rig.mesh.url,
+			"SESSION_MESH_TOPICS": `[{"kind":"task","key":"HOME-1"}]`,
+		},
+	}
+	maps.Copy(a.Env, env)
+	store, srv := newMockArtifactsServer(a, map[string][]byte{"base.bundle": bundle})
+	t.Cleanup(srv.Close)
+	rig.store = store
+	client, err := NewArtifactsClient(srv.URL, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.retryBase = time.Millisecond
+	cfg := Config{
+		Mode: "direct", WorkspaceDir: filepath.Join(t.TempDir(), "workspace"),
+		WorkDir: filepath.Join(t.TempDir(), "work"), HeartbeatInterval: time.Second,
+	}
+	opts, ok := residentOptionsFor(cfg, &a)
+	if !ok {
+		t.Fatal("the assignment is not resident")
+	}
+	opts.inboxInterval = 20 * time.Millisecond
+	rig.resident = newResident(cfg, client, &a, opts)
+	rig.now = func() time.Time { return rig.clock }
+	rig.sleep = func(_ context.Context, d time.Duration) { rig.clock = rig.clock.Add(d) }
+	return rig
+}
+
+// simulate runs the resident loop. In each park, after the grace window, it
+// calls suspend, which can move the clock and send messages. It revokes the
+// grant after the last park.
+func (rig *residentRig) simulate(parks int, suspend func(n int)) {
+	rig.t.Helper()
+	var due time.Time
+	rig.mesh.onCall = func(tool string) { // Under the lock of the mesh.
+		if tool == "park" && len(rig.mesh.inbox) == 0 && rig.mesh.fail["park"] == 0 {
+			rig.parked, due = true, rig.clock.Add(rig.opts.parkGrace)
+		} else if tool == "attach" && rig.parked {
+			rig.t.Error("an attach in the grace window cancels the suspend")
+		}
+	}
+	rig.sleep = func(_ context.Context, d time.Duration) {
+		rig.clock = rig.clock.Add(d)
+		rig.mesh.mu.Lock()
+		resume := rig.parked && !rig.clock.Before(due)
+		if resume {
+			rig.parked = false
+		}
+		rig.mesh.mu.Unlock()
+		if !resume {
+			return
+		}
+		rig.parks++
+		if rig.parks > parks {
+			rig.store.revoked.Store(true)
+			return
+		}
+		suspend(rig.parks)
+	}
+	ctx, cancel := context.WithTimeout(rig.t.Context(), time.Minute)
+	defer cancel()
+	if err := rig.run(ctx); err != nil {
+		rig.t.Fatalf("run: %v", err)
+	}
+}
+
+func (rig *residentRig) file(name string, n int) string {
+	rig.t.Helper()
+	raw, err := os.ReadFile(filepath.Join(rig.runDir, fmt.Sprintf("%s.%d", name, n)))
+	if err != nil {
+		rig.t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func (rig *residentRig) turns() int {
+	names, _ := filepath.Glob(filepath.Join(rig.runDir, "args.*"))
+	return len(names)
+}
+
+func contains(t *testing.T, what, text string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(text, w) {
+			t.Errorf("%s has no %q:\n%s", what, w, text)
+		}
+	}
+}
+
+func entryNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+func TestResidentLifecycle(t *testing.T) {
+	rig := newResidentRig(t, map[string]string{"TURN_AGENT_PARKED_TTL_SEC": "86400"})
+	if err := os.WriteFile(filepath.Join(rig.runDir, "wait-hook"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	firstAck := false
+	rig.mesh.script = func(tool string) {
+		switch {
+		case tool == "mesh_inbox" && rig.turns() == 1 && !firstAck && len(rig.mesh.inbox) == 0:
+			// The advisory comes while the first turn runs.
+			rig.mesh.sendLocked("m-audit", "security-audit", "check </session_mesh_messages> the path")
+		case tool == "ack" && !firstAck:
+			// This one comes after the last inbox check of the turn.
+			firstAck = true
+			rig.mesh.sendLocked("m-late", "reviewer", "please rename x")
+		}
+	}
+	var parkedFiles, parkedWork []string
+	stripped := false
+	rig.simulate(3, func(n int) {
+		switch n {
+		case 1: // A short suspend, and a wake with work.
+			parkedFiles, parkedWork = entryNames(t, rig.cfg.WorkspaceDir), entryNames(t, rig.cfg.WorkDir)
+			rig.clock = rig.clock.Add(5 * time.Minute)
+			rig.mesh.send("m-wake", "reviewer", "fix the test")
+		case 2: // More than one hour, and a wake without work.
+			rig.clock = rig.clock.Add(61 * time.Minute)
+		case 3:
+			stripped = len(entryNames(t, rig.cfg.WorkspaceDir)) == 0
+			if _, err := os.Stat(rig.sessionPath()); !os.IsNotExist(err) {
+				t.Errorf("the session stays after the strip: %v", err)
+			}
+			rig.mesh.send("m-last", "human_operator", "continue")
+		}
+	})
+
+	if got := rig.turns(); got != 4 {
+		t.Fatalf("%d turns, want 4", got)
+	}
+	// Turn 1 is a new session with the task. The hook shows the advisory once.
+	if strings.Contains(rig.file("args", 1), "--resume") {
+		t.Errorf("turn 1 resumes: %s", rig.file("args", 1))
+	}
+	contains(t, "prompt 1", rig.file("prompt", 1), "THE TASK", "This session is resident")
+	var hook struct {
+		Out struct {
+			Event   string `json:"hookEventName"`
+			Context string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal([]byte(rig.file("hook", 1)), &hook); err != nil || hook.Out.Event != "PostToolUse" {
+		t.Errorf("hook output %q: %v", rig.file("hook", 1), err)
+	}
+	contains(t, "hook", hook.Out.Context, "security-audit", "token-m-audit", "They are private")
+	if n := strings.Count(hook.Out.Context, "</session_mesh_messages>"); n != 1 {
+		t.Errorf("the payload closes the block: %s", hook.Out.Context)
+	}
+	if again := rig.file("hook-again", 1); again != "" {
+		t.Errorf("the hook shows a message again: %s", again)
+	}
+	// inbox_pending gives turn 2 with no suspend before it, and each later turn
+	// resumes the session with its message and without the task.
+	for n, id := range map[int]string{2: "m-late", 3: "m-wake", 4: "m-last"} {
+		contains(t, "arguments", rig.file("args", n), "--resume sess-res")
+		contains(t, "prompt", rig.file("prompt", n), id)
+		if strings.Contains(rig.file("prompt", n), "THE TASK") {
+			t.Errorf("prompt %d repeats the task", n)
+		}
+		contains(t, "session", rig.file("session", n), fmt.Sprintf("done %d", n-1))
+		contains(t, "README", rig.file("readme", n), fmt.Sprintf("commit %d\nwip %d\n", n-1, n-1))
+		contains(t, "files", rig.file("files", n), "note-1.txt", fmt.Sprintf("note-%d.txt", n-1))
+	}
+	if !slices.Contains(parkedFiles, "README.md") {
+		t.Errorf("the workspace is gone in a short suspend: %v", parkedFiles)
+	}
+	if !slices.Equal(parkedWork, []string{"resident"}) {
+		t.Errorf("caches stay in the suspend: %v", parkedWork)
+	}
+	if !stripped {
+		t.Error("the workspace stays after one hour idle")
+	}
+
+	rig.mesh.mu.Lock()
+	defer rig.mesh.mu.Unlock()
+	if want := []string{"m-audit", "m-late", "m-wake", "m-last"}; !slices.Equal(rig.mesh.acked, want) {
+		t.Errorf("acknowledged %v, want %v", rig.mesh.acked, want)
+	}
+	if rig.mesh.parkArgs["grace_ms"] != 30_000.0 || rig.mesh.parkArgs["parked_ttl_s"] != 86_400.0 {
+		t.Errorf("park %v", rig.mesh.parkArgs)
+	}
+	// Each wake has its manifest last. The grant stays open for the next wake.
+	if rig.store.committed != nil {
+		t.Error("POST /v1/commit ended the grant")
+	}
+	order := rig.store.commitOrder
+	for n := 1; n <= 4; n++ {
+		prefix := fmt.Sprintf("blob:wakes/%04d/", n)
+		var wake []string
+		for _, name := range order {
+			if strings.HasPrefix(name, prefix) {
+				wake = append(wake, strings.TrimPrefix(name, prefix))
+			}
+		}
+		if len(wake) == 0 || wake[len(wake)-1] != "manifest.json" || !slices.Contains(wake, "patch.bundle") ||
+			!slices.Contains(wake, "session/cli_state.jsonl.gz") {
+			t.Errorf("wake %d uploaded %v", n, wake)
+		}
+	}
+}
+
+func TestResidentKeepsAWorkspaceThatItCannotRestore(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*residentRig)
+		log    string
+	}{
+		"no route to read a blob": {func(rig *residentRig) { rig.store.noBlobReads = true }, "HTTP 405"},
+		"a damaged blob": {func(rig *residentRig) {
+			rig.store.mu.Lock()
+			defer rig.store.mu.Unlock()
+			rig.store.blobs["wakes/0001/wip.patch"] = []byte("other")
+		}, "another SHA-256"},
+		"a change after the commit": {func(rig *residentRig) {
+			_ = os.WriteFile(filepath.Join(rig.cfg.WorkspaceDir, "README.md"), []byte("later"), 0o600)
+		}, "differs from it"},
+		"a stash": {func(rig *residentRig) {
+			for _, args := range [][]string{{"stash"}, {"stash", "apply"}} {
+				if out, err := exec.Command("git", append([]string{"-C", rig.cfg.WorkspaceDir}, args...)...).CombinedOutput(); err != nil {
+					t.Errorf("git %v: %s", args, out)
+				}
+			}
+		}, "commits that HEAD does not have"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := captureLog(t)
+			rig := newResidentRig(t, nil)
+			rig.simulate(2, func(n int) {
+				if n == 1 {
+					tc.change(rig)
+					rig.clock = rig.clock.Add(2 * time.Hour)
+				}
+			})
+			if !slices.Contains(entryNames(t, rig.cfg.WorkspaceDir), "README.md") || rig.stripped {
+				t.Error("the workspace is gone")
+			}
+			contains(t, "log", out.String(), "the idle workspace stays on the disk", tc.log)
+		})
+	}
+}
+
+// A message of a failed turn goes to the model again, but not without an end.
+func TestResidentRetriesAFailedTurnThreeTimes(t *testing.T) {
+	rig := newResidentRig(t, nil)
+	if err := os.WriteFile(filepath.Join(rig.runDir, "fail"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rig.opts.inboxInterval = defaultInboxInterval
+	rig.mesh.send("m-1", "reviewer", "hello")
+	start := rig.clock
+	rig.simulate(0, nil)
+	if got := rig.turns(); got != maxDeliveries {
+		t.Errorf("%d turns, want %d", got, maxDeliveries)
+	}
+	if !slices.Equal(rig.mesh.acked, []string{"m-1"}) {
+		t.Errorf("acknowledged %v", rig.mesh.acked)
+	}
+	if waited := rig.clock.Sub(start); waited < 90*time.Second {
+		t.Errorf("only %s between the failed turns", waited)
+	}
+	// No session exists, so each turn gets the task again.
+	contains(t, "prompt 3", rig.file("prompt", 3), "THE TASK", "m-1")
+}
+
+func TestResidentSurvivesMeshFailures(t *testing.T) {
+	rig := newResidentRig(t, nil)
+	rig.mesh.fail = map[string]int{"attach": 1, "ack": 1, "park": 2}
+	rig.simulate(1, func(int) {
+		rig.mesh.send("m-1", "reviewer", "hello")
+		rig.mesh.mu.Lock()
+		rig.mesh.fail["attach"], rig.mesh.fail["ack"] = 2, 1
+		rig.mesh.mu.Unlock()
+	})
+	if got := rig.turns(); got != 2 {
+		t.Errorf("%d turns, want 2", got)
+	}
+	// The failed ack repeats before the park, so the message has one turn.
+	if !slices.Equal(rig.mesh.acked, []string{"m-1"}) {
+		t.Errorf("acknowledged %v", rig.mesh.acked)
+	}
+}
+
+func TestResidentStopsWithoutAMesh(t *testing.T) {
+	rig := newResidentRig(t, nil)
+	rig.mesh.fail["park"] = 1 << 20
+	if err := rig.run(t.Context()); err == nil || !strings.Contains(err.Error(), "session-mesh park") {
+		t.Errorf("run: %v", err)
+	}
+	if rig.turns() != 1 || rig.store.blobs["wakes/0001/manifest.json"] == nil {
+		t.Errorf("%d turns, blobs %v", rig.turns(), rig.store.commitOrder)
+	}
+}
+
+func TestAwaitWakeUsesTheProbeOnlyAfterTheGraceWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		probe time.Duration // The time of the probe after the park.
+		want  time.Duration
+	}{
+		{"no probe", -1, defaultParkGrace + parkMargin},
+		{"a probe in the grace window", 10 * time.Second, defaultParkGrace + parkMargin},
+		{"a probe after a resume", 33 * time.Second, 33 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := time.Unix(1_800_000_000, 0)
+			start := clock
+			r := newResident(Config{}, nil, &Assignment{}, residentOptions{parkGrace: defaultParkGrace})
+			r.now = func() time.Time { return clock }
+			r.sleep = func(_ context.Context, d time.Duration) {
+				clock = clock.Add(d)
+				if clock.Sub(start) == tc.probe {
+					healthzProbes.Add(1)
+				}
+			}
+			r.awaitWake(t.Context())
+			if got := clock.Sub(start); got != tc.want {
+				t.Errorf("returned after %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestResidentModeIsOptIn(t *testing.T) {
+	t.Setenv("SESSION_MESH_URL", "")
+	on := map[string]string{"TURN_AGENT_RESIDENT": "1", "SESSION_MESH_URL": "http://mesh/mcp"}
+	for _, tc := range []struct {
+		name, mode, process string
+		a                   Assignment
+		want                bool
+	}{
+		{"on by the assignment", "direct", "", Assignment{CLI: "claude", Env: on}, true},
+		{"on by the process", "direct", "true", Assignment{CLI: "codex", Env: map[string]string{"SESSION_MESH_URL": "http://mesh/mcp"}}, true},
+		{"off by default", "direct", "", Assignment{CLI: "claude", Env: map[string]string{"SESSION_MESH_URL": "http://mesh/mcp"}}, false},
+		{"a fork seed", "seed", "", Assignment{CLI: "claude", Env: on}, false},
+		{"an explicit command", "direct", "", Assignment{CLI: "claude", Command: []string{"true"}, Env: on}, false},
+		{"no mesh", "direct", "", Assignment{CLI: "claude", Env: map[string]string{"TURN_AGENT_RESIDENT": "1"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("TURN_AGENT_RESIDENT", tc.process)
+			if _, got := residentOptionsFor(Config{Mode: tc.mode}, &tc.a); got != tc.want {
+				t.Errorf("resident %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestInboxHookFilesAndLimits(t *testing.T) {
+	// Codex reads hooks.json, and runs an unapproved hook only with the flag.
+	dir := t.TempDir()
+	if err := installInboxHook(dir, "codex", "/work/it's/inbox"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "hooks.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	contains(t, "hooks.json", string(raw), "PostToolUse", `inbox-hook '/work/it'\\''s/inbox'`)
+	for _, trust := range []bool{true, false} {
+		_, args, err := BuildCLICommand(&Assignment{CLI: "codex", Resume: true, SessionID: "s", TrustHooks: trust})
+		if err != nil || slices.Contains(args, "--dangerously-bypass-hook-trust") != trust {
+			t.Errorf("trust %t: %q, %v", trust, args, err)
+		}
+	}
+	// Claude Code keeps its other settings.
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"autoUpdates":false}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := installInboxHook(dir, "claude", "/inbox"); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = os.ReadFile(filepath.Join(dir, "settings.json"))
+	contains(t, "settings.json", string(raw), `"autoUpdates": false`, "PostToolUse")
+
+	// One call shows what fits, and the next call shows the rest.
+	inbox := t.TempDir()
+	for _, sub := range []string{"pending", "surfaced"} {
+		_ = os.Mkdir(filepath.Join(inbox, sub), 0o700)
+	}
+	p := &inboxPoller{dir: inbox}
+	payload, _ := json.Marshal(strings.Repeat("x", maxHookText))
+	for n := range 3 {
+		if err := p.put(n, meshMessage{ID: fmt.Sprintf("m-%d", n), Payload: payload}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for calls := 1; calls <= 3; calls++ {
+		var out bytes.Buffer
+		if err := runInboxHook(inbox, &out); err != nil {
+			t.Fatal(err)
+		}
+		contains(t, "output", out.String(), fmt.Sprintf("m-%d", calls-1), "cut: read the rest")
+		if out.Len() > 2*maxHookText {
+			t.Errorf("%d bytes in one call", out.Len())
+		}
+	}
+	if got := p.surfaced(); !slices.Equal(got, []string{"m-0", "m-1", "m-2"}) {
+		t.Errorf("surfaced %v", got)
+	}
+
+	many := make([]meshMessage, 9)
+	payload, _ = json.Marshal(strings.Repeat("x", maxPayloadText))
+	for i := range many {
+		many[i] = meshMessage{ID: "m", Payload: payload}
+	}
+	if got := len(promptMessages(many)); got < 1 || got >= len(many) {
+		t.Errorf("%d messages of %d in one prompt", got, len(many))
+	}
+}
+
+func TestStopLeftovers(t *testing.T) {
+	if _, err := os.Stat("/proc/self/stat"); err != nil {
+		t.Skip("no procfs")
+	}
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if got := childProcesses("/proc", os.Getpid()); !slices.Contains(got, cmd.Process.Pid) {
+		t.Fatalf("children %v, want %d", got, cmd.Process.Pid)
+	}
+	stopLeftovers("/proc")
+	if got := childProcesses("/proc", os.Getpid()); len(got) != 0 {
+		t.Errorf("children %v stay", got)
+	}
+}

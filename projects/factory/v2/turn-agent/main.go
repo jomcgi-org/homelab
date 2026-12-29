@@ -84,6 +84,13 @@ func envOr(key, fallback string) string {
 }
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == inboxHookCommand {
+		// The hook never fails a tool call of the model.
+		if err := runInboxHook(os.Args[2], os.Stdout); err != nil {
+			log.Printf("turn-agent: %s: %v", inboxHookCommand, err)
+		}
+		return
+	}
 	cfg, err := loadConfigFromEnvAndFlags(os.Args[1:])
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -170,49 +177,19 @@ func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
 	if err != nil {
 		return err
 	}
+	if opts, ok := residentOptionsFor(cfg, assignment); ok {
+		return newResident(cfg, client, assignment, opts).run(ctx)
+	}
 
-	_ = client.PostProgress(ctx, ProgressReport{
-		TurnID:    assignment.TurnID,
-		Phase:     "hydrating",
-		Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
-	})
+	postPhase(ctx, client, assignment.TurnID, "hydrating")
 
 	if err := HydrateWorkspace(ctx, cfg.WorkspaceDir, cfg.WorkDir, assignment, client); err != nil {
 		return fmt.Errorf("hydrate workspace: %w", err)
 	}
 
-	// Fetch staged prompt input (prompt.md or prompt.txt) when assignment.Prompt
-	// is empty so Temporal workflow histories never carry raw prompt text.
-	if strings.TrimSpace(assignment.Prompt) == "" {
-		for _, inp := range assignment.Inputs {
-			if inp == "prompt.md" || inp == "prompt.txt" {
-				var buf bytes.Buffer
-				found, err := client.GetInput(ctx, inp, &buf)
-				if err != nil {
-					return fmt.Errorf("fetch %s: %w", inp, err)
-				}
-				if found {
-					assignment.Prompt = buf.String()
-				}
-				break
-			}
-		}
-	}
-
-	// Fetch optional native CLI state for resume.
-	var cliStateGz []byte
-	for _, inp := range assignment.Inputs {
-		if inp == "cli_state.jsonl.gz" || inp == "session/cli_state.jsonl.gz" {
-			var buf bytes.Buffer
-			found, err := client.GetInput(ctx, inp, &buf)
-			if err != nil {
-				return fmt.Errorf("fetch %s: %w", inp, err)
-			}
-			if found {
-				cliStateGz = buf.Bytes()
-			}
-			break
-		}
+	cliStateGz, err := fetchStagedInputs(ctx, client, assignment)
+	if err != nil {
+		return err
 	}
 
 	ephCfg, err := PrepareEphemeralConfigDir(
@@ -242,26 +219,14 @@ func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
 		startMeshSession(ctx, meshURL, assignment, meshStartTimeout)
 	}
 
-	maxLife := cfg.MaxLifetimeSec
-	if assignment.MaxLifetimeSeconds > 0 {
-		if maxLife <= 0 || assignment.MaxLifetimeSeconds < maxLife {
-			maxLife = assignment.MaxLifetimeSeconds
-		}
-	}
-	if maxLife <= 0 {
-		maxLife = defaultLifetimeSeconds
-	}
+	maxLife := lifetimeSeconds(cfg, assignment)
 	// The workflow waits for the turn from the start of the actor.
 	budget := GracefulDeadline(maxLife) - time.Since(started)
 	if budget <= 0 {
 		return fmt.Errorf("no time for the model: the start took %s of %d seconds", time.Since(started).Round(time.Second), maxLife)
 	}
 
-	_ = client.PostProgress(ctx, ProgressReport{
-		TurnID:    assignment.TurnID,
-		Phase:     "running",
-		Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
-	})
+	postPhase(ctx, client, assignment.TurnID, "running")
 
 	execRes, err := ExecuteTurnCommand(
 		ctx,
@@ -277,15 +242,102 @@ func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
 	}
 	client.giveUp = started.Add(time.Duration(maxLife)*time.Second + uploadWindow)
 
+	postPhase(ctx, client, assignment.TurnID, "capturing")
+
+	turn, err := captureTurn(ctx, cfg, assignment, ephCfg.ConfigDir, execRes)
+	if err != nil {
+		return err
+	}
+
+	postPhase(ctx, client, assignment.TurnID, "uploading")
+
+	turn.manifest.Artifacts, err = uploadBlobs(ctx, client, "", turn.blobs)
+	if err != nil {
+		return err
+	}
+
+	// Commit manifest.json last in one transaction.
+	if err := client.Commit(ctx, turn.manifest); err != nil {
+		return fmt.Errorf("commit manifest: %w", err)
+	}
+	return nil
+}
+
+// fetchStagedInputs fills an empty prompt of the assignment from its inputs, and
+// returns the optional native CLI state.
+func fetchStagedInputs(ctx context.Context, client *ArtifactsClient, assignment *Assignment) ([]byte, error) {
+	// Fetch staged prompt input (prompt.md or prompt.txt) when assignment.Prompt
+	// is empty so Temporal workflow histories never carry raw prompt text.
+	if strings.TrimSpace(assignment.Prompt) == "" {
+		for _, inp := range assignment.Inputs {
+			if inp == "prompt.md" || inp == "prompt.txt" {
+				var buf bytes.Buffer
+				found, err := client.GetInput(ctx, inp, &buf)
+				if err != nil {
+					return nil, fmt.Errorf("fetch %s: %w", inp, err)
+				}
+				if found {
+					assignment.Prompt = buf.String()
+				}
+				break
+			}
+		}
+	}
+
+	// Fetch optional native CLI state for resume.
+	var cliStateGz []byte
+	for _, inp := range assignment.Inputs {
+		if inp == "cli_state.jsonl.gz" || inp == "session/cli_state.jsonl.gz" {
+			var buf bytes.Buffer
+			found, err := client.GetInput(ctx, inp, &buf)
+			if err != nil {
+				return nil, fmt.Errorf("fetch %s: %w", inp, err)
+			}
+			if found {
+				cliStateGz = buf.Bytes()
+			}
+			break
+		}
+	}
+	return cliStateGz, nil
+}
+
+// lifetimeSeconds is the lower limit of the process and the assignment.
+func lifetimeSeconds(cfg Config, assignment *Assignment) int {
+	maxLife := cfg.MaxLifetimeSec
+	if assignment.MaxLifetimeSeconds > 0 {
+		if maxLife <= 0 || assignment.MaxLifetimeSeconds < maxLife {
+			maxLife = assignment.MaxLifetimeSeconds
+		}
+	}
+	if maxLife <= 0 {
+		maxLife = defaultLifetimeSeconds
+	}
+	return maxLife
+}
+
+// postPhase reports a phase of the turn. It is best effort.
+func postPhase(ctx context.Context, client *ArtifactsClient, turnID, phase string) {
 	_ = client.PostProgress(ctx, ProgressReport{
-		TurnID:    assignment.TurnID,
-		Phase:     "capturing",
+		TurnID:    turnID,
+		Phase:     phase,
 		Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
 	})
+}
 
+// capturedTurn is what one CLI run leaves: its blobs, and the manifest without
+// the entries of those blobs.
+type capturedTurn struct {
+	blobs    map[string][]byte
+	manifest Manifest
+}
+
+// captureTurn archives the workspace, the native CLI session and the result of
+// one CLI run.
+func captureTurn(ctx context.Context, cfg Config, assignment *Assignment, configDir string, execRes *ExecResult) (*capturedTurn, error) {
 	wsArtifacts, err := CaptureWorkspace(ctx, cfg.WorkspaceDir, cfg.WorkDir, assignment.BaseSHA)
 	if err != nil {
-		return fmt.Errorf("capture workspace: %w", err)
+		return nil, fmt.Errorf("capture workspace: %w", err)
 	}
 
 	// Validate native CLI .jsonl session file for Claude/Codex before archiving.
@@ -301,7 +353,7 @@ func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
 
 	cliLower := strings.ToLower(strings.TrimSpace(assignment.CLI))
 	if cliLower == "claude" || cliLower == "codex" {
-		sessionPath, findErr := FindNativeSessionFile(ephCfg.ConfigDir, cliLower, cfg.WorkspaceDir, sessionID)
+		sessionPath, findErr := FindNativeSessionFile(configDir, cliLower, cfg.WorkspaceDir, sessionID)
 		if findErr == nil {
 			rawSession, readErr := os.ReadFile(sessionPath)
 			if readErr != nil {
@@ -379,7 +431,7 @@ func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
 
 	usageBytes, err := json.MarshalIndent(execRes.Usage, "", "  ")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	blobs["usage.json"] = usageBytes
 
@@ -387,7 +439,7 @@ func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
 		cov := buildCoverageReport(assignment, execRes, cfg.WorkspaceDir)
 		covBytes, err := json.MarshalIndent(cov, "", "  ")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		blobs["coverage.json"] = covBytes
 	}
@@ -417,24 +469,11 @@ func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
 	}
 	resultBytes, err := json.MarshalIndent(resultObj, "", "  ")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	blobs["result.json"] = resultBytes
 
-	_ = client.PostProgress(ctx, ProgressReport{
-		TurnID:    assignment.TurnID,
-		Phase:     "uploading",
-		Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
-	})
-
-	// Upload blobs in deterministic sorted order with SHA-256 verification.
-	names := make([]string, 0, len(blobs))
-	for name := range blobs {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-
-	manifest := Manifest{
+	return &capturedTurn{blobs: blobs, manifest: Manifest{
 		TurnID:           assignment.TurnID,
 		Role:             assignment.Role,
 		CLI:              assignment.CLI,
@@ -447,26 +486,28 @@ func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
 		SessionArchived:  sessionArchived,
 		HandoffBriefUsed: handoffBriefUsed,
 		FallbackReason:   fallbackReason,
-		Artifacts:        make([]ArtifactEntry, 0, len(names)),
+	}}, nil
+}
+
+// uploadBlobs uploads the blobs under prefix, in deterministic sorted order with
+// SHA-256 verification.
+func uploadBlobs(ctx context.Context, client *ArtifactsClient, prefix string, blobs map[string][]byte) ([]ArtifactEntry, error) {
+	names := make([]string, 0, len(blobs))
+	for name := range blobs {
+		names = append(names, name)
 	}
+	sort.Strings(names)
+
+	entries := make([]ArtifactEntry, 0, len(names))
 	for _, name := range names {
 		data := blobs[name]
-		sumHex, err := client.PutBlob(ctx, name, data)
+		sumHex, err := client.PutBlob(ctx, prefix+name, data)
 		if err != nil {
-			return fmt.Errorf("upload %s: %w", name, err)
+			return nil, fmt.Errorf("upload %s: %w", prefix+name, err)
 		}
-		manifest.Artifacts = append(manifest.Artifacts, ArtifactEntry{
-			Name:   name,
-			SHA256: sumHex,
-			Size:   int64(len(data)),
-		})
+		entries = append(entries, ArtifactEntry{Name: prefix + name, SHA256: sumHex, Size: int64(len(data))})
 	}
-
-	// Commit manifest.json last in one transaction.
-	if err := client.Commit(ctx, manifest); err != nil {
-		return fmt.Errorf("commit manifest: %w", err)
-	}
-	return nil
+	return entries, nil
 }
 
 func isCoverageRole(role string) bool {

@@ -928,6 +928,9 @@ def test_pilot_systrap_pool_scales_to_zero_on_workers_wanted() -> None:
         ("arbiter-v2", 1),
         ("memory-audit-v2", 1),
         ("storyboard-agent-v2", 1),
+        ("coder-v2-systrap", 3),
+        ("reviewer-v2-systrap", 2),
+        ("orchestrator-v2", 2),
     ],
 )
 def test_v2_scheduled_systrap_pools_scale_to_zero_on_workers_wanted(

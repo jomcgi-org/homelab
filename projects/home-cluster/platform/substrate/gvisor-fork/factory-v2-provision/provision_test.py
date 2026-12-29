@@ -44,7 +44,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-26"
+_PROVISION_JOB = "factory-v2-fork-provision-27"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -57,6 +57,12 @@ _TEMPLATE_NAMES = (
     "memory-audit-v2",
     "storyboard-agent-v2",
     "intsec-v2",
+    "coder-v2-systrap",
+    "coder-v2-systrap-claude",
+    "reviewer-v2-systrap",
+    "reviewer-v2-systrap-claude",
+    "orchestrator-v2",
+    "factory-orchestrator-v2",
     "t3-operator",
     "live-app",
     "bosun",
@@ -206,6 +212,48 @@ def _pool(filename: str, pool_name: str) -> dict:
             "intsec-v2-r3",
             "intsec-v2",
             _CLAUDE_SEED_IMAGE,
+        ),
+        (
+            "coder-v2-systrap",
+            "factory-r-homelab",
+            "coder-v2-systrap-r1",
+            "coder-v2-systrap",
+            _CODEX_SEED_IMAGE,
+        ),
+        (
+            "coder-v2-systrap-claude",
+            "factory-r-homelab",
+            "coder-v2-systrap-claude-r1",
+            "coder-v2-systrap",
+            _CLAUDE_SEED_IMAGE,
+        ),
+        (
+            "reviewer-v2-systrap",
+            "factory-r-homelab-review",
+            "reviewer-v2-systrap-r1",
+            "reviewer-v2-systrap",
+            _CODEX_SEED_IMAGE,
+        ),
+        (
+            "reviewer-v2-systrap-claude",
+            "factory-r-homelab-review",
+            "reviewer-v2-systrap-claude-r1",
+            "reviewer-v2-systrap",
+            _CLAUDE_SEED_IMAGE,
+        ),
+        (
+            "orchestrator-v2",
+            "factory-r-homelab-orchestrator",
+            "orchestrator-v2-r1",
+            "orchestrator-v2",
+            _CODEX_SEED_IMAGE,
+        ),
+        (
+            "factory-orchestrator-v2",
+            "factory-r-homelab-factory-orchestrator",
+            "factory-orchestrator-v2-r1",
+            "orchestrator-v2",
+            _CODEX_SEED_IMAGE,
         ),
     ],
 )
@@ -515,7 +563,7 @@ def test_rule_check_rejects_disallowed_volumes_and_secret_env() -> None:
 def test_template_checks_pass_and_catch_edits() -> None:
     mod = _load()
     loaded = mod.load_and_validate_templates(_HERE)
-    assert len(loaded) == len(mod.TEMPLATES) == 18
+    assert len(loaded) == len(mod.TEMPLATES) == 24
 
     coder_spec = next(s for s in mod.TEMPLATES if s.name == "coder-v2-r12")
     coder_text = (_HERE / "coder-v2.yaml").read_text()
@@ -662,6 +710,28 @@ def test_worker_pools_fit_provisioned_seeds_and_children() -> None:
             int(limits["cpu"]) * 1000
         )
 
+    for name, pool_name in (
+        ("coder-v2-systrap", "coder-v2-systrap"),
+        ("coder-v2-systrap-claude", "coder-v2-systrap"),
+        ("reviewer-v2-systrap", "reviewer-v2-systrap"),
+        ("reviewer-v2-systrap-claude", "reviewer-v2-systrap"),
+        ("orchestrator-v2", "orchestrator-v2"),
+        ("factory-orchestrator-v2", "orchestrator-v2"),
+    ):
+        pool = _pool(f"{pool_name}-pool.yaml", pool_name)
+        tmpl = json.loads((_HERE / f"{name}.json").read_text())
+        assert tmpl["workerSelector"]["matchLabels"] == pool["metadata"]["labels"]
+        # Only a standard Systrap actor can suspend and resume (WAKE-1).
+        assert "forkConfig" not in tmpl
+        assert tmpl["containers"][0]["command"][1:] == ["--mode=direct"]
+        limits = pool["spec"]["template"]["resources"]["limits"]
+        assert tmpl["resources"]["limits"]["memoryBytes"] <= (
+            int(limits["memory"].removesuffix("Gi")) * (1 << 30)
+        )
+        assert tmpl["resources"]["limits"]["cpuMillicores"] <= (
+            int(limits["cpu"]) * 1000
+        )
+
     intsec_tmpl = json.loads((_HERE / "intsec-v2.json").read_text())
     intsec_env = {e["name"]: e["value"] for e in intsec_tmpl["containers"][0]["env"]}
     assert (
@@ -756,6 +826,14 @@ def test_atespaces_and_editors_match_slice_1_contract() -> None:
         ("factory-intsec", "user:system:serviceaccount:factory:intsec-runner"),
         ("pilot-systrap", "user:system:serviceaccount:factory:author-runner"),
         ("t3-operator", "user:system:serviceaccount:factory:author-runner"),
+        (
+            "factory-r-homelab-orchestrator",
+            "user:system:serviceaccount:factory:author-runner",
+        ),
+        (
+            "factory-r-homelab-factory-orchestrator",
+            "user:system:serviceaccount:factory:author-runner",
+        ),
         ("live-apps", "user:system:serviceaccount:session-mesh:ate-bridge"),
         (
             "factory-discord-agent",
@@ -808,12 +886,22 @@ def test_atespaces_and_editors_match_slice_1_contract() -> None:
         ),
         (
             "factory-r-homelab",
-            "viewer",
+            "editor",
             "user:system:serviceaccount:session-mesh:ate-bridge",
         ),
         (
             "factory-r-homelab-review",
-            "viewer",
+            "editor",
+            "user:system:serviceaccount:session-mesh:ate-bridge",
+        ),
+        (
+            "factory-r-homelab-orchestrator",
+            "editor",
+            "user:system:serviceaccount:session-mesh:ate-bridge",
+        ),
+        (
+            "factory-r-homelab-factory-orchestrator",
+            "editor",
             "user:system:serviceaccount:session-mesh:ate-bridge",
         ),
         (
@@ -1037,6 +1125,8 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
         "storyboard-agent",
         "factory-intsec",
         "pilot-systrap",
+        "factory-r-homelab-orchestrator",
+        "factory-r-homelab-factory-orchestrator",
         "t3-operator",
         "live-apps",
         "factory-discord-agent",
@@ -1045,19 +1135,14 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
         "discord-explorer",
         "discord-unsafe",
     }
-    # Existing v1 editor member and v1 template were preserved, alongside
-    # session-mesh's read-only ate-bridge viewer binding.
+    # Existing v1 editor member and v1 template were preserved. The ate-bridge of
+    # session-mesh is an editor, so it can resume and suspend the actors.
     assert state["policies"]["factory-r-homelab"]["bindings"] == [
         {
             "role": "editor",
             "members": [
                 v1_member,
                 "user:system:serviceaccount:factory:author-runner",
-            ],
-        },
-        {
-            "role": "viewer",
-            "members": [
                 "user:system:serviceaccount:session-mesh:ate-bridge",
             ],
         },

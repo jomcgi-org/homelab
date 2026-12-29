@@ -72,6 +72,7 @@ type Assignment struct {
 	StaticConfigPath   string                 `json:"static_config_path,omitempty"`
 	TargetFiles        []string               `json:"target_files,omitempty"`
 	MCPConfigPath      string                 `json:"-"`
+	TrustHooks         bool                   `json:"-"`
 }
 
 // StreamEvent is posted incrementally to POST /v1/events for live SSE fan-out.
