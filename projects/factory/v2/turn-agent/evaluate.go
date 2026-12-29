@@ -64,6 +64,11 @@ func runEvaluation(ctx context.Context, rawPlan, workspace, workDir, procRoot st
 	if err != nil {
 		return err
 	}
+	// Stop any process left by the last command (including session leaders)
+	// before writing the report so it cannot hold stdout open or alter the report.
+	if err := stopStrays(e.procRoot); err != nil {
+		return err
+	}
 	raw, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return err

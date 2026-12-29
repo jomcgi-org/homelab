@@ -814,7 +814,7 @@ func (f *factoryRun) cancelRun(in author.FactoryIntentSummary) error {
 		err = f.do(f.apply.StopChild, cancel, &done)
 		if err == nil && done {
 			f.markStopped(in.IssueKey)
-			if cancel.Feature {
+			if cancel.Feature && workflow.GetVersion(f.ctx, "drop-escalation-on-hard-stop", workflow.DefaultVersion, 1) >= 1 {
 				// A stopped feature needs no budget, so no turn or person answers its ask.
 				f.dropEscalation(in.IssueKey)
 			}

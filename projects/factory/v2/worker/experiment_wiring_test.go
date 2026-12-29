@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	enumspb "go.temporal.io/api/enums/v1"
@@ -13,9 +14,47 @@ import (
 	"go.temporal.io/sdk/temporal"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/experiment"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
 )
+
+type fakeGrantStore struct {
+	grants map[string]activities.ReserveGrantInput
+}
+
+func newFakeGrantStore() *fakeGrantStore {
+	return &fakeGrantStore{grants: map[string]activities.ReserveGrantInput{}}
+}
+
+func (s *fakeGrantStore) ReserveGrant(_ context.Context, in activities.ReserveGrantInput) (activities.ReserveGrantResult, error) {
+	if existing, ok := s.grants[in.TurnID]; ok {
+		if !reflect.DeepEqual(existing, in) {
+			return activities.ReserveGrantResult{}, conflict.NewConflictError(errors.New("reservation mismatch"))
+		}
+		return activities.ReserveGrantResult{GrantID: in.TurnID, ActorName: in.ActorName}, nil
+	}
+	s.grants[in.TurnID] = in
+	return activities.ReserveGrantResult{GrantID: in.TurnID, ActorName: in.ActorName}, nil
+}
+
+func (s *fakeGrantStore) putInput(turnID string, ref activities.InputRef) error {
+	g, ok := s.grants[turnID]
+	if !ok {
+		return conflict.WrapHTTPStatus(404, "factory-artifacts", `{"error":"grant_not_found"}`)
+	}
+	for _, existing := range g.InputKeys {
+		if existing.Name == ref.Name {
+			if existing == ref {
+				return nil
+			}
+			return conflict.NewConflictError(errors.New("input conflict"))
+		}
+	}
+	g.InputKeys = append(g.InputKeys, ref)
+	s.grants[turnID] = g
+	return nil
+}
 
 type evaluatorRun struct {
 	client.WorkflowRun
@@ -59,14 +98,24 @@ func (f *evaluatorTemporal) ExecuteWorkflow(_ context.Context, opts client.Start
 func TestLiveEvaluatorRunner(t *testing.T) {
 	good := evaluatorRun{res: workflows.PilotTurnResult{ManifestSHA256: "sum"}}
 	staged := 0
+	grants := newFakeGrantStore()
+	refs := []activities.InputRef{
+		{Name: "base.bundle", S3Key: "inputs/t7-gate1/base.bundle", SHA256: "aaa"},
+		{Name: "patch.bundle", S3Key: "inputs/t7-gate1/patch.bundle", SHA256: "bbb"},
+	}
 	turn := experiment.EvaluatorTurn{TurnID: "t7-gate1", ActorTemplate: "tpl", BaseSHA: "base", Command: []string{"turn-agent", "evaluate", "{}"}, MaxTurnSeconds: 600}
 	turn.Stage = func(context.Context) ([]activities.InputRef, error) {
 		staged++
-		return []activities.InputRef{{Name: "base.bundle"}}, nil
+		for _, ref := range refs {
+			if err := grants.putInput(turn.TurnID, ref); err != nil {
+				return nil, err
+			}
+		}
+		return refs, nil
 	}
 
 	fresh := &evaluatorTemporal{run: good}
-	sum, err := (&liveEvaluatorRunner{Temporal: fresh}).RunEvaluatorTurn(t.Context(), turn)
+	sum, err := (&liveEvaluatorRunner{Temporal: fresh, Grants: grants}).RunEvaluatorTurn(t.Context(), turn)
 	if err != nil || sum != "sum" || staged != 1 || len(fresh.started) != 1 {
 		t.Fatalf("sum = %q, err = %v, staged %d, started %d", sum, err, staged, len(fresh.started))
 	}
@@ -74,13 +123,34 @@ func TestLiveEvaluatorRunner(t *testing.T) {
 	if fresh.opts.ID != "pilot-turn/factory-r-homelab-evaluator/t7-gate1" || fresh.opts.TaskQueue != "author-runner" ||
 		fresh.opts.WorkflowIDReusePolicy != enumspb.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE ||
 		in.Atespace != "factory-r-homelab-evaluator" || in.Pool != "evaluator-v2" || in.PoolNamespace != "substrate-evaluator-v2" ||
-		in.Role != "evaluator" || len(in.InputKeys) != 1 || len(in.Env) != 0 {
+		in.Role != "evaluator" || len(in.InputKeys) != 2 || len(in.Env) != 0 {
 		t.Fatalf("options = %+v, input = %+v", fresh.opts, in)
+	}
+	// PilotTurnWorkflow's own ReserveGrant must match the pre-reserved grant with staged InputKeys.
+	if _, err := grants.ReserveGrant(t.Context(), workflows.PilotTurnReserveInput(fresh.opts.ID, in)); err != nil {
+		t.Fatalf("PilotTurnWorkflow ReserveGrant conflict: %v", err)
+	}
+
+	// A retry after staging succeeded (before ExecuteWorkflow started the workflow)
+	// sees 409 on the initial empty-inputs ReserveGrant, confirms all fields after
+	// idempotent Stage, and starts PilotTurnWorkflow cleanly.
+	retryAfterStage := &evaluatorTemporal{run: good}
+	if sum, err := (&liveEvaluatorRunner{Temporal: retryAfterStage, Grants: grants}).RunEvaluatorTurn(t.Context(), turn); err != nil || sum != "sum" || len(retryAfterStage.started) != 1 {
+		t.Fatalf("retry after stage: sum = %q, err = %v, started %d", sum, err, len(retryAfterStage.started))
+	}
+
+	// A conflicting pre-existing grant for the same turn ID must fail without starting the workflow.
+	badGrants := newFakeGrantStore()
+	badGrants.grants[turn.TurnID] = activities.ReserveGrantInput{TurnID: turn.TurnID, WorkflowID: "other-workflow", Role: "coder"}
+	badTemporal := &evaluatorTemporal{run: good}
+	if _, err := (&liveEvaluatorRunner{Temporal: badTemporal, Grants: badGrants}).RunEvaluatorTurn(t.Context(), turn); !conflict.IsConflict(err) || len(badTemporal.started) != 0 {
+		t.Fatalf("conflicting grant: err = %v, started %d", err, len(badTemporal.started))
 	}
 
 	// A retry of the activity reads the turn that is there. It takes no more inputs.
+	stagedBefore := staged
 	again := &evaluatorTemporal{exists: true, run: good}
-	if sum, err := (&liveEvaluatorRunner{Temporal: again}).RunEvaluatorTurn(t.Context(), turn); err != nil || sum != "sum" || staged != 1 || len(again.started) != 0 {
+	if sum, err := (&liveEvaluatorRunner{Temporal: again, Grants: grants}).RunEvaluatorTurn(t.Context(), turn); err != nil || sum != "sum" || staged != stagedBefore || len(again.started) != 0 {
 		t.Fatalf("sum = %q, err = %v, staged %d, started %d", sum, err, staged, len(again.started))
 	}
 
@@ -92,7 +162,17 @@ func TestLiveEvaluatorRunner(t *testing.T) {
 		"no manifest": {evaluatorRun{}, true},
 		"outage":      {evaluatorRun{err: errors.New("unavailable")}, false},
 	} {
-		_, err := (&liveEvaluatorRunner{Temporal: &evaluatorTemporal{run: tc.run}}).RunEvaluatorTurn(t.Context(), turn)
+		g := newFakeGrantStore()
+		tTurn := turn
+		tTurn.Stage = func(context.Context) ([]activities.InputRef, error) {
+			for _, ref := range refs {
+				if err := g.putInput(tTurn.TurnID, ref); err != nil {
+					return nil, err
+				}
+			}
+			return refs, nil
+		}
+		_, err := (&liveEvaluatorRunner{Temporal: &evaluatorTemporal{run: tc.run}, Grants: g}).RunEvaluatorTurn(t.Context(), tTurn)
 		var app *temporal.ApplicationError
 		if err == nil || (errors.As(err, &app) && app.NonRetryable()) != tc.final {
 			t.Errorf("%s: err = %v, want final %t", name, err, tc.final)

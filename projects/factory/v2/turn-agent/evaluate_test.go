@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -186,6 +188,54 @@ func TestStopStrays(t *testing.T) {
 	case <-gone:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the stray process still runs")
+	}
+}
+
+// runEvaluation stops stray processes (such as a session-leader daemon left by
+// the last command) before writing the report and returning.
+func TestEvaluateStopsStraysAfterLastCommand(t *testing.T) {
+	r := newEvaluationRepo(t)
+	proc := t.TempDir()
+	for _, d := range []string{filepath.Join(proc, "1"), filepath.Join(proc, "self")} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	daemon := exec.Command("sleep", "60")
+	if err := daemon.Start(); err != nil {
+		t.Fatal(err)
+	}
+	gone := make(chan error, 1)
+	pidDir := filepath.Join(proc, strconv.Itoa(daemon.Process.Pid))
+	plan := r.plan(func(p *evaluation.Plan) {
+		// Simulate the last command leaving behind a session-leader daemon by
+		// publishing its PID into the fake procfs while the check runs.
+		p.Checks = []evaluation.Check{{
+			Name: "spawn-daemon",
+			Cmd:  fmt.Sprintf("mkdir -p %q && printf '7 (d) S 1' > %q", pidDir, filepath.Join(pidDir, "stat")),
+		}}
+	})
+	go func() {
+		gone <- daemon.Wait()
+		_ = os.WriteFile(filepath.Join(pidDir, "stat"), []byte("7 (d) Z 1"), 0o600)
+	}()
+	var logBuf bytes.Buffer
+	if err := runEvaluation(t.Context(), plan, r.workspace, r.work, proc, &logBuf); err != nil {
+		t.Fatalf("runEvaluation: %v", err)
+	}
+	select {
+	case <-gone:
+	case <-time.After(5 * time.Second):
+		_ = daemon.Process.Kill()
+		t.Fatal("stray process left by the last command still runs")
+	}
+	blobs, err := evaluatorBlobs(r.work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := decode[evaluation.Gate1Report](t, blobs[evaluation.Gate1Blob])
+	if report.Status != evaluation.StatusComplete || len(report.Checks) != 1 {
+		t.Fatalf("report = %+v", report)
 	}
 }
 
