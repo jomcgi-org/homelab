@@ -2,6 +2,7 @@
 they run the exact command that warmed the snapshot."""
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -179,6 +180,16 @@ def test_warm_and_pr_share_sanitized_bazel_client_env(jobs):
         assert token in warm, f"missing {token!r} in bazel-warm.sh"
         assert token in checks_run, f"missing {token!r} in pr-checks.yml"
     assert ".docker/config.json" not in checks_run
+
+
+def test_warm_seed_ends_on_the_test_graph():
+    """A build with other output flags after the test command drops the warm
+    test graph from the snapshot."""
+    warm = WARM.read_text()
+    commands = re.findall(r'"\$\{bazel_cmd\[@\]\}" (\w+)', warm)
+    assert commands == ["build", "test", "test", "info"]
+    call = warm.index("if ! parity_tools_build")
+    assert call < warm.index('"${bazel_cmd[@]}" test')
 
 
 def test_required_workflow_includes_merge_group_and_non_docker_parity_gates(jobs):

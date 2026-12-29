@@ -159,7 +159,7 @@ fi
 # ---- 3. Sync generated BUILD files (hermetic Go stamp) -------------------
 BUILD_WORKSPACE_DIRECTORY="${ws}" HOMELAB_GAZELLE_BIN=/usr/bin/homelab-gazelle ./bazel/sync/sync-all.sh
 
-# ---- 4. Warm configured test graph + populate trusted NativeLink AC ------
+# ---- 4a. Bazel client command shared by the steps below ------------------
 # Keep Bazel's client environment strictly identical between bazel-warm.sh and
 # pr-checks.yml via `env -i`. Any client-env drift (HOME, TMPDIR, GOPATH,
 # GOCACHE, USER, PATH) invalidates Starlark repository rules (rules_python,
@@ -182,6 +182,44 @@ bazel_cmd=(
 	"--output_user_root=${out_root}"
 )
 
+# ---- 4b. Pre-warm PR parity-gate binaries into trusted AC + snapshot -----
+# `bazel test --build_tests_only` skips non-test binaries invoked via `bazel run`
+# by pr-checks-bazel-fork-shadow.yml. Building them here with
+# --remote_download_toplevel populates trusted AC_MAIN_STORE and materializes
+# their outputs in the warm tag so PR parity gates hit cache in seconds.
+#
+# Run this build before the test command below: its output flags differ, so the
+# server would drop the warm test graph right before the snapshot.
+parity_tools_build() {
+	"${bazel_cmd[@]}" build \
+		--config=nativelink \
+		"--remote_executor=${endpoint}" \
+		"--remote_cache=${endpoint}" \
+		"${downloader_flags[@]}" \
+		--experimental_check_output_files \
+		--remote_download_toplevel \
+		--lockfile_mode=update \
+		--repository_cache= \
+		--repo_contents_cache= \
+		-- \
+		//projects/home-cluster/platform/network-policy:consumer_dns_inventory \
+		//projects/factory/reviewer/cmd/check-invariants \
+		//bazel/tla:drift \
+		//bazel/tools/format/invariants:check_invariants \
+		//bazel/tools/format/doc_links:check_doc_links \
+		//bazel/helm/gazelle:gazelle_test \
+		@multitool//tools/shellcheck
+}
+# The first Bazel command of a cold lineage fetches repositories, so retry once.
+if ! parity_tools_build; then
+	echo "bazel-warm: parity tools build failed on attempt 1; retrying with warmed /bazel-out repos" >&2
+	sleep 5
+	parity_tools_build
+fi
+
+# ---- 4c. Warm configured test graph + populate trusted NativeLink AC -----
+# Keep this the last build or test command: the snapshot must hold the graph of
+# the same `bazel test` flags that pr-checks.yml uses.
 warm_rc=0
 "${bazel_cmd[@]}" test \
 	--config=nativelink \
@@ -245,30 +283,6 @@ if [[ "${warm_rc}" -eq 3 ]]; then
 elif [[ "${warm_rc}" -ne 0 ]]; then
 	exit "${warm_rc}"
 fi
-
-# ---- 4b. Pre-warm PR parity-gate binaries into trusted AC + snapshot -----
-# `bazel test --build_tests_only` skips non-test binaries invoked via `bazel run`
-# by pr-checks-bazel-fork-shadow.yml. Building them here with
-# --remote_download_toplevel populates trusted AC_MAIN_STORE and materializes
-# their outputs in the warm tag so PR parity gates hit cache in seconds.
-"${bazel_cmd[@]}" build \
-	--config=nativelink \
-	"--remote_executor=${endpoint}" \
-	"--remote_cache=${endpoint}" \
-	"${downloader_flags[@]}" \
-	--experimental_check_output_files \
-	--remote_download_toplevel \
-	--lockfile_mode=update \
-	--repository_cache= \
-	--repo_contents_cache= \
-	-- \
-	//projects/home-cluster/platform/network-policy:consumer_dns_inventory \
-	//projects/factory/reviewer/cmd/check-invariants \
-	//bazel/tla:drift \
-	//bazel/tools/format/invariants:check_invariants \
-	//bazel/tools/format/doc_links:check_doc_links \
-	//bazel/helm/gazelle:gazelle_test \
-	@multitool//tools/shellcheck
 
 # ---- 5. Record warm Skyframe JVM metadata for PR runner verification -----
 server_pid="$("${bazel_cmd[@]}" info server_pid | tail -n 1 | tr -d '[:space:]')"

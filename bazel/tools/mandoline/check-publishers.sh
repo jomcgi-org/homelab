@@ -10,6 +10,31 @@ cd "${BUILD_WORKSPACE_DIRECTORY:-$(git rev-parse --show-toplevel)}"
 TMPDIR_CHECK=$(mktemp -d)
 trap 'rm -rf "$TMPDIR_CHECK"' EXIT
 
+# Keep the stubs at one path and rewrite only what differs. A new path or a new
+# file on each call makes a warm Bazel server load the overridden repos again.
+# Another user must not own the directory, so fall back to the private one.
+STUB_ROOT="${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/homelab-mandoline-stubs"
+if ! mkdir -p "$STUB_ROOT" 2>/dev/null || [[ -L "$STUB_ROOT" || ! -O "$STUB_ROOT" || ! -w "$STUB_ROOT" ]]; then
+	STUB_ROOT="$TMPDIR_CHECK/stubs"
+	mkdir -p "$STUB_ROOT"
+fi
+
+# stub_repo <apparent repo name>: stdin becomes the only BUILD file of the repo.
+STUB_FLAGS=()
+stub_repo() {
+	local repo_name="$1"
+	local stub_dir="$STUB_ROOT/$repo_name"
+	local want="$TMPDIR_CHECK/want/$repo_name"
+	mkdir -p "$want"
+	: >"$want/REPO.bazel"
+	cat >"$want/BUILD.bazel"
+	if ! diff -r "$want" "$stub_dir" >/dev/null 2>&1; then
+		rm -rf "$stub_dir"
+		cp -R "$want" "$stub_dir"
+	fi
+	STUB_FLAGS+=("--override_repository=${repo_name}=${stub_dir}")
+}
+
 # Stub heavy/private external repos during graph queries so this check never
 # downloads private GHCR blobs (@mandoline_layer), pulls multi-GB OCI base
 # images (@claude_harness_linux_amd64, @codex_harness_linux_amd64, @python_base*,
@@ -18,41 +43,20 @@ trap 'rm -rf "$TMPDIR_CHECK"' EXIT
 # inspect workspace rdeps of //bazel/tools/mandoline:layer (external repos
 # cannot depend on //...). Use apparent names from MODULE.bazel so Bazel
 # resolves each to its exact canonical repo name and fails closed on typos.
-MANDOLINE_STUB="$TMPDIR_CHECK/mandoline_layer_stub"
-mkdir -p "$MANDOLINE_STUB"
-: >"$MANDOLINE_STUB/REPO.bazel"
-printf '%s\n' 'exports_files(["layer.tar.gz"])' >"$MANDOLINE_STUB/BUILD.bazel"
+stub_repo mandoline_layer <<'EOF'
+exports_files(["layer.tar.gz"])
+EOF
 
-INTSEC_STUB="$TMPDIR_CHECK/intsec_toolchain_stub"
-mkdir -p "$INTSEC_STUB"
-: >"$INTSEC_STUB/REPO.bazel"
-cat >"$INTSEC_STUB/BUILD.bazel" <<'EOF'
+stub_repo intsec_toolchain <<'EOF'
 package(default_visibility = ["//visibility:public"])
 exports_files(["go.tar", "python.tar"])
 filegroup(name = "goproxy_layers", srcs = [])
 EOF
 
-ITSAPLAN_STUB="$TMPDIR_CHECK/itsaplan_web_inputs_stub"
-mkdir -p "$ITSAPLAN_STUB"
-: >"$ITSAPLAN_STUB/REPO.bazel"
-cat >"$ITSAPLAN_STUB/BUILD.bazel" <<'EOF'
+stub_repo itsaplan_web_inputs <<'EOF'
 package(default_visibility = ["//visibility:public"])
 exports_files(["upstream.tar.gz", "runtime/bin/bun"])
 EOF
-
-OCI_STUB_FLAGS=()
-make_oci_stub() {
-	local repo_name="$1"
-	local stub_dir="$TMPDIR_CHECK/oci_stub_${repo_name}"
-	mkdir -p "$stub_dir"
-	: >"$stub_dir/REPO.bazel"
-	cat >"$stub_dir/BUILD.bazel" <<EOF
-package(default_visibility = ["//visibility:public"])
-exports_files(["index.json"])
-filegroup(name = "${repo_name}", srcs = [])
-EOF
-	OCI_STUB_FLAGS+=("--override_repository=${repo_name}=${stub_dir}")
-}
 
 for oci_repo in \
 	distroless_base \
@@ -67,7 +71,11 @@ for oci_repo in \
 	pgvector_pg16 \
 	pgvector_pg16_linux_amd64 \
 	review_model_canary; do
-	make_oci_stub "$oci_repo"
+	stub_repo "$oci_repo" <<EOF
+package(default_visibility = ["//visibility:public"])
+exports_files(["index.json"])
+filegroup(name = "${oci_repo}", srcs = [])
+EOF
 done
 
 # Stub all apko lock repos (*_lock) referenced by apko_image targets so rdeps
@@ -75,14 +83,10 @@ done
 # repos just to prove no external repo depends on //bazel/tools/mandoline:layer.
 while IFS= read -r lock_repo; do
 	[[ -n "$lock_repo" ]] || continue
-	lock_stub="$TMPDIR_CHECK/apko_stub_${lock_repo}"
-	mkdir -p "$lock_stub"
-	: >"$lock_stub/REPO.bazel"
-	cat >"$lock_stub/BUILD.bazel" <<'EOF'
+	stub_repo "$lock_repo" <<'EOF'
 package(default_visibility = ["//visibility:public"])
 filegroup(name = "contents", srcs = [])
 EOF
-	OCI_STUB_FLAGS+=("--override_repository=${lock_repo}=${lock_stub}")
 done < <(
 	grep -hoE 'name = "[a-z0-9_]+_lock"' MODULE.bazel bazel/generated.MODULE.bazel 2>/dev/null |
 		sed 's/^name = "//;s/"$//' | LC_ALL=C sort -u
@@ -107,10 +111,7 @@ bazel_query_retry() {
 			--noimplicit_deps \
 			--notool_deps \
 			--order_output=no \
-			"--override_repository=mandoline_layer=$MANDOLINE_STUB" \
-			"--override_repository=intsec_toolchain=$INTSEC_STUB" \
-			"--override_repository=itsaplan_web_inputs=$ITSAPLAN_STUB" \
-			"${OCI_STUB_FLAGS[@]}" \
+			"${STUB_FLAGS[@]}" \
 			2>"$stderr"; then
 			rm -f "$stderr"
 			return 0
