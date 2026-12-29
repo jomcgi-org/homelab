@@ -176,6 +176,8 @@ func TestVisualsStripsInlineSVGs(t *testing.T) {
 		{"no tag same-line close", "a\n```\n" + open + "</svg>```\nb", "a\n\nb" + note, "a\n[svg omitted]\nb"},
 		{"no tag cut off", "a\n```\n" + cut, "a" + note, "a\n[svg omitted]"},
 		{"fence after text", "Here: ```svg\n" + svg + "```\nend", "Here:\nend" + note, "Here: [svg omitted]\nend"},
+		{"text after closing fence", "```svg\n" + open + "</svg>\n``` That is the logo.\nMore text", "That is the logo.\nMore text" + note, "[svg omitted] That is the logo.\nMore text"},
+		{"text after same-line close", "```svg\n" + open + "</svg>``` That is the logo.\nMore text", "That is the logo.\nMore text" + note, "[svg omitted] That is the logo.\nMore text"},
 		{"quoted fence", "> ```svg\n> " + open + "</svg>\n> ```\nend", ">\nend" + note, "> [svg omitted]\nend"},
 		{"bare", "a\n" + svg + "\nb", "a\n\nb" + note, "a\n[svg omitted]\nb"},
 		{"bare in a sentence", "a " + svg + " b", "a b" + note, "a [svg omitted] b"},
@@ -206,6 +208,8 @@ func TestVisualsKeepsTextThatOnlyNamesSVG(t *testing.T) {
 	for _, answer := range []string{
 		"Discord shows no `<svg>` tags, and `</svg>` ends one. Use <b>.",
 		"Discord shows no <svg> tags or <b> tags.",
+		"Put `<svg viewBox=\"0 0 24 24\"` on the root, then add paths.",
+		"Wrap it in `<svg>...</svg>`.",
 		"The <svg element.",
 		"```xml\n<note>\n\n\n\n<svg/></note>\n```",
 		"```html\n<p>hi</p>\n```",
