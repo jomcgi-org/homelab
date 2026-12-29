@@ -76,6 +76,7 @@
     "reviewBrokerTokenFile": "/var/run/review-broker/token",
     "reviewBrokerUrl": "http://factory-review-broker.factory-review-broker.svc:8081",
     "reviewCheckName": "factory review",
+    "reviewFullCheckout": false,
     "reviewQuotaPauseEnabled": true,
     "reviewShadowMode": false,
     "role": "review-apply",

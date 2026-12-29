@@ -104,6 +104,13 @@ func TestBuildReviewApplyActivitiesWiring(t *testing.T) {
 	if !ok || quota.BaseURL != "http://factory-broker.example.test" || quota.TokenFile != "/var/run/broker/token" {
 		t.Fatalf("ClaudeQuota = %+v, want the client of factory-broker", acts.ClaudeQuota)
 	}
+	if acts.FullCheckout {
+		t.Fatal("FullCheckout is on, want it off until the config says so")
+	}
+	cfg.ReviewFullCheckout = true
+	if !buildReviewApplyActivities(cfg).FullCheckout {
+		t.Fatal("FullCheckout is off, but the config has it on")
+	}
 	cfg.ReviewQuotaPause = false
 	if off := buildReviewApplyActivities(cfg); off.ClaudeQuota != nil {
 		t.Fatalf("ClaudeQuota = %+v while the pause is off, want none", off.ClaudeQuota)
@@ -116,6 +123,12 @@ func TestBuildReviewApplyActivitiesWiring(t *testing.T) {
 	wantProxyURL := "https://review-broker.example.test/github/reviewer-comments"
 	if ghClient.CommentProxyURL != wantProxyURL {
 		t.Fatalf("CommentProxyURL = %q, want %q", ghClient.CommentProxyURL, wantProxyURL)
+	}
+	if src, ok := acts.Tokens.(*review.BrokerTokenSource); !ok || src.BaseURL != "https://review-broker.example.test" {
+		t.Fatalf("Tokens = %+v, want the review broker: the reviewer gets the repository with its token", acts.Tokens)
+	}
+	if none := buildReviewApplyActivities(roles.Config{}); none.Tokens != nil {
+		t.Fatalf("Tokens = %+v without a broker, want nil", none.Tokens)
 	}
 	if ghClient.CommentProxyBearerFile != "/var/run/secrets/review-broker/token" {
 		t.Fatalf("CommentProxyBearerFile = %q", ghClient.CommentProxyBearerFile)

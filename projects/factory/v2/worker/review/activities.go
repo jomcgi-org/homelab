@@ -26,7 +26,6 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 
-	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 )
 
@@ -102,7 +101,12 @@ type ReviewApplyActivities struct {
 	ReviewerCLI       string
 	RulesFiles        []string
 	SystemPrompt      string
-	Now               func() time.Time
+	// FullCheckout gives the reviewer the whole repository, from BaseRepoDir (a
+	// local mirror) or with Tokens (GitHub). Else it gets the changed files only.
+	FullCheckout bool
+	BaseRepoDir  string
+	Tokens       TokenSource
+	Now          func() time.Time
 }
 
 func (a *ReviewApplyActivities) now() time.Time {
@@ -580,23 +584,17 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 		TrustedComments: trusted,
 		VerifiedAuthor:  author,
 	})
+	stagedInputs, err := a.stageWorkspace(ctx, in.TurnID, in.Owner, in.Repo, pr, mergeBase, files)
+	if err != nil {
+		return StageReviewInputsResult{}, err
+	}
+	// The prompt is last: a comment or the rules can change before a retry, and
+	// factory-artifacts refuses another prompt for the same turn.
 	ref, err := a.Artifacts.PutInput(ctx, in.TurnID, "prompt.md", []byte(promptText), "text/markdown; charset=utf-8")
 	if err != nil {
 		return StageReviewInputsResult{}, fmt.Errorf("stage prompt.md: %w", err)
 	}
-	stagedInputs := []activities.InputRef{ref}
-
-	wsArchive, err := a.buildReviewWorkspaceArchive(ctx, in.Owner, in.Repo, pr.HeadSHA, files)
-	if err != nil {
-		return StageReviewInputsResult{}, fmt.Errorf("build untracked.tar.gz: %w", err)
-	}
-	if len(wsArchive) > 0 {
-		wsRef, err := a.Artifacts.PutInput(ctx, in.TurnID, "untracked.tar.gz", wsArchive, "application/gzip")
-		if err != nil {
-			return StageReviewInputsResult{}, fmt.Errorf("stage untracked.tar.gz: %w", err)
-		}
-		stagedInputs = append(stagedInputs, wsRef)
-	}
+	stagedInputs = append(stagedInputs, ref)
 
 	return StageReviewInputsResult{
 		HeadSHA: pr.HeadSHA,
@@ -629,8 +627,9 @@ func combinedPatch(files []PullRequestFile) string {
 	return b.String()
 }
 
-// ownsReviewDir says if a change has its own .factory-review. Its checkout can
-// have a symbolic link there, so pr.patch must not go into that checkout.
+// ownsReviewDir says if a change has its own .factory-review. The workspace then
+// has the files of the change there, and a symbolic link can be one of them. So
+// the generated pr.patch must not go into that workspace.
 func ownsReviewDir(files []PullRequestFile) bool {
 	return slices.ContainsFunc(files, func(f PullRequestFile) bool {
 		return f.Path == ".factory-review" || strings.HasPrefix(f.Path, ".factory-review/")
@@ -739,7 +738,7 @@ func (a *ReviewApplyActivities) buildReviewWorkspaceArchive(
 		}
 	}
 
-	if patch := combinedPatch(files); patch != "" {
+	if patch := combinedPatch(files); patch != "" && !ownsReviewDir(files) {
 		if err := addEntry(patchPath, []byte(patch)); err != nil {
 			_ = tw.Close()
 			_ = gz.Close()

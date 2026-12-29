@@ -175,6 +175,7 @@ type Config struct {
 	ReviewShadowMode      bool     `yaml:"reviewShadowMode"`
 	ReviewCheckName       string   `yaml:"reviewCheckName"`
 	ReviewQuotaPause      bool     `yaml:"reviewQuotaPauseEnabled"`
+	ReviewFullCheckout    bool     `yaml:"reviewFullCheckout"`
 	ReviewerTemplate      string   `yaml:"reviewerTemplate"`
 	ReviewerAtespace      string   `yaml:"reviewerAtespace"`
 	ReviewerPool          string   `yaml:"reviewerPool"`

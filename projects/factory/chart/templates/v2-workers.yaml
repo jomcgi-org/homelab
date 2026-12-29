@@ -148,6 +148,7 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $_ := set $workerCfg "githubApiBaseUrl" $rev.githubApiBaseUrl }}
 {{- $_ := set $workerCfg "reviewShadowMode" $rev.shadowMode }}
 {{- $_ := set $workerCfg "reviewQuotaPauseEnabled" $rev.quotaPauseEnabled }}
+{{- $_ := set $workerCfg "reviewFullCheckout" $rev.fullCheckout }}
 {{- $_ := set $workerCfg "reviewCheckName" $rev.checkName }}
 {{- $_ := set $workerCfg "reviewerTemplate" $rev.actorTemplate }}
 {{- $_ := set $workerCfg "reviewerAtespace" $rev.atespace }}
@@ -303,6 +304,11 @@ spec:
             - name: author-tmp
               mountPath: /tmp
             {{- end }}
+            {{- if eq $role "review-apply" }}
+            # Git repositories for the bundles that the reviewer gets.
+            - name: review-tmp
+              mountPath: /tmp
+            {{- end }}
             {{- if and (eq $role "author-apply") $.Values.itsaplan.enabled }}
             - name: itsaplan-key
               mountPath: /var/run/secrets/itsaplan
@@ -409,6 +415,11 @@ spec:
                   expirationSeconds: 3600
                   path: token
         - name: author-tmp
+          emptyDir:
+            sizeLimit: 2Gi
+        {{- end }}
+        {{- if eq $role "review-apply" }}
+        - name: review-tmp
           emptyDir:
             sizeLimit: 2Gi
         {{- end }}
@@ -543,7 +554,7 @@ spec:
     {{- include "factory.outsideEgress" (list "api.github.com" "github.com") | nindent 4 }}
     {{- end }}
     {{- if eq $role "review-apply" }}
-    {{- $names := list "api.github.com" }}
+    {{- $names := list "api.github.com" "github.com" }}
     {{- if and $rev.semgrepCheckName (gt (int64 $rev.semgrepAppId) 0) }}
     {{- $names = append $names "semgrep.dev" }}
     {{- end }}
