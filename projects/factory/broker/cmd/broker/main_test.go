@@ -74,6 +74,7 @@ func TestHandlerAuthenticatesEveryCredentialRoute(t *testing.T) {
 		{http.MethodGet, "/quota/pressure", http.StatusUnauthorized, "unauthenticated"},
 		{http.MethodGet, "/github/reviewer-token?repository=o/r", http.StatusNotFound, ""},
 		{http.MethodGet, "/github/reviewer-comments?repository=o/r&number=1&page=1", http.StatusNotFound, ""},
+		{http.MethodPost, "/github/reviewer-review-comments", http.StatusNotFound, ""},
 		{http.MethodPost, "/v1/responses", http.StatusUnauthorized, "actor_unauthenticated"},
 		{http.MethodPost, "/anthropic/v1/messages", http.StatusNotFound, "not_found"},
 		{http.MethodPost, "/anthropic/v1/messages/count_tokens", http.StatusNotFound, "not_found"},
@@ -436,6 +437,7 @@ func TestSplitListenersSeparateRoutes(t *testing.T) {
 		{http.MethodGet, "/quota/pressure", http.StatusNotFound, "not_found"},
 		{http.MethodGet, "/github/reviewer-token?repository=o/r", http.StatusNotFound, "not_found"},
 		{http.MethodGet, "/github/reviewer-comments?repository=o/r&number=1&page=1", http.StatusNotFound, "not_found"},
+		{http.MethodPost, "/github/reviewer-review-comments", http.StatusNotFound, "not_found"},
 		{http.MethodGet, "/metrics", http.StatusNotFound, "not_found"},
 	})
 	checkRoutes(t, d.adminHandler(cfg, metricsOK), []routeCase{
@@ -448,6 +450,7 @@ func TestSplitListenersSeparateRoutes(t *testing.T) {
 		{http.MethodGet, "/quota/pressure", http.StatusUnauthorized, "unauthenticated"},
 		{http.MethodGet, "/github/reviewer-token?repository=o/r", http.StatusNotFound, ""},
 		{http.MethodGet, "/github/reviewer-comments?repository=o/r&number=1&page=1", http.StatusNotFound, ""},
+		{http.MethodPost, "/github/reviewer-review-comments", http.StatusNotFound, ""},
 		{http.MethodPost, "/v1/responses", http.StatusNotFound, ""},
 		// The comment token is never served; the proxy writes with it.
 		{http.MethodGet, "/github/reviewer-comment-token?repository=o/r", http.StatusNotFound, ""},
@@ -508,6 +511,10 @@ func TestReviewerTokenAdmitsOnlyReviewerSubjects(t *testing.T) {
 		{"/github/reviewer-token?repository=o/r", "reviewer-token", http.StatusServiceUnavailable},
 		{"/github/reviewer-comments?repository=o/r&number=1&page=1", "connector-token", http.StatusForbidden},
 		{"/github/reviewer-comments?repository=o/r&number=1&page=1", "reviewer-token", http.StatusServiceUnavailable},
+		{"/github/reviewer-review-comments", "connector-token", http.StatusForbidden},
+		{"/github/reviewer-review-comments", "actor-token", http.StatusForbidden},
+		{"/github/reviewer-review-comments", "unknown-token", http.StatusUnauthorized},
+		{"/github/reviewer-review-comments", "reviewer-token", http.StatusServiceUnavailable},
 		{"/github/connector-token?repository=o/r", "reviewer-token", http.StatusForbidden},
 		{"/runs/reviewer", "connector-token", http.StatusForbidden},
 		{"/runs/reviewer", "actor-token", http.StatusForbidden},

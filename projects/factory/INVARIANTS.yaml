@@ -196,6 +196,7 @@ invariants:
   statement: Inline reviewer findings use COMMENT reviews and reconcile only the reviewer's own finding threads.
   mechanism:
   - projects/factory/broker/github/comments.go
+  - projects/factory/broker/github/review_comments.go
   test: //projects/factory/broker/github:github_test
   state: live
 - id: HOME-2121-1
