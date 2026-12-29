@@ -84,7 +84,7 @@ The evaluator pool is a Systrap pool with its own placement. Both classes use th
 
 | Pool class | Pools | Workers | Used for |
 | --- | --- | --- | --- |
-| KVM seed and fork | `coder-v2` (atespace `factory-r-homelab`), `reviewer-v2` (atespace `factory-r-homelab-review`) | One for `coder-v2` and two for `reviewer-v2`, always on, each with two warm seeds (Codex and Claude Code) and one active child | Frequent turns: a child forks from the seed |
+| KVM seed and fork | `coder-v2` (atespace `factory-r-homelab`), `reviewer-v2` (atespace `factory-r-homelab-review`) | Three for `coder-v2` and two for `reviewer-v2`, always on, each with two warm seeds (Codex and Claude Code) and one active child | Frequent turns: a child forks from the seed |
 | Systrap | `planner-v2`, `fable-v2`, `arbiter-v2`, `memory-audit-v2`, `storyboard-agent-v2`, `intsec-v2`, `pilot-systrap`, `t3-operator` and five Bosun pools | 0 to 3, set by an HPA | Scheduled and chat turns |
 | Evaluator | `evaluator-v2` (atespace `factory-r-homelab-evaluator`) | 0 or 1, set by an HPA | The gates of [RFC 4](../../docs/rfc-004-verification-guided-optimization.md): one benchmark at a time, on an agent node without Bazel. Its actors get a token for `factory-artifacts` only. The commands of a gate run in their own namespaces without a network (`HOME-2806-7`) |
 

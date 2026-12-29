@@ -3,9 +3,11 @@
 # "Worker pool split: KVM forks vs scale-to-zero Systrap"). Dedicated namespace
 # keeps each trust class on its own worker process and seed.
 #
-# Sized for 1 warm seed + 1 active child running Go, Python, Bazel, or
-# Playwright against limits of 6 CPU and 10Gi, with conservative scheduling
-# requests (200m CPU, 1Gi memory) for the 3-node cluster.
+# Three workers, so three coders run at the same time (FactoryOrchestratorWorkflow
+# runs up to 4 active items and FeatureWorkflow runs parallel sub-issues). Each
+# worker is sized for 2 warm seeds (Codex + Claude) + 1 active child running Go,
+# Python, Bazel, or Playwright against limits of 6 CPU and 10Gi, with
+# conservative scheduling requests (200m CPU, 1Gi memory) across the agent nodes.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -63,7 +65,7 @@ metadata:
   labels:
     workload: coder-v2
 spec:
-  replicas: 1
+  replicas: 3
   # The fork build of ateworker-gvisor, published by
   # .github/workflows/substrate-fork-images.yml at fork commit d2077e5332da.
   workerImage: ghcr.io/jomcgi-org/homelab/substrate-fork/ateworker-gvisor:fork-d2077e5332da@sha256:416914606bc0c54c530bc842b58167cb161ced7f79a082f5f4e04b5afbb7e6d1

@@ -695,7 +695,7 @@ def test_code_runner_pool_is_sized_for_both_seeds_and_seven_children() -> None:
         (
             "coder-v2",
             "substrate-coder-v2",
-            1,
+            3,
             {"cpu": "200m", "memory": "1Gi"},
             {"cpu": "6", "memory": "10Gi"},
         ),
