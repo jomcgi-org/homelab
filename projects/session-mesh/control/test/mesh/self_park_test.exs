@@ -574,7 +574,7 @@ defmodule Mesh.SelfParkTest do
             {:ok, saved} ->
               case SessionSup.hydrate(saved, opts) do
                 {:ok, _} -> true
-                {:error, :already_present} -> false
+                _ -> false
               end
 
             _ ->
