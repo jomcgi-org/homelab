@@ -13,6 +13,7 @@ import signal
 import socket
 import subprocess
 import sys
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -110,6 +111,9 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert values["tagRefresh"]["serviceAccountName"] == "ate-client"
     assert values["tagRefresh"]["tagPrefix"] == "bazel-rbe-t-"
     assert values["tagRefresh"]["keepTags"] == 1
+    # CronJob bazel-weekly-rebase does the rebase. These are safety nets.
+    assert values["tagRefresh"]["maxChainDepth"] == 500
+    assert values["tagRefresh"]["maxBaseAge"] == "168h"
     assert values["tagRefresh"]["extraEnv"] == {
         "NATIVELINK_ENDPOINT": "grpc://nativelink-trusted.nativelink.svc:50052",
     }
@@ -333,13 +337,177 @@ def test_refresh_trigger_renders_restricted_loopback_manifests() -> None:
     ]
 
 
-def test_refresh_trigger_logic_enforces_allowlist_and_single_flight() -> None:
+def test_weekly_rebase_renders_a_hardened_off_peak_cronjob() -> None:
+    out = subprocess.check_output(
+        [
+            os.environ.get("KUSTOMIZE_BIN", "kustomize"),
+            "build",
+            str(_HERE / "trigger"),
+        ],
+        text=True,
+    )
+    docs = [d for d in yaml.safe_load_all(out) if d]
+    name = "bazel-weekly-rebase"
+    labels = {"app.kubernetes.io/name": name}
+    cronjob = _one(docs, "CronJob", name)
+    assert cronjob["metadata"]["namespace"] == "ate-system"
+    assert cronjob["spec"]["schedule"] == "0 3 * * 0"
+    assert cronjob["spec"]["timeZone"] == "Etc/UTC"
+    assert cronjob["spec"]["concurrencyPolicy"] == "Forbid"
+
+    job = cronjob["spec"]["jobTemplate"]["spec"]
+    module = _trigger_module()
+    refresh_deadline = _values("values.yaml")["tagRefresh"]["activeDeadlineSeconds"]
+    assert refresh_deadline < module.REBASE_WAIT_SECONDS < job["activeDeadlineSeconds"]
+    assert job["template"]["metadata"]["labels"] == labels
+
+    # The pod differs from the trigger pod only in its command and its probes.
+    pod = job["template"]["spec"]
+    assert pod.pop("restartPolicy") == "Never"
+    (container,) = pod["containers"]
+    assert container["command"] == [
+        "python3",
+        "/opt/trigger/trigger.py",
+        "weekly-rebase",
+    ]
+    trigger = _one(docs, "StatefulSet", "bazel-refresh-trigger")
+    trigger_pod = trigger["spec"]["template"]["spec"]
+    (trigger_container,) = trigger_pod["containers"]
+    for key in ("ports", "readinessProbe", "livenessProbe"):
+        del trigger_container[key]
+    trigger_container |= {"name": container["name"], "command": container["command"]}
+    assert pod == trigger_pod
+
+    # The Service of the trigger must not select this pod.
+    service = _one(docs, "Service", "bazel-refresh-trigger")
+    assert service["spec"]["selector"] != labels
+    policy = _one(docs, "CiliumNetworkPolicy", name)["spec"]
+    trigger_policy = _one(docs, "CiliumNetworkPolicy", "bazel-refresh-trigger")["spec"]
+    assert policy == trigger_policy | {"endpointSelector": {"matchLabels": labels}}
+
+
+class _RebaseKube:
+    """The API server, with a refresh that is active for some of the polls."""
+
+    def __init__(self, active_polls: int = 0, conflicts: int = 0) -> None:
+        self.active_polls = active_polls
+        self.conflicts = conflicts
+        self.created: list[dict] = []
+        self.now = 1_798_945_202.0  # Sunday 2027-01-03 03:00:02 UTC
+        self.cronjob = {
+            "metadata": {"name": "tag-refresh", "uid": "cj-uid-123"},
+            "spec": {
+                "schedule": _values("values.yaml")["tagRefresh"]["schedule"],
+                "jobTemplate": {
+                    "spec": {
+                        "backoffLimit": 0,
+                        "template": {
+                            "spec": {
+                                "containers": [
+                                    {
+                                        "image": "runner@sha256:1",
+                                        "args": ["refresh-tag", "--keep-tags=1"],
+                                    }
+                                ]
+                            }
+                        },
+                    }
+                },
+            },
+        }
+
+    def clock(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def list_jobs(self, component: str) -> dict:
+        assert component == "tag-refresh"
+        self.active_polls -= 1
+        active = int(self.active_polls >= 0)
+        return {"items": [{"metadata": {"name": "busy"}, "status": {"active": active}}]}
+
+    def get_cronjob(self, name: str) -> dict:
+        assert name == "bazel-scaleset-ate-ci-runner-tag-refresh"
+        return self.cronjob
+
+    def create_job(self, job: dict) -> dict:
+        self.conflicts -= 1
+        if self.conflicts >= 0:
+            raise urllib.error.HTTPError("", 409, "AlreadyExists", None, None)
+        self.created.append(job)
+        return job
+
+    def rebase(self) -> str:
+        return _trigger_module().weekly_rebase(self, self.clock, self.sleep)
+
+
+def test_weekly_rebase_runs_the_refresh_job_as_its_next_scheduled_run() -> None:
+    kube = _RebaseKube()
+    # The CronJob controller gives its 03:10 run this name: minutes since epoch.
+    # It then adopts the Job, and starts no other refresh until the Job ends.
+    name = f"bazel-scaleset-ate-ci-runner-tag-refresh-{1_798_945_800 // 60}"
+    assert kube.rebase() == name
+    (job,) = kube.created
+    assert job["metadata"]["name"] == name
+    assert "generateName" not in job["metadata"]
+    (owner,) = job["metadata"]["ownerReferences"]
+    assert (owner["uid"], owner["controller"]) == ("cj-uid-123", True)
+
+    (container,) = job["spec"]["template"]["spec"]["containers"]
+    assert container["args"] == ["refresh-tag", "--keep-tags=1", "--force-rebase"]
+    # Nothing else differs from the CronJob, which stays as it was.
+    container["args"].remove("--force-rebase")
+    assert job["spec"] == kube.cronjob["spec"]["jobTemplate"]["spec"]
+
+    kube.cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0][
+        "args"
+    ].append("--force-rebase")
+    kube.rebase()
+    (container,) = kube.created[1]["spec"]["template"]["spec"]["containers"]
+    assert container["args"].count("--force-rebase") == 1
+
+
+def test_weekly_rebase_waits_for_an_active_refresh() -> None:
+    kube = _RebaseKube(active_polls=70, conflicts=1)
+    kube.rebase()
+    (job,) = kube.created
+    # 71 waits of 10 seconds end at 03:11:52, so the next run is at 03:20.
+    assert job["metadata"]["name"].endswith(f"-{1_798_946_400 // 60}")
+
+    stuck = _RebaseKube(active_polls=10**6)
+    with pytest.raises(TimeoutError, match="busy is still active"):
+        stuck.rebase()
+    assert stuck.created == []
+
+
+def test_weekly_rebase_refuses_what_it_does_not_know() -> None:
+    kube = _RebaseKube()
+    kube.cronjob["spec"]["schedule"] = "5 3 * * *"
+    with pytest.raises(ValueError, match="schedule"):
+        kube.rebase()
+
+    kube = _RebaseKube()
+    spec = kube.cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    spec["containers"][0]["args"][0] = "serve"
+    with pytest.raises(ValueError, match="serve"):
+        kube.rebase()
+    assert kube.created == []
+
+
+def _trigger_module():
     spec = importlib.util.spec_from_file_location(
         "bazel_refresh_trigger", _HERE / "trigger/trigger.py"
     )
     assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_refresh_trigger_logic_enforces_allowlist_and_single_flight() -> None:
+    mod = _trigger_module()
 
     class FakeKube:
         def __init__(self, active: int = 0) -> None:

@@ -4,14 +4,22 @@ Listens solely on 127.0.0.1:8080 inside pod bazel-refresh-trigger-0 (reached
 only via kubectl port-forward by factory-node1-sessions). Accepts zero user
 parameters: copies the fixed CronJob spec.jobTemplate verbatim and enforces
 single-flight against active Jobs for that component.
+
+`trigger.py weekly-rebase` is the one-shot mode of CronJob bazel-weekly-rebase.
+It runs the tag-refresh jobTemplate once with --force-rebase, so the weekly
+rebase has no copy of the image, arguments or volumes that can drift.
 """
 
 from __future__ import annotations
 
+import copy
 import http.server
 import json
 import os
+import re
 import ssl
+import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -35,6 +43,11 @@ ALLOWED_TRIGGERS: dict[str, tuple[str, str]] = {
         "seed-refresh",
     ),
 }
+
+# Longer than activeDeadlineSeconds of a tag refresh (4500), and shorter than
+# that of CronJob bazel-weekly-rebase (6000).
+REBASE_WAIT_SECONDS = 5400
+REBASE_POLL_SECONDS = 10
 
 
 def build_manual_job(cronjob: dict, cronjob_name: str) -> dict:
@@ -66,6 +79,35 @@ def build_manual_job(cronjob: dict, cronjob_name: str) -> dict:
         },
         "spec": tpl["spec"],
     }
+
+
+def next_slot(schedule: str, now: float) -> int:
+    """Return the next run of a `*/N * * * *` schedule, in minutes since epoch."""
+    match = re.fullmatch(r"\*/(\d+) \* \* \* \*", schedule)
+    if match is None or 60 % int(match[1]):
+        raise ValueError(f"cannot compute the next run of schedule {schedule!r}")
+    step = int(match[1])
+    return (int(now // 60) // step + 1) * step
+
+
+def build_rebase_job(cronjob: dict, cronjob_name: str, now: float) -> dict:
+    """Build the tag-refresh Job with --force-rebase, as the next scheduled run.
+
+    The CronJob controller names each Job after its scheduled minute. At that
+    minute it finds this Job, puts it in status.active, and starts no other
+    refresh until it ends (concurrencyPolicy: Forbid). A refresh of the old
+    chain that ends after the rebase would otherwise replace the new tag.
+    """
+    job = copy.deepcopy(build_manual_job(cronjob, cronjob_name))
+    del job["metadata"]["generateName"]
+    slot = next_slot(cronjob["spec"]["schedule"], now)
+    job["metadata"]["name"] = f"{cronjob_name}-{slot}"
+    (container,) = job["spec"]["template"]["spec"]["containers"]
+    if container["args"][0] != "refresh-tag":
+        raise ValueError(f"unexpected command {container['args'][0]!r}")
+    if "--force-rebase" not in container["args"]:
+        container["args"].append("--force-rebase")
+    return job
 
 
 def has_active_job(job_list: dict) -> str | None:
@@ -146,6 +188,29 @@ def trigger_cronjob(client: KubeClient, path: str) -> tuple[int, dict]:
     }
 
 
+def weekly_rebase(client: KubeClient, clock=time.time, sleep=time.sleep) -> str:
+    """Create the rebase Job when no tag refresh is active. Return its name."""
+    cronjob_name, component = ALLOWED_TRIGGERS["/trigger/tag-refresh"]
+    deadline = clock() + REBASE_WAIT_SECONDS
+    while True:
+        blocker = has_active_job(client.list_jobs(component))
+        if blocker is None:
+            job = build_rebase_job(
+                client.get_cronjob(cronjob_name), cronjob_name, clock()
+            )
+            try:
+                return client.create_job(job)["metadata"]["name"]
+            except urllib.error.HTTPError as exc:
+                if exc.code != 409:
+                    raise
+                # The scheduled run took this slot first.
+                blocker = job["metadata"]["name"]
+        if clock() >= deadline:
+            raise TimeoutError(f"tag refresh {blocker} is still active")
+        print(f"waiting for {blocker}", flush=True)
+        sleep(REBASE_POLL_SECONDS)
+
+
 def make_handler(client: KubeClient):
     class TriggerHandler(http.server.BaseHTTPRequestHandler):
         def _send(self, code: int, payload: dict) -> None:
@@ -193,4 +258,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["weekly-rebase"]:
+        print(f"created {weekly_rebase(KubeClient())}")
+    else:
+        main()

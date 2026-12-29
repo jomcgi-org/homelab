@@ -177,3 +177,104 @@ spec:
         - ports:
             - port: "6443"
               protocol: TCP
+---
+# Clean generation-1 rebase of the warm tag chain, off-peak on Sunday. It reads
+# CronJob bazel-scaleset-ate-ci-runner-tag-refresh and creates its Job with
+# --force-rebase added, after the refresh that is active has ended.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: bazel-weekly-rebase
+  namespace: ate-system
+  labels:
+    app.kubernetes.io/name: bazel-weekly-rebase
+spec:
+  schedule: "0 3 * * 0"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 6000
+      template:
+        metadata:
+          labels:
+            # Not bazel-refresh-trigger: the Service of that name selects it.
+            app.kubernetes.io/name: bazel-weekly-rebase
+        spec:
+          restartPolicy: Never
+          serviceAccountName: bazel-refresh-trigger
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: weekly-rebase
+              image: docker.io/library/python:3.13-alpine3.22@sha256:e81548ac35b07a3bd4805f275107592ef458b1e893c0e04d45aedaa19416cca5
+              command:
+                - python3
+                - /opt/trigger/trigger.py
+                - weekly-rebase
+              env:
+                - name: POD_NAMESPACE
+                  value: ate-system
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 64Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: script
+                  mountPath: /opt/trigger
+                  readOnly: true
+                - name: kube-api-access
+                  mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+                  readOnly: true
+          volumes:
+            - name: script
+              configMap:
+                name: bazel-refresh-trigger
+            - name: kube-api-access
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      expirationSeconds: 3600
+                      path: token
+                  - configMap:
+                      name: kube-root-ca.crt
+                      items:
+                        - key: ca.crt
+                          path: ca.crt
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: bazel-weekly-rebase
+  namespace: ate-system
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: bazel-weekly-rebase
+  ingress: []
+  egress:
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP

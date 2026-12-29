@@ -217,8 +217,13 @@ tagRefresh:
   # Eagerly prune superseded tags from Substrate and S3 right after the new tag
   # passes /healthz (pruneTags still skips any tag referenced by active actors).
   keepTags: 1
-  maxChainDepth: 24
-  maxBaseAge: "24h"
+  # Safety nets only. A rebase starts from an empty /bazel-out and takes 15 to 35
+  # minutes, so CronJob bazel-weekly-rebase (trigger/) does it off-peak on
+  # Sunday, and bazel-warm.sh prunes the snapshot between rebases. 500
+  # refreshes are 3.5 days of a commit every 10 minutes. With keepTags: 1 the
+  # chain age is only the age of its newest tag, so maxBaseAge rarely applies.
+  maxChainDepth: 500
+  maxBaseAge: "168h"
   warmTimeout: "45m"
   suspendTimeout: "15m"
   tagWait: "5m"
