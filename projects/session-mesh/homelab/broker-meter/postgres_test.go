@@ -279,18 +279,25 @@ func TestPostgresDailyRefill(t *testing.T) {
 	}
 	const usd = 1_000_000
 
-	// The migration gave each seeded account its first funding as the budget.
+	// The migrations gave each seeded account its daily budget.
 	var seeded, wrong int
-	// The live-apps account came later, with a budget of its own.
-	if err := db.QueryRow(`SELECT count(*), count(*) FILTER (WHERE daily_budget <> 100000000 AND path <> 'tenant=homelab/atespace=live-apps')
- FROM factory_v2.mesh_meter_accounts WHERE path LIKE 'tenant=homelab%'`).Scan(&seeded, &wrong); err != nil || seeded == 0 || wrong != 0 {
+	if err := db.QueryRow(`SELECT count(*), count(*) FILTER (WHERE daily_budget <> CASE path
+		WHEN 'tenant=homelab' THEN 1000000000
+		WHEN 'tenant=homelab/zone=reviewer' THEN 500000000
+		WHEN 'tenant=homelab/atespace=factory-r-homelab-review' THEN 500000000
+		WHEN 'tenant=homelab/zone=coder' THEN 250000000
+		WHEN 'tenant=homelab/atespace=factory-r-homelab' THEN 250000000
+		WHEN 'tenant=homelab/factory-pool' THEN 250000000
+		WHEN 'tenant=homelab/atespace=live-apps' THEN 25000000
+		ELSE 100000000
+	END) FROM factory_v2.mesh_meter_accounts WHERE path LIKE 'tenant=homelab%'`).Scan(&seeded, &wrong); err != nil || seeded == 0 || wrong != 0 {
 		t.Fatalf("seeded=%d wrong=%d err=%v", seeded, wrong, err)
 	}
 	// The zone account gets a budget. The tenant account of t1 stays without one.
 	const budgeted, unbudgeted = "tenant=t1/zone=coder", "tenant=t1"
 	exec(`UPDATE factory_v2.mesh_meter_accounts SET daily_budget=500 WHERE path=$1`, budgeted)
 	exec(`UPDATE factory_v2.mesh_meter_accounts SET used=$1 WHERE path='tenant=homelab'`, 60*usd)
-	exec(`UPDATE factory_v2.mesh_meter_accounts SET funded=$1,used=$2 WHERE path='tenant=homelab/zone=reviewer'`, 500*usd, 10*usd)
+	exec(`UPDATE factory_v2.mesh_meter_accounts SET funded=$1,used=$2 WHERE path='tenant=homelab/zone=reviewer'`, 900*usd, 10*usd)
 	b := replica()
 	q := request()
 	q.MinUnits = 40
@@ -304,7 +311,7 @@ func TestPostgresDailyRefill(t *testing.T) {
 			t.Fatalf("same-day refill at %s = %d", now, n)
 		}
 	}
-	want("tenant=homelab", account{100 * usd, 60 * usd})
+	want("tenant=homelab", account{1000 * usd, 60 * usd})
 	want(budgeted, account{500, 40})
 
 	// The next UTC day.
@@ -313,9 +320,9 @@ func TestPostgresDailyRefill(t *testing.T) {
 	if n := testutil.ToFloat64(b.metrics.refills); n != float64(seeded+1) {
 		t.Fatalf("refilled rows = %v, want %d", n, seeded+1)
 	}
-	want("tenant=homelab", account{160 * usd, 60 * usd})
-	want("tenant=homelab/zone=coder", account{100 * usd, 0})
-	want("tenant=homelab/zone=reviewer", account{500 * usd, 10 * usd})
+	want("tenant=homelab", account{1060 * usd, 60 * usd})
+	want("tenant=homelab/zone=coder", account{250 * usd, 0})
+	want("tenant=homelab/zone=reviewer", account{900 * usd, 10 * usd})
 	want(budgeted, account{540, 40})
 	want(unbudgeted, account{500, 40})
 	var stamped bool
