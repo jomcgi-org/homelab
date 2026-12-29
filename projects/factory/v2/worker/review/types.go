@@ -112,6 +112,9 @@ type PrepareReviewInput struct {
 	EarlierGroups []string `json:"earlier_groups,omitempty"`
 	// RejectedReviewID is a stored review that VerifyAndPublishReview rejected.
 	RejectedReviewID string `json:"rejected_review_id,omitempty"`
+	// TurnBasisHash is the basis of a finished turn that the run still has to
+	// publish. That turn keeps its reviewer when the quota changes.
+	TurnBasisHash string `json:"turn_basis_hash,omitempty"`
 }
 
 // PrepareReviewResult is the compact (< 4 KiB) receipt returned by PrepareReview.
@@ -240,6 +243,7 @@ type VerifyAndPublishInput struct {
 	ManifestSHA256       string   `json:"manifest_sha256,omitempty"`
 	TurnOutcome          string   `json:"turn_outcome,omitempty"`
 	ReviewerModel        string   `json:"reviewer_model,omitempty"`
+	ReviewerCLI          string   `json:"reviewer_cli,omitempty"`
 	ReviewerRole         string   `json:"reviewer_role,omitempty"`
 	LastReviewedHeadSHA  string   `json:"last_reviewed_head_sha,omitempty"`
 	FirstReviewedHeadSHA string   `json:"first_reviewed_head_sha,omitempty"`

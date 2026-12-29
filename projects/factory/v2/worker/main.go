@@ -737,9 +737,21 @@ func buildReviewApplyActivities(cfg roles.Config) *review.ReviewApplyActivities 
 			TokenFile: cfg.ArtifactsTokenFile,
 		}
 	}
+	// The tiers are for Claude: another CLI has one model for each PR.
+	var codeModel string
+	if strings.EqualFold(cfg.ReviewerCLI, "claude") {
+		codeModel = review.CodeReviewModel
+	}
 	var claudeQuota review.ClaudeQuota
+	var fallback *review.CodexFallback
 	if brokerBase := strings.TrimRight(strings.TrimSpace(cfg.BrokerURL), "/"); cfg.ReviewQuotaPause && brokerBase != "" {
-		claudeQuota = &liveBrokerQuotaClient{BaseURL: brokerBase, TokenFile: cfg.BrokerTokenFile}
+		quota := &liveBrokerQuotaClient{BaseURL: brokerBase, TokenFile: cfg.BrokerTokenFile}
+		claudeQuota = quota
+		fallback = &review.CodexFallback{
+			Template: review.CodexFallbackTemplate,
+			Model:    review.CodexFallbackModel,
+			Quota:    quota,
+		}
 	}
 	var modelVerifier review.ModelVerifier
 	if strings.TrimSpace(cfg.ModelVerifierURL) != "" {
@@ -769,6 +781,8 @@ func buildReviewApplyActivities(cfg roles.Config) *review.ReviewApplyActivities 
 		ReviewerPool:      cfg.ReviewerPool,
 		ReviewerModel:     cfg.ReviewerModel,
 		ReviewerCLI:       cfg.ReviewerCLI,
+		CodeReviewerModel: codeModel,
+		CodexFallback:     fallback,
 		Policy: review.GatePolicy{
 			HumanApprovers:        cfg.HumanApprovers,
 			HumanGatePaths:        cfg.HumanGatePaths,

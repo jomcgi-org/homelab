@@ -111,8 +111,18 @@ func TestBuildReviewApplyActivitiesWiring(t *testing.T) {
 	if !buildReviewApplyActivities(cfg).FullCheckout {
 		t.Fatal("FullCheckout is off, but the config has it on")
 	}
+	if acts.CodeReviewerModel != "" {
+		t.Fatalf("CodeReviewerModel = %q for a Codex reviewer, want none", acts.CodeReviewerModel)
+	}
+	if f := acts.CodexFallback; f == nil || f.Template != "reviewer-v2-r12" || f.Model != "gpt-6.3-astra" || f.Quota != review.CodexQuota(quota) {
+		t.Fatalf("CodexFallback = %+v, want the warm Codex seed", f)
+	}
+	cfg.ReviewerCLI, cfg.ReviewerModel = "claude", "claude-sonnet-5-5"
+	if tiers := buildReviewApplyActivities(cfg); tiers.CodeReviewerModel != "claude-opus-5-6" || tiers.ReviewerModel != "claude-sonnet-5-5" {
+		t.Fatalf("the models are %q for code and %q for Renovate", tiers.CodeReviewerModel, tiers.ReviewerModel)
+	}
 	cfg.ReviewQuotaPause = false
-	if off := buildReviewApplyActivities(cfg); off.ClaudeQuota != nil {
+	if off := buildReviewApplyActivities(cfg); off.ClaudeQuota != nil || off.CodexFallback != nil {
 		t.Fatalf("ClaudeQuota = %+v while the pause is off, want none", off.ClaudeQuota)
 	}
 

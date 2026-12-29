@@ -532,8 +532,8 @@ func (w *world) turnEnds(turnID string, err error) {
 // and the release of a row that does not exist does nothing.
 
 func (w worldRunner) AcquireReviewSlot(_ context.Context, in activities.AcquireReviewSlotInput) (activities.AcquireReviewSlotResult, error) {
-	if in.MaxConcurrency != 1 {
-		w.broken("a review asks for one of %d places, and %s has room for one", in.MaxConcurrency, in.PoolKey)
+	if in.MaxConcurrency != 2 {
+		w.broken("a review asks for one of %d places, and %s has room for two", in.MaxConcurrency, in.PoolKey)
 	}
 	return activities.AcquireReviewSlotResult{Admitted: true, AdmissionID: in.AdmissionID, State: "admitted"}, w.call("slot.acquire", func() error {
 		switch w.slots[in.AdmissionID] {

@@ -643,8 +643,8 @@ func TestPRReviewWorkflowUsesPreparedRuntimeDefaultsAndSafeFallbacks(t *testing.
 		if gotAdmit.PoolKey != "reviewer-v2-custom-pool" {
 			t.Fatalf("AcquireReviewSlot PoolKey = %q, want reviewer-v2-custom-pool", gotAdmit.PoolKey)
 		}
-		if gotAdmit.MaxConcurrency != 1 {
-			t.Fatalf("AcquireReviewSlot MaxConcurrency = %d, want the one place of the pool", gotAdmit.MaxConcurrency)
+		if gotAdmit.MaxConcurrency != 2 {
+			t.Fatalf("AcquireReviewSlot MaxConcurrency = %d, want the two places of the pool", gotAdmit.MaxConcurrency)
 		}
 		if gotReserve.Atespace != "factory-r-homelab-custom" ||
 			gotReserve.ActorTemplate != "reviewer-v2-r9" ||
@@ -658,7 +658,7 @@ func TestPRReviewWorkflowUsesPreparedRuntimeDefaultsAndSafeFallbacks(t *testing.
 		if gotCreate.Atespace != "factory-r-homelab-custom" || gotCreate.ActorTemplate != "reviewer-v2-r9" {
 			t.Fatalf("unexpected CreateActorInput from prep defaults: %+v", gotCreate)
 		}
-		if gotPublish.PoolKey != "reviewer-v2-custom-pool" || gotPublish.ReviewerModel != "gpt-5.4" {
+		if gotPublish.PoolKey != "reviewer-v2-custom-pool" || gotPublish.ReviewerModel != "gpt-5.4" || gotPublish.ReviewerCLI != "claude" {
 			t.Fatalf("unexpected VerifyAndPublishInput from prep defaults: %+v", gotPublish)
 		}
 		env.AssertExpectations(t)
@@ -725,7 +725,7 @@ func TestPRReviewWorkflowUsesPreparedRuntimeDefaultsAndSafeFallbacks(t *testing.
 			gotReserve.ActorTemplate != "reviewer-v2-claude-r13" ||
 			gotReserve.Pool != "reviewer-v2" ||
 			gotReserve.Assignment == nil ||
-			gotReserve.Assignment.CLI != "codex" ||
+			gotReserve.Assignment.CLI != "claude" ||
 			gotReserve.Assignment.MaxLifetimeSeconds != 900 {
 			t.Fatalf("unexpected safe defaults on ReserveGrantInput: %+v", gotReserve)
 		}

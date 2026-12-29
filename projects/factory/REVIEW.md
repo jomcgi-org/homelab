@@ -61,8 +61,13 @@ All rules in this section are critical.
 - **Reviewer isolation.** A checkout can have hooks, MCP servers and skills. A
   Claude reviewer therefore starts with `--setting-sources user`,
   `--strict-mcp-config` and without Bash, Edit, Write and NotebookEdit
-  (`v2/turn-agent/runner.go`). A Codex reviewer has none of these limits, so a
-  change of `v2.review.cli` to `codex` needs a replacement for them.
+  (`v2/turn-agent/runner.go`). Codex has no such flags, and it loads
+  `AGENTS.md`, skills and settings from its workspace. A Codex reviewer
+  therefore gets only the changed files, never the repository, and no file that
+  controls an agent. A PR that changes such a file gets no Codex fallback and
+  waits for Claude (`controlsAgent` in `v2/worker/review/reviewers.go`). Codex
+  keeps its shell. gVisor, the egress policy and the grant hold it, and its
+  actor has no credential.
 - **Egress of a turn.** A factory turn reaches `factory-artifacts` and
   `factory-broker`, and `session-mesh` from the atespaces in deploy values. A
   new host needs its own rule in `v2/worker/activities/activities.go` and a

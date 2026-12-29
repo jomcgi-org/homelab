@@ -37,7 +37,12 @@ var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // stageWorkspace stages the files that the reviewer reads: with FullCheckout the
 // whole repository at the head of the PR, and else the changed files only. Both
 // have the diff in .factory-review/pr.patch, but for a change that ownsReviewDir.
-func (a *ReviewApplyActivities) stageWorkspace(ctx context.Context, turnID, owner, repo string, pr *PullRequest, mergeBase string, files []PullRequestFile) ([]activities.InputRef, error) {
+//
+// Codex loads AGENTS.md, skills and settings from its workspace, and no flag of
+// turn-agent stops that. So a Codex reviewer never gets the repository, and no
+// file of the change that controls an agent. The review of such a change then
+// fails its coverage check.
+func (a *ReviewApplyActivities) stageWorkspace(ctx context.Context, turnID, cli, owner, repo string, pr *PullRequest, mergeBase string, files []PullRequestFile) ([]activities.InputRef, error) {
 	var refs []activities.InputRef
 	put := func(name string, data []byte, contentType string) error {
 		if len(data) == 0 {
@@ -51,7 +56,10 @@ func (a *ReviewApplyActivities) stageWorkspace(ctx context.Context, turnID, owne
 		return nil
 	}
 
-	if !a.FullCheckout || (strings.TrimSpace(a.BaseRepoDir) == "" && a.Tokens == nil) {
+	if isCodex(cli) {
+		files = slices.DeleteFunc(slices.Clone(files), controlsAgent)
+	}
+	if isCodex(cli) || !a.FullCheckout || (strings.TrimSpace(a.BaseRepoDir) == "" && a.Tokens == nil) {
 		archive, err := a.buildReviewWorkspaceArchive(ctx, owner, repo, pr.HeadSHA, files)
 		if err != nil {
 			return nil, fmt.Errorf("build untracked.tar.gz: %w", err)

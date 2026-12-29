@@ -81,6 +81,7 @@ type worldTurn struct {
 	blind   bool // a changed file was not in the workspace
 	failed  bool // the run knows that the turn gave no report
 	stored  bool // factory-artifacts has the review
+	codex   bool // Codex reviews, and it needs no Claude quota
 }
 
 func (t *worldTurn) reviewed() bool {
@@ -156,6 +157,9 @@ type reviewWorld struct {
 	// of it at the next probe.
 	warned          bool
 	warnedAt, lifts time.Time
+	// spare says that Codex has quota for a review that Claude cannot do.
+	spare bool
+	seeds []string // the actor templates of the turns
 
 	// The model. truth has the first accepted review of each input, and tried
 	// has the end of each turn that gave no report. The end of a run forgets
@@ -407,6 +411,9 @@ func (w *reviewWorld) ClaudeShedUntil(context.Context, string) time.Time {
 	return time.Time{}
 }
 
+// AllowCodex says if Codex can take the turns of Claude.
+func (w *reviewWorld) AllowCodex(context.Context, int) (bool, string) { return w.spare, "" }
+
 // hasQuota is the first call of a turn. It takes the probe.
 func (w *reviewWorld) hasQuota() bool {
 	if !w.warned {
@@ -423,7 +430,7 @@ func (w *reviewWorld) hasQuota() bool {
 
 // waitsForQuota says that the PR needs a turn, and that the broker has a warning.
 func (w *reviewWorld) waitsForQuota() bool {
-	return w.warned && w.state == "open" && w.truth[w.input()] == nil
+	return w.warned && !w.spare && w.state == "open" && w.truth[w.input()] == nil
 }
 
 func (w *reviewWorld) nextTick() time.Time { return w.now().Truncate(worldTick).Add(worldTick) }
@@ -769,7 +776,12 @@ func (w *reviewWorld) startTurn(in activities.AcquireReviewSlotInput) {
 }
 
 func (w *reviewWorld) assignTurn(in activities.ReserveGrantInput) {
-	w.turns[in.TurnID].targets = in.Assignment.TargetFiles
+	t := w.turns[in.TurnID]
+	t.targets, t.codex = in.Assignment.TargetFiles, in.Assignment.CLI == "codex"
+	w.seeds = append(w.seeds, in.ActorTemplate)
+	if want := map[bool]string{false: "model", true: "codex-model"}[t.codex]; in.Assignment.Model != want || !slices.Equal(in.ModelAllowlist, []string{want}) {
+		w.broken("the turn of %q gets the model %q and a grant for %v, want %q", in.Assignment.CLI, in.Assignment.Model, in.ModelAllowlist, want)
+	}
 }
 
 func (w *reviewWorld) stopTurn(_, reason string) {
@@ -813,7 +825,7 @@ func (w *reviewWorld) startModel(id string) error {
 	if w.models++; w.model != nil {
 		t.result = w.model(w.models)
 	}
-	if !w.hasQuota() {
+	if !t.codex && !w.hasQuota() {
 		t.result = "shed"
 	}
 	w.note("model: turn %d starts, and it ends with %q", w.models, t.result)
@@ -898,6 +910,20 @@ func (w *reviewWorld) endTurn(id string) error {
 		t.result = "clean"
 	}
 
+	// turn-agent knows the Read calls of Claude Code only. The commands of Codex
+	// are in its transcript.
+	var transcript bytes.Buffer
+	if t.codex {
+		gz := gzip.NewWriter(&transcript)
+		for _, f := range coverage.InspectedFiles {
+			_, _ = gz.Write(append(w.json(obj{"type": "item.completed", "item": obj{
+				"type": "command_execution", "command": "/bin/bash -lc \"cat -- '/workspace/" + f + "'\"", "exit_code": 0, "status": "completed",
+			}}), '\n'))
+		}
+		_ = gz.Close()
+		coverage = review.CoverageReport{Status: "blind", TargetFiles: t.targets, SkippedFiles: t.targets}
+	}
+
 	report := review.ReviewReport{Summary: "Done.", Findings: []review.Finding{}}
 	if t.result != "defects" && t.result != "forgets" {
 		report.Previous = []review.PreviousAccount{{ID: "a.go:bug", Status: review.StatusFixed}}
@@ -914,7 +940,15 @@ func (w *reviewWorld) endTurn(id string) error {
 	if t.result == "broken" {
 		text = []byte("No findings.")
 	}
-	manifest := review.TurnManifest{TurnID: id, HeadSHA: t.head}
+	manifest := review.TurnManifest{TurnID: id, HeadSHA: t.head, CLI: "claude"}
+	put := func(name string, data []byte) {
+		w.blob[id+"/"+name] = data
+		manifest.Artifacts = append(manifest.Artifacts, review.ArtifactEntry{Name: name, SHA256: fmt.Sprintf("%x", sha256.Sum256(data)), Size: int64(len(data))})
+	}
+	if t.codex {
+		manifest.CLI = "codex"
+		put("transcript.jsonl.gz", transcript.Bytes())
+	}
 	if t.exits() {
 		text, manifest.ExitCode = []byte("The model provider is down."), 1
 	}
@@ -925,9 +959,7 @@ func (w *reviewWorld) endTurn(id string) error {
 		name string
 		body any
 	}{{"result.json", review.TurnResult{TurnID: id, FinalText: string(text)}}, {"coverage.json", coverage}} {
-		data := w.json(f.body)
-		w.blob[id+"/"+f.name] = data
-		manifest.Artifacts = append(manifest.Artifacts, review.ArtifactEntry{Name: f.name, SHA256: fmt.Sprintf("%x", sha256.Sum256(data)), Size: int64(len(data))})
+		put(f.name, w.json(f.body))
 	}
 	w.blob[id+"/manifest.json"] = w.json(manifest)
 	return nil
@@ -1010,11 +1042,18 @@ func (w *reviewWorld) run(sig workflows.PRHeadSignal) {
 	for {
 		env := w.newEnv(w.start)
 		env.RegisterWorkflow(workflows.PRReviewWorkflow)
+		// Without spare quota the calls are the ones of a worker without a fallback,
+		// so a seed keeps its trace.
+		var fallback *review.CodexFallback
+		if w.spare {
+			fallback = &review.CodexFallback{Template: "reviewer-v2-r12", Model: "codex-model", Quota: w}
+		}
 		env.RegisterActivity(&review.ReviewApplyActivities{
 			GitHubReader: github, GitHubWriter: github, Now: env.Now,
 			Artifacts:     &review.HTTPArtifactsStore{BaseURL: "http://artifacts", HTTPClient: client},
 			ModelVerifier: &review.HTTPModelVerifier{Endpoint: "http://verifier/verify", HTTPClient: client},
 			ClaudeQuota:   w,
+			CodexFallback: fallback,
 			ReviewerModel: "model", ReviewerCLI: "claude",
 			Policy: review.GatePolicy{
 				HumanApprovers: []string{worldPerson}, TrustedCommenters: []string{worldPerson},

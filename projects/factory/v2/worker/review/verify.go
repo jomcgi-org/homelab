@@ -93,6 +93,9 @@ func (b *VerifiedTurnBundle) CheckCommit(headSHA, treeSHA string) error {
 //  5. Parses the structured ReviewReport JSON from result.json, stripping any agent-supplied
 //     service-only Kind overrides.
 //
+// For a Codex turn, step 4 also counts the files that the commands in the verified
+// transcript opened (codexCoverage).
+//
 // A failed read that is not a missing blob is an outage.
 func VerifyTurnBundle(
 	ctx context.Context,
@@ -190,6 +193,9 @@ func VerifyTurnBundle(
 	var coverage CoverageReport
 	if err := json.Unmarshal(covRaw, &coverage); err != nil {
 		return nil, fmt.Errorf("parse coverage.json: %w", err)
+	}
+	if isCodex(manifest.CLI) {
+		coverage = codexCoverage(coverage, blobs[transcriptBlob])
 	}
 	if err := ValidateCoverage(coverage, expectedTargetFiles); err != nil {
 		return nil, err
