@@ -241,6 +241,10 @@ v2:
   workers:
     authorRunner:
       censusPools:
+        - atespace: factory-r-homelab
+          poolNamespace: substrate-coder-v2-systrap
+          pool: coder-v2-systrap
+          spare: 0
         - atespace: factory-r-homelab-orchestrator
           poolNamespace: substrate-orchestrator-v2
           pool: orchestrator-v2
@@ -300,6 +304,12 @@ v2:
         - atespace: live-apps
           poolNamespace: live-apps
           pool: live-apps
+          spare: 0
+    reviewerRunner:
+      censusPools:
+        - atespace: factory-r-homelab-review
+          poolNamespace: substrate-reviewer-v2-systrap
+          pool: reviewer-v2-systrap
           spare: 0
     intsecRunner:
       censusPools:

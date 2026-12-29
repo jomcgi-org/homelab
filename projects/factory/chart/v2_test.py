@@ -482,6 +482,12 @@ def test_v2_workers_distinct_identities_and_trust_boundaries() -> None:
                 for t in cfg["censusTargets"]
             } == {
                 (
+                    "factory-r-homelab",
+                    "substrate-coder-v2-systrap",
+                    "coder-v2-systrap",
+                    0,
+                ),
+                (
                     "factory-r-homelab-orchestrator",
                     "substrate-orchestrator-v2",
                     "orchestrator-v2",
@@ -532,6 +538,15 @@ def test_v2_workers_distinct_identities_and_trust_boundaries() -> None:
                 ("t3-operator", "t3-operator", "t3-operator", 0),
                 ("live-apps", "live-apps", "live-apps", 0),
             }
+        if role == "reviewer-runner":
+            assert cfg["censusTargets"] == [
+                {
+                    "atespace": "factory-r-homelab-review",
+                    "poolNamespace": "substrate-reviewer-v2-systrap",
+                    "pool": "reviewer-v2-systrap",
+                    "spare": 0,
+                }
+            ]
         if role == "intsec-runner":
             assert cfg["censusTargets"] == [
                 {
