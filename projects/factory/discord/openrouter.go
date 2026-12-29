@@ -18,16 +18,22 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
+	"github.com/jomcgi/homelab/projects/factory/discord/turnplace"
 )
 
-// An OpenRouter turn is one Chat Completions call from the bridge itself
-// (HOME-2799): no actor, no command-line client and no tools.
+// An OpenRouter turn is a Chat Completions call from the bridge itself
+// (HOME-2799): no actor and no command-line client.
 //
 //	bridge -> system prompt + prompt -> OpenRouter -> pinned provider -> model
 //	bridge <- answer, tokens and cost <-
 //
-// The model gets text and returns text, so Discord text can change what an
-// answer says and nothing else.
+// Without tools, the model gets text and returns text in one call, so Discord
+// text can change what an answer says and nothing else. Only a turn in an open
+// channel of a linked server gets tools, and only the peer tools (HOME-2791):
+//
+//	call with tools -> tool calls -> Bridge.callPeerTool -> results -> next call
+//	                -> text: the answer
+//	last call, tool_choice: none -> text: the answer
 
 // OpenRouterBase is OpenRouter's API.
 const OpenRouterBase = "https://openrouter.ai/api/v1"
@@ -35,6 +41,14 @@ const OpenRouterBase = "https://openrouter.ai/api/v1"
 const (
 	// openRouterTimeout bounds one call, with the model's reasoning.
 	openRouterTimeout = 2 * time.Minute
+	// openRouterToolTimeout bounds a whole turn with the peer tools, all its
+	// calls and tools included.
+	openRouterToolTimeout = 3 * time.Minute
+	// maxOpenRouterToolSteps bounds the model calls of a turn with the peer
+	// tools. The last one sets tool_choice "none", so it gives an answer.
+	maxOpenRouterToolSteps = 6
+	// maxOpenRouterToolCallsPerStep bounds the tools that run for one message.
+	maxOpenRouterToolCallsPerStep = 4
 	// openRouterMaxTokens is the default output limit. Reasoning counts in it, so
 	// a low limit can leave no room for the answer.
 	openRouterMaxTokens = 8192
@@ -51,6 +65,8 @@ type OpenRouterConfig struct {
 	MaxTokens int                `json:"maxTokens,omitempty"`
 	Reasoning bool               `json:"reasoning,omitempty"`
 	Provider  OpenRouterProvider `json:"provider"`
+	// Peers gives the peer tools (peers.go) to the turns of linked servers.
+	Peers bool `json:"peers,omitempty"`
 }
 
 // OpenRouterProvider pins the providers that may serve the model. It has no
@@ -84,29 +100,74 @@ func (c OpenRouterConfig) maxTokens() int {
 	return c.MaxTokens
 }
 
-// OpenRouterAgent answers each turn with one Chat Completions call.
+// OpenRouterAgent answers each turn with one Chat Completions call, or with a
+// few when the turn has the peer tools.
 type OpenRouterAgent struct {
 	Config  OpenRouterConfig
 	BaseURL string // OpenRouterBase when empty
 	// KeyFile holds the API key. Each call reads it, so a rotated key applies
 	// without a restart.
 	KeyFile string
-	Timeout time.Duration // openRouterTimeout when zero
+	// Timeout bounds a turn. Zero is openRouterTimeout, or openRouterToolTimeout
+	// for a turn with the peer tools.
+	Timeout time.Duration
 	HTTP    *http.Client
+	// Peers runs the peer tools; nil gives no turn a tool. It is always nil for
+	// the agent that answers another server, so an ask starts no further ask.
+	// invariant: HOME-2791-2
+	Peers *Bridge
 }
 
 type openRouterRequest struct {
-	Model     string               `json:"model"`
-	Messages  []openRouterMessage  `json:"messages"`
-	MaxTokens int                  `json:"max_tokens"`
-	Reasoning *openRouterReasoning `json:"reasoning,omitempty"`
-	Provider  openRouterRouting    `json:"provider"`
+	Model      string               `json:"model"`
+	Messages   []openRouterMessage  `json:"messages"`
+	Tools      []openRouterTool     `json:"tools,omitempty"`
+	ToolChoice string               `json:"tool_choice,omitempty"`
+	MaxTokens  int                  `json:"max_tokens"`
+	Reasoning  *openRouterReasoning `json:"reasoning,omitempty"`
+	Provider   openRouterRouting    `json:"provider"`
 }
 
 type openRouterMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role string `json:"role"`
+	// Content is a string, or the content of an earlier response as it came,
+	// which is null beside most tool calls.
+	Content    any                  `json:"content"`
+	ToolCalls  []openRouterToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string               `json:"tool_call_id,omitempty"`
+	// ReasoningDetails goes back unchanged, so a reasoning model continues its
+	// thoughts after a tool call.
+	ReasoningDetails json.RawMessage `json:"reasoning_details,omitempty"`
 }
+
+type openRouterTool struct {
+	Type     string             `json:"type"`
+	Function openRouterFunction `json:"function"`
+}
+
+type openRouterFunction struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Parameters  json.RawMessage `json:"parameters"`
+}
+
+type openRouterToolCall struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+// openRouterPeerTools is PeerTools in the form of a Chat Completions request.
+var openRouterPeerTools = func() []openRouterTool {
+	var tools []openRouterTool
+	for _, t := range PeerTools {
+		tools = append(tools, openRouterTool{Type: "function", Function: openRouterFunction{t.Name, t.Description, t.InputSchema}})
+	}
+	return tools
+}()
 
 type openRouterReasoning struct {
 	Enabled bool `json:"enabled"`
@@ -121,7 +182,7 @@ type openRouterRouting struct {
 func (c OpenRouterConfig) request(prompt string) openRouterRequest {
 	r := openRouterRequest{
 		Model:     c.Model,
-		Messages:  []openRouterMessage{{"system", c.SystemPrompt}, {"user", prompt}},
+		Messages:  []openRouterMessage{{Role: "system", Content: c.SystemPrompt}, {Role: "user", Content: prompt}},
 		MaxTokens: c.maxTokens(),
 		Provider: openRouterRouting{
 			Only:           c.Provider.Only,
@@ -147,15 +208,19 @@ type openRouterError struct {
 }
 
 type openRouterResponse struct {
-	Choices []struct {
-		FinishReason string `json:"finish_reason"`
-		Message      struct {
-			Content json.RawMessage `json:"content"`
-			Refusal string          `json:"refusal"`
-		} `json:"message"`
-		Error *openRouterError `json:"error"`
-	} `json:"choices"`
-	Usage *openRouterUsage `json:"usage"`
+	Choices []openRouterChoice `json:"choices"`
+	Usage   *openRouterUsage   `json:"usage"`
+	Error   *openRouterError   `json:"error"`
+}
+
+type openRouterChoice struct {
+	FinishReason string `json:"finish_reason"`
+	Message      struct {
+		Content          json.RawMessage      `json:"content"`
+		Refusal          string               `json:"refusal"`
+		ToolCalls        []openRouterToolCall `json:"tool_calls"`
+		ReasoningDetails json.RawMessage      `json:"reasoning_details"`
+	} `json:"message"`
 	Error *openRouterError `json:"error"`
 }
 
@@ -175,6 +240,20 @@ func (u *openRouterUsage) known() bool {
 	return u != nil && (u.PromptTokens > 0 || u.CompletionTokens > 0 || u.Cost > 0)
 }
 
+// peerSource returns the server whose turn gets the peer tools. Only an open
+// place of a linked server has them, and the place comes from the bridge.
+// invariant: HOME-2791-1
+func (a *OpenRouterAgent) peerSource(ctx context.Context) (guild string, ok bool) {
+	if a.Peers == nil {
+		return "", false
+	}
+	p, ok := ctx.Value(turnPlaceKey{}).(turnplace.Place)
+	if !ok || p == (turnplace.Place{}) || p.Private || !a.Peers.Config.Peers.HasTargets(p.Server) {
+		return "", false
+	}
+	return p.Server, true
+}
+
 // Turn sends prompt after the system prompt and returns the model's answer. A
 // failure holds an HTTP status or a reason code, and no text of the response.
 func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, error) {
@@ -188,16 +267,132 @@ func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, e
 	if err != nil {
 		return "", &AgentUnavailable{Step: "model key not readable", Err: err}
 	}
-	body, err := json.Marshal(a.Config.request(prompt))
-	if err != nil {
-		return "", err
-	}
+	guild, peers := a.peerSource(ctx)
 	timeout := a.Timeout
 	if timeout <= 0 {
 		timeout = openRouterTimeout
+		if peers {
+			timeout = openRouterToolTimeout
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	request := a.Config.request(prompt)
+	if peers {
+		request.Tools = openRouterPeerTools
+	}
+	seenIDs := map[string]bool{}
+	for step := 1; ; step++ {
+		if peers && step == maxOpenRouterToolSteps {
+			request.ToolChoice = "none"
+		}
+		out, err := a.complete(ctx, key, request, record)
+		if err != nil {
+			return "", err
+		}
+		choice, err := out.choice()
+		if err != nil {
+			return "", err
+		}
+		if !peers || step == maxOpenRouterToolSteps || len(choice.Message.ToolCalls) == 0 {
+			return choice.answer(a.Config.maxTokens())
+		}
+		msgs, err := a.runTools(ctx, guild, step, seenIDs, choice)
+		if err != nil {
+			return "", err
+		}
+		request.Messages = append(request.Messages, msgs...)
+	}
+}
+
+func nextToolCallID(step, index int, reserved map[string]bool) string {
+	id := fmt.Sprintf("call_%d_%d", step, index)
+	for n := 1; reserved[id]; n++ {
+		id = fmt.Sprintf("call_%d_%d_%d", step, index, n)
+	}
+	reserved[id] = true
+	return id
+}
+
+// runTools runs the tool calls of one message, and returns that message with a
+// result for each call. A refused call is a result too, so the model can go on.
+// If the turn context ends, dispatch stops immediately so later calls spend no
+// peer quota.
+// invariant: HOME-2791-1
+func (a *OpenRouterAgent) runTools(ctx context.Context, guild string, step int, seenIDs map[string]bool, c openRouterChoice) ([]openRouterMessage, error) {
+	said := openRouterMessage{Role: "assistant"}
+	if len(c.Message.Content) > 0 {
+		said.Content = c.Message.Content
+	}
+	if d := c.Message.ReasoningDetails; string(d) != "null" {
+		said.ReasoningDetails = d
+	}
+	reserved := make(map[string]bool, len(seenIDs)+len(c.Message.ToolCalls))
+	for id := range seenIDs {
+		reserved[id] = true
+	}
+	for _, call := range c.Message.ToolCalls {
+		if call.ID != "" {
+			reserved[call.ID] = true
+		}
+	}
+	var results []openRouterMessage
+	inMessage := make(map[string]bool, len(c.Message.ToolCalls))
+	for i, call := range c.Message.ToolCalls {
+		if ctx.Err() != nil {
+			return nil, openRouterCallError(ctx, ctx.Err())
+		}
+		call.Type = "function"
+		rawID := call.ID
+		duplicate := rawID != "" && inMessage[rawID]
+		if rawID != "" {
+			inMessage[rawID] = true
+		}
+		if rawID == "" || duplicate || seenIDs[rawID] {
+			call.ID = nextToolCallID(step, i, reserved)
+		}
+		seenIDs[call.ID] = true
+		args := strings.TrimSpace(call.Function.Arguments)
+		if args == "" {
+			args = "{}"
+		}
+		// A provider can refuse a request whose earlier arguments are no object.
+		var object map[string]json.RawMessage
+		if call.Function.Arguments = args; json.Unmarshal([]byte(args), &object) != nil || object == nil {
+			call.Function.Arguments = "{}"
+		}
+		said.ToolCalls = append(said.ToolCalls, call)
+
+		var out any
+		refused := errPeerCalls
+		switch {
+		case duplicate:
+			refused = errPeerDuplicate
+			a.Peers.Log.InfoContext(ctx, "tool call refused", "from_guild", guild, "reason", refused.reason)
+		case i < maxOpenRouterToolCallsPerStep:
+			out, refused = a.Peers.callPeerTool(ctx, a.Peers.Log, guild, call.Function.Name, args)
+		}
+		if ctx.Err() != nil {
+			return nil, openRouterCallError(ctx, ctx.Err())
+		}
+		if refused != nil {
+			out = map[string]string{"error": refused.text}
+		}
+		text, _ := json.Marshal(out)
+		results = append(results, openRouterMessage{Role: "tool", ToolCallID: call.ID, Content: string(text)})
+	}
+	if n := len(c.Message.ToolCalls) - maxOpenRouterToolCallsPerStep; n > 0 {
+		a.Peers.Log.InfoContext(ctx, "tool calls refused", "from_guild", guild, "count", n, "reason", errPeerCalls.reason)
+	}
+	return append([]openRouterMessage{said}, results...), nil
+}
+
+// complete makes one call and adds its tokens and cost to record.
+func (a *OpenRouterAgent) complete(ctx context.Context, key string, r openRouterRequest, record *turnRecord) (out openRouterResponse, err error) {
+	body, err := json.Marshal(r)
+	if err != nil {
+		return out, err
+	}
 	// The transport can still call this after Do returns.
 	var sent atomic.Bool
 	traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
@@ -209,7 +404,7 @@ func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, e
 	}
 	req, err := http.NewRequestWithContext(traced, http.MethodPost, base+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
-		return "", &AgentUnavailable{Step: "model request not made", Err: err}
+		return out, &AgentUnavailable{Step: "model request not made", Err: err}
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
@@ -221,7 +416,7 @@ func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, e
 		if sent.Load() {
 			record.unknownCost(a.Config, len(body))
 		}
-		return "", openRouterCallError(ctx, err)
+		return out, openRouterCallError(ctx, err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxOpenRouterBody+1))
@@ -230,9 +425,8 @@ func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, e
 		if err == nil {
 			_ = json.Unmarshal(data, &refused) // The status is enough without it.
 		}
-		return "", refused.Error.failure(resp.StatusCode)
+		return out, refused.Error.failure(resp.StatusCode)
 	}
-	var out openRouterResponse
 	switch {
 	case err != nil:
 		err = openRouterCallError(ctx, err)
@@ -246,10 +440,7 @@ func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, e
 	case out.Error == nil:
 		record.unknownCost(a.Config, len(body))
 	}
-	if err != nil {
-		return "", err
-	}
-	return out.answer(a.Config.maxTokens())
+	return out, err
 }
 
 func (a *OpenRouterAgent) key() (string, error) {
@@ -283,24 +474,30 @@ func openRouterCallError(ctx context.Context, err error) error {
 	return &AgentUnavailable{Step: "no response from OpenRouter", Err: err}
 }
 
-// answer is the text of the first choice, or why there is none. A refusal wins
-// over text beside it, so no part of a refused answer reaches Discord.
-func (r openRouterResponse) answer(maxTokens int) (string, error) {
+// choice is the first choice, or why it is of no use. A refusal wins over text
+// and tool calls beside it, so no part of a refused answer reaches Discord and
+// no tool of it runs.
+func (r openRouterResponse) choice() (c openRouterChoice, err error) {
 	if r.Error != nil {
-		return "", r.Error.failure(http.StatusBadGateway)
+		return c, r.Error.failure(http.StatusBadGateway)
 	}
 	if len(r.Choices) == 0 {
-		return "", &TurnFailure{State: kagent.StateFailed, Message: FailUpstreamError}
+		return c, &TurnFailure{State: kagent.StateFailed, Message: FailUpstreamError}
 	}
-	c := r.Choices[0]
+	c = r.Choices[0]
 	switch {
 	case c.Error != nil:
-		return "", c.Error.failure(http.StatusBadGateway)
+		return c, c.Error.failure(http.StatusBadGateway)
 	case c.FinishReason == "content_filter" || strings.TrimSpace(c.Message.Refusal) != "":
-		return "", &TurnFailure{State: kagent.StateFailed, Message: ReasonContentPolicy}
+		return c, &TurnFailure{State: kagent.StateFailed, Message: ReasonContentPolicy}
 	case c.FinishReason == "error":
-		return "", &TurnFailure{State: kagent.StateFailed, Message: FailUpstreamError}
+		return c, &TurnFailure{State: kagent.StateFailed, Message: FailUpstreamError}
 	}
+	return c, nil
+}
+
+// answer is the text of a choice, or why there is none.
+func (c openRouterChoice) answer(maxTokens int) (string, error) {
 	if text := chatText(c.Message.Content); text != "" {
 		return text, nil
 	}
@@ -389,23 +586,37 @@ func (u openRouterUsage) costMicros(model string) int64 {
 	return wholeMicros(float64(input-cached)*p.input + float64(cached)*p.cacheRead + float64(counted(u.CompletionTokens))*p.output)
 }
 
-// knownCost keeps a call's tokens and cost, for the log line and for the cost
-// limits.
+// knownCost adds a call's tokens and cost to the turn's, for the log line and
+// for the cost limits.
 func (r *turnRecord) knownCost(model string, u openRouterUsage) {
-	r.inputTokens, r.outputTokens = counted(u.PromptTokens), counted(u.CompletionTokens)
-	r.costMicros = u.costMicros(model)
-	r.tokens = append(r.tokens, slog.Int64("input_tokens", r.inputTokens), slog.Int64("output_tokens", r.outputTokens))
-	if cached := counted(u.PromptDetails.CachedTokens); cached > 0 {
-		r.tokens = append(r.tokens, slog.Int64("cache_read_tokens", cached))
-	}
-	r.tokens = append(r.tokens, slog.Int64("cost_micros", r.costMicros))
+	r.inputTokens += counted(u.PromptTokens)
+	r.outputTokens += counted(u.CompletionTokens)
+	r.cacheReadTokens += counted(u.PromptDetails.CachedTokens)
+	r.costMicros += u.costMicros(model)
+	r.sumUsage()
 }
 
-// unknownCost counts the most that a call can cost, when the provider got the
+// unknownCost adds the most that a call can cost, when the provider got the
 // request and the bridge got no usage. Without it, turns that time out would
 // spend money outside the cost limits. A token has at least one byte.
 func (r *turnRecord) unknownCost(c OpenRouterConfig, requestBytes int) {
 	p := priceOf(c.Model)
-	r.costMicros = wholeMicros(float64(requestBytes)*p.input + float64(c.maxTokens())*p.output)
-	r.tokens = append(r.tokens, slog.Int64("cost_micros", r.costMicros), slog.Bool("cost_estimated", true))
+	r.costMicros += wholeMicros(float64(requestBytes)*p.input + float64(c.maxTokens())*p.output)
+	r.costEstimated = true
+	r.sumUsage()
+}
+
+// sumUsage sets the log attributes to the sums of all calls so far.
+func (r *turnRecord) sumUsage() {
+	r.tokens = nil
+	if !r.costEstimated || r.inputTokens+r.outputTokens > 0 {
+		r.tokens = append(r.tokens, slog.Int64("input_tokens", r.inputTokens), slog.Int64("output_tokens", r.outputTokens))
+	}
+	if r.cacheReadTokens > 0 {
+		r.tokens = append(r.tokens, slog.Int64("cache_read_tokens", r.cacheReadTokens))
+	}
+	r.tokens = append(r.tokens, slog.Int64("cost_micros", r.costMicros))
+	if r.costEstimated {
+		r.tokens = append(r.tokens, slog.Bool("cost_estimated", true))
+	}
 }

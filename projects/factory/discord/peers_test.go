@@ -17,6 +17,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
 	"github.com/jomcgi/homelab/projects/factory/broker/internal/fakes"
+	"github.com/jomcgi/homelab/projects/factory/discord/archive"
 	"github.com/jomcgi/homelab/projects/factory/discord/turnplace"
 )
 
@@ -669,5 +670,84 @@ func TestAnAskIsOneHop(t *testing.T) {
 	command := fake.reserved.Assignment.Command
 	if !slices.Equal(command[:len(command)-1], plainCommand) || fake.reserved.MaxSpendMicros != 500_000 {
 		t.Errorf("command %q, spend %d", command, fake.reserved.MaxSpendMicros)
+	}
+}
+
+// The turn that answers holds and spends a part of the limits of the user whose
+// message asked, also when it fails. An ask over a limit runs no turn.
+// invariant: HOME-2799-2
+func TestAnAskCountsInTheCostLimits(t *testing.T) {
+	const user, global = 100_000, 200_000
+	for name, c := range map[string]struct {
+		caller   bool
+		operator bool
+		spent    map[string]int64
+		fail     error
+		userID   string // Empty when a limit refuses the ask.
+	}{
+		"a member":                     {caller: true, userID: "u1"},
+		"a turn that fails":            {caller: true, fail: errors.New("no"), userID: "u1"},
+		"a member at the limit":        {caller: true, spent: map[string]int64{"u1": user}},
+		"another member's spend":       {caller: true, spent: map[string]int64{"u2": user}, userID: "u1"},
+		"Joe has no user limit":        {caller: true, operator: true, spent: map[string]int64{"u1": user}, userID: "u1"},
+		"Joe at the global limit":      {caller: true, operator: true, spent: map[string]int64{"u2": global}},
+		"no caller":                    {spent: map[string]int64{"peer:" + placeGuildA: user}, userID: "peer:" + placeGuildA},
+		"no caller at the global one":  {spent: map[string]int64{"u2": global}},
+		"a member at the global limit": {caller: true, spent: map[string]int64{"u2": global}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPeers(t, "")
+			agent := &costAgent{fakeAgent: fakeAgent{answer: "ok", err: c.fail}, micros: 42}
+			f.b.PeerAgent = agent
+			store := &fakeUsage{}
+			for u, micros := range c.spent {
+				store.rows = append(store.rows, cost(f.b.now().Add(-time.Hour), u, "0", micros))
+			}
+			before := len(store.rows)
+			f.b.Costs = costLimiter(user, global, store)
+			f.b.Costs.Now = f.b.Now
+			if err := f.b.Costs.sync(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			ctx := t.Context()
+			if c.caller {
+				ctx = withPeerCaller(ctx, "u1", "1", c.operator)
+			}
+			_, err := f.b.PeerAsk(ctx, placeGuildA, placeGuildB, "hi")
+			if serr := f.b.Costs.sync(t.Context()); serr != nil {
+				t.Fatal(serr)
+			}
+			if len(f.b.Costs.held) != 0 || f.b.active != 0 {
+				t.Errorf("held %+v, active %d", f.b.Costs.held, f.b.active)
+			}
+			rows := store.saved()[before:]
+			if c.userID == "" {
+				if !errors.Is(err, errPeerLimit) || len(agent.prompts) != 0 || len(f.store.recalls) != 0 || len(rows) != 0 || len(f.b.peerCalls) != 0 {
+					t.Errorf("%v after %d turns, rows %+v", err, len(agent.prompts), rows)
+				}
+				return
+			}
+			if (err != nil) != (c.fail != nil) || len(rows) != 1 {
+				t.Fatalf("%v, rows %+v", err, rows)
+			}
+			want := archive.TurnUsage{
+				AttemptID: rows[0].AttemptID, At: f.b.now(), UserID: c.userID, GuildID: placeGuildB, MessageID: rows[0].MessageID,
+				Model: "m", InputTokens: 11, OutputTokens: 7, CostMicros: 42,
+			}
+			if rows[0] != want || !strings.HasPrefix(want.MessageID, "peer-") || want.AttemptID == "" {
+				t.Errorf("row %+v, want %+v", rows[0], want)
+			}
+		})
+	}
+}
+
+// An ask that the ask limit refuses gives back its hold.
+func TestARefusedAskGivesBackItsHold(t *testing.T) {
+	f := newPeers(t, `,"peerAskLimit":{"count":1,"window":"1h"}`)
+	f.b.Costs = costLimiter(100_000, 100_000, nil)
+	for i, want := range []error{nil, errPeerLimit} {
+		if _, err := f.b.PeerAsk(t.Context(), placeGuildA, placeGuildB, "hi"); !errors.Is(err, want) || len(f.b.Costs.held) != 0 {
+			t.Errorf("ask %d: %v, held %+v", i+1, err, f.b.Costs.held)
+		}
 	}
 }

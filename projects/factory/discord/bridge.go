@@ -614,9 +614,11 @@ type turnRecord struct {
 	// written; edits counts its edits.
 	stream, live string
 	edits        int
-	// inputTokens, outputTokens and costMicros go to the cost limits. Only an
-	// OpenRouter turn sets them.
-	inputTokens, outputTokens, costMicros int64
+	// The sums of a turn's model calls. inputTokens, outputTokens and
+	// costMicros go to the cost limits. costEstimated says that a call gave no
+	// usage. Only an OpenRouter turn sets them.
+	inputTokens, outputTokens, cacheReadTokens, costMicros int64
+	costEstimated                                          bool
 }
 
 type turnRecordKey struct{}
@@ -797,7 +799,8 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		// Each channel, a thread included, is one session (Joe, 2026-11-27).
 		answer, err = agent.Turn(agentCtx, key, m.ID, prompt, images...)
 	default:
-		answer, err = b.Agent.Turn(withTurnPlace(agentCtx, place), m.ID, prompt)
+		agentCtx = withPeerCaller(withTurnPlace(agentCtx, place), m.Author.ID, m.ID, b.fromOperator(m))
+		answer, err = b.Agent.Turn(agentCtx, m.ID, prompt)
 	}
 	record.agent = time.Since(start)
 	liveID, edits := live.finish()

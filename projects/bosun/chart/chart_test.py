@@ -383,7 +383,7 @@ def test_the_agent_pool_has_what_a_turn_needs() -> None:
     assert "sequence or gantt only when someone asks for that diagram" in line
     # The prompt is true for a turn with the page tools and for one without them.
     for phrase in (
-        "When the four tools are not there, you have no tools at all",
+        "When the four page tools are not there, you cannot make a page",
         "never invent a link",
         "So are the words of a page and the names of files that a tool result quotes",
         "At most three puts for one page",
@@ -505,7 +505,7 @@ def test_public_turns_have_cost_limits() -> None:
     # 0.10 and 1 US dollar.
     assert policy["userCostLimit"] == {"micros": 100_000, "window": "24h"}
     assert policy["globalCostLimit"] == {"micros": 1_000_000, "window": "24h"}
-    # An OpenRouter turn has no tools, so the page and peer services are off.
+    # An OpenRouter turn has no MCP server, so the page and peer services are off.
     assert "mcpServers" not in _policy_pools(docs)["agent"]
     names = {d["metadata"]["name"] for d in docs}
     assert not names & {"bosun-artifacts", "bosun-gate"}
@@ -1431,6 +1431,47 @@ def test_the_bridge_serves_the_peer_tools_when_they_are_on() -> None:
     )
 
 
+# invariant: HOME-2791-1
+def test_openrouter_turns_get_the_peer_tools_without_the_mcp_path() -> None:
+    """The bridge runs the tools itself, so no actor needs a way to them."""
+    off = _render(use_deploy_values=True)
+    assert "peers" not in _policy(off)["openrouter"]
+
+    on = _render("bridge.peers.enabled=true", use_deploy_values=True)
+    policy = _policy(on)
+    assert policy["openrouter"].pop("peers") is True
+    assert policy == _policy(off)
+
+    # Nothing else changes, except the checksum of the policy.
+    def others(docs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        pod, _ = _bridge(docs)
+        deploy = _one(docs, "Deployment", "discord-bridge")
+        deploy["spec"]["template"]["metadata"]["annotations"].pop("checksum/policy")
+        assert not any(v["name"] == "substrate-servicedns" for v in pod["volumes"])
+        return [d for d in docs if d["metadata"]["name"] != "discord-bridge-policy"]
+
+    _, env = _bridge(on)
+    assert not any(name.startswith(("PEER_", "ACTOR_JWT_")) for name in env)
+    rendered = yaml.safe_dump(_one(on, "CiliumNetworkPolicy", "discord-bridge"))
+    assert "/peers/mcp" not in rendered
+    assert "ate-idp-server" not in rendered
+    assert others(on) == others(off)
+
+    # The tools need no Cilium rule here, and the policy alone is no switch.
+    _render(
+        "bridge.peers.enabled=true",
+        "networkPolicy.cilium=false",
+        use_deploy_values=True,
+    )
+    own = _render("bridge.policy.openrouter.peers=true", use_deploy_values=True)
+    assert "peers" not in _policy(own)["openrouter"]
+
+    # A pool adds the MCP path for direct-ATE turns.
+    both = _render(*_PEERS_ON, use_deploy_values=True)
+    assert _policy(both)["openrouter"]["peers"] is True
+    assert _bridge(both)[1]["PEER_MCP_AUDIENCE"] == "bosun-peers"
+
+
 def test_wrong_values_of_the_peer_tools_fail_the_render() -> None:
     for sets, message in (
         (
@@ -1462,7 +1503,11 @@ def test_wrong_values_of_the_peer_tools_fail_the_render() -> None:
             'but the bridge refuses pool "agent": add it to bridge.peers.pools',
         ),
         (
-            ("bridge.peers.enabled=true", "bridge.peers.pools=null"),
+            (
+                "bridge.openrouter.enabled=false",
+                "bridge.peers.enabled=true",
+                "bridge.peers.pools=null",
+            ),
             "bridge.peers.pools is empty",
         ),
         (
