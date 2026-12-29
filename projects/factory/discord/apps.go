@@ -300,13 +300,29 @@ func (m *AppMesh) Read(ctx context.Context, hostname string) (string, error) {
 	return stripAppRuntime(string(data)), nil
 }
 
+// lastClosingBody returns the byte offset of the last ASCII case-insensitive
+// "</body>" in s, or -1 if absent. It inspects the original bytes so UTF-8
+// lowercasing length changes (such as Ⱥ or İ) never shift offsets or panic.
+func lastClosingBody(s string) int {
+	const n = len("</body>")
+	for i := len(s) - n; i >= 0; i-- {
+		if s[i] == '<' && s[i+1] == '/' &&
+			(s[i+2]|0x20) == 'b' && (s[i+3]|0x20) == 'o' &&
+			(s[i+4]|0x20) == 'd' && (s[i+5]|0x20) == 'y' &&
+			s[i+6] == '>' {
+			return i
+		}
+	}
+	return -1
+}
+
 // stripAppRuntime undoes injectRuntime of projects/live-app/server.mjs, which puts
-// the tag on a line immediately before the last </body> (case-insensitive), or on
-// a last line of its own when the page has no </body>. Any other tag in the page
-// stays untouched.
+// the tag on a line immediately before the last </body> (ASCII case-insensitive),
+// or on a last line of its own when the page has no </body>. Any other tag in the
+// page stays untouched.
 func stripAppRuntime(html string) string {
 	const tag = appRuntimeTag + "\n"
-	if at := strings.LastIndex(strings.ToLower(html), "</body>"); at >= 0 {
+	if at := lastClosingBody(html); at >= 0 {
 		if strings.HasSuffix(html[:at], tag) {
 			return html[:at-len(tag)] + html[at:]
 		}
@@ -454,7 +470,7 @@ func (b *Bridge) addAppTools(ctx context.Context, t *turnTools, turn toolTurn) {
 		return
 	}
 	t.budget = appTurnTimeout
-	a := appTurn{Apps: b.Apps, places: b.Places, turn: turn, place: p, allowed: allowed, log: t.log}
+	a := appTurn{Apps: b.Apps, places: b.Places, channels: b.Channels, turn: turn, place: p, allowed: allowed, log: t.log}
 
 	t.addWithin(appWakeTimeout, "app_create",
 		"Make a live web app and get its link. In an open channel, each member of this server can open it. In a private channel, only Joe can. "+
@@ -487,11 +503,12 @@ func (b *Bridge) addAppTools(ctx context.Context, t *turnTools, turn toolTurn) {
 // appTurn runs the app tools of one turn.
 type appTurn struct {
 	*Apps
-	places  *Places
-	turn    toolTurn
-	place   turnplace.Place
-	allowed []string
-	log     *slog.Logger
+	places   *Places
+	channels ChannelReader
+	turn     toolTurn
+	place    turnplace.Place
+	allowed  []string
+	log      *slog.Logger
 }
 
 // visible reports whether this turn may see or manage row. A stored private app
@@ -687,20 +704,50 @@ func (a appTurn) update(ctx context.Context, args string) (any, error) {
 	return map[string]any{"route_id": row.RouteID, "url": appURL(row.Hostname), "title": row.Title}, nil
 }
 
+// discordUnknownChannel reports whether err is Discord's 404 Unknown Channel
+// (code 10003), confirming that a channel or thread no longer exists.
+func discordUnknownChannel(err error) bool {
+	var he *HTTPError
+	if !errors.As(err, &he) || he.Status != http.StatusNotFound {
+		return false
+	}
+	var body struct {
+		Code int `json:"code"`
+	}
+	return json.Unmarshal([]byte(he.Body), &body) == nil && body.Code == 10003
+}
+
 // orphaned reports whether no turn in this server can ever satisfy visible(row)
-// again: its channel is absent from the live gateway snapshot, or it is a
-// private app whose channel is now open. An active app in another private
-// channel, or a channel whose permissions are unresolved, is not orphaned.
+// again: its channel deletion is confirmed (by CHANNEL_DELETE, THREAD_DELETE, or
+// Discord REST 404 Unknown Channel), or it is a private app whose channel is now
+// open. An active app in another private channel, an archived thread absent from
+// the cache, or a channel with unresolved permissions is never orphaned.
 // invariant: HOME-2798-2
-func (a appTurn) orphaned(row archive.AppRecord) bool {
+func (a appTurn) orphaned(ctx context.Context, row archive.AppRecord, checked map[string]bool) bool {
 	if a.visible(row) {
 		return false
 	}
 	switch a.places.channelStateOf(row.GuildID, row.ChannelID) {
-	case channelStateMissing:
+	case channelStateDeleted:
 		return true
 	case channelStateOpen:
 		return row.Private
+	case channelStateUncached:
+		if a.channels == nil {
+			return false
+		}
+		if deleted, ok := checked[row.ChannelID]; ok {
+			return deleted
+		}
+		_, err := a.channels.Channel(ctx, row.ChannelID)
+		deleted := discordUnknownChannel(err)
+		if checked != nil {
+			checked[row.ChannelID] = deleted
+		}
+		if deleted {
+			a.places.markChannelDeleted(row.GuildID, row.ChannelID)
+		}
+		return deleted
 	default:
 		return false
 	}
@@ -722,6 +769,7 @@ func (a appTurn) list(ctx context.Context, args string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	checked := map[string]bool{}
 	items := make([]appItem, 0, len(rows))
 	for _, r := range rows {
 		switch {
@@ -730,7 +778,7 @@ func (a appTurn) list(ctx context.Context, args string) (any, error) {
 				RouteID: r.RouteID, URL: appURL(r.Hostname), Title: r.Title, Private: r.Private,
 				CreatorID: r.CreatorID, UpdatedAt: r.UpdatedAt.UTC().Format(time.RFC3339),
 			})
-		case a.turn.operator && a.orphaned(r):
+		case a.turn.operator && a.orphaned(ctx, r, checked):
 			item := appItem{
 				RouteID: r.RouteID, URL: appURL(r.Hostname), Private: r.Private,
 				UpdatedAt: r.UpdatedAt.UTC().Format(time.RFC3339), Orphaned: true,
@@ -747,18 +795,19 @@ func (a appTurn) list(ctx context.Context, args string) (any, error) {
 
 // checkRemove decides whether this turn may delete row. Normal deletion requires
 // row to be visible and the caller to be its creator or Joe. Truly orphaned apps
-// (deleted channel, or private app whose channel opened) can be deleted by Joe
-// from any channel, or by their creator if the app was not private. Active apps
-// in other private channels stay hidden and return not_found.
+// (confirmed deleted channel, or private app whose channel opened) can be
+// deleted by Joe from any channel, or by their creator if the app was not
+// private. Active apps in other private channels and unconfirmed archived
+// threads stay hidden and return not_found.
 // invariant: HOME-2798-2
-func (a appTurn) checkRemove(row archive.AppRecord) error {
+func (a appTurn) checkRemove(ctx context.Context, row archive.AppRecord) error {
 	visible, creator := a.visible(row), a.turn.authorID == row.CreatorID
 	switch {
 	case visible && (creator || a.turn.operator):
 		return nil
 	case visible:
 		return errAppForbidden
-	case a.orphaned(row) && (a.turn.operator || creator && !row.Private):
+	case a.orphaned(ctx, row, nil) && (a.turn.operator || creator && !row.Private):
 		return nil
 	}
 	return errAppNotFound
@@ -781,7 +830,7 @@ func (a appTurn) remove(ctx context.Context, args string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := a.checkRemove(row); err != nil {
+	if err := a.checkRemove(ctx, row); err != nil {
 		return nil, err
 	}
 	// The route first: when the row fails after it, a second call ends the row.

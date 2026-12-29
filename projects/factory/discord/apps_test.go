@@ -172,7 +172,7 @@ func (m *fakeMesh) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // served is injectRuntime of projects/live-app/server.mjs.
 func served(html string) string {
 	const tag = `<script defer src="/_runtime/live-app.js"></script>`
-	at := strings.LastIndex(strings.ToLower(html), "</body>")
+	at := lastClosingBody(html)
 	if at < 0 {
 		return html + "\n" + tag + "\n"
 	}
@@ -578,14 +578,43 @@ func TestOnlyTheCreatorOrJoeDeletesAnApp(t *testing.T) {
 	}
 }
 
-// orphans adds apps of channels that are gone or changed, and two distinct
-// active private channels (closedA and privThreadA).
+type fakeAppChannels struct {
+	results map[string]error
+	calls   int
+}
+
+func (c *fakeAppChannels) Channel(_ context.Context, id string) (Channel, error) {
+	c.calls++
+	if err, ok := c.results[id]; ok {
+		return Channel{}, err
+	}
+	return Channel{ID: id}, nil
+}
+
+// orphans adds apps across every channel state: confirmed deleted via gateway
+// event, confirmed deleted via REST 404 (10003), archived private thread absent
+// after GUILD_CREATE, opened private channel, two active private channels, and
+// a channel with unresolved permissions.
 func (f *appFixture) orphans() {
-	const gone = "399999999999999001"
+	const (
+		goneEvent    = "399999999999999001"
+		goneREST     = "399999999999999002"
+		archivedPriv = "399999999999999003"
+	)
+	// Confirm goneEvent deletion via a gateway CHANNEL_DELETE event.
+	f.b.Places.Apply("CHANNEL_DELETE", json.RawMessage(`{"id":"`+goneEvent+`","guild_id":"`+placeGuildA+`"}`))
+	// Confirm goneREST deletion via REST 404 Unknown Channel (code 10003),
+	// while archivedPriv still exists in Discord (200) despite absence from GUILD_CREATE.
+	f.b.Channels = &fakeAppChannels{results: map[string]error{
+		goneREST:     &HTTPError{Status: http.StatusNotFound, Body: `{"code":10003,"message":"Unknown Channel"}`},
+		archivedPriv: nil,
+	}}
 	f.add("open", openA, false)
-	f.add("gone", gone, false)
-	f.add("gone-private", gone, true)
-	f.add("was-private", openA, true) // Its channel later became open.
+	f.add("gone", goneEvent, false)
+	f.add("gone-private", goneEvent, true)
+	f.add("gone-rest", goneREST, true)
+	f.add("archived-private", archivedPriv, true) // Archived thread absent after GUILD_CREATE.
+	f.add("was-private", openA, true)             // Its channel later became open.
 	f.add("private", closedA, true)
 	f.add("other-private", privThreadA, true) // Active in another private channel.
 	f.add("unknown-perms", unknownA, true)    // Exists, but permissions are unresolved.
@@ -593,7 +622,8 @@ func (f *appFixture) orphans() {
 }
 
 // Only Joe sees truly orphaned apps, with private titles and creators redacted;
-// active private apps in another private channel are never disclosed.
+// active private channels, archived private threads and unresolved channels are
+// never disclosed.
 // invariant: HOME-2798-2
 func TestOnlyJoeInAPrivateChannelListsEachApp(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -602,8 +632,8 @@ func TestOnlyJoeInAPrivateChannelListsEachApp(t *testing.T) {
 		// want maps the route of each listed app to whether it is orphaned.
 		want map[string]bool
 	}{
-		"Joe, private":    {closedA, true, map[string]bool{"open": false, "private": false, "gone": true, "gone-private": true, "was-private": true}},
-		"Joe, open":       {openA, true, map[string]bool{"open": false, "gone": true, "gone-private": true, "was-private": true}},
+		"Joe, private":    {closedA, true, map[string]bool{"open": false, "private": false, "gone": true, "gone-private": true, "gone-rest": true, "was-private": true}},
+		"Joe, open":       {openA, true, map[string]bool{"open": false, "gone": true, "gone-private": true, "gone-rest": true, "was-private": true}},
 		"member, private": {closedA, false, map[string]bool{"open": false, "private": false}},
 		"member, open":    {openA, false, map[string]bool{"open": false}},
 	} {
@@ -630,12 +660,24 @@ func TestOnlyJoeInAPrivateChannelListsEachApp(t *testing.T) {
 		if !maps.Equal(got, c.want) {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
-		if strings.Contains(text, "other-private") || strings.Contains(text, "unknown-perms") || strings.Contains(text, "Title of gone-private") || strings.Contains(text, "Title of was-private") {
+		if strings.Contains(text, "other-private") || strings.Contains(text, "archived-private") || strings.Contains(text, "unknown-perms") ||
+			strings.Contains(text, "Title of gone-private") || strings.Contains(text, "Title of gone-rest") || strings.Contains(text, "Title of was-private") {
 			t.Errorf("%s: leaked private app title: %s", name, text)
 		}
 		if (f.apps.listedAll != 0) != c.operator || strings.Contains(text, `"orphaned"`) != c.operator {
 			t.Errorf("%s: %d lists of all apps, %s", name, f.apps.listedAll, text)
 		}
+	}
+
+	// Without REST confirmation, an uncached channel (such as an archived private
+	// thread absent from a fresh GUILD_CREATE) fails closed and is never listed.
+	f := newApps(t)
+	f.orphans()
+	f.b.Channels = nil
+	f.b.Config.Operator.UserID = "u1"
+	text := f.call(t, openA, "app_list", `{}`)
+	if strings.Contains(text, "gone-rest") || strings.Contains(text, "archived-private") {
+		t.Errorf("without REST, uncached channels leaked: %s", text)
 	}
 }
 
@@ -649,6 +691,9 @@ func TestAnAppOfALostChannelCanBeDeleted(t *testing.T) {
 	}{
 		"Joe, gone channel":                   {closedA, "gone", true, false, deleted},
 		"Joe, gone private channel":           {closedA, "gone-private", true, false, deleted},
+		"Joe, REST-confirmed gone private":    {closedA, "gone-rest", true, false, deleted},
+		"Joe, archived private thread":        {closedA, "archived-private", true, false, errAppNotFound.text},
+		"Joe in open, archived private":       {openA, "archived-private", true, false, errAppNotFound.text},
 		"Joe, opened private channel":         {closedA, "was-private", true, false, deleted},
 		"Joe, other active private channel":   {closedA, "other-private", true, false, errAppNotFound.text},
 		"Joe, unresolved permissions channel": {closedA, "unknown-perms", true, false, errAppNotFound.text},
@@ -660,6 +705,7 @@ func TestAnAppOfALostChannelCanBeDeleted(t *testing.T) {
 		"creator, gone channel":               {openA, "gone", false, true, deleted},
 		"creator in private, gone channel":    {closedA, "gone", false, true, deleted},
 		"creator, gone private channel":       {openA, "gone-private", false, true, errAppNotFound.text},
+		"creator, archived private thread":    {openA, "archived-private", false, true, errAppNotFound.text},
 		"creator, opened private channel":     {openA, "was-private", false, true, errAppNotFound.text},
 		"creator, private channel":            {openA, "private", false, true, errAppNotFound.text},
 		"creator, other active private":       {closedA, "other-private", false, true, errAppNotFound.text},
@@ -790,6 +836,8 @@ func TestAReadGivesThePageAsItWasStored(t *testing.T) {
 	for name, html := range map[string]string{
 		"body":              appPageA,
 		"uppercase body":    "<!doctype html><html><BODY><p>hi</p></BODY></html>",
+		"utf8 grow lower":   "<body><p>" + strings.Repeat("Ⱥ", 30) + "</p></body></html>",
+		"utf8 shrink lower": "<body><p>" + strings.Repeat("İ", 30) + "</p></body></html>",
 		"text after body":   "<body>x</body>\n</html>\n",
 		"tag after body":    "<body>x</body>\n" + appRuntimeTag + "\n</html>\n",
 		"no body":           "<p>x",

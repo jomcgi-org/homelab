@@ -308,6 +308,9 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 	if err := wireApps(log, bridge, archiveStore); err != nil {
 		return err
 	}
+	if bridge.Apps != nil && bridge.Channels == nil {
+		bridge.Channels = rest
+	}
 	// The archive's database also keeps what each turn cost, so the cost limits
 	// hold across restarts (HOME-2799).
 	var usage discord.UsageStore
