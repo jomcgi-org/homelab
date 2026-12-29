@@ -1,3 +1,6 @@
+{{- $mesh := .Values.sessionMesh -}}
+{{- $caller := $mesh.serviceCaller -}}
+{{- $useCaller := and $mesh.enabled $caller.enabled (not $mesh.operatorSecret) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -81,6 +84,9 @@ spec:
             - {{ printf "--mesh-url=https://%s:%d/mcp" .Values.sessionMesh.operatorHost (int .Values.sessionMesh.operatorPort) | quote }}
             - --mesh-token-file=/var/run/secrets/mesh/token
             - --mesh-ca-file=/var/run/secrets/mesh/ca.crt
+            {{- else if $useCaller }}
+            - {{ printf "--mesh-url=http://%s.%s.svc:%d/mcp" $caller.serviceName $caller.namespace (int $caller.port) | quote }}
+            - --mesh-token-file=/var/run/secrets/mesh/token
             {{- end }}
             - {{ printf "--session-mesh-actor-host=%s" .Values.sessionMesh.host | quote }}
             - {{ printf "--session-mesh-atespaces=%s" (join "," (.Values.sessionMesh.allowedAtespaces | default list)) | quote }}
@@ -145,7 +151,7 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
-            {{- if and .Values.sessionMesh.enabled .Values.sessionMesh.operatorSecret }}
+            {{- if and $mesh.enabled (or $mesh.operatorSecret $useCaller) }}
             - name: mesh-operator
               mountPath: /var/run/secrets/mesh
               readOnly: true
@@ -179,17 +185,24 @@ spec:
               mountPath: {{ .Values.unixSocket.hostDir }}
             {{- end }}
       volumes:
-        {{- if and .Values.sessionMesh.enabled .Values.sessionMesh.operatorSecret }}
+        {{- if and $mesh.enabled (or $mesh.operatorSecret $useCaller) }}
         - name: mesh-operator
           projected:
             sources:
+              {{- if $useCaller }}
+              - serviceAccountToken:
+                  audience: {{ $caller.tokenAudience | quote }}
+                  expirationSeconds: {{ $caller.tokenExpirationSeconds | int }}
+                  path: token
+              {{- else }}
               - secret:
-                  name: {{ .Values.sessionMesh.operatorSecret | quote }}
+                  name: {{ $mesh.operatorSecret | quote }}
                   items:
                     - key: token
                       path: token
                     - key: ca.crt
                       path: ca.crt
+              {{- end }}
         {{- end }}
         - name: config
           configMap:

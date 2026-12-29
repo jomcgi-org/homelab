@@ -53,7 +53,14 @@ ate:
 sessionMesh:
   enabled: false
   host: session-mesh-session-mesh.session-mesh.svc
-  # An operator credential must come from a mesh verifier that supports humans.
+  serviceCaller:
+    enabled: false
+    namespace: session-mesh
+    serviceName: session-mesh-session-mesh
+    port: 4000
+    tokenAudience: session-mesh-service
+    tokenExpirationSeconds: 3600
+  # An HTTPS operator Secret takes precedence over the service caller.
   operatorSecret: ""
   operatorHost: session-mesh-session-mesh.session-mesh.svc
   operatorPort: 443

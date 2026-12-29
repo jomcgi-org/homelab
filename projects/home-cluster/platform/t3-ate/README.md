@@ -135,13 +135,16 @@ A stop names the turn that its own prompt started, and waits up to 8 s until the
 - **Operator chat:** Plain text in a live or parked Factory v2 thread sends a mesh `ask` to the actor UID. T3 shows live turn events and the matching reply. The bridge also accepts `notify` on `POST /v1/actors/{atespace}/{name}/message`. The mesh controls wake-up and assigns the caller zone.
 - **Feature folders:** In the Factory project, the Factory Orchestrator stays at the top level. A `feature:HOME-N` topic groups its orchestrator, coders and reviewers together. Other threads use `--group-route` and `--default-group`. Set `--feature-grouping=false` for static routes only.
 
-Operator chat and discovery require an HTTPS MCP listener and a dedicated
-`human_operator` credential. Set `sessionMesh.operatorSecret` to a Secret
-with `token` and `ca.crt`, and set `sessionMesh.operatorHost` and `operatorPort` for
-that listener. Leave the Secret name empty until the verifier supports that
-identity and policy grants access. The current mesh rejects ServiceAccounts
-in human zones. Actor egress uses a separate actor JWT. Without operator
+The homelab enables `sessionMesh.serviceCaller` for chat and discovery.
+The bridge reads a projected ServiceAccount token on each MCP request.
+Session-mesh verifies the `session-mesh-service` audience and assigns the
+`t3_operator` zone. Actor egress uses a separate actor JWT.
+
+For an HTTPS listener, set `sessionMesh.operatorHost` and `operatorPort`.
+Set `sessionMesh.operatorSecret` to a Secret with `token` and `ca.crt`.
+This Secret takes precedence over the projected token. Without operator
 access, actor listings, workflow commands and transcript playback still work.
+
 - **Fork seeds:** a `seed-*` actor runs no turn, so `session/list` and `t3-ate-sync` leave it out. `/ate-factory` still shows it.
 - Opening an interactive factory actor thread replays its live actor overview **and** its `kagent` conversation transcript.
 - Inside an interactive actor thread, type guidance directly to continue or steer mid-run (cancelling an active task cleanly before dispatching your message, or auto-reverting if crashed). `status`, `history [N|all]`, `watch` (read-only live tail), `restart`, `suspend [async|sync]` and `revert` are commands only as the whole message. The slash commands above also work. Actors without a configured delegated identity automatically fall back to monitor/control mode.

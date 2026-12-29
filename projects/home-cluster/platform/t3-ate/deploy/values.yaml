@@ -34,6 +34,8 @@ temporal:
 
 sessionMesh:
   enabled: true
+  serviceCaller:
+    enabled: true
 
 operatorPool:
   enabled: true
