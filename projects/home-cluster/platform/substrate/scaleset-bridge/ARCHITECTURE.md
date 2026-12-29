@@ -34,6 +34,7 @@ flowchart LR
 | `bazel-scaleset` | `ate-system` | `deploy/application.yaml`, `deploy/values.yaml` | Consumes `oci://ghcr.io/jomcgi-org/charts/ate-ci-runner`. Spawns one single-use PR runner per job from the newest ready `bazel-rbe-t-*` tag. | GitHub Actions scaleset job messages | GitHub App private key (`bazel-runners-github-app`), ate API token (`bazel-rbe` editor), router mTLS cert |
 | `WorkerPool/bazel-rbe` | `substrate-bazel-rbe` | `../gvisor-fork/bazel-rbe-pool.yaml` | Hosts Bazel actors on dedicated worker nodes labeled `factory.jomcgi.dev/bazel-rbe=true` (176 GiB `/var/lib/ate`). Keeps 4 warm pods and bursts up to 6 (`HPA` `4..6`, `runners.warmWorkers: 4`, `runners.max: 6`, `requests.memory: "7Gi"` and `requests.cpu: "2600m"` strictly capping each 11-CPU dedicated worker at 3 pods to avoid NVMe write saturation). | PR code inside gVisor sandboxes | None on worker pods (`automountServiceAccountToken: false`); router routes traffic |
 | `bazel-scaleset-ate-ci-runner-refresh` | `ate-system` | `deploy/values.yaml` (`seedRefresh`) | Reconciles `bazel-seed:main` into `bazel-rbe-gs-*` templates. Keeps the prior template until the new template has a completed tag (HOME-2537). | Registry image manifest digest | `ghcr-imagepull-secret`, `ate-client` API token |
+| `bazel-deps:main` image | GHCR | [`bazel-deps-image.yml`](../../../../../.github/workflows/bazel-deps-image.yml), `../gvisor-fork/bazel-seed-refresh/vendor-deps.sh` | Holds about 9 GiB of large external repositories. No template mounts it yet: `seedRefresh.imageVolumes` comes in a later change, when the image exists. | None (built from trusted `main` only) | GitHub Actions token (`packages: write`) |
 | `bazel-scaleset-ate-ci-runner-tag-refresh` | `ate-system` | `deploy/values.yaml` (`tagRefresh`) | Tracks `main` on a rolling `bazel-rbe-t-*` tag chain. The immutable `bazel-seed` bootstrap shim syncs `/ws` to `TARGET_REVISION` and execs `../gvisor-fork/bazel-seed-refresh/bazel-warm.sh` from the repository against NativeLink `:50051`, suspends asynchronously, verifies `/healthz`, and prunes old tags. | None (reads trusted `main` branch only) | `ate-client` API token, router mTLS cert |
 | `bazel-refresh-trigger` | `ate-system` | `deploy/trigger/` | Loopback-only (`127.0.0.1:8080`, zero ingress) on-demand trigger for `seedRefresh` and `tagRefresh` CronJobs via `kubectl port-forward` from `factory-node1-sessions`. Enforces single-flight and accepts zero user inputs. | None (fixed CronJob allowlist only) | `bazel-refresh-trigger` SA (`get` on the two CronJobs, `list`/`create` on `batch/jobs` in `ate-system`) |
 | `bazel-weekly-rebase` | `ate-system` | `deploy/trigger/` | CronJob, Sundays 03:00 UTC. Creates one Job from the `tagRefresh` template with `--force-rebase` added. It waits for a running refresh, and the Job takes the name of a `tagRefresh` slot, so `concurrencyPolicy: Forbid` starts no other refresh while the rebase runs. | None (zero ingress, fixed arguments) | `bazel-refresh-trigger` SA, egress to the Kubernetes API only |
@@ -67,6 +68,30 @@ unique in the atespace, because each controller deletes the actors with its
 prefix that it does not know. A session never becomes a snapshot. `exec` needs a
 warm tag from a `bazel-seed` image whose agent has `POST /exec`
 (`ate-ci-runner` 0.8.0 or later).
+
+## Read-only external repositories
+
+Most of `/bazel-out` is external repositories that rarely change. When an actor
+has the `bazel-deps` image at `/bazel-deps`, `bazel-warm.sh`, `pr-checks.yml` and
+`ate-remote-test.sh` pass `--vendor_dir`, and each node stores those files once:
+
+```mermaid
+flowchart LR
+  E["output_base/external/&lt;repo&gt;"] --> V["/bazel-out/.vendor/&lt;repo&gt;<br/>links in the DurableDir"]
+  V --> D["/bazel-deps/&lt;repo&gt;<br/>read-only image"]
+  D -- "link inside a repository" --> X["/bazel-deps/bazel-external"]
+  X --> W["/bazel-out/.vendor/bazel-external<br/>Bazel writes this link"]
+  W --> E
+```
+
+Without the mount the three scripts pass no flag. Bazel fetches a repository
+into the `DurableDir` when it is not in the image or its marker does not match.
+Each build, test, query and `mod` command of one server must pass the same
+`--vendor_dir`, or Bazel discards the warm graph. The Go module cache stays out of the image, because
+each `go_repository` fetch writes to it.
+
+A new image digest rolls the golden template and causes a cold rebase, so the
+workflow pushes only when the marker of a repository changes.
 
 ## Disk, I/O, and staleness guards
 

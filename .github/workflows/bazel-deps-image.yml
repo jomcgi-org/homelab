@@ -1,0 +1,138 @@
+# Builds and publishes ghcr.io/jomcgi-org/homelab/bazel-deps:main, the
+# read-only image of large external Bazel repositories for the `bazel-rbe`
+# actors (HOME-2496).
+#
+# An actor mounts it at /bazel-deps as a Substrate ImageVolumeSource. Each node
+# then stores these files once, and they add no bytes to the /bazel-out
+# DurableDir snapshot. vendor-deps.sh selects the repositories.
+#
+# A new digest rolls the golden template, and the next tag refresh is a cold
+# rebase. So a push happens only when the marker of a repository changes, and
+# the weekly run ends before CronJob bazel-weekly-rebase (Sunday 03:00 UTC).
+name: Bazel deps image
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - MODULE.bazel
+      - .bazelversion
+      - .github/workflows/bazel-deps-image.yml
+      - projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh/vendor-deps.sh
+  schedule:
+    - cron: "0 1 * * 0"
+  # A manual run also pushes when no marker changed.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bazel-deps-image
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/jomcgi-org/homelab/bazel-deps:main
+  MARKERS_LABEL: dev.jomcgi.bazel-deps.markers
+
+jobs:
+  build:
+    name: Build read-only Bazel deps image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Free disk space
+        run: |
+          # The files exist three times: in the vendor directory, in the build
+          # context and in the image layer.
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
+          df -h /
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Vendor external repositories
+        run: |
+          set -euo pipefail
+
+          bazel_version="$(tail -n 1 .bazelversion | tr -d '[:space:]')"
+          dl="$(mktemp -d)"
+          bazel_url="https://releases.bazel.build/${bazel_version}/release/bazel-${bazel_version}-linux-x86_64"
+          curl -fsSL -o "${dl}/bazel" "${bazel_url}"
+          curl -fsSL -o "${dl}/bazel.sha256" "${bazel_url}.sha256"
+          expected_sha="$(awk '{print $1}' "${dl}/bazel.sha256")"
+          echo "${expected_sha}  ${dl}/bazel" | sha256sum -c --quiet
+          sudo install -m 0755 "${dl}/bazel" /usr/local/bin/bazel
+
+          # The paths of the actors, which the markers of some repositories hash.
+          sudo install -d -o "$(id -u)" -g "$(id -g)" /ws /bazel-out
+          cp -a "${GITHUB_WORKSPACE}/." /ws
+          cd /ws
+          ./bazel/sync/bazel-sync --seed-go
+          ./projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh/vendor-deps.sh \
+            "${RUNNER_TEMP}/bazel-deps"
+
+          # Only the vendored files are necessary from here.
+          chmod -R u+w /bazel-out
+          rm -rf /bazel-out/*
+          du -sh "${RUNNER_TEMP}/bazel-deps"
+          df -h /
+
+      - name: Log in to ghcr.io
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: echo "${TOKEN}" | docker login ghcr.io --username "${ACTOR}" --password-stdin
+
+      - name: Build and push the image
+        run: |
+          set -euo pipefail
+
+          vendor_dir="${RUNNER_TEMP}/bazel-deps"
+          head_sha="$(git rev-parse HEAD)"
+          # The definition and the recorded inputs of each repository. Bazel
+          # compares the same markers. The files themselves differ between two
+          # builds of the same definition.
+          markers="$(cd "${vendor_dir}" && LC_ALL=C && sha256sum @*.marker | sha256sum | awk '{print $1}')"
+          size="$(du -sh "${vendor_dir}" | awk '{print $1}')"
+          repos="$(find "${vendor_dir}" -maxdepth 1 -name '@*.marker' | wc -l)"
+
+          published="$(
+            docker buildx imagetools inspect "${IMAGE}" --format '{{json .Image}}' 2>/dev/null |
+              jq -r --arg label "${MARKERS_LABEL}" '.config.Labels[$label] // ""' || true
+          )"
+          if [[ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" && "${published}" == "${markers}" ]]; then
+            echo "The repositories are the same as in \`${IMAGE}\`. No push." >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+
+          printf 'FROM scratch\nCOPY . /\n' > "${RUNNER_TEMP}/Dockerfile"
+          docker build --platform linux/amd64 --provenance=false \
+            --label org.opencontainers.image.source="https://github.com/jomcgi-org/homelab" \
+            --label org.opencontainers.image.revision="${head_sha}" \
+            --label "${MARKERS_LABEL}=${markers}" \
+            -f "${RUNNER_TEMP}/Dockerfile" -t "${IMAGE}" "${vendor_dir}"
+          for attempt in 1 2 3; do
+            if docker push "${IMAGE}"; then
+              break
+            fi
+            if [[ "${attempt}" -eq 3 ]]; then
+              exit 1
+            fi
+            sleep 3
+          done
+
+          {
+            echo "### Bazel deps image"
+            echo
+            echo "- Image: \`${IMAGE}\`"
+            echo "- Contents: ${repos} repositories, ${size}"
+            echo "- Revision: \`${head_sha:0:12}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"

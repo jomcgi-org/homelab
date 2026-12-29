@@ -162,6 +162,33 @@ fi
 # ---- 3. Sync generated BUILD files (hermetic Go stamp) -------------------
 BUILD_WORKSPACE_DIRECTORY="${ws}" HOMELAB_GAZELLE_BIN=/usr/bin/homelab-gazelle ./bazel/sync/sync-all.sh
 
+# ---- 4. Use the repositories of the read-only bazel-deps image -----------
+# The image volume holds the large external repositories (vendor-deps.sh), so
+# that they add no bytes to the DurableDir snapshot. Bazel must write one link
+# (bazel-external) in its vendor directory, so give it a directory of links to
+# the image. Bazel fetches a repository that is not there. Keep this block and
+# the use of vendor_flags equal in bazel-warm.sh, pr-checks.yml and
+# ate-remote-test.sh: a different --vendor_dir invalidates the warm graph.
+deps_dir="${BAZEL_DEPS_DIR:-/bazel-deps}"
+vendor_flags=()
+if [[ -f "${deps_dir}/VENDOR.bazel" ]]; then
+	vendor_dir="${out_root}/.vendor"
+	mkdir -p "${vendor_dir}"
+	for link in "${vendor_dir}"/*; do
+		name="${link##*/}"
+		if [[ -L "${link}" && "${name}" != bazel-external && ! -e "${deps_dir}/${name}" ]]; then
+			rm -f "${link}"
+		fi
+	done
+	for entry in "${deps_dir}"/*; do
+		name="${entry##*/}"
+		if [[ "${name}" != bazel-external && ! "${vendor_dir}/${name}" -ef "${entry}" ]]; then
+			ln -sfn "${entry}" "${vendor_dir}/${name}"
+		fi
+	done
+	vendor_flags=("--vendor_dir=${vendor_dir}")
+fi
+
 # ---- 4a. Bazel client command shared by the steps below ------------------
 # Keep Bazel's client environment strictly identical between bazel-warm.sh and
 # pr-checks.yml via `env -i`. Any client-env drift (HOME, TMPDIR, GOPATH,
@@ -216,6 +243,7 @@ parity_tools_build() {
 		"--remote_executor=${endpoint}" \
 		"--remote_cache=${endpoint}" \
 		"${downloader_flags[@]}" \
+		"${vendor_flags[@]}" \
 		--experimental_check_output_files \
 		--remote_download_toplevel \
 		--lockfile_mode=update \
@@ -251,6 +279,7 @@ prune_external_repos() {
 		--config=nativelink \
 		"--remote_cache=${endpoint}" \
 		"${downloader_flags[@]}" \
+		"${vendor_flags[@]}" \
 		--lockfile_mode=update \
 		--repository_cache= \
 		--repo_contents_cache= \
@@ -270,6 +299,7 @@ warm_rc=0
 	"--remote_executor=${endpoint}" \
 	"--remote_cache=${endpoint}" \
 	"${downloader_flags[@]}" \
+	"${vendor_flags[@]}" \
 	--build_tests_only \
 	--lockfile_mode=update \
 	--repository_cache= \
@@ -299,6 +329,7 @@ if [[ "${warm_rc}" -ne 0 && "${warm_rc}" -ne 3 ]]; then
 		"--remote_executor=${endpoint}" \
 		"--remote_cache=${endpoint}" \
 		"${downloader_flags[@]}" \
+		"${vendor_flags[@]}" \
 		--build_tests_only \
 		--lockfile_mode=update \
 		--repository_cache= \

@@ -52,7 +52,7 @@ run_actor() {
 	: >"$ws/trace"
 	PATH="$tmp/bin:$PATH" BAZEL_WARM_WORKSPACE="$ws" BAZEL_OUTPUT_USER_ROOT="$out" \
 		BAZEL_INSTALL_BASE="$tmp/install" HOMELAB_GAZELLE_BIN="$tmp/bin/env" \
-		NATIVELINK_ENDPOINT="$endpoint" GOPROXY="" "$runner" "$@" >"$tmp/log" 2>&1 || status=$?
+		BAZEL_DEPS_DIR="$tmp/bazel deps" NATIVELINK_ENDPOINT="$endpoint" GOPROXY="" "$runner" "$@" >"$tmp/log" 2>&1 || status=$?
 	if [[ "$status" != "$want" ]]; then
 		cat "$tmp/log" >&2
 		echo "expected $want, got $status for $*" >&2
@@ -89,6 +89,19 @@ ln "$cfg" "$tmp/original"
 run_actor 0 base-sha //pkg:a '//pkg:two words'
 diff -u <(printf '%s\n' "$sync" "${test_args[@]}" -- //pkg:a '//pkg:two words') "$ws/trace"
 [[ "$cfg" -ef "$tmp/original" ]]
+[[ ! -e "$out/.vendor" ]]
+
+# With the bazel-deps image, the query and the test use the same vendor directory.
+mkdir -p "$tmp/bazel deps/+ext+repo"
+touch "$tmp/bazel deps/VENDOR.bazel" "$tmp/bazel deps/@+ext+repo.marker"
+vendor="--vendor_dir=$out/.vendor"
+run_actor 0 base-sha
+diff -u <(printf '%s\n' "$sync" "${query[@]/#--experimental_remote_downloader_local_fallback/$vendor
+--experimental_remote_downloader_local_fallback}" \
+	"${test_args[@]/#--build_tests_only/$vendor
+--build_tests_only}" --target_pattern_file //pkg:a //pkg:b) "$ws/trace"
+[[ "$out/.vendor/+ext+repo" -ef "$tmp/bazel deps/+ext+repo" ]]
+rm -r "$tmp/bazel deps"
 EMPTY=1 run_actor 0 base-sha
 grep -qF 'no Bazel targets affected' "$tmp/log"
 diff -u <(printf '%s\n' "$sync" "${query[@]}") "$ws/trace"
