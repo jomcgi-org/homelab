@@ -38,10 +38,10 @@ bridge:
       - factory-discord-agent
       - factory-discord-operator
       - discord-explorer
-  # Peer tools (HOME-2791): off while default turns use direct OpenRouter calls
-  # with no MCP tools (HOME-2799).
+  # Peer tools (HOME-2791): OpenRouter function-calling tools for linked servers
+  # (HOME-2791#comment-40602); no direct-ATE /peers/mcp pools needed.
   peers:
-    enabled: false
+    enabled: true
     pools: []
   # Direct OpenRouter turns for default chat (HOME-2799).
   openrouter:
@@ -114,7 +114,7 @@ render:
 
 # Bosun makes no static web pages (HOME-2799). To turn them on again, set
 # `enabled`, list `agent` in `pools` and in `pools.agent.mcpServers`, and turn
-# `bridge.openrouter` off, because only a direct-ATE turn has tools.
+# `bridge.openrouter` off, because only a direct-ATE turn has MCP page tools.
 pages:
   enabled: false
   pools: []
