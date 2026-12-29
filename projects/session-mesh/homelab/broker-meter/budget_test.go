@@ -432,11 +432,11 @@ func TestPostgresPoolRefill(t *testing.T) {
 	b := f.replica()
 	var funded, daily int64
 	for path, wantBudget := range map[string]int64{
-		"tenant=homelab/factory-pool":                                    250_000_000,
-		"tenant=homelab/zone=orchestrator":                               100_000_000,
-		"tenant=homelab/zone=factory_orchestrator":                       100_000_000,
-		"tenant=homelab/atespace=factory-r-homelab-orchestrator":         100_000_000,
-		"tenant=homelab/atespace=factory-r-homelab-factory-orchestrator": 100_000_000,
+		"tenant=homelab/factory-pool":                                    1_000_000_000,
+		"tenant=homelab/zone=orchestrator":                               500_000_000,
+		"tenant=homelab/zone=factory_orchestrator":                       500_000_000,
+		"tenant=homelab/atespace=factory-r-homelab-orchestrator":         500_000_000,
+		"tenant=homelab/atespace=factory-r-homelab-factory-orchestrator": 500_000_000,
 	} {
 		if err := f.db.QueryRow(`SELECT funded,daily_budget FROM factory_v2.mesh_meter_accounts WHERE path=$1 AND parent_path IS NULL`, path).Scan(&funded, &daily); err != nil || funded != wantBudget || daily != wantBudget {
 			t.Fatalf("seed %s = %d, %d, %v (want %d)", path, funded, daily, err, wantBudget)
