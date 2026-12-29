@@ -1,0 +1,102 @@
+# Two Argo CD hook Jobs and no running pod: the first deploys the site to
+# Cloudflare, and the second checks the public address.
+image:
+  repository: ghcr.io/jomcgi/homelab/projects/clinical-calc
+  digest: "" # CI supplies the content digest when packaging the chart.
+
+# The custom domain of ../wrangler.jsonc. The check Job reads only this host.
+host: lacalc.jomcgi.app
+
+workloads:
+  clinical-calc-deploy:
+    kind: Job
+    # Runs on every sync. The release ConfigMap makes each new chart or image a
+    # sync.
+    hook: Sync
+    containerName: wrangler
+    # One retry covers a transient API error.
+    backoffLimit: 1
+    activeDeadlineSeconds: 600
+    # templates/workloads.yaml adds RELEASE.
+    command:
+      - /bin/bash
+      - /app/site/run.sh
+    env:
+      # wrangler keeps its cache and logs under HOME.
+      - name: HOME
+        value: /tmp
+      - name: CLOUDFLARE_API_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: jomcgi-app-cloudflare
+            key: api-token
+      - name: CLOUDFLARE_ACCOUNT_ID
+        valueFrom:
+          secretKeyRef:
+            name: jomcgi-app-cloudflare
+            key: account-id
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
+    writablePaths:
+      - name: tmp
+        mountPath: /tmp
+        sizeLimit: 256Mi
+    network:
+      # The npm update check of wrangler times out against this policy and does
+      # not fail the deploy.
+      egress:
+        - peer: cloudflare-api
+          fqdn: api.cloudflare.com
+          port: 443
+
+  clinical-calc-check:
+    kind: Job
+    hook: PostSync
+    hookWave: 1
+    containerName: check
+    backoffLimit: 1
+    # Two attempts of 5 minutes each.
+    activeDeadlineSeconds: 720
+    command:
+      - /app/projects/clinical-calc/check
+    # The template derives the argument and the egress host from host.
+    args: []
+    env:
+      - name: HOME
+        value: /tmp
+      - name: TMPDIR
+        value: /tmp
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+    writablePaths:
+      - name: tmp
+        mountPath: /tmp
+        sizeLimit: 64Mi
+    network:
+      egress: []
+
+# templates/workloads.yaml makes the itemPath of each item from vault and item.
+secrets:
+  ghcr-imagepull-secret:
+    workload: clinical-calc-deploy
+    onePassword:
+      vault: k8s-homelab
+      item: ghcr-read-permissions
+      type: kubernetes.io/dockerconfigjson
+  # Joe creates this item: fields api-token and account-id. ../README.md
+  # "Hosting" has the permissions.
+  jomcgi-app-cloudflare:
+    workload: clinical-calc-deploy
+    onePassword:
+      vault: k8s-homelab
+      item: jomcgi-app-cloudflare
+
+exceptions: []

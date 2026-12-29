@@ -6,6 +6,15 @@ load("//bazel/tools/js:exec_filegroup.bzl", "exec_filegroup")
 load("//bazel/tools/oci:apko_image.bzl", "apko_image")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
+# //projects/clinical-calc deploys with the same base and wrangler CLI.
+exports_files(
+    [
+        "apko.lock.json",
+        "apko.yaml",
+    ],
+    visibility = ["//projects/clinical-calc:__pkg__"],
+)
+
 exec_filegroup(
     name = "web_dist",
     src = "//projects/jomcgi-site/web:build",

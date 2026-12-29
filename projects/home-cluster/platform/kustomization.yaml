@@ -49,6 +49,7 @@ resources:
   - ../../factory-storyboard/deploy
   - ../../factory-landing/deploy # Static operator tools at factory.jomcgi.dev
   - ../../jomcgi-site/deploy # jomcgi.dev site: dev-stage deploy Job for next.jomcgi.dev (HOME-174)
+  - ../../clinical-calc/deploy # lacalc.jomcgi.app: deploy Job for a Cloudflare Worker, no running pod
   - ../../scotland-connector/deploy
   - ./edge-tunnel # Publishes the edge hostnames; deployed last, removed first
   - ./t3 # Relay to the node-1 T3 socket

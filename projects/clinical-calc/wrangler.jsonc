@@ -1,5 +1,5 @@
 // The calculator page as an assets-only Worker: no script runs for any request.
-// No job deploys it yet. README.md "Hosting" has the state.
+// The deploy Job of chart/ runs `wrangler deploy`. README.md "Hosting" has the steps.
 {
   "name": "clinical-calc",
   "compatibility_date": "2026-11-01",

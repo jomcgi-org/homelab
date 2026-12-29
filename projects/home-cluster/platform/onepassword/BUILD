@@ -98,6 +98,7 @@ py_test(
         "admission.yaml",
         "//projects/bosun/chart",
         "//projects/capacity-forecast/chart",
+        "//projects/clinical-calc/chart",
         "//projects/factory-landing/chart",
         "//projects/factory-public/chart",
         "//projects/factory-storyboard/chart",

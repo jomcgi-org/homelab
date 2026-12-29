@@ -15,6 +15,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # Each sets content_rules = True on its argocd_app, which creates the marker.
 APPLICATIONS = [
     "capacity-forecast",
+    "clinical-calc",
     "factory-landing",
     "factory-public",
     "factory-storyboard",
