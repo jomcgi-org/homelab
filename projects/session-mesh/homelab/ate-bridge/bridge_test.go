@@ -1200,7 +1200,7 @@ func TestNewRPCServerReloadsTLSOnRotation(t *testing.T) {
 func TestWakeResumesSuspendedActorWithPreSuspendActivation(t *testing.T) {
 	b, f := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
 	f.mu.Lock()
-	f.actors["worker"].Status.Assignment = &ateapi.ActorAssignment{WorkerPodUid: "pod-1", WorkerEpoch: 3}
+	f.actors["worker"].Status.WorkerAssignment = &ateapi.WorkerAssignment{WorkerPodUid: "pod-1", WorkerEpoch: 3}
 	f.mu.Unlock()
 	ctx := t.Context()
 
