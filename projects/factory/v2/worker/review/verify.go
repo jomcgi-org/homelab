@@ -104,6 +104,35 @@ func VerifyTurnBundle(
 	expectedManifestSHA256 string,
 	expectedTargetFiles []string,
 ) (*VerifiedTurnBundle, error) {
+	bundle, err := verifyTurnArtifacts(ctx, store, turnID, expectedManifestSHA256, expectedTargetFiles)
+	if err != nil {
+		return nil, err
+	}
+	bundle.Report, err = ParseReviewReport(bundle.Result.FinalText)
+	if err != nil {
+		return nil, fmt.Errorf("parse review report from result.json: %w", err)
+	}
+	return bundle, nil
+}
+
+// VerifyGoalTurnBundle checks the same artifacts and checkout as a code
+// review before reading the private answer. The caller supplies the PR scope.
+func VerifyGoalTurnBundle(ctx context.Context, store BlobReader, turnID, manifestSHA256, treeSHA string, goal Goal, in PromptInput) (*GoalAnswer, error) {
+	if strings.TrimSpace(manifestSHA256) == "" {
+		return nil, errors.New("goal turn requires a committed manifest digest")
+	}
+	bundle, err := verifyTurnArtifacts(ctx, store, turnID, manifestSHA256, compactTargetFiles(in.ChangedFiles))
+	if err != nil {
+		return nil, err
+	}
+	if err := bundle.CheckCommit(in.HeadSHA, treeSHA); err != nil {
+		return nil, err
+	}
+	return ParseGoal(bundle.Result.FinalText, len(goal.Lines))
+}
+
+// verifyTurnArtifacts checks FACT-10 before either parser sees the final text.
+func verifyTurnArtifacts(ctx context.Context, store BlobReader, turnID, expectedManifestSHA256 string, expectedTargetFiles []string) (*VerifiedTurnBundle, error) {
 	if store == nil {
 		return nil, errors.New("verify turn bundle: artifacts store not configured")
 	}
@@ -212,16 +241,10 @@ func VerifyTurnBundle(
 		return nil, fmt.Errorf("result.json indicates failed turn (exit=%d timed_out=%v)", turnRes.ExitCode, turnRes.TimedOut)
 	}
 
-	report, err := ParseReviewReport(turnRes.FinalText)
-	if err != nil {
-		return nil, fmt.Errorf("parse review report from result.json: %w", err)
-	}
-
 	return &VerifiedTurnBundle{
 		Manifest: manifest,
 		Result:   turnRes,
 		Coverage: coverage,
-		Report:   report,
 	}, nil
 }
 

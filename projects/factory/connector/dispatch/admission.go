@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan/criteria"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/criteria"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/dispatch/internal/admissionread"
 	"github.com/jomcgi/homelab/projects/factory/connector/internal/tracing"
