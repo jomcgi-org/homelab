@@ -186,6 +186,8 @@ func HandlerWithAuth(svc *Service, auth Authenticator) http.Handler {
 		writeJSON(w, http.StatusOK, resp)
 	})
 
+	mux.HandleFunc("POST /v1/actors/{atespace}/{name}/message", svc.message)
+
 	mux.HandleFunc("GET /v1/actors", func(w http.ResponseWriter, r *http.Request) {
 		atespace := r.URL.Query().Get("atespace")
 		resp, err := svc.ListActors(r.Context(), atespace)
@@ -427,7 +429,7 @@ func writeServiceError(logger *slog.Logger, w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not_found", sanitizeClientError(err))
 	case errors.Is(err, ErrSessionGone), errors.Is(err, ErrConflict), errors.Is(err, ErrNoActiveTurn):
 		writeError(w, http.StatusConflict, "conflict", sanitizeClientError(err))
-	case errors.Is(err, ErrAteUnavailable), errors.Is(err, ErrTemporalUnavailable), errors.Is(err, ErrUnavailable), errors.Is(err, ate.ErrUnavailable):
+	case errors.Is(err, ErrAteUnavailable), errors.Is(err, ErrMeshUnavailable), errors.Is(err, ErrTemporalUnavailable), errors.Is(err, ErrUnavailable), errors.Is(err, ate.ErrUnavailable):
 		if logger != nil {
 			logger.Warn("bridge upstream unavailable", "error", err)
 		}
@@ -455,6 +457,7 @@ func sanitizeClientError(err error) string {
 		errors.Is(err, ErrConflict),
 		errors.Is(err, ErrSessionGone),
 		errors.Is(err, ErrAteUnavailable),
+		errors.Is(err, ErrMeshUnavailable),
 		errors.Is(err, ErrTemporalUnavailable),
 		errors.Is(err, ErrNoActiveTurn),
 		errors.Is(err, ate.ErrPermissionDenied),

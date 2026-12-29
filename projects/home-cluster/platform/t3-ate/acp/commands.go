@@ -103,6 +103,16 @@ func availableCommands() []AvailableCommand {
 func parseSlashCommand(message string) (name, args string, ok bool) {
 	word, args := cutWord(message)
 	name, slash := strings.CutPrefix(strings.ToLower(word), "/")
+	if slash {
+		switch name {
+		case "status":
+			name = cmdAteStatus
+		case "suspend":
+			name = cmdAteSuspend
+		case "revert":
+			name = cmdAteRevert
+		}
+	}
 	switch name {
 	case cmdAteStatus, cmdAteEgress, cmdAteHistory, cmdAteWatch, cmdAteSteer, cmdAteRestart,
 		cmdAteSuspend, cmdAteRevert, cmdAteDelete, cmdAteAgents, cmdAteFactory, cmdAteActors,

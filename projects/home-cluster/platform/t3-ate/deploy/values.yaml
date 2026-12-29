@@ -45,6 +45,23 @@ operatorPool:
     stabilizationWindowSeconds: 600
     periodSeconds: 300
 
+# Factory creates these actors. T3 attaches to them by atespace.
+orchestrators:
+  - id: factory-r-homelab-orchestrator/orchestrator-v2
+    atespace: factory-r-homelab-orchestrator
+    poolNamespace: substrate-orchestrator-v2
+    pool: orchestrator-v2
+    poolClass: systrap
+    temporalNamespace: factory
+    taskQueue: author-runner
+  - id: factory-r-homelab-factory-orchestrator/factory-orchestrator
+    atespace: factory-r-homelab-factory-orchestrator
+    poolNamespace: substrate-orchestrator-v2
+    pool: orchestrator-v2
+    poolClass: systrap
+    temporalNamespace: factory
+    taskQueue: author-runner
+
 agents:
   - id: t3-operator/t3-operator
     namespace: t3-operator

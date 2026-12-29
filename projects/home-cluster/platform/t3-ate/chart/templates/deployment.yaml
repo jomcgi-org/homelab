@@ -77,6 +77,11 @@ spec:
             - --ate-token-file=/var/run/secrets/ate/token
             {{- end }}
             {{- if .Values.sessionMesh.enabled }}
+            {{- if .Values.sessionMesh.operatorSecret }}
+            - {{ printf "--mesh-url=https://%s:%d/mcp" .Values.sessionMesh.operatorHost (int .Values.sessionMesh.operatorPort) | quote }}
+            - --mesh-token-file=/var/run/secrets/mesh/token
+            - --mesh-ca-file=/var/run/secrets/mesh/ca.crt
+            {{- end }}
             - {{ printf "--session-mesh-actor-host=%s" .Values.sessionMesh.host | quote }}
             - {{ printf "--session-mesh-atespaces=%s" (join "," (.Values.sessionMesh.allowedAtespaces | default list)) | quote }}
             {{- end }}
@@ -140,6 +145,11 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
+            {{- if and .Values.sessionMesh.enabled .Values.sessionMesh.operatorSecret }}
+            - name: mesh-operator
+              mountPath: /var/run/secrets/mesh
+              readOnly: true
+            {{- end }}
             - name: config
               mountPath: /etc/t3-ate
               readOnly: true
@@ -169,6 +179,18 @@ spec:
               mountPath: {{ .Values.unixSocket.hostDir }}
             {{- end }}
       volumes:
+        {{- if and .Values.sessionMesh.enabled .Values.sessionMesh.operatorSecret }}
+        - name: mesh-operator
+          projected:
+            sources:
+              - secret:
+                  name: {{ .Values.sessionMesh.operatorSecret | quote }}
+                  items:
+                    - key: token
+                      path: token
+                    - key: ca.crt
+                      path: ca.crt
+        {{- end }}
         - name: config
           configMap:
             name: {{ include "t3-ate.fullname" . }}

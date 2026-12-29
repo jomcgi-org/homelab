@@ -27,6 +27,7 @@ var (
 	ErrConflict            = errors.New("bridge: conflict")
 	ErrSessionGone         = errors.New("bridge: session is deleting or deleted")
 	ErrAteUnavailable      = errors.New("bridge: ate control plane not configured")
+	ErrMeshUnavailable     = errors.New("bridge: operator mesh not configured. Use /steer for workflow updates")
 	ErrTemporalUnavailable = errors.New("bridge: temporal control plane not configured")
 	ErrNoActiveTurn        = errors.New("bridge: no active turn to cancel")
 	ErrUnavailable         = errors.New("bridge: upstream unavailable")
@@ -688,6 +689,7 @@ func (r *DirectATETurnRunner) CancelTurn(ctx context.Context, _ *ThreadRecord, _
 // authorized direct-ATE agent registry, factory-artifacts SSE, Agent Substrate
 // control API, and Factory v2 Temporal server.
 type Service struct {
+	Mesh      *MeshClient
 	cfg       Config
 	agents    map[string]protocol.AgentDescriptor
 	threads   ThreadStore
@@ -1149,6 +1151,7 @@ func (s *Service) ListActors(ctx context.Context, atespaceFilter string) (protoc
 		s.addTurns(ctx, ns, actors[first:])
 	}
 
+	s.enrichActors(ctx, actors)
 	resp := protocol.ActorsResponse{Actors: actors}
 	if len(atespaceErrors) > 0 {
 		resp.AtespaceErrors = atespaceErrors

@@ -45,6 +45,7 @@ type BridgeClient interface {
 	ListActors(ctx context.Context, atespaceFilter string) (*protocol.ActorsResponse, error)
 	GetActor(ctx context.Context, atespace, name string) (*protocol.ActorDetailResponse, error)
 	GetActorHistory(ctx context.Context, atespace, name string) (*protocol.HistoryResponse, error)
+	MessageActor(ctx context.Context, atespace, name string, req protocol.ActorMessage, onEvent func(protocol.TurnEvent) error) error
 	WatchActor(ctx context.Context, atespace, name string, onEvent func(protocol.TurnEvent) error) error
 	SuspendActor(ctx context.Context, atespace, name, mode string) (*protocol.ActionResponse, error)
 	RevertActor(ctx context.Context, atespace, name string) (*protocol.ActionResponse, error)
@@ -617,4 +618,8 @@ func (c *HTTPClient) DecideWorkflow(ctx context.Context, req protocol.WorkflowDe
 		return nil, err
 	}
 	return &out, nil
+}
+
+func (c *HTTPClient) MessageActor(ctx context.Context, atespace, name string, req protocol.ActorMessage, onEvent func(protocol.TurnEvent) error) error {
+	return c.stream(ctx, http.MethodPost, actorPath(atespace, name)+"/message", req, onEvent)
 }

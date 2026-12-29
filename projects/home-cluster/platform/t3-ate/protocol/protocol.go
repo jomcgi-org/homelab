@@ -77,6 +77,12 @@ type AgentsResponse struct {
 
 // ActorInfo describes the Agent Substrate (ate.dev) actor backing a thread or factory run.
 type ActorInfo struct {
+	// FeatureKnown distinguishes a peer without a feature from failed discovery.
+	FeatureKnown  bool   `json:"featureKnown,omitempty"`
+	FeatureKey    string `json:"featureKey,omitempty"`
+	FeatureTitle  string `json:"featureTitle,omitempty"`
+	Zone          string `json:"zone,omitempty"`
+	Parked        bool   `json:"parked,omitempty"`
 	Atespace      string `json:"atespace"`
 	Name          string `json:"name"`
 	UID           string `json:"uid,omitempty"`
@@ -120,7 +126,7 @@ type ActorSummary struct {
 	TurnID     string `json:"turnId,omitempty"`
 	TurnState  string `json:"turnState,omitempty"`
 	WorkflowID string `json:"workflowId,omitempty"` // only in ActorDetailResponse
-	Role       string `json:"role,omitempty"`       // only in ActorDetailResponse
+	Role       string `json:"role,omitempty"`
 }
 
 // ActorsResponse is returned by GET /v1/actors.
@@ -368,4 +374,39 @@ func ParseAgentID(id string) (namespace, name string, err error) {
 		return "", "", fmt.Errorf("invalid agent id %q", id)
 	}
 	return ns, n, nil
+}
+
+// ActorMessage targets a live Factory actor. The bridge resolves its UID.
+type ActorMessage struct {
+	Message   string `json:"message"`
+	Mode      string `json:"mode"`
+	TimeoutMS int    `json:"timeout_ms,omitempty"`
+}
+
+const FactoryOrchestratorSpace = "factory-r-homelab-factory-orchestrator"
+
+func FactoryZone(space string) string {
+	switch space {
+	case FactoryOrchestratorSpace:
+		return "factory_orchestrator"
+	case "factory-r-homelab-orchestrator":
+		return "orchestrator"
+	case "factory-r-homelab":
+		return "coder"
+	case "factory-r-homelab-review":
+		return "reviewer"
+	case "factory-r-homelab-planner":
+		return "planner"
+	}
+	return ""
+}
+
+var featureKey = regexp.MustCompile(`^HOME-[0-9]{1,51}$`)
+
+func ValidFeatureKey(key string) bool { return featureKey.MatchString(key) }
+
+// MeshActor excludes direct turns, legacy sessions and fork seeds even when
+// they share an atespace with Factory workers.
+func MeshActor(space, name string) bool {
+	return FactoryZone(space) != "" && !IsSeedActor(name) && !strings.HasPrefix(name, "session-") && !strings.HasPrefix(name, ActorName("ate-"))
 }

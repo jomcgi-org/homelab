@@ -3,6 +3,7 @@ package syncer
 import (
 	"context"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
@@ -502,5 +503,54 @@ func TestGroupRoutingAndLiveHistorySync(t *testing.T) {
 		if imp.Refresh && imp.SessionID == "actor:factory-r-homelab/session-with-run" {
 			t.Fatalf("run-bearing thread must never be refreshed")
 		}
+	}
+}
+
+func TestFeatureGroupReconciliation(t *testing.T) {
+	provider := "provider-thread:provider:acpRegistry:provider-instance:acpRegistry_ate:native-thread:actor%3Afactory-r-homelab%2Fturn-1"
+	bridge := &stubBridge{actors: []protocol.ActorSummary{{ActorInfo: protocol.ActorInfo{Atespace: "factory-r-homelab", Name: "turn-1", State: "RUNNING"}}}}
+	mgr := &fullStubManager{threads: []ThreadShell{{ID: "thread", ProjectID: "factory", ActiveProviderThreadID: &provider}}}
+	s, err := New(Config{Bridge: bridge, Importer: mgr, ProjectID: "factory", InstanceID: "acpRegistry_ate", DefaultGroup: &ThreadGroup{ID: "ops", Name: "Ops"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := &bridge.actors[0]
+	for _, key := range []string{"bad/key", "HOME-1", "HOME-2", "HOME-1", ""} {
+		actor.FeatureKey = key
+		actor.FeatureTitle = strings.Repeat("界", 100)
+		if _, err := s.SyncOnce(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		got := mgr.groups["thread"]
+		switch key {
+		case "bad/key":
+			if got.ID != "ops" {
+				t.Fatalf("fallback = %+v", got)
+			}
+		case "":
+			if got.ID != "feature-HOME-1" {
+				t.Fatalf("lost group on outage: %+v", got)
+			}
+		default:
+			if got.ID != "feature-"+key || len([]rune(got.Name)) != 80 {
+				t.Fatalf("group = %+v", got)
+			}
+		}
+		mgr.threads[0].Group = &got
+	}
+	actor.FeatureKnown = true
+	if _, err := s.SyncOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if mgr.groups["thread"].ID != "ops" {
+		t.Error("confirmed topic removal did not restore static route")
+	}
+	actor.Role = "factory_orchestrator"
+	actor.FeatureKey = "HOME-1"
+	if _, err := s.SyncOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := mgr.groups["thread"]; ok {
+		t.Error("factory orchestrator still grouped")
 	}
 }

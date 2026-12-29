@@ -114,7 +114,11 @@ func TestTurnActorSession(t *testing.T) {
 			if got := ask(3, "/ate-watch"); got != "watching" || !slices.Equal(mb.watchCalls, []string{ref}) {
 				t.Errorf("watch gives %q from %q", got, mb.watchCalls)
 			}
-			if got := ask(4, "use the other API"); !strings.Contains(got, "did not get this message") || !strings.Contains(got, "/steer wi/homelab/HOME/HOME-7") || len(mb.turnCalls) != 0 {
+			if state == "RUNNING" {
+				if got := ask(4, "use the other API"); got != ref+" ask use the other API" || len(mb.turnCalls) != 0 {
+					t.Errorf("mesh response = %q", got)
+				}
+			} else if got := ask(4, "use the other API"); !strings.Contains(got, "did not get this message") || !strings.Contains(got, "/steer wi/homelab/HOME/HOME-7") || len(mb.turnCalls) != 0 {
 				t.Errorf("a message gives %q and %d turns", got, len(mb.turnCalls))
 			}
 		})

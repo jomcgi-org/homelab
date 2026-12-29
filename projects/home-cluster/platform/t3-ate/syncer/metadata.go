@@ -466,3 +466,38 @@ func ParseManagedCompactTitle(title, atespace string) (label, state string, isLe
 	}
 	return "", "", false, false
 }
+
+func factoryRoot(a protocol.ActorSummary) bool {
+	return a.Atespace == protocol.FactoryOrchestratorSpace || a.Role == "factory_orchestrator" || a.Zone == "factory_orchestrator"
+}
+
+func (s *Syncer) actorGroup(a protocol.ActorSummary) *ThreadGroup {
+	if !s.cfg.DisableFeatureGrouping {
+		if factoryRoot(a) {
+			return nil
+		}
+		if protocol.ValidFeatureKey(a.FeatureKey) {
+			name := a.FeatureKey
+			if title := strings.Join(strings.Fields(a.FeatureTitle), " "); title != "" {
+				name += " · " + title
+			}
+			r := []rune(name)
+			return &ThreadGroup{ID: "feature-" + a.FeatureKey, Name: string(r[:min(len(r), 80)])}
+		}
+	}
+	return ResolveGroup(s.cfg.GroupRoutes, s.cfg.DefaultGroup, a.Atespace, a.AgentID)
+}
+
+// A missing peer during a mesh outage does not revoke feature ownership.
+// Leave a manually chosen folder alone when no route applies.
+func (s *Syncer) changeGroup(actor protocol.ActorSummary, current, desired *ThreadGroup) bool {
+	if !s.cfg.DisableFeatureGrouping && current != nil {
+		if factoryRoot(actor) {
+			return true
+		}
+		if strings.HasPrefix(current.ID, "feature-") && actor.FeatureKey == "" {
+			return actor.FeatureKnown && (desired == nil || *desired != *current)
+		}
+	}
+	return desired != nil && (current == nil || *desired != *current)
+}

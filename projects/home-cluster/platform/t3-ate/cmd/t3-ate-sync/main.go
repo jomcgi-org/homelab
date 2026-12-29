@@ -38,6 +38,7 @@ func main() {
 		projectIDFlag     string
 		projectRouteFlags stringSliceFlag
 		groupRouteFlags   stringSliceFlag
+		featureGrouping   bool
 		defaultGroupFlag  string
 		instanceIDFlag    string
 		atespaceFlag      string
@@ -67,6 +68,7 @@ func main() {
 	fs.StringVar(&tokenCmdFlag, "token-cmd", "", "Shell command printing a bearer token for HTTP(S) bridge auth (env: T3_ATE_TOKEN_CMD)")
 	fs.StringVar(&projectIDFlag, "project-id", "", "Default target T3 Code projectId to import factory threads into (env: T3_PROJECT_ID)")
 	fs.Var(&projectRouteFlags, "project-route", "Repeatable <pattern>=<projectId> route mapping an atespace/agentId glob to a T3 project (env: T3_PROJECT_ROUTES, comma-separated)")
+	fs.BoolVar(&featureGrouping, "feature-grouping", true, "Group Factory actors by feature before applying static routes")
 	fs.Var(&groupRouteFlags, "group-route", "Repeatable <pattern>=<groupId>:<groupName> route placing matching threads in a collapsible sidebar folder inside the project (env: T3_GROUP_ROUTES, comma-separated)")
 	fs.StringVar(&defaultGroupFlag, "default-group", "", "Optional fallback <groupId>:<groupName> sidebar folder for threads not matching any --group-route (env: T3_DEFAULT_GROUP)")
 	fs.StringVar(&instanceIDFlag, "instance-id", "acpRegistry_ate", "T3 Code ACP provider instanceId (env: T3_INSTANCE_ID)")
@@ -195,23 +197,24 @@ func main() {
 	defer lock.Close()
 
 	s, err := syncer.New(syncer.Config{
-		Bridge:            bridgeClient,
-		Importer:          t3Client,
-		ProjectID:         projectID,
-		ProjectRoutes:     projectRoutes,
-		GroupRoutes:       groupRoutes,
-		DefaultGroup:      defaultGroup,
-		InstanceID:        instanceID,
-		Atespace:          strings.TrimSpace(atespaceFlag),
-		IncludeOwnThreads: includeOwnThreads,
-		IncludeCrashed:    includeCrashed,
-		IncludeSuspended:  includeSuspended,
-		SyncTitles:        syncTitles,
-		SyncSettled:       syncSettled,
-		SmartTitles:       smartTitles,
-		LiveHistorySync:   liveHistorySync,
-		StatePath:         state,
-		LogOut:            os.Stderr,
+		Bridge:                 bridgeClient,
+		Importer:               t3Client,
+		ProjectID:              projectID,
+		ProjectRoutes:          projectRoutes,
+		DisableFeatureGrouping: !featureGrouping,
+		GroupRoutes:            groupRoutes,
+		DefaultGroup:           defaultGroup,
+		InstanceID:             instanceID,
+		Atespace:               strings.TrimSpace(atespaceFlag),
+		IncludeOwnThreads:      includeOwnThreads,
+		IncludeCrashed:         includeCrashed,
+		IncludeSuspended:       includeSuspended,
+		SyncTitles:             syncTitles,
+		SyncSettled:            syncSettled,
+		SmartTitles:            smartTitles,
+		LiveHistorySync:        liveHistorySync,
+		StatePath:              state,
+		LogOut:                 os.Stderr,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "t3-ate-sync: initialize syncer: %v\n", err)

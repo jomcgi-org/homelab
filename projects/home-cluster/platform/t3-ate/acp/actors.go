@@ -194,6 +194,9 @@ func formatActorSessionOverview(d *protocol.ActorDetailResponse) string {
 	var b strings.Builder
 	b.WriteString(formatActorDetailMarkdown(d))
 	b.WriteString("\n\n---\n")
+	if d != nil && !d.Interactive && d.State != ActorStateDeleted && protocol.MeshActor(d.Atespace, d.Name) {
+		b.WriteString("Send text to ask this actor through the operator mesh.\n\n")
+	}
 	if d != nil && d.TurnID != "" {
 		b.WriteString("**Factory v2 turn** (send one of these commands as the whole message):\n")
 		b.WriteString("- `watch` (or `/ate-watch`): follow the turn read-only until it ends\n")
@@ -219,7 +222,7 @@ func formatActorSessionOverview(d *protocol.ActorDetailResponse) string {
 	return b.String()
 }
 
-// steerHint names the command that reaches the agent of a work item. A turn takes no message itself.
+// steerHint names the command that updates the workflow of a work item.
 func steerHint(a protocol.ActorSummary) string {
 	if !strings.HasPrefix(a.WorkflowID, "wi/") {
 		return ""
@@ -244,6 +247,7 @@ type actorActionKind int
 const (
 	actorActionReply actorActionKind = iota
 	actorActionWatch
+	actorActionMessage
 	actorActionSendTurn
 )
 
@@ -315,6 +319,12 @@ func (s *Server) planActorPrompt(ctx context.Context, acpSessionID, atespace, ac
 		resolvedID, detail, err := s.resolveActorInteractiveSession(ctx, acpSessionID, atespace, actorName)
 		if err != nil {
 			return actorPromptAction{}, err
+		}
+		if resolvedID == "" && detail != nil && detail.State != ActorStateDeleted && protocol.MeshActor(atespace, actorName) {
+			if len(prompt.turn.Images) > 0 {
+				return actorPromptAction{kind: actorActionReply, reply: "Factory mesh messages support text only."}, nil
+			}
+			return actorPromptAction{kind: actorActionMessage, actorAtespace: atespace, actorName: actorName, turnReq: protocol.TurnRequest{Text: prompt.message}}, nil
 		}
 		if detail != nil && detail.TurnID != "" {
 			reply := fmt.Sprintf("The agent did not get this message: `%s/%s` runs one Factory v2 turn. Use `watch`, `history [N|all]` or `status`.", atespace, actorName)
