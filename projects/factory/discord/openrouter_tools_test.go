@@ -88,6 +88,7 @@ func toolNames(r sentRequest) string {
 
 const (
 	historyNames  = " history_search history_around history_day"
+	statsNames    = " server_activity bosun_usage"
 	reminderNames = " remind_create remind_list remind_cancel"
 	peerNames     = " peers_list peer_ask peer_post"
 )
@@ -111,6 +112,15 @@ func TestATurnGetsTheToolsOfItsPlace(t *testing.T) {
 		"backfill only": {closedA, func(f *toolFixture) {
 			f.b.Config.Guilds[placeGuildA] = Guild{History: true}
 		}, "memory_recall" + historyNames + reminderNames},
+		"stats":                      {openA, func(f *toolFixture) { f.b.Stats = &fakeStats{} }, "memory_recall" + historyNames + statsNames + reminderNames + peerNames},
+		"private stats":              {closedA, func(f *toolFixture) { f.b.Stats = &fakeStats{} }, "memory_recall" + historyNames + statsNames + reminderNames},
+		"stats without a channel ID": {"", func(f *toolFixture) { f.b.Stats = &fakeStats{} }, ""},
+		"stats of backfill only": {closedA, func(f *toolFixture) {
+			f.b.Stats, f.b.Config.Guilds[placeGuildA] = &fakeStats{}, Guild{History: true}
+		}, "memory_recall" + historyNames + statsNames + reminderNames},
+		"no messages to count": {closedA, func(f *toolFixture) {
+			f.b.Stats, f.b.Config.Guilds[placeGuildA] = &fakeStats{}, Guild{}
+		}, "memory_recall bosun_usage" + reminderNames},
 		"peer tools off": {openA, func(f *toolFixture) {
 			f.b.Config.OpenRouter.Peers = false
 		}, "memory_recall" + historyNames + reminderNames},
@@ -285,6 +295,7 @@ func TestAHistoryErrorIsWordsForTheModel(t *testing.T) {
 func TestAPeerAskFromATurnWithEachToolStaysWithoutTools(t *testing.T) {
 	f := newTools(t)
 	f.b.Config.Guilds[placeGuildB] = Guild{Ingest: true}
+	f.b.Stats = &fakeStats{}
 	answerer, answered := scriptedOpenRouter(t, nil, callsTools(`"content":"At the lake.",`, [2]string{"history_search", `{"query":"heron"}`}))
 	f.b.PeerAgent = answerer
 	sent := f.turn(t, openA,

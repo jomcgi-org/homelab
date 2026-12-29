@@ -732,7 +732,7 @@ func TestAnAskCountsInTheCostLimits(t *testing.T) {
 				t.Fatalf("%v, rows %+v", err, rows)
 			}
 			want := archive.TurnUsage{
-				AttemptID: rows[0].AttemptID, At: f.b.now(), UserID: c.userID, GuildID: placeGuildB, MessageID: rows[0].MessageID,
+				AttemptID: rows[0].AttemptID, At: f.b.now(), UserID: c.userID, GuildID: placeGuildB, MessageID: rows[0].MessageID, Kind: "peer_ask",
 				Model: "m", InputTokens: 11, OutputTokens: 7, CostMicros: 42,
 			}
 			if rows[0] != want || !strings.HasPrefix(want.MessageID, "peer-") || want.AttemptID == "" {
