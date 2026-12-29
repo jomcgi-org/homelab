@@ -800,16 +800,45 @@ def resolve(h, value):
 def call(client, h, method, path, case, viewer, *, params=None, query=None):
     values = {"campaign_id": h.rows["campaign"].id, **resolve(h, case.params)}
     values.update(params or {})
+    headers = h.headers(viewer)
+    if method != "GET" and path.startswith(PREFIX + CHARACTER):
+        headers["X-Grimoire-Expected-User-Id"] = h.rows[f"user_{viewer}"].id
     response = client.request(
         method,
         path.format(**values),
-        headers=h.headers(viewer),
+        headers=headers,
         params=resolve(h, case.query if query is None else query),
         json=resolve(h, case.body),
         files=case.files,
     )
     h.assert_no_leak(response, viewer)
     return response
+
+
+@pytest.mark.parametrize(
+    "method,path",
+    [
+        (method, path)
+        for method, path in CASES
+        if method != "GET" and path.startswith(PREFIX + CHARACTER)
+    ],
+)
+def test_sheet_writes_require_the_editors_account(harness, method, path):
+    h = harness
+    case = CASES[method, path]
+    h.prepare(case.state)
+    before = h.snapshot()
+    url = path.format(campaign_id=h.rows["campaign"].id, **resolve(h, case.params))
+    wrong_account = {"X-Grimoire-Expected-User-Id": h.rows["user_player_a"].id}
+    with TestClient(h.app()) as client:
+        for extra, status in (({}, 422), (wrong_account, 409)):
+            response = client.request(
+                method, url, headers={**h.headers(case.caller), **extra}, json=case.body
+            )
+            assert response.status_code == status, response.text
+            h.assert_no_leak(response, case.caller)
+            assert h.snapshot() == before
+        assert call(client, h, method, path, case, case.caller).is_success
 
 
 @pytest.mark.parametrize("method,path", CASES, ids=[f"{m} {p}" for m, p in CASES])

@@ -9,11 +9,17 @@ import { useAction } from "../../app/useAction";
 interface DecisionProps {
   campaignId: string;
   characterId: string;
+  expectedUserId: string;
   version: SheetVersion;
 }
 
 /** The DM's ruling on a submitted version. Returning needs a reason. */
-export function Decision({ campaignId, characterId, version }: DecisionProps) {
+export function Decision({
+  campaignId,
+  characterId,
+  expectedUserId,
+  version,
+}: DecisionProps) {
   const [comment, setComment] = useState("");
   const [missing, setMissing] = useState(false);
   const decide = useAction(decideSheet, {
@@ -33,6 +39,7 @@ export function Decision({ campaignId, characterId, version }: DecisionProps) {
     decide.run({
       campaignId,
       characterId,
+      expectedUserId,
       versionId: version.id,
       decision,
       comment: text || null,

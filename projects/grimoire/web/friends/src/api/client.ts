@@ -44,6 +44,7 @@ export interface CallOptions<K extends Operation> {
   params?: Record<string, string>;
   query?: Query<K>;
   body?: Body<K>;
+  headers?: Record<string, string>;
   signal?: AbortSignal;
 }
 
@@ -96,6 +97,7 @@ export function apiUrl<K extends Operation>(
 
 export interface RequestOptions {
   method?: string;
+  headers?: Record<string, string>;
   /** Sent as JSON, or as multipart when it is FormData. */
   body?: unknown;
   signal?: AbortSignal;
@@ -122,8 +124,8 @@ export async function requestJson<T>(
     signal: AbortSignal.any(signals),
     headers:
       options.body === undefined || upload
-        ? undefined
-        : { "content-type": "application/json" },
+        ? options.headers
+        : { ...options.headers, "content-type": "application/json" },
     body:
       options.body === undefined
         ? undefined
@@ -162,6 +164,7 @@ export function api<K extends Operation>(
 ): Promise<Response<K>> {
   return requestJson<Response<K>>(apiUrl(operation, options), {
     method: operation.slice(0, operation.indexOf(" ")),
+    headers: options.headers,
     body: options.body,
     signal: options.signal,
   });

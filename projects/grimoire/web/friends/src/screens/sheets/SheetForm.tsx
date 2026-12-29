@@ -43,6 +43,7 @@ import {
 interface SheetFormProps {
   campaignId: string;
   characterId: string;
+  expectedUserId: string;
   characterName: string;
   /** Latest authoritative version, including its status and save revision. */
   version: SheetVersion | null;
@@ -117,6 +118,7 @@ export function SheetForm(props: SheetFormProps) {
 function Editor({
   campaignId,
   characterId,
+  expectedUserId,
   characterName,
   version,
   options,
@@ -225,6 +227,7 @@ function Editor({
     const result = await save.run({
       campaignId,
       characterId,
+      expectedUserId,
       versionId: draft?.id ?? null,
       sheet: local,
       expectedUpdatedAt: draft?.updated_at ?? null,
@@ -492,7 +495,12 @@ function Editor({
             isLoading={submit.isPending}
             isDisabled={!readyToSubmit || save.isPending}
             onClick={() =>
-              submit.run({ campaignId, characterId, versionId: draft.id })
+              submit.run({
+                campaignId,
+                characterId,
+                expectedUserId,
+                versionId: draft.id,
+              })
             }
           />
         )}
