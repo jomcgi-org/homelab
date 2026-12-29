@@ -26,7 +26,7 @@ ReviewBugs == {
     "stages_newer_input", "hold_rereviews", "misses_review", "forgets_turn",
     "forgets_model", "opens_gate", "late_hold", "blames_author", "stale_head",
     "sticky_close", "undrained_end", "polls_ci_only", "leaks_slot", "misses_group",
-    "late_group"}
+    "late_group", "skips_ci"}
 
 ASSUME Bug \in {"none"} \cup ReviewBugs
 ASSUME MaxTries \in Nat \ {0} /\ MaxLate \in Nat \ {0}
@@ -72,7 +72,8 @@ ghosts == <<truth, unheard, again, cut, unearned>>
 vars == <<ghVars, wakeVars, storeVars, runVars, ghosts>>
 
 \* "defects": the reviewer found a defect, or one of its model runs shows a
-\* violation. "partial": the bundle does not prove a complete review.
+\* violation. "partial": the bundle does not prove a complete review. "awaits":
+\* no review, because the run waits for the required checks (LastVerdict).
 Reviews == {"clean", "defects"}
 Webhooks == {"head", "stale", "event", "close", "group", "old_group"}
 
@@ -89,7 +90,7 @@ TypeOK ==
     /\ pc \in {"none", "loop", "prepare", "gate", "slot", "model", "publish", "ends"}
     /\ known \in BOOLEAN /\ dirty \in BOOLEAN /\ behind \in BOOLEAN /\ queued \in BOOLEAN
     /\ on \in {"none", "present", "old", "unkeyed"}
-    /\ result \in {"none", "partial", "no_report"} \cup Reviews
+    /\ result \in {"none", "partial", "no_report", "awaits"} \cup Reviews
     /\ tries \in 0 .. MaxTries + 1
     /\ truth \in {"none"} \cup Reviews
     /\ unheard \subseteq {"pr", "group"} /\ again \in BOOLEAN /\ cut \in BOOLEAN
@@ -220,11 +221,11 @@ HearsGroup(S, t) ==
     LET heard == "group" \in S \/ TickNames(t)
     IN queued' \in IF "old_group" \in S /\ Bug = "late_group" THEN {FALSE, heard} ELSE {queued \/ heard}
 
-\* A tick wakes the run when it does not know the head, while the check of an
-\* open PR waits for CI, and when the PR changed after the last read.
+\* A tick wakes the run when it does not know the head, while the run waits for CI
+\* on an open PR, and when the PR changed after the last read.
 TickWakes ==
     \/ ~known
-    \/ check = "ci" /\ pr = "open"
+    \/ (check = "ci" \/ result = "awaits") /\ pr = "open"
     \/ behind /\ Bug # "polls_ci_only"
 
 \* One drain takes all signals that arrived. The run asks GitHub what they
@@ -323,11 +324,14 @@ NeedsTurn ==
            /\ UNCHANGED slot
       ELSE pc' = "slot" /\ slot' = TRUE /\ result' = "none"
 
-\* A check that passes must first say if the PR needs a person now.
+\* A head that did not pass CI gets no turn, and no check of it passes. A check
+\* that passes must first say if the PR needs a person now.
 NoReview ==
-    IF RunPasses(queued) /\ Bug # "late_hold"
-      THEN pc' = "gate" /\ UNCHANGED <<result, slot>>
-      ELSE NeedsTurn
+    CASE ~green /\ Bug # "skips_ci" ->
+           pc' = "loop" /\ result' = "awaits" /\ UNCHANGED slot
+      [] (green \/ Bug = "skips_ci") /\ RunPasses(queued) /\ Bug # "late_hold" ->
+           pc' = "gate" /\ UNCHANGED <<result, slot>>
+      [] OTHER -> NeedsTurn
 
 \* PrepareReview reads the PR and looks for a stored review of its input.
 PrepareDone ==
@@ -345,7 +349,7 @@ PrepareDone ==
                         /\ pc' = "publish"
                         /\ result' = IF Bug = "forgets_model" THEN "clean" ELSE saved
                         /\ UNCHANGED slot
-                   [] result # "none" ->
+                   [] result \notin {"none", "awaits"} ->
                         pc' = "publish" /\ UNCHANGED <<result, slot>>
                    [] OTHER -> NoReview
               /\ UNCHANGED <<dirty, queued>>
@@ -366,7 +370,7 @@ PrepareFault ==
     /\ pc = "prepare"
     /\ IF Bug = "misses_review" /\ pr = "open"
          THEN /\ known' = TRUE /\ behind' = FALSE /\ on' = "present"
-              /\ IF result = "none" THEN NoReview ELSE pc' = "publish" /\ UNCHANGED <<result, slot>>
+              /\ IF result \in {"none", "awaits"} THEN NoReview ELSE pc' = "publish" /\ UNCHANGED <<result, slot>>
               /\ UNCHANGED <<dirty, queued>>
          ELSE GivesUp /\ UNCHANGED slot
     /\ UNCHANGED <<ghVars, wakeVars, saved, tries, ghosts>>
@@ -497,9 +501,9 @@ Spec ==
 
 \* The check says what the review, the holds and CI say now.
 Shows ==
-    IF truth = "none"
-      THEN check = "no_report" /\ tries = MaxTries
-      ELSE check = Verdict(truth, hold, green)
+    CASE truth = "none" /\ ~green -> check = "none"
+      [] truth = "none" /\ green -> check = "no_report" /\ tries = MaxTries
+      [] OTHER -> check = Verdict(truth, hold, green)
 
 Settled ==
     /\ pr = "open" => Shows
@@ -526,6 +530,9 @@ ChangesHaveDefect == "changes" \notin unearned
 
 \* The factory pays for one review of an input.
 ReviewedOnce == ~again
+
+\* No turn starts for a head that did not pass CI.
+ChecksFirst == pc \in {"slot", "model"} /\ on = "present" => green
 
 \* The factory stops to pay for turns that give no report.
 TurnsBounded == tries <= MaxTries

@@ -244,6 +244,12 @@ func waitsForQuota(ctx workflow.Context, retryAt time.Time) bool {
 	return !retryAt.IsZero() && workflow.GetVersion(ctx, "pr-review-quota-wait", workflow.DefaultVersion, 1) >= 1
 }
 
+// waitsForChecks says if a turn must wait until the required checks pass. The
+// version is read only then, as in waitsForQuota.
+func waitsForChecks(ctx workflow.Context, pending []string) bool {
+	return len(pending) > 0 && workflow.GetVersion(ctx, "pr-review-after-checks", workflow.DefaultVersion, 1) >= 1
+}
+
 // roundPause is the wait after a number of unfinished rounds in a row.
 func roundPause(unfinished int) time.Duration {
 	if unfinished == 0 {
@@ -615,6 +621,11 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 			state.NoReport.Refused = false
 			switch waits := !state.NoReport.RetryAt.IsZero(); {
 			case hasTurn:
+			case waitsForChecks(ctx, prep.PendingRequiredChecks):
+				// The end of a check wakes the run, and the reconcile pass does it
+				// while the verdict says so. A head that fails CI costs no turn.
+				state.LastVerdict, state.ReadAt = review.VerdictWaitingCI, prep.UpdatedAt
+				return roundDone, nil
 			case waits && state.NoReport.Turns < maxReviewTries:
 				state.ReadAt = prep.UpdatedAt
 				return roundDone, nil

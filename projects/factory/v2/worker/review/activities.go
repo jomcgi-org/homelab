@@ -393,6 +393,7 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 
 	// Filter trusted comments in ID order for basis_hash and prompt.
 	trusted := filterTrustedComments(a.Policy, comments)
+	prior := readReviewState(comments).prior(pr.HeadSHA)
 
 	// Build canonical candidate_review_v1 basis_hash.
 	res.BasisHash = a.basisHash(BasisInput{
@@ -402,6 +403,7 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 		Model:                    resolvedModel,
 		RulesDigest:              res.RulesDigest,
 		MergeBaseInvariantDigest: res.InvariantBaseDigest,
+		PriorFindings:            basisPriorFindings(prior.Open),
 		VerifiedAuthor:           verifiedAuthor(pr, authorWaiver),
 	}, pr, files, trusted)
 
@@ -556,6 +558,7 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 	}
 	rulesDigest := ComputeDigest(rulesMap)
 	trusted := filterTrustedComments(a.Policy, comments)
+	prior := readReviewState(comments).prior(pr.HeadSHA)
 
 	// Only a PR of a maintainer needs the read of the shared head.
 	author := ""
@@ -582,6 +585,7 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 		RulesExcerpts:   rulesExcerpts,
 		ChangedFiles:    files,
 		TrustedComments: trusted,
+		PriorFindings:   prior.Open,
 		VerifiedAuthor:  author,
 	})
 	stagedInputs, err := a.stageWorkspace(ctx, in.TurnID, in.Owner, in.Repo, pr, mergeBase, files)
@@ -605,6 +609,7 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 			Model:                    in.ReviewerModel,
 			RulesDigest:              rulesDigest,
 			MergeBaseInvariantDigest: in.InvariantBaseDigest,
+			PriorFindings:            basisPriorFindings(prior.Open),
 			VerifiedAuthor:           author,
 		}, pr, files, trusted),
 		RulesDigest:     rulesDigest,
@@ -844,6 +849,8 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	// The PR, and its rules on the base branch (FACT-9), can change after the
 	// reviewer read them. The check speaks about both as they are now, so this
 	// reads them again and does not use the digests of the input.
+	state := readReviewState(comments)
+	prior := state.prior(pr.HeadSHA)
 	var rulesDigest, invariantDigest string
 	if in.BasisHash != "" && !in.AuthorApproved {
 		rules, _, err := a.readBaseRules(ctx, in.Owner, in.Repo, pr.BaseRef, files)
@@ -858,6 +865,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 			Model:                    in.ReviewerModel,
 			RulesDigest:              rulesDigest,
 			MergeBaseInvariantDigest: invariantDigest,
+			PriorFindings:            basisPriorFindings(prior.Open),
 			VerifiedAuthor:           verifiedAuthor(pr, authorWaiver),
 		}, pr, files, filterTrustedComments(a.Policy, comments)) {
 			return superseded, nil
@@ -867,6 +875,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	// Obtain findings either from authorApproved skip, validated candidate reuse,
 	// or FACT-10 verified turn bundle.
 	var findings []Finding
+	var previous []PreviousAccount
 	var modelRuns []ModelRun
 	var candidateSaved bool
 	var findingsBlobKey string
@@ -904,7 +913,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		if !found || !ok {
 			return superseded, nil // the stored review expired
 		}
-		findings, modelRuns = cand.Findings, cand.ModelRuns
+		findings, previous, modelRuns = cand.Findings, cand.Previous, cand.ModelRuns
 	default:
 		bundle, err := VerifyTurnBundle(ctx, a.Artifacts, in.TurnID, in.ManifestSHA256, compactTargetFiles(files))
 		if err == nil {
@@ -913,7 +922,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		if err != nil {
 			return VerifyAndPublishResult{}, rejects(fmt.Errorf("FACT-10 turn verification failed: %w", err))
 		}
-		findings, modelRuns = bundle.Report.Findings, bundle.Report.ModelRuns
+		findings, previous, modelRuns = bundle.Report.Findings, bundle.Report.Previous, bundle.Report.ModelRuns
 		for _, entry := range bundle.Manifest.Artifacts {
 			if strings.TrimSpace(entry.Name) == "result.json" {
 				findingsBlobKey = "result.json"
@@ -921,6 +930,20 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 				break
 			}
 		}
+	}
+
+	// A stored review keeps the findings of its report. Each publish applies the
+	// rules for a later head to them.
+	reported := findings
+	if in.NoReport == "" && !in.AuthorApproved && !in.GateOnly {
+		round := laterRound{prior: prior.Open, cleared: in.ClearedFindingIDs, account: previous, decided: decidedBy(a.Policy, comments)}
+		if prior.Head != "" && slices.ContainsFunc(findings, round.lowers) {
+			if round.since, err = a.changedSince(ctx, in.Owner, in.Repo, prior.Head, pr, files); err != nil {
+				return VerifyAndPublishResult{}, err
+			}
+		}
+		findings = round.settle(findings)
+		state = state.after(pr.HeadSHA, findings)
 	}
 
 	// Run model-verifier sidecar checks when configured and model runs exist.
@@ -1062,7 +1085,8 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 			CoverageComplete: true,
 			FindingsBlobKey:  findingsBlobKey,
 			FindingsSHA256:   findingsSHA256,
-			Findings:         findings,
+			Findings:         reported,
+			Previous:         previous,
 			ModelRuns:        modelRuns,
 			CreatedAt:        a.now(),
 		})
@@ -1165,7 +1189,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		}
 	}
 
-	commentBody := fmt.Sprintf("%s\n### %s (`%s`)\n\n%s", reviewCommentMarker, verdict.Title, shortSHA(pr.HeadSHA), verdict.Summary)
+	commentBody := reviewComment(verdict, pr.HeadSHA, state)
 	var existingCommentID int64
 	for _, c := range comments {
 		if strings.Contains(c.Body, reviewCommentMarker) && strings.TrimSpace(c.Body) == strings.TrimSpace(commentBody) {

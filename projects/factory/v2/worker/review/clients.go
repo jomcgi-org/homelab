@@ -561,6 +561,7 @@ func (c *HTTPGitHubClient) CompareCommits(ctx context.Context, owner, repo, base
 			Additions        int    `json:"additions"`
 			Deletions        int    `json:"deletions"`
 			SHA              string `json:"sha"`
+			Patch            string `json:"patch"`
 		} `json:"files"`
 	}
 	p := fmt.Sprintf("/repos/%s/%s/compare/%s...%s", url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(base), url.PathEscape(head))
@@ -574,7 +575,10 @@ func (c *HTTPGitHubClient) CompareCommits(ctx context.Context, owner, repo, base
 			break
 		}
 	}
-	files := make([]PullRequestFile, 0, len(wire.Files))
+	var files []PullRequestFile // nil when the answer has no list
+	if wire.Files != nil {
+		files = make([]PullRequestFile, 0, len(wire.Files))
+	}
 	for _, f := range wire.Files {
 		files = append(files, PullRequestFile{
 			Path:         f.Filename,
@@ -583,6 +587,7 @@ func (c *HTTPGitHubClient) CompareCommits(ctx context.Context, owner, repo, base
 			Additions:    f.Additions,
 			Deletions:    f.Deletions,
 			SHA:          f.SHA,
+			Patch:        f.Patch,
 		})
 	}
 	return &CommitComparison{
@@ -1203,7 +1208,7 @@ func (s *HTTPArtifactsStore) FetchCandidate(ctx context.Context, basisHash strin
 	if err != nil || !strings.EqualFold(sha256Hex(rawBlob), strings.TrimSpace(wire.FindingsSHA256)) {
 		return nil, false, nil
 	}
-	cand.Findings, cand.ModelRuns = report.Findings, report.ModelRuns
+	cand.Findings, cand.Previous, cand.ModelRuns = report.Findings, report.Previous, report.ModelRuns
 	return cand, true, nil
 }
 
