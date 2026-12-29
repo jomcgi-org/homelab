@@ -259,6 +259,11 @@ func printedFiles(words []string) (files []string, ok bool) {
 	if len(args) == 0 {
 		return nil, false
 	}
+	if name == "sed" && len(args) != 1 {
+		// sed applies one line range across all input files as a single stream,
+		// so later files may never be printed.
+		return nil, false
+	}
 	for _, arg := range args {
 		file, in := strings.CutPrefix(arg, "/workspace/")
 		if !in || file == "" || path.Clean(arg) != arg {
