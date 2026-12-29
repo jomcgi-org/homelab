@@ -1,4 +1,6 @@
-ExUnit.start()
+# Cap concurrent async modules so timing-sensitive gRPC and lease tests are not
+# starved when shared RBE workers report many host schedulers.
+ExUnit.start(max_cases: min(System.schedulers_online(), 6))
 
 defmodule Mesh.TestSupport do
   import ExUnit.Callbacks
