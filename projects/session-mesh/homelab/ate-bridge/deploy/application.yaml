@@ -14,7 +14,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: session-mesh-ate-bridge
-    targetRevision: 0.205.0
+    targetRevision: 0.209.3
     helm:
       releaseName: ate-bridge
   destination:
