@@ -16,7 +16,6 @@ defmodule Mesh.SessionTest do
   test "one in-flight wake survives a reconnect and consecutive failures exhaust the budget" do
     %{a: a, b: b, opts: opts} = wake_mesh(%{wake_failure_budget: 2})
     {:ok, pid} = SessionSup.attach(b, opts)
-    ref = Process.monitor(pid)
     :ok = Session.park(pid)
     assert {:ok, _} = Session.notify(a, "b", "one", opts)
     assert_receive {:waking, "uid-b", "first", task}
@@ -34,7 +33,8 @@ defmodule Mesh.SessionTest do
     assert {:ok, _} = Session.notify(a, "b", "last", opts)
     assert_receive {:waking, "uid-b", "first", second}
     send(second, {:finish, {:error, :unavailable}})
-    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
+    assert_eventually(fn -> match?({:ok, %{wake_failures: 2}}, Session.info(pid)) end)
+    assert {:error, :overloaded} = Session.notify(a, "b", "blocked", opts)
   end
 
   test "a timed-out runtime opens the shared wake circuit until cooldown" do

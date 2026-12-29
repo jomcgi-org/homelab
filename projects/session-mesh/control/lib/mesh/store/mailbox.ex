@@ -250,7 +250,7 @@ defmodule Mesh.Store.Mailbox do
 
     keys =
       for name <- page,
-          {:ok, %{principal: p, parked_until: deadline}} <- [Snapshot.read(Path.join(dir, name))],
+          {:ok, %{principal: p, parked_until: deadline}} <- [unpack(Snapshot.read(Path.join(dir, name)))],
           is_integer(deadline),
           do: {{p.tenant_id, Mesh.Principal.actor_uid(p)}, deadline}
 
@@ -274,12 +274,12 @@ defmodule Mesh.Store.Mailbox do
         {:save, snapshot} ->
           Snapshot.locked(path, fn ->
             with {:ok, next} <- advance(Snapshot.read(path), snapshot) do
-              Snapshot.write(path, next)
+              Snapshot.write(path, pack(next))
             end
           end)
 
         :load ->
-          Snapshot.read(path)
+          unpack(Snapshot.read(path))
 
         {:delete, fence} ->
           Snapshot.locked(path, fn ->
@@ -308,7 +308,7 @@ defmodule Mesh.Store.Mailbox do
 
             case advance(previous, snapshot) do
               {:ok, next} ->
-                payload = Snapshot.encode(next)
+                payload = Snapshot.encode(pack(next))
                 now = System.system_time(:millisecond)
                 deadline = if is_integer(next[:parked_until]), do: next.parked_until, else: "NULL"
 
@@ -344,7 +344,7 @@ defmodule Mesh.Store.Mailbox do
       :load ->
         Snapshot.query(state, "SELECT payload_b64 FROM mesh_mailboxes #{where}", fn
           [] -> :not_found
-          [[payload]] -> Snapshot.decode64(payload)
+          [[payload]] -> unpack(Snapshot.decode64(payload))
         end)
 
       {:delete, nil} ->
@@ -371,6 +371,44 @@ defmodule Mesh.Store.Mailbox do
   rescue
     ArgumentError -> {:reply, {:error, :invalid_identity}, state}
   end
+
+  # The previous release reads the outer term with [:safe]. Keep its inbox
+  # usable and hide new atoms (including message fields) in an opaque binary.
+  @metadata ~w(principal topics state parked_until idle_deadline suspend_at suspended_at
+               wake wake_target wake_failures wake_history empty_wakes woke followup_hops
+               followup_until empty_until retry_at attach_until)a
+
+  defp pack(%{inbox: inbox, principal: _} = snapshot) do
+    {meta, legacy} = Map.split(snapshot, @metadata)
+
+    {entries, fields} =
+      Enum.map_reduce(:queue.to_list(inbox), %{}, fn {message, size}, acc ->
+        {extra, old} = Map.split(message, [:hop_count, :_reply])
+        {{old, size}, Map.put(acc, message.msg_id, extra)}
+      end)
+
+    legacy
+    |> Map.put(:inbox, :queue.from_list(entries))
+    |> Map.put("rfc2_meta", :erlang.term_to_binary({meta, fields}))
+  end
+
+  defp pack(snapshot), do: snapshot
+
+  defp unpack({:ok, %{"rfc2_meta" => bytes} = snapshot}) do
+    {meta, fields} = :erlang.binary_to_term(bytes, [:safe])
+
+    entries =
+      for {message, size} <- :queue.to_list(snapshot.inbox) do
+        {Map.merge(message, Map.get(fields, message.msg_id, %{})), size}
+      end
+
+    legacy = Map.delete(snapshot, "rfc2_meta")
+    {:ok, Map.merge(%{legacy | inbox: :queue.from_list(entries)}, meta)}
+  rescue
+    _ -> {:error, :invalid_snapshot}
+  end
+
+  defp unpack(result), do: result
 
   defp matches?(_, nil), do: :ok
   defp matches?(:not_found, _), do: :ok

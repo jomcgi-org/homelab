@@ -71,7 +71,11 @@ defmodule Mesh.Session do
   def notify(sender, target, payload, opts) do
     with {:ok, pid} <- SessionSup.lookup({:actor, sender.tenant_id, target}, opts),
          {:ok, hops} <- outgoing_hops(opts[:sender_session], sender, opts) do
-      unary(pid, {:deliver, sender, :notify, payload, opts[:topic], nil, nil, hops}, opts)
+      result = unary(pid, {:deliver, sender, :notify, payload, opts[:topic], nil, nil, hops}, opts)
+      if match?({:ok, _}, result) and opts[:sender_session] != nil,
+        do: unary(opts[:sender_session], {:sent, sender}, opts)
+
+      result
     end
   end
 
@@ -104,6 +108,7 @@ defmodule Mesh.Session do
            :ok <- unary(owner, {:register, sender, ask_id, expiry}, opts) do
         case unary(pid, {:deliver, sender, :ask, payload, opts[:topic], token, recipient, hops}, opts) do
           {:ok, _} ->
+            unary(owner, {:sent, sender}, opts)
             {:ok, %{ask_id: ask_id}}
 
           error ->
@@ -196,6 +201,11 @@ defmodule Mesh.Session do
           empty_wakes: 0,
           woke: false,
           followup_hops: 0,
+          followup_until: nil,
+          empty_until: nil,
+          suspended_at: nil,
+          retry_at: nil,
+          attach_until: nil,
           http_lease_ms: lease,
           http_deadline: snapshot && snapshot[:http_deadline],
           used_until: %{},
@@ -243,7 +253,12 @@ defmodule Mesh.Session do
   # hydration wins the store comparison before this process joins the actor.
   defp restore(data, %{hydrate: true} = saved) do
     data = Map.merge(data, Map.take(saved, [:journal_id, :revision, :transfers]))
-    {:ok, data |> transfer_limits(saved) |> merge_snapshot(saved)}
+    restored = data |> transfer_limits(saved) |> merge_snapshot(saved)
+
+    # Earlier snapshots recorded failed attempts without a retry deadline.
+    if restored.wake == :idle and restored.wake_failures > 0 and is_nil(restored.retry_at),
+      do: {:ok, %{restored | retry_at: now_ms()}},
+      else: {:ok, restored}
   end
 
   defp restore(%{mailbox: nil} = data, snapshot), do: {:ok, adopt_snapshot(data, snapshot)}
@@ -266,7 +281,9 @@ defmodule Mesh.Session do
             wake_history: saved[:wake_history] || [],
             empty_wakes: saved[:empty_wakes] || 0,
             woke: saved[:woke] || saved[:wake] in [:sent, :pending],
-            followup_hops: saved[:followup_hops] || 0
+            empty_until: saved[:empty_until],
+            followup_until: saved[:followup_until],
+            followup_hops: inherited_hops(data, saved)
         }
 
         # Independent stores may have stale local copies. A shared journal,
@@ -304,7 +321,8 @@ defmodule Mesh.Session do
       |> Map.take([
         :session_epoch, :revision, :journal_id, :pending, :consumed, :used_until, :routes, :transfers,
         :acked_ids, :principal, :topics, :parked_until, :idle_deadline, :suspend_at,
-        :wake, :wake_target, :wake_failures, :wake_history, :empty_wakes, :woke, :followup_hops
+        :wake, :wake_target, :wake_failures, :wake_history, :empty_wakes, :woke, :followup_hops, :followup_until,
+        :empty_until, :suspended_at, :retry_at, :attach_until
       ])
       |> Map.put(:state, if(data.parked_until, do: :parked, else: :attached))
       |> Map.put(:inbox, :queue.from_list(entries(data)))
@@ -510,6 +528,10 @@ defmodule Mesh.Session do
         data
         | principal: principal,
           wake: :attached,
+          followup_hops: if(same_activation?(data.principal, principal), do: active_hops(data), else: 0),
+          retry_at: nil,
+          attach_until: nil,
+          suspended_at: nil,
           woke: data.woke or data.wake in [:sent, :pending],
           parked_until: nil,
           suspend_at: nil,
@@ -531,7 +553,7 @@ defmodule Mesh.Session do
           {next, timers} = http_timer(next)
           {:next_state, :attached, next,
            [{:reply, from, {:ok, self()}}, {{:timeout, :idle}, :cancel},
-            {{:timeout, :suspend}, :cancel}, expiry_timer(next) | timers]}
+            {{:timeout, :wake}, :cancel}, {{:timeout, :suspend}, :cancel}, expiry_timer(next) | timers]}
 
         {:error, _} ->
           unavailable(from)
@@ -598,7 +620,26 @@ defmodule Mesh.Session do
       Mesh.Metrics.inc(:session_mesh_suspend_failures_total, %{}, 1, metrics_table: data.opts[:metrics_table])
     end
 
-    save_parked(%{data | suspend_ref: nil, suspend_at: nil})
+    save_parked(%{data | suspend_ref: nil, suspend_at: nil, suspended_at: now_ms()})
+  end
+
+  def handle_event({:timeout, :wake}, :attach, :parked, %{wake: :sent} = data),
+    do: wake_failed(data)
+
+  def handle_event({:timeout, :wake}, :retry, :parked, %{wake: :idle} = data) do
+    if :queue.is_empty(data.inbox) and data.backlog == [] do
+      :keep_state_and_data
+    else
+      case maybe_wake(data) do
+        {:ok, next} ->
+          save_parked(next)
+
+        {:error, _} ->
+          # The hourly quota or shared runtime may still block admission.
+          delay = data.opts[:config].limits.wake_retry_max_ms
+          {:keep_state_and_data, [{{:timeout, :wake}, delay, :retry}]}
+      end
+    end
   end
 
   def handle_event(
@@ -712,7 +753,8 @@ defmodule Mesh.Session do
         :principal, :session_epoch, :topics, :pending, :consumed, :used_until, :routes,
         :source_incarnation, :transfers, :acked_ids, :idle_deadline,
         :wake, :wake_target, :wake_failures, :parked_until, :suspend_at,
-        :wake_history, :empty_wakes, :woke, :followup_hops,
+        :wake_history, :empty_wakes, :woke, :followup_hops, :followup_until,
+        :empty_until, :suspended_at, :retry_at, :attach_until,
         :journal_id, :revision, :http_lease_ms, :http_deadline
       ])
       |> Map.merge(%{state: state, inbox: :queue.from_list(entries(data))})
@@ -765,12 +807,15 @@ defmodule Mesh.Session do
     history = Enum.uniq(data.wake_history ++ (snapshot[:wake_history] || []))
     data = %{data | idle_deadline: deadline, wake_failures: failures, wake_history: history,
       empty_wakes: max(data.empty_wakes, snapshot[:empty_wakes] || 0),
-      followup_hops: max(data.followup_hops, snapshot[:followup_hops] || 0),
+      empty_until: later(data.empty_until, snapshot[:empty_until]),
+      followup_hops: max(active_hops(data), inherited_hops(data, snapshot)),
+      followup_until: later(data.followup_until, snapshot[:followup_until]),
       woke: data.woke or snapshot[:woke] == true}
 
     data =
       if data.wake != :attached and snapshot.state == :parked and is_nil(data.parked_until) do
-        %{data | parked_until: snapshot[:parked_until], suspend_at: snapshot[:suspend_at]}
+        %{data | parked_until: snapshot[:parked_until], suspend_at: snapshot[:suspend_at],
+          suspended_at: snapshot[:suspended_at], retry_at: snapshot[:retry_at]}
       else
         data
       end
@@ -795,7 +840,8 @@ defmodule Mesh.Session do
       snapshot[:wake] == :sent and snapshot.session_epoch >= data.session_epoch and
           not is_nil(target) and target == wake_key(data.principal) ->
         demonitor(data.wake_ref)
-        %{data | wake: :sent, wake_target: target, wake_ref: nil}
+        %{data | wake: :sent, wake_target: target, wake_ref: nil,
+          attach_until: snapshot[:attach_until] || now_ms() + data.opts[:config].limits.wake_attach_timeout_ms}
 
       true ->
         data
@@ -876,6 +922,7 @@ defmodule Mesh.Session do
         now = System.system_time(:millisecond)
         deadline = now + ttl * 1_000
         result = {:ok, %{state: "parked", parked_until: deadline}}
+        data = %{data | followup_hops: 0, followup_until: nil}
         enter_park(%{data | idle_deadline: nil, parked_until: deadline, suspend_at: now + grace}, [
           {:reply, from, result}
         ])
@@ -885,8 +932,12 @@ defmodule Mesh.Session do
   defp enter_park(data, actions) do
     demonitor(data.monitor)
     empty = if data.woke, do: data.empty_wakes + 1, else: data.empty_wakes
+    limits = data.opts[:config].limits
+    until = if empty >= limits.wake_failure_budget,
+      do: data.empty_until || now_ms() + limits.empty_wake_cooldown_ms
+
     next = %{data | monitor: nil, http_deadline: nil, wake: :idle, woke: false,
-      empty_wakes: empty, followup_hops: 0}
+      empty_wakes: empty, empty_until: until}
 
     case persist(next) do
       {:ok, saved} ->
@@ -905,7 +956,7 @@ defmodule Mesh.Session do
   end
 
   defp park_timers(data) do
-    timers = [{{:timeout, :expiry}, :cancel}, {{:timeout, :http}, :cancel}, idle_timer(data)]
+    timers = [{{:timeout, :expiry}, :cancel}, {{:timeout, :http}, :cancel}, idle_timer(data) | wake_timer(data)]
 
     if data.suspend_at && is_nil(data.suspend_ref) do
       delay = max(0, data.suspend_at - System.system_time(:millisecond))
@@ -934,9 +985,17 @@ defmodule Mesh.Session do
     {:stop, :normal}
   end
 
+  defp wake_timer(%{wake: :sent, attach_until: at}),
+    do: [{{:timeout, :wake}, max(0, at - now_ms()), :attach}]
+
+  defp wake_timer(%{wake: :idle, retry_at: at}) when is_integer(at),
+    do: [{{:timeout, :wake}, max(0, at - now_ms()), :retry}]
+
+  defp wake_timer(_), do: []
+
   defp save_parked(data) do
     case persist(data) do
-      {:ok, next} -> {:keep_state, next}
+      {:ok, next} -> {:keep_state, next, wake_timer(next)}
       {:error, _} -> {:stop, :normal}
     end
   end
@@ -999,8 +1058,14 @@ defmodule Mesh.Session do
 
   defp dispatch({:outgoing_hops, principal}, from, data) do
     if current_owner?(data, principal),
-      do: respond(from, {:ok, data.followup_hops}),
+      do: respond(from, {:ok, active_hops(data)}),
       else: respond(from, {:error, :not_found})
+  end
+
+  defp dispatch({:sent, principal}, from, data) do
+    if current_owner?(data, principal) and (data.woke or data.empty_wakes > 0),
+      do: commit(from, :ok, %{data | woke: false, empty_wakes: 0, empty_until: nil}),
+      else: respond(from, :ok)
   end
 
   defp dispatch({:replied, principal}, from, data),
@@ -1008,12 +1073,20 @@ defmodule Mesh.Session do
 
   defp dispatch({:replied, principal, token, substantive?}, from, data) do
     if current_owner?(data, principal) do
-      next_hops = remaining_inbound_hops(data, token)
+      {next_hops, until} = remaining_inbound_hops(data, token)
       woke = if substantive?, do: false, else: data.woke
       empty = if substantive?, do: 0, else: data.empty_wakes
 
-      if data.woke != woke or data.empty_wakes != empty or data.followup_hops != next_hops do
-        commit(from, :ok, %{data | woke: woke, empty_wakes: empty, followup_hops: next_hops})
+      if data.woke != woke or data.empty_wakes != empty or data.followup_hops != next_hops or
+           data.followup_until != until do
+        commit(from, :ok, %{
+          data
+          | woke: woke,
+            empty_wakes: empty,
+            empty_until: if(substantive?, do: nil, else: data.empty_until),
+            followup_hops: next_hops,
+            followup_until: until
+        })
       else
         respond(from, :ok)
       end
@@ -1034,10 +1107,10 @@ defmodule Mesh.Session do
     # Only inbound asks and notifications advance outgoing follow-up depth.
     # Replies to this actor's own asks must not carry hop depth into unrelated asks.
     inbound = Enum.reject(batch, &Map.get(&1, :_reply, false))
-    hops = Enum.reduce(inbound, 0, fn msg, acc -> max(acc, (msg[:hop_count] || 0) + 1) end)
+    {hops, until} = inbound_hops(data, inbound)
 
-    if actor_read and inbound != [] and data.followup_hops != hops do
-      commit(from, {:ok, public_batch}, %{data | followup_hops: hops})
+    if actor_read and inbound != [] and {data.followup_hops, data.followup_until} != {hops, until} do
+      commit(from, {:ok, public_batch}, %{data | followup_hops: hops, followup_until: until})
     else
       respond(from, {:ok, public_batch})
     end
@@ -1114,6 +1187,9 @@ defmodule Mesh.Session do
     end
   end
 
+  defp dispatch({:deliver, sender, action, payload, topic, token, expected}, from, data),
+    do: dispatch({:deliver, sender, action, payload, topic, token, expected, 0}, from, data)
+
   defp dispatch({:deliver, sender, action, payload, topic, token, expected, hops}, from, data) do
     with true <- is_nil(expected) or same_activation?(data.principal, expected),
          :ok <- authorize(sender, data.principal, action, data.opts),
@@ -1161,14 +1237,38 @@ defmodule Mesh.Session do
 
   defp dispatch(_, from, _), do: respond(from, {:error, :not_found})
 
+  defp now_ms, do: System.system_time(:millisecond)
+  defp later(a, b), do: Enum.max(Enum.reject([a, b], &is_nil/1), fn -> nil end)
+
+  defp active_hops(data) do
+    if is_integer(data[:followup_until]) and data.followup_until > now_ms(),
+      do: data[:followup_hops] || 0,
+      else: 0
+  end
+
+  defp inherited_hops(data, snapshot) do
+    if snapshot[:principal] && same_activation?(data.principal, snapshot.principal),
+      do: active_hops(snapshot),
+      else: 0
+  end
+
   defp remaining_inbound_hops(data, replied_token) do
-    Enum.reduce(entries(data), 0, fn {msg, _}, acc ->
-      if Map.get(msg, :_reply, false) or (replied_token != nil and msg[:reply_to] == replied_token) do
-        acc
-      else
-        max(acc, (msg[:hop_count] || 0) + 1)
-      end
-    end)
+    inbound =
+      for {msg, _} <- entries(data),
+          not Map.get(msg, :_reply, false),
+          is_nil(replied_token) or msg[:reply_to] != replied_token,
+          do: msg
+
+    inbound_hops(data, inbound)
+  end
+
+  defp inbound_hops(data, messages) do
+    now = now_ms()
+    ttl = data.opts[:config].limits.followup_hop_ttl_ms
+
+    for msg <- messages, until = (msg[:received_at] || now) + ttl, until > now, reduce: {0, nil} do
+      acc -> max(acc, {(msg[:hop_count] || 0) + 1, until})
+    end
   end
 
   defp publish(%{alias: name} = route, data) when not is_nil(name) do
@@ -1512,7 +1612,7 @@ defmodule Mesh.Session do
          data.bytes + size > limits.mailbox_max_bytes do
       {:error, :overloaded}
     else
-      {_, identity} = Policy.sender_identity(sender, data.principal, data.opts)
+      {_, identity} = Policy.sender_identity(sender, data.principal, Keyword.put(data.opts, :parked_recipient, data.wake != :attached))
 
       message = %{
         tenant_id: sender.tenant_id,
@@ -1546,12 +1646,37 @@ defmodule Mesh.Session do
   defp maybe_wake(%{wake: :idle, principal: %{runtime_binding: binding} = p} = data)
        when not is_nil(binding) do
     key = wake_key(p)
-    if max(data.empty_wakes, data.wake_failures) >= data.opts[:config].limits.wake_failure_budget do
-      {:error, :overloaded}
-    else
-      with {:ok, history} <- Runtime.Wakes.reserve(data.opts, key, p.zone, data.wake_history) do
-        {:ok, %{data | wake: :pending, wake_history: history, wake_target: key}}
-      end
+    now = now_ms()
+    limits = data.opts[:config].limits
+
+    cond do
+      is_integer(data.empty_until) and data.empty_until > now ->
+        {:error, :overloaded}
+
+      data.wake_failures >= limits.wake_failure_budget and is_integer(data.retry_at) and
+          data.retry_at > now ->
+        {:error, :overloaded}
+
+      true ->
+        with {:ok, history} <- Runtime.Wakes.reserve(data.opts, key, p.zone, data.wake_history) do
+          # Permit one probe. Another empty park opens the breaker again.
+          empty = if data.empty_until, do: limits.wake_failure_budget - 1, else: data.empty_wakes
+
+          failures =
+            if data.wake_failures >= limits.wake_failure_budget, do: 0, else: data.wake_failures
+
+          {:ok,
+           %{
+             data
+             | wake: :pending,
+               wake_history: history,
+               wake_target: key,
+               empty_until: nil,
+               empty_wakes: empty,
+               wake_failures: failures,
+               retry_at: nil
+           }}
+        end
     end
   end
 
@@ -1569,25 +1694,81 @@ defmodule Mesh.Session do
 
   defp wake_result({:ok, response}, %{wake_target: {tenant, uid, activation} = key} = data) do
     with ^key <- wake_key(data.principal),
-         {:ok, %{runtime_binding: binding}} <- Mesh.Adapter.GRPC.validate_wake(response, uid, activation),
+         {:ok, %{runtime_binding: binding}} <-
+           Mesh.Adapter.GRPC.validate_wake(response, uid, activation),
          ^tenant <- Map.get(response, :tenant_id, tenant),
          ^tenant <- Map.get(binding, :tenant_id, tenant),
          true <- valid_transition?(data, binding, response) do
-      save_parked(%{data | wake: :sent, wake_ref: nil, wake_failures: 0})
+      until = now_ms() + data.opts[:config].limits.wake_attach_timeout_ms
+      save_parked(%{data | wake: :sent, wake_ref: nil, wake_failures: 0, attach_until: until})
     else
       _ -> wake_result({:error, :invalid_wake_response}, data)
     end
   end
 
-  defp wake_result({:error, :not_found}, data), do: retire(data)
+  defp wake_result({:resolved, {:ok, endpoint}}, %{wake_target: {tenant, uid, activation}} = data) do
+    with {:ok, %{runtime_binding: binding}} <-
+           Mesh.Adapter.GRPC.validate_wake(endpoint, uid, activation),
+         ^tenant <- Map.get(endpoint, :tenant_id, tenant),
+         ^tenant <- Map.get(binding, :tenant_id, tenant) do
+      binding = Map.take(binding, [:actor_uid, :activation_id, :runtime_ref])
+      next = put_in(data.principal.runtime_binding, binding)
 
-  defp wake_result(_, data) do
+      if binding.activation_id == activation do
+        # The same run can still be waking. Back off before asking again.
+        wake_failed(next)
+      else
+        next = %{
+          next
+          | followup_hops: 0,
+            followup_until: nil,
+            wake: :idle,
+            wake_ref: nil,
+            wake_target: nil
+        }
+
+        case maybe_wake(next) do
+          {:ok, reserved} -> save_parked(reserved)
+          _ -> wake_failed(next)
+        end
+      end
+    else
+      _ -> wake_failed(data)
+    end
+  end
+
+  defp wake_result({:resolved, {:error, :not_found}}, data) do
+    if is_integer(data.suspended_at) and
+         now_ms() - data.suspended_at < data.opts[:config].limits.wake_suspend_grace_ms,
+       do: wake_failed(data),
+       else: retire(data)
+  end
+
+  defp wake_result(_, data), do: wake_failed(data)
+
+  defp wake_failed(data) do
     failures = data.wake_failures + 1
+    limits = data.opts[:config].limits
 
-    # A transient runtime outage must not erase an already committed inbox.
-    if failures >= data.opts[:config].limits.wake_failure_budget and is_nil(data.mailbox),
-      do: {:stop, :normal},
-      else: save_parked(%{data | wake: :idle, wake_ref: nil, wake_target: nil, wake_failures: failures})
+    delay =
+      if failures >= limits.wake_failure_budget do
+        limits.wake_failure_cooldown_ms
+      else
+        min(
+          limits.wake_retry_max_ms,
+          limits.wake_retry_base_ms * Integer.pow(2, min(failures - 1, 30))
+        )
+      end
+
+    save_parked(%{
+      data
+      | wake: :idle,
+        wake_ref: nil,
+        wake_target: nil,
+        wake_failures: failures,
+        retry_at: now_ms() + delay,
+        attach_until: nil
+    })
   end
 
   defp valid_transition?(data, binding, response) do

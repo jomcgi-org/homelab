@@ -76,7 +76,7 @@ defmodule Mesh.Policy do
       from.tenant_id != to.tenant_id ->
         {:alias, "anonymous"}
 
-      not Principal.expired?(to) and
+      (opts[:parked_recipient] == true or not Principal.expired?(to)) and
           decide(policy, to.tenant_id, to.zone, from.zone, :discover) == :allow ->
         {:visible, from.actor_id}
 

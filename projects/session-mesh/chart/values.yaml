@@ -209,7 +209,6 @@ adapters:
     dsnSecretName: ""
     dsnSecretKey: "dsn"
 # Per-zone ceilings for park and automatic wake. Omitted zones get 24 h.
-# The orchestrator and factory_orchestrator zones get 7 days.
 # Example: {worker: {parkedTtlS: 3600, graceMs: 5000, wakesPerHour: 2}}
 wakeZones: {}
 limits:
