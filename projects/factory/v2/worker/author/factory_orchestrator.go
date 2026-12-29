@@ -721,7 +721,7 @@ func (a *AuthorApplyActivities) InspectPortfolio(ctx context.Context, in Portfol
 
 const factoryTask = "Decide what the factory starts next. You have no credentials: the factory checks and applies your intents after your turn.\n\n" +
 	"- Size each candidate that has no `wait`. One pull request that one coder can finish alone is size S: use `start_work_item`. Work that needs more than one pull request is a feature: use `start_feature`.\n" +
-	"- Take the higher priority first. Name in `areas` the parts of the repository that the work changes, such as `projects/factory`. Do not start two issues whose areas overlap.\n" +
+	"- Take the higher priority first. Name in `areas` 1 to 4 parts of the repository that the work changes, such as `projects/factory`. Do not start two issues whose areas overlap.\n" +
 	"- Size the budget of a feature from the cost per outcome below. The default is right when you have no better evidence.\n" +
 	"- A feature under Escalations waits for budget. Move units with `transfer_budget` from the pool, or from a feature that is less urgent or not started. When nothing can pay for it, ask with `request_human_choice`.\n" +
 	"- Stop an open run whose work is now useless with `cancel_work_item`.\n" +

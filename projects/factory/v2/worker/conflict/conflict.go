@@ -18,8 +18,9 @@ const ErrorTypeConflict = "HTTPConflict"
 // read the request and does not take it. ErrNotFound is the one for HTTP 404.
 // Any other failure can be an outage.
 var (
-	ErrRefused  = errors.New("refused")
-	ErrNotFound = fmt.Errorf("%w: not found", ErrRefused)
+	ErrRefused   = errors.New("refused")
+	ErrNotFound  = fmt.Errorf("%w: not found", ErrRefused)
+	ErrForbidden = errors.New("forbidden")
 )
 
 // NewConflictError wraps an HTTP 409 Conflict error as a non-retryable Temporal ApplicationError.
@@ -42,6 +43,8 @@ func WrapHTTPStatus(statusCode int, service, detail string) error {
 		return NewConflictError(base)
 	case http.StatusNotFound:
 		return fmt.Errorf("%w (%w)", base, ErrNotFound)
+	case http.StatusForbidden:
+		return fmt.Errorf("%w (%w)", base, ErrForbidden)
 	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
 		return fmt.Errorf("%w (%w)", base, ErrRefused)
 	}

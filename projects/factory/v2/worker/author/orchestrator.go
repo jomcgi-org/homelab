@@ -347,7 +347,7 @@ type StageOrchestratorInputsInput struct {
 
 var purposeTask = map[string]string{
 	PurposePlan: "Turn the feature into sub-issues, against the code in `/workspace`. Make each sub-issue one pull request that a coder can deliver alone. " +
-		"Use `blocked_by` where one needs another, and give sub-issues that can run at the same time `areas` that do not overlap. " +
+		"Use `blocked_by` where one needs another, and give each sub-issue 1 to 4 repository `areas` (such as `projects/factory`) that do not overlap for parallel work. " +
 		"When the description leaves a material trade-off open, ask one question with `request_human_choice` and do not create sub-issues.",
 	PurposeCoordinate: "One or more sub-issues need a decision. Read each reason below. " +
 		"Start a sub-issue again with `start_work_item`, give a running one more budget with `transfer_budget`, change or split the scope with `sync_subtasks`, " +
@@ -1143,12 +1143,15 @@ func postChoice(ctx context.Context, tracker FeatureTracker, project *TrackerPro
 		label := project.labelID(labelNeedsHuman)
 		if label == 0 {
 			var err error
-			if label, err = tracker.CreateLabel(ctx, in.project, labelNeedsHuman); err != nil {
+			label, err = tracker.CreateLabel(ctx, in.project, labelNeedsHuman)
+			if err != nil && !errors.Is(err, conflict.ErrForbidden) {
 				return marks, err
 			}
 		}
-		fields["labelIds"] = append(issue.labelIDs(), label)
-		marks.Labelled = true
+		if label != 0 {
+			fields["labelIds"] = append(issue.labelIDs(), label)
+			marks.Labelled = true
+		}
 	}
 	if issue.AssigneeUserID == nil || *issue.AssigneeUserID != joe {
 		fields["assigneeUserId"] = joe

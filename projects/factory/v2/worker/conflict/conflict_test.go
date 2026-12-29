@@ -35,6 +35,10 @@ func TestIsConflict(t *testing.T) {
 	if !errors.Is(missing, conflict.ErrNotFound) || errors.Is(retryable, conflict.ErrNotFound) || errors.Is(cErr, conflict.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound only for 404, got %v, %v and %v", missing, retryable, cErr)
 	}
+	forbidden := conflict.WrapHTTPStatus(http.StatusForbidden, "itsaplan", "cannot create labels")
+	if !errors.Is(forbidden, conflict.ErrForbidden) || errors.Is(missing, conflict.ErrForbidden) || errors.Is(forbidden, conflict.ErrRefused) {
+		t.Fatalf("expected ErrForbidden (not ErrRefused) only for 403, got %v", forbidden)
+	}
 	for status, refused := range map[int]bool{
 		http.StatusBadRequest: true, http.StatusNotFound: true, http.StatusUnprocessableEntity: true,
 		// A new token or a later try can end these.
