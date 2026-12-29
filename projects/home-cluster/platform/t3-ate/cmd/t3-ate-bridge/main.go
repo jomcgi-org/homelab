@@ -304,7 +304,7 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&opts.ateServerName, "ate-server-name", firstEnv("T3_ATE_ATE_SERVER_NAME", "T3_ATE_SERVER_NAME"), "TLS server name for Agent Substrate control API (env: T3_ATE_ATE_SERVER_NAME / T3_ATE_SERVER_NAME)")
 	fs.StringVar(&opts.ateCAFile, "ate-ca-file", firstEnv("T3_ATE_ATE_CA_FILE", "T3_ATE_CA_FILE"), "Path to CA bundle for Agent Substrate TLS (env: T3_ATE_ATE_CA_FILE / T3_ATE_CA_FILE)")
 	fs.StringVar(&opts.ateTokenFile, "ate-token-file", firstEnv("T3_ATE_ATE_TOKEN_FILE", "T3_ATE_TOKEN_FILE"), "Path to projected bearer token for Agent Substrate (env: T3_ATE_ATE_TOKEN_FILE / T3_ATE_TOKEN_FILE)")
-	fs.StringVar(&opts.meshURL, "mesh-url", "", "Operator mesh HTTPS MCP endpoint")
+	fs.StringVar(&opts.meshURL, "mesh-url", "", "Operator mesh MCP endpoint")
 	fs.StringVar(&opts.meshTokenFile, "mesh-token-file", "", "Operator mesh bearer token file")
 	fs.StringVar(&opts.meshCAFile, "mesh-ca-file", "", "Operator mesh TLS CA bundle")
 	fs.StringVar(&opts.sessionMeshActorHost, "session-mesh-actor-host", firstEnv("T3_ATE_SESSION_MESH_ACTOR_HOST"), "Actor-facing host for session-mesh MCP egress policy (env: T3_ATE_SESSION_MESH_ACTOR_HOST)")

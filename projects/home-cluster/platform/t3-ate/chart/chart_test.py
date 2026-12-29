@@ -458,3 +458,55 @@ def test_operator_mesh_is_opt_in_and_uses_a_separate_credential() -> None:
         ],
         "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
     }
+
+
+@pytest.mark.parametrize(
+    "setting", ["sessionMesh.enabled=true", "sessionMesh.serviceCaller.enabled=true"]
+)
+def test_mesh_caller_requires_both_flags(setting: str) -> None:
+    docs = _render(setting)
+    pod = _one(docs, "Deployment", "t3-ate-bridge")["spec"]["template"]["spec"]
+    assert not any(a.startswith("--mesh-") for a in pod["containers"][0]["args"])
+    assert "mesh-operator" not in {v["name"] for v in pod["volumes"]}
+    policy = _one(docs, "CiliumNetworkPolicy", "t3-ate-bridge")["spec"]
+    assert "session-mesh" not in yaml.safe_dump(policy)
+
+
+def test_deploy_mesh_service_caller() -> None:
+    docs = _render(use_deploy_values=True)
+    pod = _one(docs, "Deployment", "t3-ate-bridge")["spec"]["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    container = pod["containers"][0]
+    assert container["securityContext"]["readOnlyRootFilesystem"] is True
+    assert [a for a in container["args"] if a.startswith("--mesh-")] == [
+        "--mesh-url=http://session-mesh-session-mesh.session-mesh.svc:4000/mcp",
+        "--mesh-token-file=/var/run/secrets/mesh/token",
+    ]
+    assert {
+        "name": "mesh-operator",
+        "mountPath": "/var/run/secrets/mesh",
+        "readOnly": True,
+    } in container["volumeMounts"]
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    assert volumes["mesh-operator"]["projected"]["sources"] == [
+        {
+            "serviceAccountToken": {
+                "audience": "session-mesh-service",
+                "expirationSeconds": 3600,
+                "path": "token",
+            }
+        }
+    ]
+    policy = _one(docs, "CiliumNetworkPolicy", "t3-ate-bridge")["spec"]
+    assert policy["ingressDeny"] == [{"fromEntities": ["all"]}]
+    assert policy["egress"][0] == {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "session-mesh",
+                    "app.kubernetes.io/name": "session-mesh",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "4000", "protocol": "TCP"}]}],
+    }

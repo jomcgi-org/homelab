@@ -111,3 +111,67 @@ func TestMeshBoundaries(t *testing.T) {
 		t.Error("accepted plaintext operator endpoint")
 	}
 }
+
+func TestMeshEndpoints(t *testing.T) {
+	for _, endpoint := range []string{
+		"https://mesh.example/mcp", "http://localhost/mcp",
+		"http://session-mesh-session-mesh.session-mesh.svc:4000/mcp",
+		"http://mesh.ns.svc.cluster.local:4000/mcp",
+	} {
+		if _, err := NewMeshClient(endpoint, "token", ""); err != nil {
+			t.Errorf("%s: %v", endpoint, err)
+		}
+	}
+	for _, tc := range []struct{ endpoint, token, ca string }{
+		{"http://mesh.example/mcp", "token", ""},
+		{"http://mesh.ns.svc.example/mcp", "token", ""},
+		{"http://localhost.example/mcp", "token", ""},
+		{"http://user@mesh.ns.svc/mcp", "token", ""},
+		{"http://mesh.ns.svc/mcp", "", ""},
+		{"http://mesh.ns.svc/mcp", "token", "ca"},
+		{"ftp://mesh.ns.svc/mcp", "token", ""},
+	} {
+		if _, err := NewMeshClient(tc.endpoint, tc.token, tc.ca); err == nil {
+			t.Errorf("accepted %+v", tc)
+		}
+	}
+}
+
+func TestMeshHTTPRotatesTokenAndRefusesRedirects(t *testing.T) {
+	tokenFile := t.TempDir() + "/token"
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		if n > 2 || r.URL.Path != "/mcp" {
+			t.Error("followed redirect")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		want := []string{"Bearer first", "Bearer second"}[n-1]
+		if r.Header.Get("X-Mesh-Authorization") != want || r.Header.Get("Authorization") != "" {
+			t.Error("wrong mesh credential")
+		}
+		if n == 2 {
+			http.Redirect(w, r, "/redirect", http.StatusTemporaryRedirect)
+			return
+		}
+		_, _ = w.Write([]byte(`{"result":{"structuredContent":{}}}`))
+	}))
+	defer server.Close()
+	client, err := NewMeshClient(server.URL+"/mcp", tokenFile, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, token := range []string{"first", "second"} {
+		if err := os.WriteFile(tokenFile, []byte(token+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := client.call(t.Context(), "attach", map[string]any{})
+		if (i == 0 && err != nil) || (i == 1 && err != ErrUnavailable) {
+			t.Fatalf("call %d: %v", i, err)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Errorf("got %d calls", calls.Load())
+	}
+}

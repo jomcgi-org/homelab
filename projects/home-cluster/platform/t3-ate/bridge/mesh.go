@@ -24,22 +24,31 @@ type MeshClient struct {
 	http                *http.Client
 }
 
+func internalMeshHost(host string) bool {
+	host = strings.ToLower(host)
+	return host == "localhost" || host == "127.0.0.1" ||
+		strings.HasSuffix(host, ".svc") || strings.HasSuffix(host, ".svc.cluster.local")
+}
+
 func NewMeshClient(endpoint, tokenFile, caFile string) (*MeshClient, error) {
 	if endpoint == "" && tokenFile == "" && caFile == "" {
 		return nil, nil
 	}
 	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || tokenFile == "" {
-		return nil, errors.New("mesh requires an HTTPS endpoint and operator token file")
+	if err != nil || u.Hostname() == "" || u.User != nil || tokenFile == "" {
+		return nil, errors.New("mesh requires an endpoint and operator token file")
 	}
-	transport := &http.Transport{}
+	if u.Scheme != "https" && !(u.Scheme == "http" && caFile == "" && internalMeshHost(u.Hostname())) {
+		return nil, errors.New("mesh requires HTTPS except for cluster services or loopback without a CA file")
+	}
+	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 	if caFile != "" {
 		pem, err := os.ReadFile(caFile)
 		roots := x509.NewCertPool()
 		if err != nil || !roots.AppendCertsFromPEM(pem) {
 			return nil, errors.New("cannot load mesh CA")
 		}
-		transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+		transport.TLSClientConfig.RootCAs = roots
 	}
 	client := &http.Client{
 		Transport:     transport,
