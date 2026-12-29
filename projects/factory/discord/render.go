@@ -85,7 +85,7 @@ func markSVGs(answer string) string {
 		fence := fenceRun(line)
 		if len(fence) < 3 || (fence[0] == '`' && strings.Contains(line[len(fence):], "`")) {
 			m := midLineFence.FindStringIndex(line)
-			if m == nil {
+			if m == nil || strings.Contains(line[:m[0]], "```") {
 				at = end
 				continue
 			}
@@ -209,7 +209,7 @@ func markBareSVGs(text string) string {
 		}
 		out.WriteString(markPlainSVGs(text[plain:i]))
 		inner := text[runEnd:closeStart]
-		if codeSpanIsSVGDrawing(inner) {
+		if codeSpanIsSVGDrawing(inner, n) {
 			out.WriteString(svgMark)
 		} else {
 			out.WriteString(text[i : closeStart+n])
@@ -242,9 +242,21 @@ func findCodeSpanEnd(text string, from, n int) int {
 }
 
 // codeSpanIsSVGDrawing reports whether an inline code span holds a complete
-// SVG drawing rather than prose naming an SVG tag.
-func codeSpanIsSVGDrawing(inner string) bool {
+// SVG drawing rather than prose naming an SVG tag. For a run of three or more
+// backticks, a single-line fenced block with an svg/xml/html language tag is
+// checked the same way.
+func codeSpanIsSVGDrawing(inner string, ticks int) bool {
 	s := strings.TrimSpace(inner)
+	if ticks >= 3 {
+		if tag, rest, ok := strings.Cut(strings.ReplaceAll(s, "\t", " "), " "); ok {
+			switch {
+			case strings.EqualFold(tag, "svg"):
+				return true
+			case strings.EqualFold(tag, "xml") || strings.EqualFold(tag, "html"):
+				s = strings.TrimSpace(rest)
+			}
+		}
+	}
 	if !svgBody.MatchString(s) {
 		return false
 	}
@@ -260,10 +272,14 @@ func codeSpanIsSVGDrawing(inner string) bool {
 		return false
 	}
 	lower := strings.ToLower(s)
-	if !strings.HasSuffix(lower, "</svg>") {
+	closeIdx := strings.LastIndex(lower, "</svg")
+	if closeIdx < open[1] || !strings.HasSuffix(lower, ">") {
 		return false
 	}
-	body := s[open[1] : len(s)-len("</svg>")]
+	if strings.TrimSpace(lower[closeIdx+len("</svg"):len(lower)-1]) != "" {
+		return false
+	}
+	body := s[open[1]:closeIdx]
 	return svgDocument.MatchString(tag) || markupTag.MatchString(body)
 }
 
