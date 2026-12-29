@@ -133,6 +133,7 @@ type ApplyActivities struct {
 	Artifacts     IntsecArtifactsStore
 	IntsecStore   IntsecTracker
 	HomeFixes     HomeFixTracker
+	Advisories    AreaAdvisoryMessenger
 	Semgrep       SemgrepTriageClient
 	Dependabot    DependabotTriageClient
 	AuditStore    AuditFindingRecorder
@@ -399,7 +400,8 @@ func (a *ApplyActivities) applyTicket(ctx context.Context, f Finding, v TriageVe
 			break
 		}
 	}
-	if ticketKey == "" {
+	created := ticketKey == ""
+	if created {
 		ticketKey, err = a.HomeFixes.CreateNeutralIssue(ctx, ticket)
 		if err != nil {
 			return err
@@ -417,6 +419,10 @@ func (a *ApplyActivities) applyTicket(ctx context.Context, f Finding, v TriageVe
 		return err
 	}
 	res.VerdictsApplied++
+	// Delivery is best effort. A replay that found the ticket skips the wake.
+	if created && v.Verdict == VerdictReal && a.Advisories != nil {
+		a.sendAdvisory(ctx, f, ticketKey)
+	}
 	return nil
 }
 

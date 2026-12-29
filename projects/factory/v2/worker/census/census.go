@@ -260,25 +260,41 @@ func (e *Exporter) Collect(ch chan<- prometheus.Metric) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
+	// Several atespaces can share one pool. Publish its spare once and
+	// suppress the whole series when any part of its demand is unknown.
+	type poolKey struct{ namespace, name string }
+	type total struct {
+		active, spare int
+		stale         bool
+	}
+	pools := make(map[poolKey]total)
 	for i, target := range e.targets {
-		s, ok := e.samples[i]
-		if !ok || !s.valid || now.Sub(s.taken) > e.maxAge {
+		key := poolKey{target.PoolNamespace, target.Pool}
+		t := pools[key]
+		s := e.samples[i]
+		t.stale = t.stale || !s.valid || now.Sub(s.taken) > e.maxAge
+		t.active += s.active
+		t.spare = max(t.spare, target.Spare)
+		pools[key] = t
+	}
+	for key, t := range pools {
+		if t.stale {
 			continue
 		}
 		ch <- prometheus.MustNewConstMetric(
 			e.demandDesc,
 			prometheus.GaugeValue,
-			float64(s.active),
-			target.PoolNamespace,
-			target.Pool,
+			float64(t.active),
+			key.namespace,
+			key.name,
 			DemandSourceActors,
 		)
 		ch <- prometheus.MustNewConstMetric(
 			e.spareDesc,
 			prometheus.GaugeValue,
-			float64(target.Spare),
-			target.PoolNamespace,
-			target.Pool,
+			float64(t.spare),
+			key.namespace,
+			key.name,
 		)
 	}
 }

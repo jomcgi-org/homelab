@@ -12,7 +12,7 @@ for required in \
 	'kind: ServiceAccount' \
 	'kind: Service' \
 	'kind: Deployment' \
-	'--service-callers={\"factory/factory-broker\":\"llm_broker\",\"roam-broker/roam-broker\":\"roam_ui\"}' \
+	'--service-callers={\"factory/factory-broker\":\"llm_broker\",\"roam-broker/roam-broker\":\"roam_ui\",\"t3-ate/t3-ate-bridge\":\"t3_operator\"}' \
 	'--service-token-audience=session-mesh-service' \
 	'\"live-apps\":\"coder\"' \
 	'--template-map={\"coder\":{\"atespace\":\"live-apps\",\"name\":\"live-app-r4\"}}' \

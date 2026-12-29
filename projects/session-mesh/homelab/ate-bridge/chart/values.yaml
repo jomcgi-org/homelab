@@ -69,6 +69,7 @@ serviceCallers:
   callers:
     factory/factory-broker: llm_broker
     roam-broker/roam-broker: roam_ui
+    t3-ate/t3-ate-bridge: t3_operator
 # The template that EnsureActor uses for a new `<zone>/<name>` actor. A live app
 # is the only kind of actor that the mesh creates (projects/live-app).
 templateMap:
