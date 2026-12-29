@@ -105,6 +105,13 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
         "LANG": "C.UTF-8",
         "USER": "root",
     }
+    assert values["seedRefresh"]["imageVolumes"] == [
+        {
+            "name": "bazel-deps",
+            "mountPath": "/bazel-deps",
+            "reference": "ghcr.io/jomcgi-org/homelab/bazel-deps:main",
+        }
+    ]
 
     assert values["tagRefresh"]["enabled"] is True
     assert values["tagRefresh"]["schedule"] == "*/10 * * * *"
