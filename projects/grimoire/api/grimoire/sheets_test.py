@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime, timezone
+from uuid import uuid4
 
 import pytest
 from auth.api import Authority, Principal, PrincipalKind
@@ -26,6 +27,7 @@ DM = "dm@example.test"
 PLAYER = "player@example.test"
 OTHER_DM = "other-dm@example.test"
 OTHER_PLAYER = "other-player@example.test"
+USER_IDS = {email: str(uuid4()) for email in (DM, PLAYER, OTHER_DM, OTHER_PLAYER)}
 
 
 @pytest.fixture(name="session")
@@ -42,6 +44,10 @@ def session_fixture(tmp_path):
     try:
         SQLModel.metadata.create_all(engine)
         with Session(engine) as session:
+            session.add_all(
+                AppUser(id=user_id, email=email) for email, user_id in USER_IDS.items()
+            )
+            session.commit()
             yield session
     finally:
         for table in SQLModel.metadata.tables.values():
@@ -75,7 +81,10 @@ def client_fixture(session):
 
 
 def _auth(email: str) -> dict[str, str]:
-    return {"X-Test-Auth-Email": email}
+    return {
+        "X-Test-Auth-Email": email,
+        "X-Grimoire-Expected-User-Id": USER_IDS[email],
+    }
 
 
 def _post(client: TestClient, path: str, email: str, json: dict | None = None):
@@ -101,12 +110,9 @@ def _character(client: TestClient, email: str, campaign_id: str, name: str) -> d
 
 def _member(client, dm, campaign_id, player, character_id):
     session = client.app.dependency_overrides[get_session]()
-    user = AppUser(email=player)
-    session.add(user)
-    session.flush()
     member = CampaignMember(
         campaign_id=campaign_id,
-        app_user_id=user.id,
+        app_user_id=USER_IDS[player],
         role="player",
         player_character_id=character_id,
     )

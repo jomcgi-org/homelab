@@ -30,6 +30,7 @@ from fastapi import (
     APIRouter,
     Depends,
     File,
+    Header,
     HTTPException,
     Query,
     Response,
@@ -1589,6 +1590,21 @@ class CharacterSheetDraftUpdate(CharacterSheetV1):
     expected_updated_at: AwareDatetime | None = None
 
 
+def _sheet_editor_email(
+    expected_user_id: Annotated[str, Header(alias="X-Grimoire-Expected-User-Id")],
+    email: str = Depends(get_authenticated_email),
+    session: Session = Depends(get_session),
+) -> str:
+    """Check the editor's account before a sheet write. Only login supplies identity."""
+    user = _request_user(session, email)
+    if user is None or user.id != expected_user_id:
+        raise HTTPException(
+            status_code=409,
+            detail="Your account changed. Reload Grimoire before editing this sheet.",
+        )
+    return email
+
+
 def _require_character_reader(
     session: Session,
     campaign_id: str,
@@ -1714,7 +1730,7 @@ def create_character_sheet_draft(
     campaign_id: str,
     player_character_id: str,
     body: CharacterSheetV1,
-    email: str = Depends(get_authenticated_email),
+    email: str = Depends(_sheet_editor_email),
     session: Session = Depends(get_session),
 ) -> CharacterSheetVersion:
     _require_character_owner(session, campaign_id, player_character_id, email)
@@ -1759,7 +1775,7 @@ def update_character_sheet_draft(
     player_character_id: str,
     sheet_version_id: str,
     body: CharacterSheetDraftUpdate,
-    email: str = Depends(get_authenticated_email),
+    email: str = Depends(_sheet_editor_email),
     session: Session = Depends(get_session),
 ) -> CharacterSheetVersion:
     _require_character_owner(session, campaign_id, player_character_id, email)
@@ -1808,7 +1824,7 @@ def submit_character_sheet_draft(
     campaign_id: str,
     player_character_id: str,
     sheet_version_id: str,
-    email: str = Depends(get_authenticated_email),
+    email: str = Depends(_sheet_editor_email),
     session: Session = Depends(get_session),
 ) -> CharacterSheetVersion:
     _require_character_owner(session, campaign_id, player_character_id, email)
@@ -1878,7 +1894,7 @@ def approve_character_sheet(
     player_character_id: str,
     sheet_version_id: str,
     body: SheetDecisionRequest,
-    email: str = Depends(get_authenticated_email),
+    email: str = Depends(_sheet_editor_email),
     session: Session = Depends(get_session),
 ) -> CharacterSheetVersion:
     return _decide_character_sheet(
@@ -1902,7 +1918,7 @@ def return_character_sheet(
     player_character_id: str,
     sheet_version_id: str,
     body: SheetDecisionRequest,
-    email: str = Depends(get_authenticated_email),
+    email: str = Depends(_sheet_editor_email),
     session: Session = Depends(get_session),
 ) -> CharacterSheetVersion:
     return _decide_character_sheet(

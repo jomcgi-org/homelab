@@ -30,6 +30,7 @@ const APPROVE =
   "POST /campaigns/{campaign_id}/characters/{player_character_id}/sheets/{sheet_version_id}/approve";
 const RETURN =
   "POST /campaigns/{campaign_id}/characters/{player_character_id}/sheets/{sheet_version_id}/return";
+const EXPECTED_USER = "X-Grimoire-Expected-User-Id";
 
 const playerRoutes = (routes: Routes = {}): Routes => ({
   ...sheetsRoutes,
@@ -199,6 +200,7 @@ describe("Character sheets, as the player", () => {
     );
     expect(await findToast("Draft saved.")).toBeTruthy();
     const [call] = backend.callsTo(CREATE);
+    expect(call?.headers.get(EXPECTED_USER)).toBe(lobby().user.id);
     expect(call?.params).toEqual({
       campaign_id: ids.joined,
       player_character_id: ids.mira,
@@ -215,6 +217,7 @@ describe("Character sheets, as the player", () => {
     await user.click(within(sheet).getByRole("button", { name: "Save draft" }));
     expect(await findToast("Draft saved.")).toBeTruthy();
     const [call] = backend.callsTo(UPDATE);
+    expect(call?.headers.get(EXPECTED_USER)).toBe(lobby().user.id);
     expect(call?.params.sheet_version_id).toBe(versionIds.fresh);
     expect(call?.body).toEqual({
       ...miraSheet,
@@ -495,6 +498,7 @@ describe("Character sheets, as the player", () => {
     );
     expect(await findToast("Submitted to the DM.")).toBeTruthy();
     const [call] = backend.callsTo(SUBMIT);
+    expect(call?.headers.get(EXPECTED_USER)).toBe(lobby().user.id);
     expect(call?.params).toEqual({
       campaign_id: ids.joined,
       player_character_id: ids.mira,
@@ -583,6 +587,7 @@ describe("Character sheets, as the DM", () => {
     );
     expect(await findToast("Sheet approved.")).toBeTruthy();
     const [call] = backend.callsTo(APPROVE);
+    expect(call?.headers.get(EXPECTED_USER)).toBe(lobby().user.id);
     expect(call?.params).toEqual({
       campaign_id: ids.owned,
       player_character_id: ids.spare,
@@ -615,6 +620,7 @@ describe("Character sheets, as the DM", () => {
     );
     expect(await findToast("Sheet returned to the player.")).toBeTruthy();
     const [call] = backend.callsTo(RETURN);
+    expect(call?.headers.get(EXPECTED_USER)).toBe(lobby().user.id);
     expect(call?.params.sheet_version_id).toBe(versionIds.brannochSubmitted);
     expect(call?.body).toEqual({ comment: "Level 4 comes after the vault." });
   });

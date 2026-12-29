@@ -89,9 +89,17 @@ interface CharacterRef {
   characterId: string;
 }
 
-interface VersionRef extends CharacterRef {
+interface SheetWrite extends CharacterRef {
+  expectedUserId: string;
+}
+
+interface VersionRef extends SheetWrite {
   versionId: string;
 }
+
+const editorHeaders = (ref: SheetWrite) => ({
+  "X-Grimoire-Expected-User-Id": ref.expectedUserId,
+});
 
 const characterParams = (ref: CharacterRef) => ({
   campaign_id: ref.campaignId,
@@ -136,7 +144,7 @@ export const useSheetOptions = (campaignId: string, characterId: string) =>
 
 /** Updates the open draft, or starts the next version when there is none. */
 export const saveDraft = (
-  input: CharacterRef & {
+  input: SheetWrite & {
     versionId: string | null;
     sheet: CharacterSheetV1;
     expectedUpdatedAt: string | null;
@@ -147,6 +155,7 @@ export const saveDraft = (
         "PATCH /campaigns/{campaign_id}/characters/{player_character_id}/sheets/{sheet_version_id}",
         {
           params: versionParams({ ...input, versionId: input.versionId }),
+          headers: editorHeaders(input),
           body: {
             ...input.sheet,
             expected_updated_at: input.expectedUpdatedAt,
@@ -155,13 +164,17 @@ export const saveDraft = (
       )
     : api(
         "POST /campaigns/{campaign_id}/characters/{player_character_id}/sheets/drafts",
-        { params: characterParams(input), body: input.sheet },
+        {
+          params: characterParams(input),
+          headers: editorHeaders(input),
+          body: input.sheet,
+        },
       );
 
 export const submitDraft = (input: VersionRef) =>
   api(
     "POST /campaigns/{campaign_id}/characters/{player_character_id}/sheets/{sheet_version_id}/submit",
-    { params: versionParams(input) },
+    { params: versionParams(input), headers: editorHeaders(input) },
   );
 
 export const decideSheet = (
@@ -174,5 +187,9 @@ export const decideSheet = (
     input.decision === "approve"
       ? "POST /campaigns/{campaign_id}/characters/{player_character_id}/sheets/{sheet_version_id}/approve"
       : "POST /campaigns/{campaign_id}/characters/{player_character_id}/sheets/{sheet_version_id}/return",
-    { params: versionParams(input), body: { comment: input.comment } },
+    {
+      params: versionParams(input),
+      headers: editorHeaders(input),
+      body: { comment: input.comment },
+    },
   );

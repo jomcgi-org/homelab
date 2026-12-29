@@ -1,9 +1,16 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { flushSync } from "react-dom";
 import { describe, expect, it } from "vitest";
+import { keys } from "../../api/sheets";
 import type { Routes } from "../../test/backend";
 import { findToast, openApp } from "../../test/app";
-import { campaigns, lobby } from "../../test/fixtures";
+import { campaigns, ids, lobby } from "../../test/fixtures";
 import {
   miraDraft,
   miraSheet,
@@ -257,6 +264,61 @@ describe("Sheet changes in another tab", { timeout: 15_000 }, () => {
     expect(backend.callsTo(UPDATE)[0]?.body).toMatchObject({
       expected_updated_at: createdAt,
     });
+  });
+
+  it("refuses a restored edit if the cookie switches accounts before the next poll", async () => {
+    const editor = lobby().user;
+    let signedIn = editor.id;
+    const detail =
+      "Your account changed. Reload Grimoire before editing this sheet.";
+    const { backend, client, user } = open({
+      [UPDATE]: (call) =>
+        call.headers.get("X-Grimoire-Expected-User-Id") === signedIn
+          ? remote
+          : { status: 409, detail },
+    });
+    const level = await screen.findByRole("spinbutton", { name: "Level" });
+    await user.clear(level);
+    await user.type(level, "4");
+    await user.tab();
+
+    const refresh = async () => {
+      await act(async () => {
+        await client.invalidateQueries({
+          queryKey: keys.sheets(ids.joined, ids.mira),
+          exact: true,
+        });
+      });
+    };
+    backend.set({
+      [HISTORY]: playerHistory([{ ...miraDraft, status: "submitted" }]),
+    });
+    await refresh();
+    await screen.findByRole("region", { name: "Unsaved sheet changes" });
+    // Another tab opens the next draft. The editor restores the local level.
+    backend.set({
+      [HISTORY]: playerHistory([
+        { ...remote, id: "67777777-7777-4777-8777-777777777777", version: 4 },
+        { ...miraDraft, status: "returned" },
+      ]),
+    });
+    await refresh();
+    await waitFor(() => expect(score("Level").value).toBe("4"));
+
+    signedIn = "88888888-8888-4888-8888-888888888888";
+    const reads = backend.callsTo("GET /lobby").length;
+    backend.set({ "GET /lobby": lobby({ user: { ...editor, id: signedIn } }) });
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await findToast(detail);
+    expect(backend.callsTo("GET /lobby")).toHaveLength(reads);
+    expect(backend.callsTo(UPDATE)).toHaveLength(1);
+    const [call] = backend.callsTo(UPDATE);
+    expect(call?.headers.get("X-Grimoire-Expected-User-Id")).toBe(editor.id);
+    expect(call?.body).toMatchObject({
+      level: 4,
+      expected_updated_at: nextTime,
+    });
+    expect(score("Level").value).toBe("4");
   });
 
   it("refreshes a rejected stale revision without losing the edits or silently resaving", async () => {

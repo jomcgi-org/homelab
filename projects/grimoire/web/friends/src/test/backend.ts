@@ -11,6 +11,7 @@ export interface Call {
   operation: string;
   params: Record<string, string>;
   query: URLSearchParams;
+  headers: Headers;
   body: unknown;
 }
 
@@ -102,6 +103,7 @@ export function installBackend(
         operation,
         params,
         query: url.searchParams,
+        headers: new Headers(init?.headers),
         body:
           typeof init?.body === "string" ? JSON.parse(init.body) : init?.body,
       };

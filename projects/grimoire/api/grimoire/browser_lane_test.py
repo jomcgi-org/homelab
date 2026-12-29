@@ -33,8 +33,9 @@ from grimoire.browser_lane import (
     is_browser_path,
 )
 from grimoire.db import get_session
-from grimoire.models import AppUser, Campaign, CampaignMember
+from grimoire.models import AppUser, Campaign, CampaignMember, Entity, PlayerCharacter
 from grimoire.router import _alias_operator
+from grimoire.sheets import ABILITIES
 from grimoire.sqlite_fixture import sqlite_session
 
 ISSUER = "https://auth.example.test/application/o/grimoire/"
@@ -422,6 +423,76 @@ def test_feedback_writes_share_the_cookie_rules(campaign_browser, headers, statu
         headers={**_cookie(browser.token()), **headers},
     )
     assert response.status_code == status
+
+
+def test_cookie_switch_after_restore_refuses_the_sheet_save(campaign_browser):
+    browser = campaign_browser
+    first = {**_cookie(browser.token()), "origin": ORIGIN}
+    second = {
+        **_cookie(browser.token(sub="player-two", email="second@example.test")),
+        "origin": ORIGIN,
+    }
+    lobby = "/api/grimoire/lobby"
+    second_id = browser.get(lobby, headers=second).json()["user"]["id"]
+    editor_id = browser.get(lobby, headers=first).json()["user"]["id"]
+    campaign = Campaign(name="Table")
+    character = PlayerCharacter(campaign_id=campaign.id, character_name="Arden")
+    member = CampaignMember(
+        campaign_id=campaign.id,
+        app_user_id=editor_id,
+        role="player",
+        player_character_id=character.id,
+    )
+    other = CampaignMember(
+        campaign_id=campaign.id, app_user_id=second_id, role="player"
+    )
+    browser.table.add_all(
+        [
+            campaign,
+            character,
+            member,
+            other,
+            Entity(entity_type="race", name="Human", is_global=True),
+            Entity(
+                entity_type="class",
+                name="Fighter",
+                is_global=True,
+                detail={"hit_die": "d10", "saves": "Strength, Constitution"},
+            ),
+        ]
+    )
+    browser.table.commit()
+    history = f"/api/grimoire/campaigns/{campaign.id}/characters/{character.id}/sheets"
+    header = "X-Grimoire-Expected-User-Id"
+    created = browser.post(
+        f"{history}/drafts",
+        headers={**first, header: editor_id},
+        json={
+            "ancestry": "Human",
+            "class_name": "Fighter",
+            "level": 3,
+            "ability_scores": dict.fromkeys(ABILITIES, 12),
+        },
+    )
+    assert created.status_code == 200, created.text
+    restored = browser.get(history, headers=first).json()["versions"][0]
+    path = f"{history}/{restored['id']}"
+    changes = {**restored["sheet"], "level": 4}
+
+    # The seat moves and another tab switches the cookie before the next poll.
+    member.player_character_id = None
+    browser.table.flush()
+    other.player_character_id = character.id
+    browser.table.commit()
+    refused = browser.patch(path, headers={**second, header: editor_id}, json=changes)
+    assert refused.status_code == 409, refused.text
+    assert refused.json() == {
+        "detail": "Your account changed. Reload Grimoire before editing this sheet."
+    }
+    assert browser.get(history, headers=second).json()["versions"] == [restored]
+    saved = browser.patch(path, headers={**second, header: second_id}, json=changes)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["sheet"] == changes
 
 
 @pytest.mark.parametrize(

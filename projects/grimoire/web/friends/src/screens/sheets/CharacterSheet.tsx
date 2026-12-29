@@ -24,7 +24,13 @@ import { VersionHistory } from "./VersionHistory";
  * One character's sheet workspace. The lobby links here by fragment, so the
  * section carries the id `character-<id>` and scrolls into view once loaded.
  */
-export function CharacterSheet({ character }: { character: CharacterView }) {
+export function CharacterSheet({
+  character,
+  expectedUserId,
+}: {
+  character: CharacterView;
+  expectedUserId: string;
+}) {
   const history = useSheetHistory(character.campaign_id, character.id);
   const sectionId = `character-${character.id}`;
   const headingId = `${sectionId}-name`;
@@ -67,14 +73,22 @@ export function CharacterSheet({ character }: { character: CharacterView }) {
           )}
         </HStack>
         <Loaded query={history} what="this sheet">
-          {(data) => <Workspace history={data} />}
+          {(data) => (
+            <Workspace history={data} expectedUserId={expectedUserId} />
+          )}
         </Loaded>
       </VStack>
     </Card>
   );
 }
 
-function Workspace({ history }: { history: SheetHistory }) {
+function Workspace({
+  history,
+  expectedUserId,
+}: {
+  history: SheetHistory;
+  expectedUserId: string;
+}) {
   const { character, viewer_role: role, versions } = history;
   const latest = versions[0] ?? null;
   const submitted = latest?.status === "submitted" ? latest : null;
@@ -86,6 +100,7 @@ function Workspace({ history }: { history: SheetHistory }) {
           // Keep the local buffer mounted even when another tab submits it.
           campaignId={character.campaign_id}
           characterId={character.id}
+          expectedUserId={expectedUserId}
           characterName={character.character_name}
           version={latest}
         />
@@ -106,6 +121,7 @@ function Workspace({ history }: { history: SheetHistory }) {
         <Decision
           campaignId={character.campaign_id}
           characterId={character.id}
+          expectedUserId={expectedUserId}
           version={submitted}
         />
       )}
