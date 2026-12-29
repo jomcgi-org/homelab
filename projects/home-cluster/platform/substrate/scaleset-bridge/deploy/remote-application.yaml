@@ -1,0 +1,46 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: bazel-remote
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    # ArgoCD's built-in schema predates Kubernetes 1.37's podCertificate and
+    # clusterTrustBundle projected volumes; let the API server compute the diff.
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  sources:
+    - repoURL: ghcr.io/jomcgi-org/charts
+      chart: ate-ci-runner
+      targetRevision: 0.8.0
+      helm:
+        releaseName: bazel-remote
+        valueFiles:
+          - $values/projects/home-cluster/platform/substrate/scaleset-bridge/deploy/remote-values.yaml
+        ignoreMissingValueFiles: false
+    - repoURL: https://github.com/jomcgi-org/homelab.git
+      targetRevision: HEAD
+      ref: values
+    - repoURL: https://github.com/jomcgi-org/homelab.git
+      targetRevision: HEAD
+      path: projects/home-cluster/platform/substrate/scaleset-bridge/deploy/remote-forward
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ate-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+    retry:
+      limit: -1
+      refresh: true
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m

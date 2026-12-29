@@ -719,6 +719,65 @@ def test_bazel_refresh_trigger_port_forward(
     assert _allows(subject, verb, resource, name, namespace) == allowed
 
 
+# The bazel-remote session server accepts requests without credentials, so the
+# node session reaches it through the forwarder's named port-forward alone.
+def test_ate_system_session_role():
+    (role,) = [
+        d
+        for d in by_kind("Role")
+        if d["metadata"] == {"name": "factory-sessions", "namespace": "ate-system"}
+    ]
+    assert role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["pods/portforward"],
+            "resourceNames": [
+                "bazel-refresh-trigger-0",
+                "bazel-remote-session-forward-0",
+            ],
+            "verbs": ["get", "create"],
+        }
+    ]
+    (binding,) = [
+        d
+        for d in by_kind("RoleBinding")
+        if d["metadata"].get("namespace") == "ate-system"
+    ]
+    assert binding["subjects"] == [NODE_SESSION]
+
+
+@pytest.mark.parametrize("verb", ["get", "create"])
+@pytest.mark.parametrize(
+    "subject,resource,name,namespace,allowed",
+    [
+        (NODE_SESSION["name"], resource, name, namespace, allowed)
+        for resource, name, namespace, allowed in [
+            ("pods/portforward", "bazel-remote-session-forward-0", "ate-system", True),
+            ("pods/portforward", "bazel-remote-session-forward-1", "ate-system", False),
+            ("pods/portforward", "bazel-remote-ate-ci-runner-x", "ate-system", False),
+            ("pods/portforward", "bazel-remote-session-forward-0", "default", False),
+            ("pods/exec", "bazel-remote-session-forward-0", "ate-system", False),
+            ("pods/attach", "bazel-remote-session-forward-0", "ate-system", False),
+            ("pods/proxy", "bazel-remote-session-forward-0", "ate-system", False),
+            ("services/proxy", "bazel-remote-ate-ci-runner", "ate-system", False),
+        ]
+    ]
+    + [
+        (
+            SESSIONS,
+            "pods/portforward",
+            "bazel-remote-session-forward-0",
+            "ate-system",
+            False,
+        )
+    ],
+)
+def test_bazel_remote_session_port_forward(
+    verb, subject, resource, name, namespace, allowed
+):
+    assert _allows(subject, verb, resource, name, namespace) == allowed
+
+
 # The NativeLink session forwarder's named port-forward is the node session's
 # alone. A port-forward to the nativelink pod opens its trusted ports.
 def test_nativelink_session_forward_role():

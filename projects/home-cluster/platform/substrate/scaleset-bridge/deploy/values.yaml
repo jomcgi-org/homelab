@@ -1,6 +1,6 @@
 # invariant: PLAT-1
 # invariant: PLAT-11
-# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.7.1.
+# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.8.0.
 # The published chart pins the signed multi-arch image by digest.
 
 serviceAccount:
@@ -224,8 +224,9 @@ tagRefresh:
   tagWait: "5m"
   scheduleTimeout: "15m"
   activeDeadlineSeconds: 4500
-  # Native cold-queue gate (ate-ci-runner 0.7.1): sums live local active runner
-  # actors in Substrate with any sibling releases sharing the pool via
+  # Native cold-queue gate (ate-ci-runner 0.8.0): sums the active actors of the
+  # bazel-rbe atespace (PR runners and bazel-remote sessions, without the
+  # maintenance actors) with releases of other atespaces on the pool via
   # Prometheus, allowing a refresh at <= 4 active runners (leaving >= 2 of 6
   # slots free alongside the 4 warm standbys), or forcing a refresh once the
   # newest ready tag exceeds 15m or drifts from active workers' sandbox runtime
@@ -233,6 +234,9 @@ tagRefresh:
   coldQueue:
     enabled: true
     maxIdleRunners: 4
+    # bazel-remote (remote-values.yaml) shares this atespace. Prometheus covers
+    # other atespaces only.
+    countAllActors: true
     maxTagAge: "15m"
   # Fail closed without starting any maintenance actor unless every node
   # hosting substrate-bazel-rbe has >= 32 GiB free on /var/lib/ate (a refresh
@@ -243,7 +247,7 @@ tagRefresh:
   # <= 85% sustained 5m root I/O stall (io headroom >= 0.15 on dedicated
   # non-etcd CI workers, avoiding catch-22 deadlocks during cold-Bazel I/O
   # bursts while still halting on severe thrashing). Capacity is coordinated by
-  # ate-ci-runner 0.7.1 actively evicting an idle standby runner when a
+  # ate-ci-runner 0.8.0 actively evicting an idle standby runner when a
   # maintenance or verify actor needs a slot.
   preflight:
     prometheusUrl: http://prometheus.prometheus.svc:9090

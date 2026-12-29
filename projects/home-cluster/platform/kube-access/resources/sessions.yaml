@@ -332,6 +332,10 @@ subjects:
 # and copies only the fixed seedRefresh/tagRefresh CronJob templates with zero
 # user input. Only the node session gets port-forward; factory-sessions never
 # receives batch/jobs create RBAC.
+# The bazel-remote session forwarder (scaleset-bridge/deploy/remote-forward)
+# listens on the loopback of bazel-remote-session-forward-0 and relays only to
+# the session server of `ate-ci-runner exec`. A session has the sandbox and the
+# egress of an untrusted PR runner. Never name a controller pod here.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -340,7 +344,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [pods/portforward]
-    resourceNames: [bazel-refresh-trigger-0]
+    resourceNames: [bazel-refresh-trigger-0, bazel-remote-session-forward-0]
     # kubectl port-forward over WebSocket authorizes as get; SPDY as create.
     verbs: [get, create]
 ---
