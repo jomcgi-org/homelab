@@ -66,6 +66,13 @@ spec:
               backend: "postgres"
               dsnSecretName: "session-mesh-mailboxes-db"
               dsnSecretKey: "DATABASE_URL"
+          # How long a self-parked actor stays wakeable (RFC 2 section 3.2).
+          # A zone that is not in this list gets the chart default of 24 h.
+          wakeZones:
+            coder: {parkedTtlS: 86400}
+            reviewer: {parkedTtlS: 86400}
+            orchestrator: {parkedTtlS: 604800}
+            factory_orchestrator: {parkedTtlS: 604800}
           wedges:
             ingress:
               enabled: true
