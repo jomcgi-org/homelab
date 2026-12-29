@@ -174,12 +174,32 @@ func pilotTurnAssignment(in PilotTurnInput) *activities.TurnAssignment {
 	}
 }
 
+// PilotTurnReserveInput builds the ReserveGrantInput for PilotTurnWorkflow so
+// callers that pre-reserve a grant before staging inputs send identical fields.
+func PilotTurnReserveInput(workflowID string, in PilotTurnInput) activities.ReserveGrantInput {
+	return activities.ReserveGrantInput{
+		TurnID:         in.TurnID,
+		WorkflowID:     workflowID,
+		Generation:     in.Generation,
+		Atespace:       in.Atespace,
+		ActorTemplate:  in.ActorTemplate,
+		ActorName:      activities.DeterministicActorName(in.TurnID, in.Generation),
+		Pool:           in.Pool,
+		PoolNamespace:  in.PoolNamespace,
+		PoolName:       in.PoolName,
+		Role:           in.Role,
+		ModelAllowlist: in.ModelAllowlist,
+		InputManifest:  in.InputManifest,
+		InputKeys:      in.InputKeys,
+		Assignment:     pilotTurnAssignment(in),
+	}
+}
+
 // PilotTurnWorkflow runs one complete outbound turn protocol cycle:
 // ReserveGrant -> CreateActor -> CreateActorEgressPolicy -> ActivateGrant ->
 // ResumeActor (with 90s Systrap placement window) -> AwaitTurnCommit, with
 // disconnected cleanup (RevokeGrant + DeleteActor).
 func PilotTurnWorkflow(ctx workflow.Context, in PilotTurnInput) (res PilotTurnResult, retErr error) {
-	actorName := activities.DeterministicActorName(in.TurnID, in.Generation)
 	var acts *activities.RunnerActivities
 
 	shortAO := workflow.ActivityOptions{
@@ -199,22 +219,7 @@ func PilotTurnWorkflow(ctx workflow.Context, in PilotTurnInput) (res PilotTurnRe
 	}
 
 	var reserved activities.ReserveGrantResult
-	if err := workflow.ExecuteActivity(shortCtx, acts.ReserveGrant, activities.ReserveGrantInput{
-		TurnID:         in.TurnID,
-		WorkflowID:     workflowID,
-		Generation:     in.Generation,
-		Atespace:       in.Atespace,
-		ActorTemplate:  in.ActorTemplate,
-		ActorName:      actorName,
-		Pool:           in.Pool,
-		PoolNamespace:  in.PoolNamespace,
-		PoolName:       in.PoolName,
-		Role:           in.Role,
-		ModelAllowlist: in.ModelAllowlist,
-		InputManifest:  in.InputManifest,
-		InputKeys:      in.InputKeys,
-		Assignment:     pilotTurnAssignment(in),
-	}).Get(ctx, &reserved); err != nil {
+	if err := workflow.ExecuteActivity(shortCtx, acts.ReserveGrant, PilotTurnReserveInput(workflowID, in)).Get(ctx, &reserved); err != nil {
 		return PilotTurnResult{}, err
 	}
 

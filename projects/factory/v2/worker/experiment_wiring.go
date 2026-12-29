@@ -12,7 +12,9 @@ import (
 	"go.temporal.io/sdk/temporal"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/evaluation"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/experiment"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
@@ -24,11 +26,17 @@ type workflowGetter interface {
 	GetWorkflow(ctx context.Context, workflowID, runID string) client.WorkflowRun
 }
 
+type grantReserver interface {
+	ReserveGrant(ctx context.Context, in activities.ReserveGrantInput) (activities.ReserveGrantResult, error)
+}
+
 // liveEvaluatorRunner runs an evaluator turn as a PilotTurnWorkflow of
-// author-runner, because author-apply cannot create actors. The workflow ends by
-// its own time limit when the activity that waits for it is gone.
+// author-runner, because author-apply cannot create actors. It reserves the
+// grant before staging inputs so factory-artifacts accepts PutInput, and passes
+// the staged InputKeys to PilotTurnWorkflow so its ReserveGrant matches.
 type liveEvaluatorRunner struct {
 	Temporal workflowStarter
+	Grants   grantReserver
 }
 
 var _ experiment.EvaluatorRunner = (*liveEvaluatorRunner)(nil)
@@ -47,29 +55,45 @@ func (r *liveEvaluatorRunner) RunEvaluatorTurn(ctx context.Context, turn experim
 	if started {
 		run = getter.GetWorkflow(ctx, id, "")
 	} else {
-		inputs, err := turn.Stage(ctx)
-		if err != nil {
-			return "", err
+		if r.Grants == nil {
+			return "", errors.New("the evaluator runner has no grant reserver")
 		}
-		run, err = r.Temporal.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
-			ID:                    id,
-			TaskQueue:             string(roles.RoleAuthorRunner),
-			WorkflowIDReusePolicy: enumspb.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE,
-		}, workflows.PilotTurnWorkflow, workflows.PilotTurnInput{
+		pilotIn := workflows.PilotTurnInput{
 			TurnID:             turn.TurnID,
 			Generation:         1,
 			Atespace:           experiment.EvaluatorAtespace,
 			ActorTemplate:      turn.ActorTemplate,
 			Pool:               experiment.EvaluatorPool,
 			PoolNamespace:      experiment.EvaluatorPoolNamespace,
-			InputKeys:          inputs,
 			MaxTurnSeconds:     turn.MaxTurnSeconds,
 			MaxLifetimeSeconds: turn.MaxTurnSeconds,
 			Role:               evaluation.Role,
 			CLI:                "command",
 			Command:            turn.Command,
 			BaseSHA:            turn.BaseSHA,
-		})
+		}
+		_, resErr := r.Grants.ReserveGrant(ctx, workflows.PilotTurnReserveInput(id, pilotIn))
+		if resErr != nil && !conflict.IsConflict(resErr) {
+			return "", fmt.Errorf("reserve grant %s: %w", turn.TurnID, resErr)
+		}
+		inputs, err := turn.Stage(ctx)
+		if err != nil {
+			return "", err
+		}
+		pilotIn.InputKeys = inputs
+		if conflict.IsConflict(resErr) {
+			// A prior attempt may have reserved the grant and staged some or all
+			// inputs before starting the workflow. Verify that every field of the
+			// existing grant matches now that all inputs are staged.
+			if _, err := r.Grants.ReserveGrant(ctx, workflows.PilotTurnReserveInput(id, pilotIn)); err != nil {
+				return "", fmt.Errorf("confirm grant %s: %w", turn.TurnID, err)
+			}
+		}
+		run, err = r.Temporal.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
+			ID:                    id,
+			TaskQueue:             string(roles.RoleAuthorRunner),
+			WorkflowIDReusePolicy: enumspb.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE,
+		}, workflows.PilotTurnWorkflow, pilotIn)
 		if err != nil {
 			return "", fmt.Errorf("start %s: %w", id, err)
 		}

@@ -367,7 +367,7 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 			authorActs.Quota = &liveBrokerQuotaClient{BaseURL: base, TokenFile: cfg.BrokerTokenFile}
 		}
 		w.RegisterActivity(authorActs)
-		w.RegisterActivity(&experiment.Activities{Artifacts: authorActs.Artifacts, Runner: &liveEvaluatorRunner{Temporal: temporalClient}})
+		w.RegisterActivity(&experiment.Activities{Artifacts: authorActs.Artifacts, Runner: &liveEvaluatorRunner{Temporal: temporalClient, Grants: runnerActs}})
 		w.RegisterActivity(buildAuthorApplyPassActivities(cfg, temporalClient, meter))
 		w.RegisterActivity(runnerActs.ExecuteScheduledPass)
 	case roles.RoleReviewApply:
