@@ -1,7 +1,7 @@
 {
   "metadata": {
     "atespace": "factory-r-homelab-review",
-    "name": "reviewer-v2-systrap-r1"
+    "name": "reviewer-v2-systrap-r2"
   },
   "workerSelector": {
     "matchLabels": {
@@ -11,7 +11,7 @@
   "containers": [
     {
       "name": "reviewer",
-      "image": "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.28.22.50.53-fdf38516d@sha256:89ebaae47bdfd4dfd7191572b4c84dbf8f95ded954d681cb5602945abbf89caf",
+      "image": "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.29.01.49.01-bd26542fe@sha256:0528d5f51d1c00dc1fd364ac44603593a6d471901bf07a344774852ec8c7c894",
       "command": ["/usr/local/bin/turn-agent", "--mode=direct"],
       "env": [
         {

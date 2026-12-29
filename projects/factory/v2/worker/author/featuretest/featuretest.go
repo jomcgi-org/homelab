@@ -538,7 +538,13 @@ func (a *Artifacts) TurnGrant(_ context.Context, turnID string) (author.TurnGran
 	if !ok {
 		return author.TurnGrant{}, conflict.WrapHTTPStatus(http.StatusNotFound, "factory-artifacts", "grant_not_found")
 	}
-	return author.TurnGrant{Role: zone}, nil
+	grant := author.TurnGrant{Role: zone}
+	for key, data := range a.Blobs {
+		if name, ok := strings.CutPrefix(key, turnID+"/"); ok {
+			grant.Blobs = append(grant.Blobs, activities.TurnBlob{Name: name, SHA256: digest(data)})
+		}
+	}
+	return grant, nil
 }
 
 func (*Artifacts) SaveReviewCandidate(context.Context, review.CandidateReview) error { return nil }
@@ -546,13 +552,22 @@ func (*Artifacts) SaveReviewCandidate(context.Context, review.CandidateReview) e
 // Commit commits a turn with the last message of its model, and returns the
 // digest of its manifest.
 func (a *Artifacts) Commit(turnID, role, finalText string) string {
+	return a.commit("", turnID, role, finalText)
+}
+
+// CommitWake commits one wake of a resident turn.
+func (a *Artifacts) CommitWake(wake int, turnID, role, finalText string) string {
+	return a.commit(fmt.Sprintf("wakes/%04d/", wake), turnID, role, finalText)
+}
+
+func (a *Artifacts) commit(dir, turnID, role, finalText string) string {
 	result, _ := json.Marshal(review.TurnResult{TurnID: turnID, Role: role, FinalText: finalText})
 	manifest, _ := json.Marshal(review.TurnManifest{
-		TurnID: turnID, Role: role, Artifacts: []review.ArtifactEntry{{Name: "result.json", SHA256: digest(result)}},
+		TurnID: turnID, Role: role, Artifacts: []review.ArtifactEntry{{Name: dir + "result.json", SHA256: digest(result)}},
 	})
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.Blobs[turnID+"/result.json"], a.Blobs[turnID+"/manifest.json"] = result, manifest
+	a.Blobs[turnID+"/"+dir+"result.json"], a.Blobs[turnID+"/"+dir+"manifest.json"] = result, manifest
 	a.Zones[turnID] = role
 	return digest(manifest)
 }

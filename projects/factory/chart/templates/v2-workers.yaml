@@ -96,6 +96,9 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $_ := set $workerCfg "intsecBundleBucket" $intsec.bundleBucket }}
 {{- end }}
 {{- end }}
+{{- if and $.Values.v2.factoryOrchestrator.enabled (or (eq $role "author-runner") (eq $role "author-apply")) }}
+{{- $_ := set $workerCfg "factoryOrchestratorEnabled" true }}
+{{- end }}
 {{- if eq $role "author-apply" }}
 {{- $_ := set $workerCfg "pushGuardUrl" $aut.pushGuardUrl }}
 {{- $_ := set $workerCfg "pushGuardTlsCert" "/run/podidentity.podcert.ate.dev/credential-bundle.pem" }}

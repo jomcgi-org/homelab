@@ -140,6 +140,35 @@ func TestReadOrchestratorIntentsVerifiesTheCommit(t *testing.T) {
 	}
 }
 
+// A resident turn commits each wake under its own directory.
+func TestReadOrchestratorIntentsOfAWake(t *testing.T) {
+	f := newFeature(t)
+	ref := author.OrchestratorTurnRef{TurnID: "t", FeatureKey: featureKey, Purpose: author.PurposeCoordinate}
+	read := func() (string, error) {
+		res, err := f.ReadOrchestratorIntents(t.Context(), ref)
+		if err != nil {
+			return "", err
+		}
+		return res.Intents[0].IssueKey, nil
+	}
+	first := f.artifacts.CommitWake(1, "t", author.OrchestratorRole, document(featureKey, `{"kind": "start_work_item", "issue_key": "HOME-7"}`))
+	second := f.artifacts.CommitWake(2, "t", author.OrchestratorRole, document(featureKey, `{"kind": "start_work_item", "issue_key": "HOME-8"}`))
+	for sum, want := range map[string]string{first: "HOME-7", second: "HOME-8"} {
+		ref.ManifestSHA256 = sum
+		if key, err := read(); err != nil || key != want {
+			t.Fatalf("the intents name %q, %v, want %s", key, err, want)
+		}
+	}
+
+	ref.ManifestSHA256 = strings.Repeat("0", 64)
+	_, err := read()
+	refused(t, err, author.RefusedTurn)
+	ref.ManifestSHA256 = first
+	f.artifacts.Blobs["t/wakes/0001/result.json"] = []byte(`{"final_text": "{}"}`)
+	_, err = read()
+	refused(t, err, author.RefusedTurn)
+}
+
 const planOfTwo = `{"kind": "sync_subtasks", "subtasks": [
 	{"slug": "api", "title": "Add the API", "description": "Do it.", "areas": ["projects/a"]},
 	{"slug": "docs", "title": "Write the docs", "description": "Do it.", "areas": ["docs"], "blocked_by": ["api"]}]}`

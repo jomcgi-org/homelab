@@ -59,15 +59,18 @@ func (a *HTTPArtifactsAdapter) GetBlob(ctx context.Context, turnID, name string)
 	return data, hex.EncodeToString(sum[:]), nil
 }
 
-// TurnGrant reads the role that author-runner reserved the turn for.
+// TurnGrant reads the role that author-runner reserved the turn for, and the
+// blobs of the turn.
 func (a *HTTPArtifactsAdapter) TurnGrant(ctx context.Context, turnID string) (TurnGrant, error) {
 	if a.Store == nil {
 		return TurnGrant{}, errors.New("author artifacts store not configured")
 	}
 	var out struct {
-		Grant TurnGrant `json:"grant"`
+		Grant TurnGrant             `json:"grant"`
+		Blobs []activities.TurnBlob `json:"blobs"`
 	}
 	err := a.Store.GetGrant(ctx, turnID, &out)
+	out.Grant.Blobs = out.Blobs
 	return out.Grant, err
 }
 

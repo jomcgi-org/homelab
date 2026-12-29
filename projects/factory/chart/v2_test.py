@@ -1599,3 +1599,19 @@ def test_v2_session_mesh_pilot_wiring_and_intsec_isolation() -> None:
         ar_cfg["sessionMeshActorHost"]
         == "session-mesh-session-mesh.session-mesh.svc.homelab.local"
     )
+
+
+@pytest.mark.parametrize("use_deploy", [False, True])
+def test_v2_factory_orchestrator_is_on_for_both_author_roles_in_homelab_only(
+    use_deploy: bool,
+) -> None:
+    docs = _render("v2.enabled=true", "broker.enabled=true", use_deploy=use_deploy)
+    enabled = {
+        role
+        for role in _V2_ROLES
+        if yaml.safe_load(
+            _one(docs, "ConfigMap", f"{role}-config")["data"]["config.yaml"]
+        ).get("factoryOrchestratorEnabled")
+    }
+    # The runner starts the singleton, and author-apply stops itsaplan-reconcile.
+    assert enabled == ({"author-runner", "author-apply"} if use_deploy else set())

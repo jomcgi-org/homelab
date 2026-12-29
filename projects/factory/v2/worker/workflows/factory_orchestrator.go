@@ -612,6 +612,7 @@ func (f *factoryRun) turn() error {
 	s.TurnSequence++
 	ref := author.FactoryTurnRef{TurnID: FactoryTurnID(s.Project, s.RunID, s.TurnSequence)}
 	revision, notes := s.Revision, s.Notes
+	cli, model := orchestratorCLI(s.OrchestratorCLI, s.OrchestratorModel)
 	pool := cmp.Or(s.OrchestratorPool, "orchestrator-v2")
 	in := f.portfolioInput(ref.TurnID)
 	var staged author.StagePortfolioResult
@@ -621,14 +622,14 @@ func (f *factoryRun) turn() error {
 		TurnSeq:        s.TurnSequence,
 		Generation:     s.TurnSequence,
 		Atespace:       cmp.Or(s.OrchestratorAtespace, "factory-r-homelab-factory-orchestrator"),
-		ActorTemplate:  cmp.Or(s.OrchestratorTemplate, "factory-orchestrator-v2-r1"),
+		ActorTemplate:  cmp.Or(s.OrchestratorTemplate, "factory-orchestrator-v2-r2"),
 		Pool:           pool,
 		PoolName:       pool,
 		Role:           author.FactoryOrchestratorRole,
-		ModelAllowlist: modelAllowlist(s.OrchestratorModel),
+		ModelAllowlist: modelAllowlist(model),
 		Assignment: &activities.TurnAssignment{
-			CLI:                cmp.Or(s.OrchestratorCLI, "claude"),
-			Model:              s.OrchestratorModel,
+			CLI:                cli,
+			Model:              model,
 			MaxLifetimeSeconds: s.MaxTurnSeconds,
 			Interactive:        true,
 		},

@@ -473,6 +473,9 @@ v2:
   schedules:
     reconcile: false
     paused: true
+  factoryOrchestrator:
+    # Let FactoryOrchestratorWorkflow pick the work instead of itsaplan-reconcile.
+    enabled: false
   brokerMeter:
     enabled: false
     namespace: session-mesh

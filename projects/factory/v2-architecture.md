@@ -265,7 +265,7 @@ stateDiagram-v2
 
 ### `FactoryOrchestratorWorkflow`
 
-`staged off`: `factoryOrchestratorEnabled` is false. When it is on, `itsaplan-reconcile` starts nothing.
+The chart value `v2.factoryOrchestrator.enabled` sets `factoryOrchestratorEnabled` on `author-runner` and `author-apply`. The homelab turns it on, and then `itsaplan-reconcile` starts nothing.
 
 ```mermaid
 stateDiagram-v2
@@ -344,7 +344,8 @@ Delete a row when its work is live.
 | Goal check | No review compares a PR with the Done-when list of its issue | HOME-2511 |
 | Model re-run | The prompt does not ask a reviewer to name TLA+ models, so `model-verifier` never runs. Its list of models ([`factory-model`](harness/codex/factory-model)) names no model of v2. `pr-checks` still checks each accepted config | HOME-2504 |
 | Deferred starts | Nothing starts an issue with the label `deferred` on its start date | HOME-2518 |
-| Factory orchestrator | The chart has no value for `factoryOrchestratorEnabled`, and no client lists the areas of mesh peers, so only the open runs show busy areas | HOME-2797 |
+| Factory orchestrator | No client lists the areas of mesh peers, so only the open runs show busy areas | HOME-2797 |
+| Resident orchestrators | An orchestrator turn reads its inbox while it runs, and commits `wakes/NNNN/manifest.json`. The workflow then deletes the actor, so no orchestrator stays parked between turns | HOME-2784 |
 | Agent passes | Ten passes have no effect, so no daily summary or drift finding reaches the tracker or Discord | HOME-2509 |
 | Old seeds | No seed in use has the retries of protocol rule 8. The templates of all Systrap pools except `pilot-systrap` pin the seed of 2026-12-14. Its CLIs keep their own sandbox and permission prompts, so a turn there cannot write files | HOME-2509 |
 | Control-plane passes | Three passes have no effect | HOME-2508 |
