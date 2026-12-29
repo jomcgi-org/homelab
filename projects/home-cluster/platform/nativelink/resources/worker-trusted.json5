@@ -36,8 +36,10 @@
             content_path: "/var/lib/nativelink/cas/content",
             temp_path: "/var/lib/nativelink/cas/tmp",
             eviction_policy: {
-              // The 1.5 GiB RAM CAS serves only single-flight tagRefresh jobs.
-              max_bytes: 1610612736,
+              // Serves only single-flight tagRefresh jobs. With the uncounted
+              // content.exec copies, a 3 GiB cap can use 6 GiB of the 12 GiB
+              // work emptyDir (see worker.json5).
+              max_bytes: 3221225472,
             },
           },
         },
@@ -52,8 +54,8 @@
   workers: [
     {
       local: {
-        max_inflight_tasks: 2,
-        max_concurrent_input_downloads: 64,
+        max_inflight_tasks: 8,
+        max_concurrent_input_downloads: 128,
         worker_api_endpoint: {
           uri: "grpc://nativelink-worker-api:50061",
         },

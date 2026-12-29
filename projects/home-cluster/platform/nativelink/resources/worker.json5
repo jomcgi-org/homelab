@@ -28,10 +28,11 @@
             content_path: "/var/lib/nativelink/cas/content",
             temp_path: "/var/lib/nativelink/cas/tmp",
             eviction_policy: {
-              // Limit the local RAM CAS to 2 GiB in the 8 GiB memory-backed
-              // work emptyDir. This leaves room for control-plane and factory
-              // workloads on shared 60 GiB agent nodes.
-              max_bytes: 2147483648,
+              // NativeLink also keeps an executable copy of each blob in
+              // content.exec, which max_bytes does not count. A 4 GiB cap can
+              // use 8 GiB of the 14 GiB memory-backed work emptyDir, which
+              // leaves 6 GiB for the files of 8 actions.
+              max_bytes: 4294967296,
             },
           },
         },
@@ -46,8 +47,8 @@
   workers: [
     {
       local: {
-        max_inflight_tasks: 2,
-        max_concurrent_input_downloads: 64,
+        max_inflight_tasks: 8,
+        max_concurrent_input_downloads: 128,
         worker_api_endpoint: {
           uri: "grpc://nativelink-pr-worker-api:50062",
         },

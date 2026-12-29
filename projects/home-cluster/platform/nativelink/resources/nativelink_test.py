@@ -165,17 +165,21 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
     verify = stores["CAS_MAIN_STORE"]["verify"]
     assert verify["verify_size"] and verify["verify_hash"]
     partition = verify["backend"]["size_partitioning"]
-    assert partition["size"] == 262144
+    assert partition["size"] == 4 * 1024**2
     small = partition["lower_store"]["fast_slow"]
-    large = partition["upper_store"]["fast_slow"]
+    # The durable split stays at 256 KiB, so blobs keep their PVC path and S3 key.
+    durable = small["slow"]["size_partitioning"]
+    assert durable["size"] == 256 * 1024
+    assert partition["upper_store"] == durable["upper_store"]
+    large = stores[durable["upper_store"]["ref_store"]["name"]]["fast_slow"]
     ac = stores["AC_MAIN_STORE"]["fast_slow"]
     asset = stores["AC_ASSET_STORE"]["fast_slow"]
-    assert small["fast"]["memory"]["eviction_policy"]["max_bytes"] == 2 * 1024**3
+    assert small["fast"]["memory"]["eviction_policy"]["max_bytes"] == 5 * 1024**3
     assert ac["fast"]["memory"]["eviction_policy"]["max_bytes"] == 512 * 1024**2
     pvc_caps = [
         tier["filesystem"]["eviction_policy"]["max_bytes"]
         for tier in (
-            small["slow"]["compression"]["backend"],
+            durable["lower_store"]["compression"]["backend"],
             large["fast"]["compression"]["backend"],
             ac["slow"],
             asset["fast"],
@@ -233,8 +237,8 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
     assert all(r["onDemand"] is True and r["tlsVerify"] is True for r in sync_regs)
 
     for cfg, cas_limit in (
-        (pr_worker_cfg, 2 * 1024**3),
-        (trusted_worker_cfg, 1536 * 1024**2),
+        (pr_worker_cfg, 4 * 1024**3),
+        (trusted_worker_cfg, 3 * 1024**3),
     ):
         for prop in (
             "cpu_count",
@@ -247,8 +251,8 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
             assert prop in cfg
         worker = _config(cfg)
         local = worker["workers"][0]["local"]
-        assert local["max_inflight_tasks"] == 2
-        assert local["max_concurrent_input_downloads"] == 64
+        assert local["max_inflight_tasks"] == 8
+        assert local["max_concurrent_input_downloads"] == 128
         stores = {store["name"]: store for store in worker["stores"]}
         fast = stores[local["cas_fast_slow_store"]]["fast_slow"]["fast"]
         assert fast["filesystem"]["eviction_policy"]["max_bytes"] == cas_limit
@@ -431,8 +435,8 @@ def _parse_cpu(value: str) -> float:
 @pytest.mark.parametrize(
     "name, minimum, maximum, up, down, window",
     [
-        ("nativelink-worker", 2, 10, 4, 2, 600),
-        ("nativelink-worker-trusted", 1, 4, 3, 1, 300),
+        ("nativelink-worker", 2, 4, 2, 1, 600),
+        ("nativelink-worker-trusted", 1, 2, 1, 1, 300),
     ],
 )
 def test_worker_autoscaling(rendered, name, minimum, maximum, up, down, window):
@@ -458,7 +462,7 @@ def test_worker_autoscaling(rendered, name, minimum, maximum, up, down, window):
             "type": "Resource",
             "resource": {
                 "name": "cpu",
-                "target": {"type": "Utilization", "averageUtilization": 80},
+                "target": {"type": "Utilization", "averageUtilization": 150},
             },
         }
     ]
@@ -476,7 +480,16 @@ def test_worker_spread_and_memory_volumes(rendered):
     objs = _by_kind_name(rendered)
     pr_worker = objs["Deployment", "nativelink-worker"]
     trusted_worker = objs["Deployment", "nativelink-worker-trusted"]
-    for worker, memory in ((pr_worker, "4Gi"), (trusted_worker, "3Gi")):
+    config_map = next(
+        d
+        for d in rendered
+        if d["kind"] == "ConfigMap"
+        and d["metadata"]["name"].startswith("nativelink-config-")
+    )
+    for worker, cfg, request, limit, work_gi in (
+        (pr_worker, "worker.json5", "6Gi", "18Gi", 14),
+        (trusted_worker, "worker-trusted.json5", "5Gi", "16Gi", 12),
+    ):
         rolling = worker["spec"]["strategy"]["rollingUpdate"]
         assert rolling == {"maxSurge": 1, "maxUnavailable": 0}
 
@@ -492,8 +505,8 @@ def test_worker_spread_and_memory_volumes(rendered):
         assert not pod_spec.get("shareProcessNamespace")
         worker_container = pod_spec["containers"][0]
         assert worker_container["resources"] == {
-            "requests": {"cpu": "500m", "memory": memory},
-            "limits": {"cpu": "6", "memory": "12Gi"},
+            "requests": {"cpu": "1", "memory": request},
+            "limits": {"cpu": "10", "memory": limit},
         }
         worker_cmd = " ".join(worker_container["command"])
         assert "/var/lib/nativelink/work" in worker_cmd
@@ -512,18 +525,20 @@ def test_worker_spread_and_memory_volumes(rendered):
         }
 
         vols = {v["name"]: v for v in pod_spec["volumes"]}
-        assert _parse_gi(vols["work"]["emptyDir"]["sizeLimit"]) <= 8.0
+        assert _parse_gi(vols["work"]["emptyDir"]["sizeLimit"]) == work_gi
+        # content.exec can double the CAS outside max_bytes. Leave at least
+        # 6 GiB of the volume and 1 GiB of memory per action beyond it.
+        config = _config(config_map["data"][cfg])
+        fast = config["stores"][-1]["fast_slow"]["fast"]["filesystem"]
+        cas_gi = 2 * fast["eviction_policy"]["max_bytes"] / 1024**3
+        tasks = config["workers"][0]["local"]["max_inflight_tasks"]
+        assert work_gi - cas_gi >= 6
+        assert _parse_gi(limit) - cas_gi >= tasks
         assert _parse_gi(vols["tmp"]["emptyDir"]["sizeLimit"]) <= 2.0
         assert vols["tmp"]["emptyDir"]["medium"] == "Memory"
         assert _parse_gi(vols["nativelink-bin"]["emptyDir"]["sizeLimit"]) <= 0.125
         assert vols["nativelink-bin"]["emptyDir"]["medium"] == "Memory"
 
-    config_map = next(
-        d
-        for d in rendered
-        if d["kind"] == "ConfigMap"
-        and d["metadata"]["name"].startswith("nativelink-config-")
-    )
     assert (
         'work_directory: "/var/lib/nativelink/work/run"'
         in config_map["data"]["worker.json5"]
