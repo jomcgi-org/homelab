@@ -2192,6 +2192,7 @@ minutes, until Prometheus has sent every firing alert again.
 | [FactoryV2TemporalDown](https://factory-runbooks.jomcgi.dev/FactoryV2TemporalDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
 | [FactoryV2WorkerDown](https://factory-runbooks.jomcgi.dev/FactoryV2WorkerDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
 | [SessionMeshAuditOutage](https://factory-runbooks.jomcgi.dev/SessionMeshAuditOutage) | [session-mesh](platform/prometheus/resources/rules/session-mesh.md) |
+| [SessionMeshEnvoyLeaseDown](https://factory-runbooks.jomcgi.dev/SessionMeshEnvoyLeaseDown) | [session-mesh](platform/prometheus/resources/rules/session-mesh.md) |
 | [SessionMeshIdpLagHigh](https://factory-runbooks.jomcgi.dev/SessionMeshIdpLagHigh) | [session-mesh](platform/prometheus/resources/rules/session-mesh.md) |
 | [SessionMeshMeterBudgetExhausted](https://factory-runbooks.jomcgi.dev/SessionMeshMeterBudgetExhausted) | [session-mesh](platform/prometheus/resources/rules/session-mesh.md) |
 | [SessionMeshMeterBudgetLow](https://factory-runbooks.jomcgi.dev/SessionMeshMeterBudgetLow) | [session-mesh](platform/prometheus/resources/rules/session-mesh.md) |

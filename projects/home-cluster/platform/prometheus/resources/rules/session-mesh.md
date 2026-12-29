@@ -6,6 +6,7 @@ Alerts for the `session-mesh` control plane scraped in namespace `session-mesh`:
 | --- | --- |
 | `SessionMeshAuditOutage` | The audit sink returned `unavailable` during the last 5 minutes |
 | `SessionMeshRevocationCutSlow` | p99 stream revocation latency exceeds 15 seconds |
+| `SessionMeshEnvoyLeaseDown` | An Envoy sidecar has held no control lease for 1 minute |
 | `SessionMeshIdpLagHigh` | Maximum identity propagation lag exceeds 10 seconds |
 | `SessionMeshWakeCircuitOpen` | A broker opened its provisioner wake circuit |
 | `SessionMeshMeterLedgerOutage` | A meter reservation returned `unavailable` during the last 5 minutes |
