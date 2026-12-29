@@ -77,16 +77,6 @@ defmodule Mesh.Runtime.Wakes do
     :exit, _ -> {:error, :unavailable}
   end
 
-  def request(opts, key, generation) do
-    case reserve(opts, key, nil, []) do
-      {:ok, _} -> request_reserved(opts, key, generation)
-      error ->
-        ref = make_ref()
-        send(self(), {:wake, generation, ref, error})
-        ref
-    end
-  end
-
   def request_reserved(opts, key, generation) do
     server = opts[:wakes] || __MODULE__
     ref = Process.monitor(server)
@@ -156,7 +146,17 @@ defmodule Mesh.Runtime.Wakes do
 
     task =
       Task.Supervisor.async_nolink(state.tasks, fn ->
-        adapter.wake(tenant, uid, activation, Keyword.put(opts, :timeout, timeout))
+        opts = Keyword.put(opts, :timeout, timeout)
+
+        # A missing activation does not imply that the actor was deleted.
+        # Keep both RPCs under the same timeout and bulkhead.
+        case adapter.wake(tenant, uid, activation, opts) do
+          {:error, :not_found} ->
+            {:resolved, adapter.resolve_endpoint(tenant, uid, Keyword.delete(opts, :activation_id))}
+
+          result ->
+            result
+        end
       end)
 
     timer = Process.send_after(self(), {:timeout, task.ref}, timeout)
@@ -213,6 +213,8 @@ defmodule Mesh.Runtime.Wakes do
         outcome =
           case result do
             {:ok, _} -> :ok
+            {:resolved, {:error, reason}} -> reason
+            {:resolved, {:ok, _}} -> :not_found
             {:error, reason} -> reason
             _ -> :error
           end

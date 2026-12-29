@@ -293,7 +293,6 @@ defmodule Mesh.ReviewCoreRegressionTest do
         state: :parked, wake: :pending, wake_target: {"t", "uid-b", "first"}, wake_failures: 1
       })
 
-    ref = Process.monitor(pid)
     assert {:ok, ^pid} = Session.adopt(pid, pending)
     assert_receive {:wake_attempt, "uid-b", "first", task}, 1_000
     wrong = %{b.runtime_binding | activation_id: "unrelated"}
@@ -302,7 +301,8 @@ defmodule Mesh.ReviewCoreRegressionTest do
     assert {:ok, _} = Session.notify(a, "b", "retry", opts)
     assert_receive {:wake_attempt, "uid-b", "first", retry}, 1_000
     send(retry, {:finish, {:ok, %{runtime_binding: %{b.runtime_binding | runtime_ref: ""}}}})
-    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 1_000
+    wait_wake(pid, :idle, 3, 100)
+    assert {:error, :overloaded} = Session.notify(a, "b", "blocked", opts)
   end
 
   defp wait_wake(pid, wake, failures, attempts) do
@@ -532,7 +532,9 @@ defmodule Mesh.ReviewCoreRegressionTest do
       limits: %{wake_breaker_threshold: 1, wake_breaker_cooldown_ms: 200}
     )
 
-    ref = Runtime.Wakes.request(opts, {"t", "uid", "run"}, 1)
+    key = {"t", "uid", "run"}
+    assert {:ok, _} = Runtime.Wakes.reserve(opts, key, "reviewer", [])
+    ref = Runtime.Wakes.request_reserved(opts, key, 1)
     assert_receive {:wake, 1, ^ref, {:error, :unavailable}}, 1_000
     assert %{cooldown: token} = :sys.get_state(opts[:wakes])
     assert is_reference(token)

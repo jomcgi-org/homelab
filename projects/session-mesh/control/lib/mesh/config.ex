@@ -73,6 +73,13 @@ defmodule Mesh.Config do
               cold_wake_timeout_ms: 90_000,
               wake_bulkhead_max: 64,
               wake_failure_budget: 3,
+              wake_retry_base_ms: 1_000,
+              wake_retry_max_ms: 60_000,
+              wake_failure_cooldown_ms: 3_600_000,
+              empty_wake_cooldown_ms: 3_600_000,
+              wake_attach_timeout_ms: 120_000,
+              wake_suspend_grace_ms: 5_000,
+              followup_hop_ttl_ms: 900_000,
               wakes_per_hour: 6,
               max_message_hops: 4,
               wake_breaker_threshold: 5,
@@ -183,8 +190,7 @@ defmodule Mesh.Config do
   end
 
   def wake_limits(config, zone) do
-    ttl = if zone in ["orchestrator", "factory_orchestrator"], do: 604_800, else: 86_400
-    defaults = %{parked_ttl_s: ttl, grace_ms: 120_000, wakes_per_hour: config.limits.wakes_per_hour}
+    defaults = %{parked_ttl_s: 86_400, grace_ms: 120_000, wakes_per_hour: config.limits.wakes_per_hour}
     Map.merge(defaults, Map.get(config.wake_zones, zone, %{}))
   end
 

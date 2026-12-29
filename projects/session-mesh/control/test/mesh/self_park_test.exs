@@ -16,6 +16,7 @@ defmodule Mesh.SelfParkTest do
 
   defmodule Missing do
     def wake(_, _, _, _), do: {:error, :not_found}
+    def resolve_endpoint(_, _, _), do: {:error, :not_found}
   end
 
   test "WAKE-3 counts both visible and overflow messages before scheduling suspend" do
@@ -55,11 +56,8 @@ defmodule Mesh.SelfParkTest do
              wakes_per_hour: 2
            }
 
-    for zone <- ~w(coder reviewer),
+    for zone <- ~w(coder reviewer orchestrator factory_orchestrator),
         do: assert(Config.wake_limits(config, zone).parked_ttl_s == 86_400)
-
-    for zone <- ~w(orchestrator factory_orchestrator),
-        do: assert(Config.wake_limits(config, zone).parked_ttl_s == 604_800)
 
     assert {:error, _} = Config.validate(%{wake_zones: %{"worker" => %{grace_ms: 120_001}}})
     assert {:error, _} = Config.validate(%{wake_zones: %{"worker" => %{wakes_per_hour: 0}}})
@@ -109,7 +107,7 @@ defmodule Mesh.SelfParkTest do
   end
 
   test "WAKE-5 re-parking without a substantive reply trips the empty-wake breaker" do
-    %{opts: opts, a: a, b: b} = mesh(__MODULE__)
+    %{opts: opts, a: a, b: b} = mesh(__MODULE__, limits: %{empty_wake_cooldown_ms: 300})
     {:ok, pid} = SessionSup.attach(b, opts)
     {:ok, _} = SessionSup.attach(a, opts)
     :ok = Session.park(pid)
@@ -130,6 +128,9 @@ defmodule Mesh.SelfParkTest do
              "session_mesh_empty_wake_trips_total{} 1"
 
     assert {:ok, []} = Session.mesh_inbox(pid)
+    Process.sleep(310)
+    assert {:ok, _} = Session.notify(a, "b", "probe", opts)
+    await_wake(pid)
   end
 
   test "WAKE-5 a fresh activation keeps its wake quota and a reply resets the empty count" do
@@ -305,6 +306,199 @@ defmodule Mesh.SelfParkTest do
     assert {:ok, _} = Mailbox.load("t", "uid-b", opts)
     {:ok, reattached} = SessionSup.attach(b, opts)
     assert {:ok, [%{payload: "keep-me"}]} = Session.mesh_inbox(reattached)
+  end
+
+  test "accepted notifications and asks count as work across repeated wakes" do
+    %{opts: opts, a: a, b: b} = mesh(__MODULE__, initial_policy: bidirectional_policy())
+    {:ok, _} = SessionSup.attach(a, opts)
+    {:ok, pid} = SessionSup.attach(b, opts)
+    :ok = Session.park(pid)
+
+    for action <- ~w(notify notify notify ask ask ask) do
+      assert {:ok, %{msg_id: id}} = Session.notify(a, "b", "work", opts)
+      await_wake(pid)
+      {:ok, ^pid} = SessionSup.attach(b, opts)
+      assert {:ok, _} = MCP.call(b, action, %{"target" => "a", "payload" => "done"}, opts)
+      {:ok, 1} = Session.ack(pid, id)
+      :ok = Session.park(pid)
+      assert {:ok, %{empty_wakes: 0}} = Session.info(pid)
+    end
+  end
+
+  test "parked recipient visibility survives expiry and old delivery tuples default to hop zero" do
+    %{opts: opts, a: a, b: b} = mesh(__MODULE__, initial_policy: bidirectional_policy())
+    {:ok, pid} = SessionSup.attach(b, opts)
+    {:ok, _} = MCP.call(b, "park", %{}, opts)
+
+    :sys.replace_state(pid, fn {:parked, data} ->
+      {:parked, put_in(data.principal.expires_at, DateTime.add(DateTime.utc_now(), -1))}
+    end)
+
+    old = {:deliver, a, :notify, "old pod", nil, nil, nil}
+    assert {:ok, _} = :gen_statem.call(pid, {:unary, 1, old})
+    assert {:ok, [%{from: "a", hop_count: 0}]} = Session.mesh_inbox(pid)
+  end
+
+  test "HTTP lease expiry retains depth until explicit park or the inbound age limit" do
+    %{opts: opts, a: a, b: b} =
+      mesh(__MODULE__, initial_policy: bidirectional_policy(), limits: %{followup_hop_ttl_ms: 500})
+
+    {:ok, owner} = SessionSup.attach(a, opts)
+    {:ok, pid} = SessionSup.attach(b, Keyword.put(opts, :http_lease_ms, 60))
+    {:ok, %{msg_id: id}} = Session.notify(a, "b", "ping", opts)
+    {:ok, _} = MCP.call(b, "mesh_inbox", %{}, opts)
+    {:ok, 1} = Session.ack(pid, id)
+    eventually(fn -> match?({:ok, %{state: :parked}}, Session.info(pid)) end)
+    {:ok, ^pid} = SessionSup.attach(b, opts)
+    args = %{"target" => "a", "payload" => "pong"}
+    {:ok, _} = MCP.call(b, "notify", args, opts)
+    {:ok, _} = MCP.call(b, "park", %{}, opts)
+    {:ok, ^pid} = SessionSup.attach(b, opts)
+    {:ok, _} = MCP.call(b, "notify", args, opts)
+    {:ok, _} = Session.notify(a, "b", "stale", opts)
+    {:ok, _} = MCP.call(b, "mesh_inbox", %{}, opts)
+    Process.sleep(510)
+    {:ok, _} = MCP.call(b, "mesh_inbox", %{}, opts)
+    {:ok, _} = MCP.call(b, "notify", args, opts)
+    assert {:ok, [%{hop_count: 1}, %{hop_count: 0}, %{hop_count: 0}]} = Session.mesh_inbox(owner)
+  end
+
+  defmodule Controlled do
+    def wake("t", "uid-b", activation, opts), do: call(opts, {:wake, activation})
+    def resolve_endpoint("t", "uid-b", opts), do: call(opts, {:resolve, opts[:activation_id]})
+
+    defp call(opts, request) do
+      send(opts[:test], {request, self()})
+
+      receive do
+        {:result, result} -> result
+      end
+    end
+  end
+
+  defp durable(dir, limits) do
+    config = put_in(Config.default().http.enabled, false)
+    config = put_in(config.adapters.mailbox_store.backend, :disk)
+    config = put_in(config.adapters.mailbox_store.data_dir, dir)
+    config = update_in(config.limits, &Map.merge(&1, limits))
+
+    opts =
+      Mesh.Supervisor.names(__MODULE__) ++
+        [
+          config: config,
+          initial_policy: policy(),
+          reply_key: {"test", :crypto.strong_rand_bytes(32)},
+          provisioner_adapter: {Provisioner, [test: self()]},
+          runtime: {Controlled, [test: self()]}
+        ]
+
+    start_supervised!({Mesh.Supervisor, opts})
+    a = principal("a", "client")
+    b = principal("b", "reviewer")
+    {:ok, pid} = SessionSup.attach(b, opts)
+    {pid, a, b, opts}
+  end
+
+  defp answer(request, result) do
+    assert_receive {^request, task}, 2_000
+    send(task, {:result, result})
+  end
+
+  @tag :tmp_dir
+  test "three runtime failures retry a durable inbox after cooldown without another delivery", %{
+    tmp_dir: dir
+  } do
+    {pid, a, b, opts} =
+      durable(dir, %{wake_retry_base_ms: 20, wake_retry_max_ms: 30, wake_failure_cooldown_ms: 400})
+
+    {:ok, _} = MCP.call(b, "park", %{"grace_ms" => 0}, opts)
+    assert_receive {:suspend, _, _, _, task}, 1_000
+    {:ok, _} = Session.notify(a, "b", "keep", opts)
+    send(task, :finish)
+    for _ <- 1..3, do: answer({:wake, "first"}, {:error, :unavailable})
+    eventually(fn -> match?({:ok, %{wake_failures: 3}}, Session.info(pid)) end)
+    assert {:error, :overloaded} = Session.notify(a, "b", "blocked", opts)
+    :ok = :gen_statem.stop(pid)
+    eventually(fn -> :pg.get_members(opts[:pg], {:actor, "t", "b"}) == [] end)
+    {:ok, saved} = Mailbox.load("t", "uid-b", opts)
+    {:ok, pid} = SessionSup.hydrate(saved, opts)
+    refute_receive {{:wake, _}, _}, 50
+    answer({:wake, "first"}, {:ok, %{runtime_binding: b.runtime_binding}})
+    await_wake(pid)
+    assert {:ok, _} = Session.notify(a, "b", "after", opts)
+    assert {:ok, [%{payload: "keep"}, %{payload: "after"}]} = Session.mesh_inbox(pid)
+  end
+
+  @tag :tmp_dir
+  test "missing activation resolves without a fence, keeps the row on outage and adopts a replacement",
+       %{tmp_dir: dir} do
+    {pid, a, b, opts} = durable(dir, %{wake_retry_base_ms: 40})
+    :ok = Session.park(pid)
+    {:ok, _} = Session.notify(a, "b", "keep", opts)
+    answer({:wake, "first"}, {:error, :not_found})
+    answer({:resolve, nil}, {:error, :unavailable})
+    answer({:wake, "first"}, {:error, :not_found})
+    assert {:ok, _} = Mailbox.load("t", "uid-b", opts)
+    binding = %{b.runtime_binding | activation_id: "next"}
+    answer({:resolve, nil}, {:ok, %{runtime_binding: binding}})
+    answer({:wake, "next"}, {:ok, %{runtime_binding: binding}})
+    await_wake(pid)
+    assert {:ok, %{principal: %{runtime_binding: ^binding}}} = Session.info(pid)
+  end
+
+  @tag :tmp_dir
+  test "a missing endpoint during suspend is retried and a lost attach triggers another wake", %{
+    tmp_dir: dir
+  } do
+    {pid, a, b, opts} = durable(dir, %{wake_retry_base_ms: 20, wake_attach_timeout_ms: 150})
+    {:ok, _} = MCP.call(b, "park", %{"grace_ms" => 0}, opts)
+    assert_receive {:suspend, _, _, _, task}, 1_000
+    {:ok, _} = Session.notify(a, "b", "keep", opts)
+    send(task, :finish)
+    answer({:wake, "first"}, {:error, :not_found})
+    answer({:resolve, nil}, {:error, :not_found})
+    answer({:wake, "first"}, {:ok, %{runtime_binding: b.runtime_binding}})
+    await_wake(pid)
+    answer({:wake, "first"}, {:ok, %{runtime_binding: b.runtime_binding}})
+    {:ok, ^pid} = SessionSup.attach(b, opts)
+    assert {:ok, [%{payload: "keep"}]} = Session.mesh_inbox(pid)
+    refute_receive {{:wake, _}, _}, 200
+  end
+
+  @tag :tmp_dir
+  test "rollback reads the old inbox while the new reader restores private metadata", %{
+    tmp_dir: dir
+  } do
+    {pid, a, b, opts} = durable(dir, %{})
+    {:ok, _} = MCP.call(b, "park", %{}, opts)
+    {:ok, _} = Session.notify(a, "b", "keep", opts)
+
+    [path] =
+      Path.wildcard(Path.join(dir, "mailboxes/*")) |> Enum.reject(&String.ends_with?(&1, ".lock"))
+
+    raw = :erlang.binary_to_term(File.read!(path), [:safe])
+
+    legacy =
+      ~w(session_epoch revision journal_id pending consumed used_until routes transfers acked_ids inbox)a
+
+    assert Map.drop(raw, legacy) |> Map.keys() == ["rfc2_meta"]
+    assert [{old, _}] = :queue.to_list(raw.inbox)
+    refute Map.has_key?(old, :hop_count)
+    refute Map.has_key?(old, :_reply)
+    assert {:ok, %{state: :parked, principal: ^b, inbox: inbox}} = Mailbox.load("t", "uid-b", opts)
+    assert [{%{hop_count: 0}, _}] = :queue.to_list(inbox)
+    assert {:ok, [message]} = Session.mesh_inbox(pid)
+    assert Map.delete(message, :hop_count) == old
+  end
+
+  defp eventually(fun, attempts \\ 200)
+  defp eventually(fun, 0), do: assert(fun.())
+
+  defp eventually(fun, attempts) do
+    unless fun.() do
+      Process.sleep(5)
+      eventually(fun, attempts - 1)
+    end
   end
 
   defp bidirectional_policy do
