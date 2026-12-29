@@ -31,14 +31,15 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
   (dict "key" "authorRunner" "role" "author-runner" "temporalNs" "factory" "isRunner" true "isIntsec" false "needsBroker" false "needsReviewBroker" false "needsItsaplan" false)
   (dict "key" "reviewerRunner" "role" "reviewer-runner" "temporalNs" "factory" "isRunner" true "isIntsec" false "needsBroker" false "needsReviewBroker" false "needsItsaplan" false)
   (dict "key" "intsecRunner" "role" "intsec-runner" "temporalNs" "factory-intsec" "isRunner" true "isIntsec" true "needsBroker" false "needsReviewBroker" false "needsItsaplan" false)
-  (dict "key" "authorApply" "role" "author-apply" "temporalNs" "factory" "isRunner" false "isIntsec" false "needsBroker" true "needsReviewBroker" false "needsItsaplan" true)
-  (dict "key" "reviewApply" "role" "review-apply" "temporalNs" "factory" "isRunner" false "isIntsec" false "needsBroker" true "needsReviewBroker" true "needsItsaplan" false)
+  (dict "key" "authorApply" "role" "author-apply" "temporalNs" "factory" "isRunner" false "isIntsec" false "needsBroker" true "needsReviewBroker" false "needsItsaplan" true "itsaplanAgent" $aut.itsaplanAgentKey)
+  (dict "key" "reviewApply" "role" "review-apply" "temporalNs" "factory" "isRunner" false "isIntsec" false "needsBroker" true "needsReviewBroker" true "needsItsaplan" true "itsaplanAgent" "factory-reviewer")
   (dict "key" "intsecApply" "role" "intsec-apply" "temporalNs" "factory-intsec" "isRunner" false "isIntsec" true "needsBroker" false "needsReviewBroker" false "needsItsaplan" true)
 }}
 {{- range $spec := $roles }}
 {{- $cfg := index $.Values.v2.workers $spec.key }}
 {{- if $cfg.enabled }}
 {{- $role := $spec.role }}
+{{- $itsaplan := and $spec.needsItsaplan $.Values.itsaplan.enabled }}
 {{- $budget := and (eq $role "author-apply") $meter.enabled $.Values.broker.meshMeter.enabled }}
 {{- $artifactsSvc := ternary "factory-artifacts-intsec" "factory-artifacts" $spec.isIntsec }}
 {{- $artifactsPort := ternary (int $ai.port) (int $a.port) $spec.isIntsec }}
@@ -116,8 +117,10 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- if hasKey $quota "claudeShedOnWarning" }}
 {{- $_ := set $workerCfg "claudeShedOnWarning" (not (not $quota.claudeShedOnWarning)) }}
 {{- end }}
-{{- if $.Values.itsaplan.enabled }}
+{{- end }}
+{{- if $itsaplan }}
 {{- $_ := set $workerCfg "itsaplanUrl" (include "factory.itsaplanInternalURL" $) }}
+{{- if $spec.itsaplanAgent }}
 {{- $_ := set $workerCfg "itsaplanKeyFile" "/var/run/secrets/itsaplan/apiKey" }}
 {{- end }}
 {{- end }}
@@ -133,13 +136,10 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- if $intsec.assignee }}
 {{- $_ := set $workerCfg "intsecAssignee" $intsec.assignee }}
 {{- end }}
-{{- if $.Values.itsaplan.enabled }}
-{{- $_ := set $workerCfg "itsaplanUrl" (include "factory.itsaplanInternalURL" $) }}
-{{- if $intsec.enabled }}
+{{- if and $itsaplan $intsec.enabled }}
 {{- $_ := set $workerCfg "intsecItsaplanKeyFile" "/var/run/secrets/itsaplan/apiKey" }}
 {{- if $intsec.triageEnabled }}
 {{- $_ := set $workerCfg "homeFixItsaplanKeyFile" "/var/run/secrets/itsaplan-fix/apiKey" }}
-{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -312,7 +312,7 @@ spec:
             - name: review-tmp
               mountPath: /tmp
             {{- end }}
-            {{- if and (eq $role "author-apply") $.Values.itsaplan.enabled }}
+            {{- if and $itsaplan $spec.itsaplanAgent }}
             - name: itsaplan-key
               mountPath: /var/run/secrets/itsaplan
               readOnly: true
@@ -426,10 +426,10 @@ spec:
           emptyDir:
             sizeLimit: 2Gi
         {{- end }}
-        {{- if and (eq $role "author-apply") $.Values.itsaplan.enabled }}
+        {{- if and $itsaplan $spec.itsaplanAgent }}
         - name: itsaplan-key
           secret:
-            secretName: {{ include "factory.itsaplanAgentSecret" $aut.itsaplanAgentKey }}
+            secretName: {{ include "factory.itsaplanAgentSecret" $spec.itsaplanAgent }}
             optional: true
             items:
               - key: apiKey
@@ -563,7 +563,7 @@ spec:
     {{- end }}
     {{- include "factory.outsideEgress" $names | nindent 4 }}
     {{- end }}
-    {{- if and $spec.needsItsaplan $.Values.itsaplan.enabled }}
+    {{- if $itsaplan }}
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ $.Values.itsaplan.namespace }}
