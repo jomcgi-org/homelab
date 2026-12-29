@@ -446,9 +446,7 @@ func parseReceivePackStatus(data []byte, targetRef string) error {
 	return nil
 }
 
-// RunGuardedPushCanaryProbe executes the synthetic author-apply guarded-push
-// canary probe (replacing staged kagent coder sessions for
-// FactoryGuardedPushProbeFailed / guard_probe_cleanup).
+// RunGuardedPushCanaryProbe runs the guarded push canary from author-apply.
 //
 // Phases:
 //   - "publish": creates a deterministic commit on refs/heads/factory/canary-<probe_id>,

@@ -46,8 +46,8 @@ func TestReliabilityEvidenceSnapshot(t *testing.T) {
 		issue    any
 		key      any
 	}{
-		{"a1", "FactoryPlannerBreakerOpen", time.Hour, 11, "HOME-11"},
-		{"a2", "FactoryPlannerBreakerOpen", 2 * time.Hour, nil, nil},
+		{"a1", "ExampleAlert", time.Hour, 11, "HOME-11"},
+		{"a2", "ExampleAlert", 2 * time.Hour, nil, nil},
 		{"a3", "Bad" + hostile, 3 * time.Hour, 12, "HOME-12"},
 		{"a4", "OldAlert", 9 * day, nil, nil},
 	} {
@@ -68,7 +68,7 @@ func TestReliabilityEvidenceSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a := e.Alerts; a.Count != 2 || len(a.Rows) != 2 || a.Rows[0].Alert != "FactoryPlannerBreakerOpen" || a.Rows[0].Series != 2 ||
+	if a := e.Alerts; a.Count != 2 || len(a.Rows) != 2 || a.Rows[0].Alert != "ExampleAlert" || a.Rows[0].Series != 2 ||
 		a.Rows[0].Firing != 2 || len(a.Rows[0].Issues) != 1 || a.Rows[0].Issues[0] != "HOME-11" || a.Rows[1].Alert != "unparseable" {
 		t.Errorf("alerts = %+v", a)
 	}

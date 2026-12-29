@@ -27,8 +27,8 @@ a held PR get no retry.
 If both rebase or split retries are idle, the PR parks. One issue comment says it waits
 for new feedback or a person, and `factory_connector_idle_review_rounds_total`
 counts it. `factory_connector_idle_round_retries_total` counts retries.
-`FactoryIdleRoundsParked` fires at more than 3 parked rounds in 1 h
-([runbook](../deploy/notify.md#factoryidleroundsparked)).
+In v2, [WorkItemWorkflow](../v2-architecture.md#workitemworkflow) handles
+later rounds and hands the PR to a person when a round leaves no usable patch.
 
 After confirming a refused push for a parked rebase or split head and
 verifying the guard accepts pushes again, the delivery owner can create and

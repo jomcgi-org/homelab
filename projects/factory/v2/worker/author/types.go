@@ -452,8 +452,7 @@ type RecordTrackerReceiptResult struct {
 	Decision  string `json:"decision,omitempty"`
 }
 
-// CanaryProbeInput configures a synthetic author-apply guarded-push canary probe
-// (FactoryGuardedPushProbeFailed / guard_probe_cleanup).
+// CanaryProbeInput configures the guarded push canary for author-apply.
 type CanaryProbeInput struct {
 	ProbeID    string `json:"probe_id"`
 	Repository string `json:"repository"`

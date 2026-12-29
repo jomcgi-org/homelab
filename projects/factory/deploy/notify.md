@@ -42,35 +42,6 @@ SELECT value FROM app_setting WHERE key = 'apiKeys';
 itsaplan 1.13.0 ignores the limit columns of table `apikey`. The limit of 100
 requests in them caused an outage on 2026-11-18.
 
-## Alerts of the v1 connector
-
-The next four alerts read metrics of the connector, so they cannot fire now
-([HOME-2513](https://factory-plan.jomcgi.dev/factory/issue/HOME-2513)). Each
-entry names the part of factory v2 that does the same work.
-
-### FactoryConnectorStalled
-
-No run started, although the queue had work. In v2 the pass
-`itsaplan-reconcile` starts the runs
-([ScheduledPassWorkflow](../v2-architecture.md#scheduledpassworkflow)).
-
-### FactoryUnresolvedPRCreate
-
-GitHub did not answer whether it opened a PR. In v2 `author-apply` opens the PR
-([WorkItemWorkflow](../v2-architecture.md#workitemworkflow)).
-
-### FactoryIdleRoundsParked
-
-More than three revision rounds ended without a push in one hour. In v2
-`author-apply` pushes, and a coder turn has no push credential
-([WorkItemWorkflow](../v2-architecture.md#workitemworkflow)).
-
-### FactoryMergeQueueNeedsPerson
-
-A PR left the merge queue, and no automatic step remained. In v2 the delivery
-step handles a removal
-([WorkItemWorkflow](../v2-architecture.md#workitemworkflow)).
-
 ## BosunDiscordGatewayDisconnected
 
 Check the bridge target on the Targets page of Prometheus. Then read the logs of

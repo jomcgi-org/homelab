@@ -147,8 +147,7 @@ capacity.
 After four consecutive low-yield completions, admission stops until a useful
 outcome clears the breaker or an operator resets it. At the eight daily runs
 of `delivery-metrics`, that is about 12 hours with no issue that reached Done.
-When FactoryPlannerBreakerOpen fires, inspect the schedule's recent runs.
-To clear its score immediately, connect to the connector database as an
+To clear the score immediately, connect to the connector database as an
 operator with schedule write access and run the following with the affected
 schedule name. The function returns true when the schedule exists.
 
@@ -165,9 +164,6 @@ and reset the delivery-health breaker
 Migration `HOME-1634_planner_breaker_recovery` did the same for `triage`
 and `delivery-metrics`, whose breakers stayed open for over 30 hours
 until 2026-12-04, and reset both breakers once.
-FactoryPlannerBreakerOpen fires only for a breaker open for 24 hours. The
-rule reads the gauge over 20 minutes, so a connector rollout does not
-restart the wait.
 To restore the four-run stop for a schedule, run the following as an operator
 with schedule write access and verify the returned row.
 

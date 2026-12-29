@@ -54,7 +54,3 @@ tested the push path of factory v1 through a kagent Agent. The cluster has no
 kagent API now, so an operator cannot use them. PR CI still runs them with
 fakes (`discovery_test.py`). They stay until HOME-2506 removes the CI checks
 that name their receipt, `projects/factory/chart/files/push-discovery.json`.
-
-The alerts `FactoryGuardedPushProbeFailed` and
-`FactoryGuardedPushCleanupOverdue` read metrics of factory v1, so they cannot
-fire (HOME-2513).
