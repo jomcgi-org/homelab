@@ -160,7 +160,7 @@ func TestReviewAfterThePushUsesTheOneBefore(t *testing.T) {
 		},
 	}
 	// The fields are those that WorkItemWorkflow and PRReviewWorkflow set.
-	const model, app = "claude-sonnet-5-5", "jomcgi-factory[bot]"
+	const model, app = "claude-sonnet-5-6", "jomcgi-factory[bot]"
 	insp, err := before.InspectAuthorTurn(ctx, InspectAuthorTurnInput{
 		WorkItemKey: "wi", TurnID: "a1", Binding: "homelab", Repository: "jomcgi-org/homelab", AuthorApp: app, BaseRef: "main",
 		BaseSHA: base, Branch: "factory/home-1", ExpectedTitle: "feat: change", IssueKey: "HOME-1", ReviewerModel: model,

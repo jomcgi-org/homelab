@@ -265,16 +265,16 @@ def _pool(filename: str, pool_name: str) -> dict:
         (
             "orchestrator-v2",
             "factory-r-homelab-orchestrator",
-            "orchestrator-v2-r3",
+            "orchestrator-v2-r4",
             "orchestrator-v2",
-            _CODEX_RESIDENT_SEED_IMAGE,
+            _CLAUDE_RESIDENT_SEED_IMAGE,
         ),
         (
             "factory-orchestrator-v2",
             "factory-r-homelab-factory-orchestrator",
-            "factory-orchestrator-v2-r3",
+            "factory-orchestrator-v2-r4",
             "orchestrator-v2",
-            _CODEX_RESIDENT_SEED_IMAGE,
+            _CLAUDE_RESIDENT_SEED_IMAGE,
         ),
     ],
 )
@@ -383,6 +383,19 @@ def test_reviewer_v2_templates_match_spec() -> None:
             "logBytesLimit": 32 * (1 << 20),
             "egress": "FORK_EGRESS_GATEWAY",
         }
+
+
+@pytest.mark.parametrize("filename", ["orchestrator-v2", "factory-orchestrator-v2"])
+def test_orchestrator_uses_claude_broker(filename: str) -> None:
+    template = yaml.safe_load((_HERE / f"{filename}.yaml").read_text())
+    (container,) = template["containers"]
+    env = {entry["name"]: entry["value"] for entry in container["env"]}
+    assert env["TURN_AGENT_CLI"] == "claude"
+    assert env["ANTHROPIC_BASE_URL"] == (
+        "http://factory-broker.factory.svc.${CLUSTER_DOMAIN}/anthropic"
+    )
+    assert "OPENAI_BASE_URL" not in env
+    assert template["resources"]["limits"]["memoryBytes"] == 2 * (1 << 30)
 
 
 def test_pilot_systrap_v2_template_is_non_fork_direct_mode() -> None:

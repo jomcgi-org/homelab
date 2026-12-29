@@ -210,7 +210,7 @@ v2:
     actorTemplate: reviewer-v2-claude-r13
     fullCheckout: true
     cli: claude
-    model: claude-sonnet-5-5
+    model: claude-sonnet-5-6
     modelChecks: true
     modelVerifierImage: ghcr.io/jomcgi/homelab/projects/factory/harness/model@sha256:7ddb9ab7b9df5eea772e92107acd70165864a307436405e3e691e77231a87af8 # ratchet-allow: image-digest (no chart images entry pins model-verifier)
     authorApproved: false
