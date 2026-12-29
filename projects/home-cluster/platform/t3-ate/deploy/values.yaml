@@ -103,7 +103,7 @@ agents:
     atespace: factory-r-homelab-review
     poolNamespace: substrate-reviewer-v2
     pool: reviewer-v2
-    actorTemplate: reviewer-v2-claude-r12
+    actorTemplate: reviewer-v2-claude-r13
     poolClass: kvm
     temporalNamespace: factory
     taskQueue: reviewer-runner

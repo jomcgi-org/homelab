@@ -9,13 +9,13 @@
 # child * 3 GiB <= 6 GiB, 2 * 1 CPU + 2 CPU <= 4 CPU).
 metadata:
   atespace: factory-r-homelab-review
-  name: reviewer-v2-claude-r12
+  name: reviewer-v2-claude-r13
 workerSelector:
   matchLabels:
     workload: reviewer-v2
 containers:
   - name: reviewer
-    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:2026.12.28.22.50.53-fdf38516d@sha256:6796ad21bc862c950d8e348a201266d6a88aaaa2286a02d938487ce0ccf1d4c2 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
+    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:2026.12.29.01.49.01-bd26542fe@sha256:8807e2ffc8eeac7e509c5e8961971f22c2c115efd59fcec4e6ea17f2d989321d # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
     command:
       - /usr/local/bin/turn-agent
       - --mode=seed

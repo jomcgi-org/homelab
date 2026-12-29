@@ -934,14 +934,13 @@ def test_v2_review_apply_shadow_config_and_egress() -> None:
     off = _render("v2.enabled=true", "v2.review.quotaPauseEnabled=false")
     off_cfg = _one(off, "ConfigMap", "review-apply-config")["data"]["config.yaml"]
     assert yaml.safe_load(off_cfg)["reviewQuotaPauseEnabled"] is False
-    # An older seed runs the hooks of the PR, so the checkout waits for a new pin.
     assert chart_defaults["v2"]["review"]["fullCheckout"] is False
-    assert cfg["reviewFullCheckout"] is False
-    full = _render("v2.enabled=true", "v2.review.fullCheckout=true")
-    full_cfg = _one(full, "ConfigMap", "review-apply-config")["data"]["config.yaml"]
-    assert yaml.safe_load(full_cfg)["reviewFullCheckout"] is True
+    assert cfg["reviewFullCheckout"] is True
+    off = _render("v2.enabled=true", "v2.review.fullCheckout=false")
+    off_cfg = _one(off, "ConfigMap", "review-apply-config")["data"]["config.yaml"]
+    assert yaml.safe_load(off_cfg)["reviewFullCheckout"] is False
     assert cfg["reviewCheckName"] == "factory review"
-    assert cfg["reviewerTemplate"] == "reviewer-v2-claude-r12"
+    assert cfg["reviewerTemplate"] == "reviewer-v2-claude-r13"
     assert cfg["reviewerAtespace"] == "factory-r-homelab-review"
     assert cfg["reviewerPool"] == "reviewer-v2"
     assert cfg["reviewerModel"] == "claude-sonnet-5-5"

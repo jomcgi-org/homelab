@@ -207,7 +207,8 @@ v2:
   review:
     shadowMode: false
     quotaPauseEnabled: true
-    actorTemplate: reviewer-v2-claude-r12
+    actorTemplate: reviewer-v2-claude-r13
+    fullCheckout: true
     cli: claude
     model: claude-sonnet-5-5
     modelChecks: true

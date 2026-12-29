@@ -722,14 +722,14 @@ func TestPRReviewWorkflowUsesPreparedRuntimeDefaultsAndSafeFallbacks(t *testing.
 			t.Fatalf("PRReviewWorkflow(safe defaults): %v", err)
 		}
 		if gotReserve.Atespace != "factory-r-homelab-review" ||
-			gotReserve.ActorTemplate != "reviewer-v2-claude-r12" ||
+			gotReserve.ActorTemplate != "reviewer-v2-claude-r13" ||
 			gotReserve.Pool != "reviewer-v2" ||
 			gotReserve.Assignment == nil ||
 			gotReserve.Assignment.CLI != "codex" ||
 			gotReserve.Assignment.MaxLifetimeSeconds != 900 {
 			t.Fatalf("unexpected safe defaults on ReserveGrantInput: %+v", gotReserve)
 		}
-		if gotCreate.Atespace != "factory-r-homelab-review" || gotCreate.ActorTemplate != "reviewer-v2-claude-r12" {
+		if gotCreate.Atespace != "factory-r-homelab-review" || gotCreate.ActorTemplate != "reviewer-v2-claude-r13" {
 			t.Fatalf("unexpected safe defaults on CreateActorInput: %+v", gotCreate)
 		}
 		env.AssertExpectations(t)
