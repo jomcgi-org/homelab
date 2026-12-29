@@ -273,7 +273,8 @@ kubectl -n t3 get pod -o wide
 
    ```bash
    sudo systemctl disable --now \
-     t3-cluster.socket t3-ate-bridge.socket factory-session-token.socket
+     t3-cluster.socket t3-pair.socket t3-ate-bridge.socket \
+       factory-session-token.socket
    sudo systemctl stop t3-cluster.service t3-ate-bridge.service
    ```
 
@@ -332,7 +333,8 @@ kubectl -n t3 get pod -o wide
 
    ```bash
    sudo systemctl enable --now \
-     t3-cluster.socket t3-ate-bridge.socket factory-session-token.socket
+     t3-cluster.socket t3-pair.socket t3-ate-bridge.socket \
+       factory-session-token.socket
    ```
 
 5. Verify every Application returns to `Synced` and `Healthy`:
