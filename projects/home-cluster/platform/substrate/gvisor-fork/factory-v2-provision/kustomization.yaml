@@ -51,6 +51,8 @@ configMapGenerator:
       - t3-operator.json=t3-operator.json
       - live-app.yaml=live-app.yaml
       - live-app.json=live-app.json
+      - bosun-app.yaml=bosun-app.yaml
+      - bosun-app.json=bosun-app.json
       - bosun.yaml=bosun.yaml
       - bosun.json=bosun.json
       - bosun-operator.yaml=bosun-operator.yaml

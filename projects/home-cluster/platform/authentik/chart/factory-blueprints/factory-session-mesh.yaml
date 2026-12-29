@@ -2,8 +2,11 @@ version: 1
 metadata:
   name: factory - session-mesh sign-in
 entries:
-  # Mesh.Ingress.Login requests only openid. Return the operator claims in
-  # that scope so the mesh can verify them in the ID token.
+  # Mesh.Ingress.Login requests only openid. Return the claims in that scope so
+  # the mesh can verify them in the ID token. Only an admin or an operator gets
+  # the zone human_operator, which can route to each agent. Each other person
+  # gets discord_member, and the groups say which apps that person can open.
+  # The prefix mesh-zone: is for the services that the mesh verifies itself.
   - model: authentik_providers_oauth2.scopemapping
     id: mesh-claims
     identifiers:
@@ -11,10 +14,12 @@ entries:
     attrs:
       scope_name: openid
       expression: |
+        groups = [group.name for group in request.user.groups.all()]
+        zone = "human_operator" if ("authentik Admins" in groups or "factory-operators" in groups) else "discord_member"
         return {
             "tenant_id": "homelab",
-            "zone": "human_operator",
-            "groups": [group.name for group in request.user.groups.all()],
+            "zone": zone,
+            "groups": [g for g in groups if not g.startswith("mesh-zone:")],
         }
 
   - model: authentik_providers_oauth2.oauth2provider
@@ -74,6 +79,44 @@ entries:
       target: !KeyOf mesh-app
       group: !Find [authentik_core.group, [name, factory-operators]]
       order: 5
+    attrs:
+      enabled: true
+      negate: false
+      timeout: 30
+  # The Discord servers with Bosun apps (HOME-2798). A new server needs a new
+  # binding here.
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf mesh-app
+      group: !Find [authentik_core.group, [name, discord-1501965852042330302]]
+      order: 10
+    attrs:
+      enabled: true
+      negate: false
+      timeout: 30
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf mesh-app
+      group: !Find [authentik_core.group, [name, discord-185442367703220224]]
+      order: 11
+    attrs:
+      enabled: true
+      negate: false
+      timeout: 30
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf mesh-app
+      group: !Find [authentik_core.group, [name, discord-1290668195249917964]]
+      order: 12
+    attrs:
+      enabled: true
+      negate: false
+      timeout: 30
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf mesh-app
+      group: !Find [authentik_core.group, [name, discord-1512814732392927463]]
+      order: 13
     attrs:
       enabled: true
       negate: false

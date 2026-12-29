@@ -14,7 +14,8 @@ defmodule Mesh.Audit do
   @launch_ids @ids ++ [:zone, :name]
 
   # One endpoint binds, rebinds and removes an alias. Its record must tell which.
-  @admin_ids @ids ++ [:operation]
+  # A record of the app routes names the app as a launch does.
+  @admin_ids @ids ++ [:operation, :zone, :name]
 
   def start_link(opts \\ []) do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
@@ -47,6 +48,12 @@ defmodule Mesh.Audit do
 
       :ok
     end
+  end
+
+  @doc "Whether a record keeps this value. It drops any other one."
+  @spec valid_id?(atom(), term()) :: boolean()
+  def valid_id?(key, value) do
+    is_binary(value) and byte_size(value) in 1..256 and Regex.match?(pattern(key), value)
   end
 
   @spec set_sink_status(:up | :down, GenServer.server()) :: :ok
@@ -164,9 +171,11 @@ defmodule Mesh.Audit do
     %{state | events: :queue.in(entry, events), size: min(state.size + 1, state.capacity)}
   end
 
-  # Other identifiers refuse a dot, which keeps a JWT out. The zone of a launch
-  # comes from launch_zones, and Mesh.Config permits a dot there.
+  # Other identifiers refuse a dot, which keeps a JWT out. A zone comes from the
+  # configuration, and Mesh.Config permits a dot there. An adapter can name a
+  # service with colons, such as svc:<namespace>:<account>.
   defp pattern(:zone), do: ~r/\A[A-Za-z0-9_.-]{1,64}\z/
+  defp pattern(:actor_id), do: ~r/\A[A-Za-z0-9_-]+(?::[A-Za-z0-9_-]+)*\z/
   defp pattern(_), do: ~r/\A[A-Za-z0-9_-]+\z/
 
   defp ids(:launch), do: @launch_ids
@@ -179,8 +188,7 @@ defmodule Mesh.Audit do
     ids =
       for key <- ids(action),
           value = Map.get(event, key, Map.get(event, Atom.to_string(key))),
-          is_binary(value) and byte_size(value) in 1..256,
-          Regex.match?(pattern(key), value),
+          valid_id?(key, value),
           into: %{},
           do: {key, value}
 

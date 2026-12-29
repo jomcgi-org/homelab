@@ -204,7 +204,25 @@ def test_client_contract(entries, client_id):
     ]
 
 
-def test_mesh_operator_claims_use_openid(entries):
+@pytest.mark.parametrize(
+    ("groups", "zone"),
+    [
+        (["factory-operators"], "human_operator"),
+        (["authentik Admins"], "human_operator"),
+        (["discord-1501965852042330302", "factory-operators"], "human_operator"),
+        (["discord-1501965852042330302"], "discord_member"),
+        (["bosun-member", "discord-185442367703220224"], "discord_member"),
+        # A name that only looks like an operator group gives no operator zone.
+        (["factory-operators-x", "Authentik Admins"], "discord_member"),
+        ([], "discord_member"),
+        # Only the mesh may say that a caller is a service.
+        (["mesh-zone:bosun_bridge", "discord-185442367703220224"], "discord_member"),
+        (["mesh-zone:", "factory-operators", "mesh-zone:x"], "human_operator"),
+    ],
+)
+def test_mesh_claims_use_openid_and_keep_members_out_of_the_operator_zone(
+    entries, groups, zone
+):
     assert (
         clients(entries)["factory-session-mesh"]["include_claims_in_id_token"] is True
     )
@@ -213,13 +231,13 @@ def test_mesh_operator_claims_use_openid(entries):
     ]
     assert claims["scope_name"] == "openid"
     user = SimpleNamespace(groups=Mock())
-    user.groups.all.return_value = [SimpleNamespace(name="factory-operators")]
+    user.groups.all.return_value = [SimpleNamespace(name=name) for name in groups]
     context = {"request": SimpleNamespace(user=user)}
     exec("def evaluate():\n" + indent(claims["expression"], "    "), context)
     assert context["evaluate"]() == {
         "tenant_id": "homelab",
-        "zone": "human_operator",
-        "groups": ["factory-operators"],
+        "zone": zone,
+        "groups": [name for name in groups if not name.startswith("mesh-zone:")],
     }
 
     factory = yaml.safe_load((CHART / "values-factory.yaml").read_text())

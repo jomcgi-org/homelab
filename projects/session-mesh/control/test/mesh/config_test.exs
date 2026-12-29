@@ -194,6 +194,64 @@ defmodule Mesh.ConfigTest do
     end
   end
 
+  test "app routes are off by default and name each managed zone" do
+    assert Config.default().wedges.ingress.app_routes == %{enabled: false, managed_zones: %{}}
+
+    validate = fn routes, format ->
+      Config.validate(%{wedges: %{ingress: %{app_routes: routes, route_id_format: format}}})
+    end
+
+    zones = %{"bridge" => ["apps", "team.a"], "other" => ["apps"]}
+    assert {:ok, config} = validate.(%{enabled: true, managed_zones: zones}, "words")
+    assert config.wedges.ingress.app_routes == %{enabled: true, managed_zones: zones}
+    assert Config.validate(config) == {:ok, config}
+    assert {:ok, _} = validate.(%{enabled: true}, "words")
+
+    yaml = """
+    wedges:
+      ingress:
+        route_id_format: "words"
+        app_routes:
+          enabled: true
+          managed_zones: {"bridge":["apps","team.a"],"other":["apps"]}
+    """
+
+    assert Config.from_yaml(yaml) == {:ok, config}
+
+    # The zones do nothing without the switch, and a hex ID gives no route here.
+    assert {:error, ["ingress.app_routes.managed_zones requires app_routes.enabled"]} =
+             validate.(%{managed_zones: zones}, "words")
+
+    assert {:error, ["ingress.app_routes.enabled requires route_id_format words"]} =
+             validate.(%{enabled: true, managed_zones: zones}, "hex")
+
+    for bad <- [
+          nil,
+          [],
+          "bridge",
+          %{"" => ["apps"]},
+          %{" " => ["apps"]},
+          %{nil => ["apps"]},
+          %{1 => ["apps"]},
+          %{"a b" => ["apps"]},
+          %{"bridge" => nil},
+          %{"bridge" => []},
+          %{"bridge" => "apps"},
+          %{"bridge" => %{}},
+          %{"bridge" => [""]},
+          %{"bridge" => ["a b"]},
+          %{"bridge" => ["apps", "apps"]},
+          %{"bridge" => ["human_operator"]},
+          %{"bridge" => ["apps"], "other" => ["apps", "human_operator"]}
+        ] do
+      assert {:error, ["invalid value for wedges.ingress.app_routes.managed_zones"]} =
+               validate.(%{enabled: true, managed_zones: bad}, "words")
+    end
+
+    assert {:error, [_ | _]} = validate.(%{enabled: "yes"}, "words")
+    assert {:error, [_ | _]} = validate.(%{enabled: true, unknown: 1}, "words")
+  end
+
   test "the launcher starts only with launch zones" do
     children = fn zones ->
       {:ok, config} =

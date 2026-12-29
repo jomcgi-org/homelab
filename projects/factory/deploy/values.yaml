@@ -305,6 +305,10 @@ v2:
           poolNamespace: live-apps
           pool: live-apps
           spare: 0
+        - atespace: bosun-apps
+          poolNamespace: bosun-apps
+          pool: bosun-apps
+          spare: 0
     reviewerRunner:
       censusPools:
         - atespace: factory-r-homelab-review

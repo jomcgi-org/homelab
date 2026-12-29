@@ -25,7 +25,7 @@ defmodule Mesh.RouteSync do
   """
   use GenServer
 
-  alias Mesh.Ingress.Hostname
+  alias Mesh.Ingress.{AppRoutes, Hostname}
   alias Mesh.Store.Route
   @group {__MODULE__, :owners}
   # A key in the vector of a pull. It tells that the sender keeps :gaps and can
@@ -199,6 +199,7 @@ defmodule Mesh.RouteSync do
       previous && previous.tenant_id != tenant -> {:error, :not_found}
       denied?(denies, tenant, id, nil, route) -> {:error, :revoked}
       :ets.member(retired, id) -> {:error, :not_found}
+      route && hidden?(table, route) -> {:error, :not_found}
       route -> {:ok, route}
       opts[:runtime_fallback] && tenant -> fallback(tenant, id, previous, opts)
       true -> {:error, :not_found}
@@ -259,8 +260,8 @@ defmodule Mesh.RouteSync do
   end
 
   defp from_runtime(tenant, id, opts) do
-    {adapter, runtime_opts} =
-      Mesh.Runtime.adapter(Keyword.put_new_lazy(opts, :config, &Mesh.Config.default/0))
+    opts = Keyword.put_new_lazy(opts, :config, &Mesh.Config.default/0)
+    {adapter, runtime_opts} = Mesh.Runtime.adapter(opts)
 
     with {:ok, %{tenant_id: ^tenant} = result} <- adapter.lookup_route(tenant, id, runtime_opts),
          ^id <- Map.get(result, :route_id, id) do
@@ -276,10 +277,15 @@ defmodule Mesh.RouteSync do
         |> Map.put_new(:owner_zone, Map.get(result, :zone))
         |> Map.put_new(:upstream_url, Map.get(result, :endpoint))
 
-      with {:ok, route} <- resolve_runtime_route(route, adapter, runtime_opts) do
+      # The runtime knows no audience of a managed app. Its hex host would admit
+      # callers that the audience of its word route refuses.
+      with false <- AppRoutes.hidden?(route, AppRoutes.managed_zones(opts)),
+           {:ok, route} <- resolve_runtime_route(route, adapter, runtime_opts) do
         # A revoke or a newer grant may have won the race with the runtime.
         put_route(route, opts)
         lookup_route(id, Keyword.delete(opts, :runtime_fallback))
+      else
+        _ -> {:error, :not_found}
       end
     else
       _ -> {:error, :not_found}
@@ -557,18 +563,30 @@ defmodule Mesh.RouteSync do
     ArgumentError -> []
   end
 
+  @doc """
+  The live routes. As `lookup_route/2`, this leaves out a route of a managed zone
+  that has no audience. A writer that must know each taken ID sets
+  `:include_hidden`.
+  """
+  @spec list_routes(keyword()) :: [map()]
   def list_routes(opts \\ []) do
     table = table(opts)
     %{denies: denies} = get(table, :tables)
 
     for {id, route} when is_binary(id) <- :ets.tab2list(table),
-        not denied?(denies, route.tenant_id, id, nil, route) do
+        not denied?(denies, route.tenant_id, id, nil, route),
+        opts[:include_hidden] || not hidden?(table, route) do
       route
     end
     |> Enum.sort_by(& &1.route_id)
   rescue
     ArgumentError -> []
   end
+
+  # A grant can come from the runtime, a peer or the store, and from before the
+  # configuration managed its zone. So check it on each read.
+  defp hidden?(table, route), do: AppRoutes.hidden?(route, get(table, :managed_zones) || [])
+  defp managed?(state, route), do: route[:owner_zone] in get(state.table, :managed_zones)
 
   @doc "Return the last confirmed authority contact in local monotonic milliseconds."
   def authority_time(opts \\ []) do
@@ -655,6 +673,7 @@ defmodule Mesh.RouteSync do
       tables: %{denies: denies, retired: retired},
       owner: owner,
       vector: vector,
+      managed_zones: AppRoutes.managed_zones(opts),
       lag: 0
     )
 
@@ -849,7 +868,7 @@ defmodule Mesh.RouteSync do
     broadcast(state, {:delta, state.owner, state.vector.owners[state.owner], [], denies(state)})
     broadcast(state, {:mesh_peer_retired, {self(), state.owner}})
     if state.pg_ref, do: :pg.leave(state.pg, @group, self())
-    for route <- list_routes(table: state.table), do: expire_route(state, route)
+    for route <- all_routes(state.table), do: expire_route(state, route)
     {:reply, :ok, advance(%{state | retiring: true})}
   end
 
@@ -1120,14 +1139,16 @@ defmodule Mesh.RouteSync do
          Hostname.word_route_id?(route[:route_id], route[:shard]))
   end
 
+  # An alias has no part in the audience and the lifecycle of a managed app, so
+  # its zone gets none, whoever asks.
   defp put_named_state(_, _, %{named_routes: %{enabled: false}} = state),
     do: {{:error, :forbidden}, state}
 
   defp put_named_state(route, version, state) do
-    if split?(state) do
-      {{:error, :shared_store_required}, state}
-    else
-      do_put_named_state(route, version, state)
+    cond do
+      managed?(state, route) -> {{:error, :forbidden}, state}
+      split?(state) -> {{:error, :shared_store_required}, state}
+      true -> do_put_named_state(route, version, state)
     end
   end
 
@@ -1154,10 +1175,10 @@ defmodule Mesh.RouteSync do
     do: {{:error, :forbidden}, state}
 
   defp rebind_named_state(route, version, state) do
-    if split?(state) do
-      {{:error, :shared_store_required}, state}
-    else
-      do_rebind_named_state(route, version, state)
+    cond do
+      managed?(state, route) -> {{:error, :forbidden}, state}
+      split?(state) -> {{:error, :shared_store_required}, state}
+      true -> do_rebind_named_state(route, version, state)
     end
   end
 
@@ -1226,7 +1247,9 @@ defmodule Mesh.RouteSync do
                   |> sync_store()
                   |> recover(existing.tenant_id, {:route, existing.route_id})
 
-                {{:ok, get(state.table, existing.route_id) || existing}, state}
+                # The store keeps an ephemeral grant without all of its fields.
+                known = Map.merge(@defaults, grant(existing))
+                {{:ok, get(state.table, existing.route_id) || known}, state}
 
               error ->
                 {error, state}
@@ -1240,8 +1263,10 @@ defmodule Mesh.RouteSync do
     end
   end
 
+  defp all_routes(table), do: list_routes(table: table, include_hidden: true)
+
   defp find_word_route(table, route, match_fields) do
-    list_routes(table: table)
+    all_routes(table)
     |> Enum.sort_by(& &1.route_id)
     |> Enum.find(fn existing ->
       existing.route_kind == :ephemeral and
@@ -1435,6 +1460,11 @@ defmodule Mesh.RouteSync do
       # Two aliases without an owner would look like one owner.
       named?(route) and (not is_binary(route.owner_actor_uid) or route.owner_actor_uid == "") ->
         {:error, :invalid_route}
+
+      # Local writes never create or rebind an alias in a managed zone; merged
+      # aliases from before rollout stay recorded as taken and hidden on read.
+      mode != :merge and named?(route) and managed?(state, route) ->
+        {:error, :forbidden}
 
       rebind and tenant_deny != nil and
           tenant_deny.revocation_version >= route.revocation_version ->
@@ -2195,7 +2225,7 @@ defmodule Mesh.RouteSync do
     send(peer, {:owner, self(), state.owner, seq, denies(state, since)})
 
     unless since && from >= seq do
-      list_routes(table: state.table)
+      all_routes(state.table)
       |> Enum.filter(&(&1.owner_incarnation == state.owner and (is_nil(since) or &1.seq > from)))
       |> Enum.map(&portable/1)
       |> Enum.chunk_every(256)

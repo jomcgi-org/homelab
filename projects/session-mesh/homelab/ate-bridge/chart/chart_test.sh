@@ -12,17 +12,18 @@ for required in \
 	'kind: ServiceAccount' \
 	'kind: Service' \
 	'kind: Deployment' \
-	'--service-callers={\"factory/factory-broker\":\"llm_broker\",\"roam-broker/roam-broker\":\"roam_ui\",\"t3-ate/t3-ate-bridge\":\"t3_operator\"}' \
+	'--service-callers={\"factory-discord/factory-discord-bridge\":\"bosun_bridge\",\"factory/factory-broker\":\"llm_broker\",\"roam-broker/roam-broker\":\"roam_ui\",\"t3-ate/t3-ate-bridge\":\"t3_operator\"}' \
 	'--service-token-audience=session-mesh-service' \
 	'\"live-apps\":\"coder\"' \
+	'\"bosun-apps\":\"bosun_app\"' \
 	'\"t3-operator\":\"t3_operator\"' \
-	'--template-map={\"coder\":{\"atespace\":\"live-apps\",\"name\":\"live-app-r4\"}}' \
+	'--template-map={\"bosun_app\":{\"atespace\":\"bosun-apps\",\"name\":\"bosun-app-r1\"},\"coder\":{\"atespace\":\"live-apps\",\"name\":\"live-app-r4\"}}' \
 	'"--metrics-listen=:9090"' \
 	'containerPort: 9090' \
 	'targetPort: metrics' \
 	'\"factory-r-homelab-orchestrator\":\"orchestrator\"' \
 	'\"factory-r-homelab-factory-orchestrator\":\"factory_orchestrator\"' \
-	'--pool-map={\"factory-r-homelab\":{\"namespace\":\"substrate-coder-v2-systrap\",\"pool\":\"coder-v2-systrap\"},\"factory-r-homelab-factory-orchestrator\":{\"namespace\":\"substrate-orchestrator-v2\",\"pool\":\"orchestrator-v2\"},\"factory-r-homelab-orchestrator\":{\"namespace\":\"substrate-orchestrator-v2\",\"pool\":\"orchestrator-v2\"},\"factory-r-homelab-review\":{\"namespace\":\"substrate-reviewer-v2-systrap\",\"pool\":\"reviewer-v2-systrap\"},\"live-apps\":{\"namespace\":\"live-apps\",\"pool\":\"live-apps\"}}' \
+	'--pool-map={\"bosun-apps\":{\"namespace\":\"bosun-apps\",\"pool\":\"bosun-apps\"},\"factory-r-homelab\":{\"namespace\":\"substrate-coder-v2-systrap\",\"pool\":\"coder-v2-systrap\"},\"factory-r-homelab-factory-orchestrator\":{\"namespace\":\"substrate-orchestrator-v2\",\"pool\":\"orchestrator-v2\"},\"factory-r-homelab-orchestrator\":{\"namespace\":\"substrate-orchestrator-v2\",\"pool\":\"orchestrator-v2\"},\"factory-r-homelab-review\":{\"namespace\":\"substrate-reviewer-v2-systrap\",\"pool\":\"reviewer-v2-systrap\"},\"live-apps\":{\"namespace\":\"live-apps\",\"pool\":\"live-apps\"}}' \
 	'--kube-tokenreview-url=https://kubernetes.default.svc/apis/authentication.k8s.io/v1/tokenreviews' \
 	'runAsNonRoot: true' \
 	'runAsUser: 65532' \
@@ -63,12 +64,13 @@ if grep -Fq -- '--pool-map' <<<"$no_pools"; then
 	exit 1
 fi
 
-# The bridge gives each new live app exactly these two destinations.
+# The bridge gives each new live app exactly these two destinations. An app of
+# Bosun gets a policy without rules, which denies all egress.
 policy=$("$YQ_BIN" -r '
 	select(.kind == "Deployment") | .spec.template.spec.containers[0].args[] |
 	select(test("^--egress-policy-map=")) | sub("^--egress-policy-map=", "")
 ' <<<"$rendered")
-want='{"coder":{"rules":[
+want='{"bosun_app":{"rules":[]},"coder":{"rules":[
 	{"http":{"hostnames":["session-mesh-session-mesh.session-mesh.svc"],"ports":{"numbers":[4000]},
 		"effects":{"replaceHeaders":[{"header":"x-mesh-authorization","prefix":"Bearer ","actorJwt":{"audiences":["session-mesh"],"expirationSeconds":900}}]}}},
 	{"http":{"hostnames":["roam-broker.roam-broker.svc"],"ports":{"numbers":[8081]},

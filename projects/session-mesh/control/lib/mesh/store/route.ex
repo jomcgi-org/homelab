@@ -256,7 +256,8 @@ defmodule Mesh.Store.Route do
     |> Map.values()
     |> Enum.sort_by(& &1.route_id)
     |> Enum.find(fn existing ->
-      existing[:route_kind] == :ephemeral and
+      # RouteSync stores an ephemeral grant without its kind.
+      not named?(existing) and
         Mesh.Ingress.Hostname.word_route_id?(existing.route_id, shard) and
         not MapSet.member?(journal.retired, existing.route_id) and
         is_nil(journal.tombstones[{:route, existing.route_id}]) and

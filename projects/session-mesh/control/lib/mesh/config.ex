@@ -28,6 +28,8 @@ defmodule Mesh.Config do
                 launch_zones: [],
                 route_id_format: :hex,
                 named_routes: %{enabled: false, claim_zones: [], reserved_aliases: []},
+                # The zone of a caller, and the zones where it may start apps.
+                app_routes: %{enabled: false, managed_zones: %{}},
                 mesh_issuer: "mesh",
                 local_dev_only: false,
                 lease_ttl_ms: 20_000,
@@ -149,6 +151,11 @@ defmodule Mesh.Config do
                (ingress.named_routes.claim_zones == [] and
                   ingress.named_routes.reserved_aliases == []),
              "ingress.named_routes.claim_zones and reserved_aliases require named_routes.enabled"},
+            {ingress.app_routes.enabled or ingress.app_routes.managed_zones == %{},
+             "ingress.app_routes.managed_zones requires app_routes.enabled"},
+            # A hex route has no audience of its own.
+            {not ingress.app_routes.enabled or ingress.route_id_format == :words,
+             "ingress.app_routes.enabled requires route_id_format words"},
             {not ingress.local_dev_only or
                String.ends_with?(ingress.sandbox_domain, ".localhost"),
              "local_dev_only requires a .localhost sandbox domain"},
@@ -243,7 +250,8 @@ defmodule Mesh.Config do
         path == "wake_zones" and is_map(value) ->
           wake_zones(value, result, errors)
 
-        is_map(fallback) and is_map(value) ->
+        # Its keys are zones, not settings.
+        is_map(fallback) and is_map(value) and path != "wedges.ingress.app_routes.managed_zones" ->
           {nested, more} = section(value, fallback, path <> ".")
           {Map.put(result, key, nested), more ++ errors}
 
@@ -322,12 +330,17 @@ defmodule Mesh.Config do
     check(zones, valid)
   end
 
-  # Mesh.Audit keeps the same characters, so a launch event always names its zone.
   defp field(path, zones, _)
-       when path in ["wedges.ingress.launch_zones", "wedges.ingress.named_routes.claim_zones"] do
+       when path in ["wedges.ingress.launch_zones", "wedges.ingress.named_routes.claim_zones"],
+       do: check(zones, zones?(zones))
+
+  # A service must never manage the zone of the people who operate the mesh.
+  defp field("wedges.ingress.app_routes.managed_zones", zones, _) do
     valid =
-      is_list(zones) and Enum.uniq(zones) == zones and
-        Enum.all?(zones, &(is_binary(&1) and Regex.match?(~r/\A[A-Za-z0-9_.-]{1,64}\z/, &1)))
+      is_map(zones) and
+        Enum.all?(zones, fn {caller, targets} ->
+          zone?(caller) and zones?(targets) and targets != [] and "human_operator" not in targets
+        end)
 
     check(zones, valid)
   end
@@ -386,6 +399,12 @@ defmodule Mesh.Config do
     do: check(value, is_integer(value) and value > 0)
 
   defp field(_, _, _), do: :error
+
+  defp zones?(zones),
+    do: is_list(zones) and Enum.uniq(zones) == zones and Enum.all?(zones, &zone?/1)
+
+  # Mesh.Audit keeps the same characters, so an event always names its zone.
+  defp zone?(zone), do: is_binary(zone) and Regex.match?(~r/\A[A-Za-z0-9_.-]{1,64}\z/, zone)
 
   defp host?(value) do
     byte_size(value) <= 253 and

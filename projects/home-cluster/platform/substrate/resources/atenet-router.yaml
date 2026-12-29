@@ -6,9 +6,10 @@
 # agentgateway-router at the new release.
 #
 # The router checks only the mTLS client's SPIFFE ID. An allowed ID can reach
-# any actor in any atespace, except live-apps/*: only session-mesh reaches it.
-# A live app makes each caller an admin, so the check of session-mesh is its
-# only access control (projects/live-app/ARCHITECTURE.md).
+# any actor in any atespace, except live-apps/* and bosun-apps/*: only
+# session-mesh reaches them. A live app trusts the x-mesh-* headers of its
+# caller, so the check of session-mesh is its only access control
+# (projects/live-app/ARCHITECTURE.md).
 # The engine-gate ID (egress-scan/gate) was here from 2026-11-23 to 2026-11-24
 # and left when Joe deferred the Semgrep tier (egress-scan/ARCHITECTURE.md
 # "Decided" 9). egress-scan, which parses untrusted bytes, never held one.
@@ -22,7 +23,8 @@
 # Rollout & rollback ordering: Deployment/atenet-router carries the SHA-256 of
 # config.yaml so ArgoCD rolls it out at wave 0 before wave 5 creates live-app-r2
 # (LIVE_APP_ALLOW_ALL_ADMIN=true). On rollback, disable LIVE_APP_ALLOW_ALL_ADMIN
-# and retire live-app-r2 before relaxing the live-apps/* guard below.
+# and retire live-app-r2 before relaxing the live-apps/* guard below. The
+# bosun-apps/* guard must also be live before a bosun-app-r1 actor starts.
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -107,7 +109,11 @@ data:
               (('ate-target-actor' in source.connectHeaders &&
                 source.connectHeaders['ate-target-actor'].startsWith('live-apps/')) ||
                ('ate-target-actor' in request.headers &&
-                request.headers['ate-target-actor'].startsWith('live-apps/')))
+                request.headers['ate-target-actor'].startsWith('live-apps/')) ||
+               ('ate-target-actor' in source.connectHeaders &&
+                source.connectHeaders['ate-target-actor'].startsWith('bosun-apps/')) ||
+               ('ate-target-actor' in request.headers &&
+                request.headers['ate-target-actor'].startsWith('bosun-apps/')))
             status: 403
             body: Forbidden actor namespace
         substrateIngress:
@@ -219,7 +225,7 @@ spec:
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/port: "15020"
-        homelab.jomcgi.dev/config-sha256: "365d8ee83a3d5e5167e113ae81baa520d1c8fe2d891f947aece99faeabeb852c"
+        homelab.jomcgi.dev/config-sha256: "2a6856611533ff918b1ee9f49aef240660b2b74380cdcc1db9bf16b939f648e9"
     spec:
       serviceAccountName: atenet-router
       containers:

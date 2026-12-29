@@ -1,6 +1,6 @@
 defmodule Mesh.NamedRoutesTest do
   use ExUnit.Case, async: true
-  alias Mesh.RouteSync
+  alias Mesh.{RouteSync, StoreGate}
   alias Mesh.Ingress.Hostname
   alias Mesh.Store.Route
 
@@ -36,48 +36,11 @@ defmodule Mesh.NamedRoutesTest do
     [route_store: store, config: config] ++ opts
   end
 
-  defmodule Gate do
-    # Passes each call to the store, but holds the puts that :hold selects until
-    # the test releases them. Two replicas then write from the same knowledge.
-    use GenServer
-    def start_link(opts), do: GenServer.start_link(__MODULE__, Map.new(opts))
-    @impl true
-    def init(state), do: {:ok, state}
-
-    @impl true
-    def handle_call({:put, route} = op, _, state) do
-      state =
-        if state.hold.(route) do
-          send(state.observer, {:held, self(), route})
-
-          receive do
-            :release -> %{state | hold: fn _ -> false end}
-          after
-            4_000 -> state
-          end
-        else
-          state
-        end
-
-      {:reply, GenServer.call(state.store, op, :infinity), state}
-    end
-
-    def handle_call(op, _, state),
-      do: {:reply, GenServer.call(state.store, op, :infinity), state}
-  end
-
   # Runs both writes from the same state of the store.
   defp race(writes) do
     tasks = Enum.map(writes, &Task.async/1)
 
-    gates =
-      for _ <- tasks do
-        assert_receive {:held, gate, _}, 2_000
-        gate
-      end
-
-    assert length(Enum.uniq(gates)) == length(tasks)
-    Enum.each(gates, &send(&1, :release))
+    tasks |> length() |> StoreGate.held() |> StoreGate.release()
     tasks |> Task.await_many() |> Enum.sort()
   end
 
@@ -452,7 +415,7 @@ defmodule Mesh.NamedRoutesTest do
 
       gate = fn id ->
         opts = [store: shared[:route_store], observer: self(), hold: ctx.hold]
-        start_supervised!({Gate, opts}, id: id)
+        start_supervised!({StoreGate, opts}, id: id)
       end
 
       start(Keyword.put(shared, :route_store, gate.(:gate_one)))
@@ -488,6 +451,34 @@ defmodule Mesh.NamedRoutesTest do
         fn -> RouteSync.put_route(word("a-brave-otter", %{owner_actor_uid: "uid-b"}), other()) end
       ])
       |> winner(store)
+    end
+
+    @tag hold: &__MODULE__.always/1
+    test "two mints for one actor converge on one word ID", %{store: store} do
+      same = [:tenant_id, :owner_actor_uid, :owner_zone]
+      wide = word("a-brave-otter", %{allow_groups: ["everyone"]})
+      narrow = word("a-calm-otter", %{allow_groups: ["one"]})
+
+      assert [{:ok, first}, {:ok, second}] =
+               race([
+                 fn -> RouteSync.ensure_word_route(wide, same, @opts) end,
+                 fn -> RouteSync.ensure_word_route(narrow, same, other()) end
+               ])
+
+      # The second writer gets the grant of the first one, with its audience.
+      assert first.route_id == second.route_id
+      assert first.allow_groups == second.allow_groups
+      assert second.route_kind == :ephemeral
+      assert {:ok, %{routes: [saved]}} = Route.load_all(server: store)
+      assert saved.route_id == first.route_id
+
+      # An update on either replica thus leaves no other grant.
+      next = %{second | route_epoch: second.route_epoch + 1, allow_groups: ["two"]}
+      assert {:ok, _} = RouteSync.put_route(next, other())
+
+      for opts <- [@opts, other()] do
+        eventually(fn -> match?([%{allow_groups: ["two"]}], RouteSync.list_routes(opts)) end)
+      end
     end
 
     @tag hold: &__MODULE__.rebind?/1
@@ -743,6 +734,91 @@ defmodule Mesh.NamedRoutesTest do
 
       :ok = put.({:tenant, "t"}, Map.put(deny, :kind, :tenant))
       assert {:error, _} = RouteSync.lookup_route("a-brave-otter", ctx.request)
+    end
+  end
+
+  describe "a route without an audience in a managed zone" do
+    @describetag :tmp_dir
+    @hex "0f8fad5bd9cb469fa16570867728950e"
+    @managed %{enabled: true, managed_zones: %{"bridge" => ["apps"]}}
+
+    defp managed(opts),
+      do: Keyword.update!(opts, :config, fn config -> put_in(config.wedges.ingress.app_routes, @managed) end)
+
+    # The hidden routes, and the ones that must stay.
+    defp fill(opts) do
+      app = %{owner_zone: "apps"}
+      {:ok, _} = RouteSync.put_route(word(@hex, app), opts)
+      {:ok, _} = RouteSync.put_route(word("a-brave-otter", app), opts)
+      {:ok, _} = RouteSync.put_named_route(grant("uid-a", app), opts)
+
+      for {audience, id} <- [
+            {%{allow_groups: ["one"]}, "a-calm-otter"},
+            {%{allow_zones: []}, "a-quiet-otter"},
+            {%{owner_zone: "sandbox"}, "a-bold-otter"}
+          ],
+          do: {:ok, _} = RouteSync.put_route(word(id, Map.merge(app, audience)), opts)
+    end
+
+    @visible ~w(a-bold-otter a-calm-otter a-quiet-otter)
+
+    defp assert_hidden(opts) do
+      for id <- [@hex, "a-brave-otter", "preview"] do
+        # The grant is here, and no reader gets it.
+        assert RouteSync.route_id_taken?(id, opts)
+        refute RouteSync.route_retired?(id, opts)
+        assert {:error, :not_found} = RouteSync.lookup_route(id, opts)
+        assert {:error, :not_found} = RouteSync.lookup_route(id, [tenant_id: "t"] ++ opts)
+      end
+
+      for id <- @visible, do: assert({:ok, _} = RouteSync.lookup_route(id, opts))
+      assert Enum.map(RouteSync.list_routes(opts), & &1.route_id) == @visible
+    end
+
+    test "stays hidden after a restore from the store", %{tmp_dir: dir} do
+      shared = shared(dir)
+      start(shared)
+      fill(@opts)
+      assert length(RouteSync.list_routes(@opts)) == 6
+
+      :ok = stop_supervised(:sync)
+      start(managed(shared))
+      assert_hidden(@opts)
+    end
+
+    test "stays hidden when a peer replicates it", %{tmp_dir: dir} do
+      pg()
+      shared = shared(dir)
+      start(shared)
+      start(managed(other(shared)), :other)
+      eventually(fn -> map_size(settle(@opts).peers) == 1 and map_size(settle(other()).peers) == 1 end)
+      fill(@opts)
+      eventually(fn -> owner(other(), "a-bold-otter") == "uid-a" end)
+      assert_hidden(other())
+    end
+
+    test "stays hidden when this replica takes it over", %{tmp_dir: dir} do
+      pg()
+      one = shared(dir, Keyword.put(@opts, :lease_ttl_ms, 100))
+      two = managed(other(one))
+      start(one)
+      start(two, :other)
+      fill(one)
+      lose(%{two: two}, "a-bold-otter")
+      :ok = RouteSync.recover_routes("t", {:owner, "uid-a"}, two)
+      assert_hidden(two)
+    end
+
+    test "gets no alias, and a rebind gives none", %{tmp_dir: dir} do
+      start(managed(shared(dir)))
+      app = %{owner_zone: "apps", allow_groups: ["one"]}
+      assert {:error, :forbidden} = RouteSync.put_named_route(grant("uid-a", app), @opts)
+      assert {:error, :forbidden} = RouteSync.rebind_named_route(grant("uid-a", app), @opts)
+
+      # An alias of another zone does not move there either.
+      {:ok, _} = RouteSync.put_named_route(grant("uid-b"), @opts)
+      assert {:error, :forbidden} = RouteSync.rebind_named_route(grant("uid-a", app), @opts)
+      assert owner(@opts) == "uid-b"
     end
   end
 

@@ -109,6 +109,7 @@ ATESPACES: tuple[tuple[str, str], ...] = (
     ),
     # session-mesh creates, wakes and suspends the live-app actors.
     ("live-apps", "user:system:serviceaccount:session-mesh:ate-bridge"),
+    ("bosun-apps", "user:system:serviceaccount:session-mesh:ate-bridge"),
     (
         "factory-discord-agent",
         "user:system:serviceaccount:factory-discord:factory-discord-bridge",
@@ -132,7 +133,7 @@ ATESPACES: tuple[tuple[str, str], ...] = (
 )
 
 # Additional role bindings for the scale-to-zero HPA actor census (read-only
-# viewer for author-runner on Bosun atespaces and live-apps), interactive
+# viewer for author-runner on Bosun atespaces and the live apps), interactive
 # direct-ATE bridges, and the ate-bridge of session-mesh. The bridge is editor of
 # the wakeable factory atespaces, because ResumeActor and SuspendActor need it
 # (RFC 2 section 4.4). It is viewer of the other atespaces in
@@ -140,6 +141,7 @@ ATESPACES: tuple[tuple[str, str], ...] = (
 EXTRA_ROLE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("t3-operator", "editor", "user:system:serviceaccount:t3-ate:t3-ate-bridge"),
     ("live-apps", "viewer", "user:system:serviceaccount:factory:author-runner"),
+    ("bosun-apps", "viewer", "user:system:serviceaccount:factory:author-runner"),
     (
         "factory-discord-agent",
         "viewer",
@@ -454,6 +456,32 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
             ("LIVE_APP_REQUIRE_MESH_HEADERS", "true"),
             ("LIVE_APP_ALLOW_ALL_ADMIN", "true"),
             ("LIVE_APP_EGRESS_AUTH_PLACEHOLDER", "true"),
+        ),
+    ),
+    TemplateSpec(
+        atespace="bosun-apps",
+        name="bosun-app-r1",
+        workload="bosun-apps",
+        filename="bosun-app",
+        fork=False,
+        wait_seed=False,
+        expected_cli=None,
+        expected_overlay_bytes=None,
+        expected_max_lifetime=None,
+        expected_probe_timeout=30,
+        pool_namespace="bosun-apps",
+        expected_command=(
+            "/usr/bin/node",
+            "/app/projects/live-app/server.runfiles/_main/projects/live-app/server.mjs",
+        ),
+        expected_env=(
+            ("LIVE_APP_PORT", "80"),
+            ("LIVE_APP_DIR", "/data/app"),
+            ("LIVE_APP_DATA_DIR", "/data/state"),
+            ("LIVE_APP_REQUIRE_MESH_HEADERS", "true"),
+            ("LIVE_APP_ALLOW_ALL_ADMIN", "false"),
+            ("LIVE_APP_ADMIN_GROUPS", "authentik Admins,mesh-zone:bosun_bridge"),
+            ("LIVE_APP_ALLOW_MEMBER_LLM", "false"),
         ),
     ),
     TemplateSpec(

@@ -623,14 +623,18 @@ func TestParseEgressPolicyMap(t *testing.T) {
 	if got, err := parseEgressPolicyMap("{}"); err != nil || len(got) != 0 {
 		t.Fatalf("empty map: %v, %v", got, err)
 	}
-	for _, raw := range []string{"", "[]", `{"coder":null}`, `{"coder":[]}`, `{"coder":{"rulez":[]}}`} {
+	// An explicit empty list denies all egress.
+	if got, err := parseEgressPolicyMap(`{"coder":{"rules":[]}}`); err != nil || got["coder"] == nil || len(got["coder"].Rules) != 0 {
+		t.Fatalf("no rules: %v, %v", got, err)
+	}
+	for _, raw := range []string{"", "[]", `{"coder":null}`, `{"coder":[]}`, `{"coder":{"rulez":[]}}`, `{"coder":{}}`, `{"coder":{"rules":null}}`} {
 		if _, err := parseEgressPolicyMap(raw); err == nil {
 			t.Errorf("accepted %q", raw)
 		}
 	}
 }
 
-func TestEgressPolicyMapNeedsATemplateAndRules(t *testing.T) {
+func TestEgressPolicyMapNeedsATemplateAndAPolicy(t *testing.T) {
 	base, _ := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
 	policies, err := parseEgressPolicyMap(testPolicyMap)
 	if err != nil {
@@ -645,7 +649,7 @@ func TestEgressPolicyMapNeedsATemplateAndRules(t *testing.T) {
 		"unknown zone":  {map[string]*ateapi.EgressPolicy{"other": valid}, false},
 		"no template":   {map[string]*ateapi.EgressPolicy{"reviewer": valid}, false},
 		"empty zone":    {map[string]*ateapi.EgressPolicy{"": valid}, false},
-		"no rules":      {map[string]*ateapi.EgressPolicy{"coder": {}}, false},
+		"no rules":      {map[string]*ateapi.EgressPolicy{"coder": {}}, true},
 		"no policy":     {map[string]*ateapi.EgressPolicy{"coder": nil}, false},
 	} {
 		cfg := base.cfg
@@ -712,6 +716,60 @@ func TestEnsureActorSetsTheEgressPolicyBeforeResume(t *testing.T) {
 	}
 	f.mu.Unlock()
 	ensure("u-factory", "resume")
+}
+
+// A zone with "rules": [] gets a stored policy without rules, which also removes
+// the rules of an earlier configuration.
+func TestAnEmptyEgressPolicyIsStoredBeforeResume(t *testing.T) {
+	base, f := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
+	policies, err := parseEgressPolicyMap(`{"coder":{"rules":[]}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := base.cfg
+	cfg.EgressPolicyMap = policies
+	b, err := newBridge(cfg, base.control, base.verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect := func(when string, want ...string) {
+		t.Helper()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if !slices.Equal(f.calls, want) {
+			t.Fatalf("%s: calls %v, want %v", when, f.calls, want)
+		}
+		if stored := f.policies["new"]; stored == nil || len(stored.Rules) != 0 {
+			t.Fatalf("%s: stored policy %v", when, stored)
+		}
+		f.calls = nil
+	}
+	ensure := &meshv1.EnsureActorRequest{TenantId: "homelab", ActorId: "coder/new"}
+	if _, err := b.EnsureActor(t.Context(), ensure); err != nil {
+		t.Fatal(err)
+	}
+	expect("create", "create-policy", "resume")
+	// The stored policy is equal, so it needs no write.
+	if _, err := b.EnsureActor(t.Context(), ensure); err != nil {
+		t.Fatal(err)
+	}
+	expect("again")
+
+	// A wake removes the rules that an earlier configuration gave the actor.
+	wider, err := parseEgressPolicyMap(testPolicyMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.policies["new"].Rules = wider["coder"].Rules
+	f.actors["new"].Status.State = ateapi.ActorState_ACTOR_STATE_SUSPENDED
+	uid := f.actors["new"].Metadata.Uid
+	activation := fmt.Sprintf("v%d", f.actors["new"].Metadata.Version)
+	f.mu.Unlock()
+	if _, err := b.Wake(t.Context(), &meshv1.WakeRequest{TenantId: "homelab", ActorUid: uid, ActivationId: activation}); err != nil {
+		t.Fatal(err)
+	}
+	expect("wake", "update-policy", "resume")
 }
 
 func TestWakeReconcilesEgressPolicyBeforeResume(t *testing.T) {

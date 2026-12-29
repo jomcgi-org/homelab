@@ -1,0 +1,95 @@
+{
+  "metadata": {
+    "atespace": "bosun-apps",
+    "name": "bosun-app-r1"
+  },
+  "workerSelector": {
+    "matchLabels": {
+      "ate.dev/worker-pool-name": "bosun-apps",
+      "ate.dev/worker-pool-namespace": "bosun-apps"
+    }
+  },
+  "containers": [
+    {
+      "name": "live-app",
+      "image": "ghcr.io/jomcgi/homelab/projects/live-app:2026.12.27.21.21.34-5cb4aedce@sha256:6106ec2c94e6b90b93dd2642d3e66ad2f9c31f1af87a6b9dc418fdfccbec7d93",
+      "command": [
+        "/usr/bin/node",
+        "/app/projects/live-app/server.runfiles/_main/projects/live-app/server.mjs"
+      ],
+      "env": [
+        {
+          "name": "LIVE_APP_PORT",
+          "value": "80"
+        },
+        {
+          "name": "LIVE_APP_DIR",
+          "value": "/data/app"
+        },
+        {
+          "name": "LIVE_APP_DATA_DIR",
+          "value": "/data/state"
+        },
+        {
+          "name": "LIVE_APP_REQUIRE_MESH_HEADERS",
+          "value": "true"
+        },
+        {
+          "name": "LIVE_APP_ALLOW_ALL_ADMIN",
+          "value": "false"
+        },
+        {
+          "name": "LIVE_APP_ADMIN_GROUPS",
+          "value": "authentik Admins,mesh-zone:bosun_bridge"
+        },
+        {
+          "name": "LIVE_APP_ALLOW_MEMBER_LLM",
+          "value": "false"
+        },
+        {
+          "name": "NODE_EXTRA_CA_CERTS",
+          "value": "/etc/substrate/ca/egress-mitm.crt"
+        }
+      ],
+      "volumeMounts": [
+        {
+          "name": "egress-mitm-ca",
+          "mountPath": "/etc/substrate/ca"
+        }
+      ],
+      "wakeupProbe": {
+        "httpGet": {
+          "path": "/healthz",
+          "port": 80
+        },
+        "timeoutSeconds": 30
+      }
+    }
+  ],
+  "volumes": [
+    {
+      "name": "egress-mitm-ca",
+      "systemInfo": {
+        "dataSources": [
+          {
+            "trustBundle": {
+              "names": ["egress-mitm.ate.dev"],
+              "path": "egress-mitm.crt"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "resources": {
+    "limits": {
+      "cpuMillicores": 1000,
+      "memoryBytes": 536870912
+    }
+  },
+  "snapshotConfig": {
+    "goldenSnapshotConfig": {
+      "mode": "GOLDEN_SNAPSHOT_MODE_DISABLED"
+    }
+  }
+}

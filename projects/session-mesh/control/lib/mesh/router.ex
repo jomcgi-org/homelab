@@ -1,7 +1,7 @@
 defmodule Mesh.Router do
   use Plug.Router
   alias Mesh.{Audit, MCP, Metrics, Policy, Principal, Runtime, RouteSync, Session, SessionSup, StreamProxy}
-  alias Mesh.Ingress.{Browser, EnvoyControl, ExtAuthz, Headers, Hostname, Launcher, LaunchPage, Login, WakeGate}
+  alias Mesh.Ingress.{AppRoutes, Browser, EnvoyControl, ExtAuthz, Headers, Hostname, Launcher, LaunchPage, Login, WakeGate}
   alias Mesh.Meter.{Mint, Service}
 
   # The body of a named route. An upstream URL is not a field: the endpoint is a
@@ -154,6 +154,17 @@ defmodule Mesh.Router do
     named_route(conn, name, &delete_named/4)
   end
 
+  # A service starts an app and gives it a route, or removes the route. The
+  # public listener never sends these paths here, nor the ones of the named
+  # routes. See Mesh.Ingress.EnvoyBootstrap.
+  post "/routes/apps" do
+    route_api(conn, :app_routes, &ensure_app/3)
+  end
+
+  delete "/routes/apps/:route_id" do
+    route_api(conn, :app_routes, &remove_app(&1, route_id, &2, &3))
+  end
+
   get "/.mesh/login" do
     ingress(conn, :login)
   end
@@ -231,7 +242,10 @@ defmodule Mesh.Router do
     match?({:ok, _}, Hostname.parse_host(conn.host, domain, Hostname.hostname_opts(opts)))
   end
 
-  defp named_route(conn, name, action) do
+  defp named_route(conn, name, action),
+    do: route_api(conn, :named_routes, &action.(&1, name, &2, &3))
+
+  defp route_api(conn, feature, action) do
     opts = conn.private.mesh
     settings = opts[:config].wedges.ingress
 
@@ -240,7 +254,7 @@ defmodule Mesh.Router do
       sandbox_host?(conn) ->
         ingress(conn, :proxy)
 
-      not (settings.enabled and settings.named_routes.enabled) ->
+      not (settings.enabled and Map.fetch!(settings, feature).enabled) ->
         json(conn, {404, %{error: :not_found}})
 
       true ->
@@ -252,7 +266,7 @@ defmodule Mesh.Router do
 
         with {:ok, token} <- credential(conn),
              {:ok, principal} <- Runtime.verify_caller(token, opts) do
-          {conn, response} = action.(conn, name, principal, opts)
+          {conn, response} = action.(conn, principal, opts)
           json(conn, response)
         else
           {:error, :unavailable} -> json(conn, {503, %{error: :unavailable}})
@@ -263,6 +277,39 @@ defmodule Mesh.Router do
     :exit, _ -> json(conn, {503, %{error: :unavailable}})
   end
 
+  defp ensure_app(conn, caller, opts) do
+    with {:ok, body, conn} <- read_body(conn, length: 65_536),
+         {:ok, params} <- Jason.decode(body),
+         {:ok, request} <- AppRoutes.parse(params) do
+      response =
+        case AppRoutes.ensure(caller, request, opts) do
+          {:ok, route} ->
+            {200,
+             %{
+               route_id: route.route_id,
+               hostname: route.hostname,
+               actor_uid: route.owner_actor_uid,
+               owner_zone: route.owner_zone
+             }}
+
+          error ->
+            route_error(error)
+        end
+
+      {conn, response}
+    else
+      {:more, _, conn} -> {conn, {413, %{error: :request_too_large}}}
+      _ -> {conn, {400, %{error: :invalid_request}}}
+    end
+  end
+
+  defp remove_app(conn, id, caller, opts) do
+    case AppRoutes.remove(caller, id, opts) do
+      :ok -> {conn, {200, %{removed: true}}}
+      error -> {conn, route_error(error)}
+    end
+  end
+
   defp put_named(conn, name, admin, opts) do
     with {:ok, body, conn} <- read_body(conn, length: 65_536),
          {:ok, %{"tenant" => tenant} = params} when is_binary(tenant) <- Jason.decode(body) do
@@ -271,6 +318,8 @@ defmodule Mesh.Router do
              :ok <- check_alias(name, opts),
              {:ok, grant} <- named_grant(name, params),
              {:ok, zone} <- owner_zone(tenant, grant.owner_actor_uid, params, opts),
+             # Only Mesh.Ingress.AppRoutes gives a managed app its audience.
+             :ok <- if(AppRoutes.managed_zone?(zone, opts), do: {:error, :managed_zone}, else: :ok),
              grant = Map.put(grant, :owner_zone, zone),
              rebind = Map.get(params, "rebind", false),
              operation = if(rebind, do: "rebind", else: "bind"),
@@ -288,7 +337,7 @@ defmodule Mesh.Router do
              rebind_generation: route.rebind_generation
            }}
         else
-          error -> named_error(error)
+          error -> route_error(error)
         end
 
       {conn, response}
@@ -320,7 +369,7 @@ defmodule Mesh.Router do
         {:tenant, _} -> {400, %{error: :invalid_request}}
         # The alias of another tenant does not exist for this admin.
         {:ok, _} -> {404, %{error: :not_found}}
-        error -> named_error(error)
+        error -> route_error(error)
       end
 
     {conn, response}
@@ -431,29 +480,32 @@ defmodule Mesh.Router do
     end
   end
 
-  defp named_error(false), do: {403, %{error: :forbidden}}
+  defp route_error(false), do: {403, %{error: :forbidden}}
+  defp route_error({:error, :forbidden}), do: {403, %{error: :forbidden}}
+  defp route_error({:error, :overloaded}), do: {429, %{error: :overloaded}}
 
-  defp named_error({:error, reason}) when reason in [:invalid_request, :invalid_alias],
+  defp route_error({:error, reason}) when reason in [:invalid_request, :invalid_alias],
     do: {400, %{error: reason}}
 
-  defp named_error({:error, reason}) when reason in [:invalid_route, :invalid_host],
+  defp route_error({:error, reason}) when reason in [:invalid_route, :invalid_host],
     do: {400, %{error: :invalid_request}}
 
-  defp named_error({:error, reason})
+  defp route_error({:error, reason})
        when reason in [:route_id_reused, :stale_route_epoch, :revoked],
        do: {409, %{error: reason}}
 
-  defp named_error({:error, reason}) when reason in [:owner_zone_mismatch, :unauditable_identity],
-    do: {403, %{error: reason}}
+  defp route_error({:error, reason})
+       when reason in [:managed_zone, :owner_zone_mismatch, :unauditable_identity],
+       do: {403, %{error: reason}}
 
-  defp named_error({:error, :owner_zone_unverified}), do: {422, %{error: :owner_zone_unverified}}
+  defp route_error({:error, :owner_zone_unverified}), do: {422, %{error: :owner_zone_unverified}}
 
-  defp named_error({:error, :shared_store_required}),
+  defp route_error({:error, :shared_store_required}),
     do: {503, %{error: :shared_store_required}}
 
-  defp named_error({:error, :not_found}), do: {404, %{error: :not_found}}
-  defp named_error({:error, :audit_unavailable}), do: {503, %{error: :audit_unavailable}}
-  defp named_error(_), do: {503, %{error: :unavailable}}
+  defp route_error({:error, :not_found}), do: {404, %{error: :not_found}}
+  defp route_error({:error, :audit_unavailable}), do: {503, %{error: :audit_unavailable}}
+  defp route_error(_), do: {503, %{error: :unavailable}}
 
   # Each meter endpoint serves only the services of the listed zones.
   defp meter(conn, metric, authorize, action) do

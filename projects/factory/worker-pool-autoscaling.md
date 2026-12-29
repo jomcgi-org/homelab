@@ -73,7 +73,7 @@ exporters.
 | `planner-v2`, `fable-v2`, `arbiter-v2`, `memory-audit-v2`, `storyboard-agent-v2`, `intsec-v2`, `pilot-systrap` | [`gvisor-fork/`](../home-cluster/platform/substrate/gvisor-fork/) | `substrate` |
 | `bosun`, `bosun-operator`, `homelab`, `explorer`, `unsafe` | [Bosun chart](../bosun/chart/templates/pools.yaml) | `bosun` |
 | `t3-operator` | [t3-ate chart](../home-cluster/platform/t3-ate/chart/templates/operator-pool.yaml) | `t3-ate` |
-| `live-apps` | [live-app chart](../live-app/chart/templates/pool.yaml) | `live-app`. Scales from 0 to 2 workers. `ate-bridge` exports its `pending` demand on wake or launch and retries `ResumeActor` for up to 90 seconds; `author-runner` exports its `actors` and `spare` series ([architecture](../live-app/ARCHITECTURE.md#sandbox)) |
+| `live-apps`, `bosun-apps` | [live-app chart](../live-app/chart/templates/pool.yaml) | `live-app` and `bosun-apps`. Each scales from 0 to 2 workers. `ate-bridge` exports the `pending` demand on wake or launch and retries `ResumeActor` for up to 90 seconds; `author-runner` exports the `actors` and `spare` series ([architecture](../live-app/ARCHITECTURE.md#sandbox)) |
 | `bazel-rbe` | [`gvisor-fork/`](../home-cluster/platform/substrate/gvisor-fork/bazel-rbe-pool.yaml) | `substrate`. It runs CI jobs and keeps 2 to 5 workers. `bazel-scaleset` exports its demand and marks its busy workers |
 
 To add an agent pool in `gvisor-fork/`, change these files in one PR, as commit

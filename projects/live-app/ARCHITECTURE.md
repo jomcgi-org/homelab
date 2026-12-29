@@ -21,7 +21,7 @@ flowchart LR
 | Server | Serves the page, the API, the events and the versions | `projects/live-app/server.mjs` | Requests from the ingress, files in `public/`, model answers, mesh answers | None in the sandbox. A server outside it can hold an LLM token and a mesh token |
 | Browser runtime | Gives a page `window.LiveApp` and the reload | `browserRuntime` in `projects/live-app/server.mjs` | State, presence and answers from the server | None |
 | Starter | Blank canvas with an admin prompt and a waiting message for other viewers | `projects/live-app/starter` | Presence, prompts and error messages | None |
-| Worker pool | Scale-to-zero `WorkerPool` `live-apps/live-apps` on Systrap, 0 to 2 workers | `projects/live-app/chart`, `projects/live-app/deploy` | None | None |
+| Worker pools | Scale-to-zero `WorkerPool` `live-apps/live-apps` and `bosun-apps/bosun-apps` on Systrap, 0 to 2 workers each | `projects/live-app/chart`, `projects/live-app/deploy` | None | None |
 
 The look comes from the [Survey kit](../shared/design-system/kit/README.md). The server sends the built kit at `/_kit/` and redirects its fonts to the artifact host.
 
@@ -30,8 +30,8 @@ The look comes from the [Survey kit](../shared/design-system/kit/README.md). The
 | Boundary | Control |
 | --- | --- |
 | Caller | The ingress removes each `x-mesh-*` header of the browser and sets its own ([headers.ex](../session-mesh/control/lib/mesh/ingress/headers.ex)). The server answers 401 without `x-mesh-user`. |
-| Network | The server cannot check that a header came from the ingress. `atenet-router` answers 403 when a client other than `session-mesh` names an actor in `live-apps/*` ([rule](../home-cluster/platform/substrate/resources/atenet-router.yaml)). Its pod template carries the SHA-256 of `config.yaml`, so ArgoCD rolls it out at wave 0 before wave 5 creates `live-app-r2`. On rollback, disable `LIVE_APP_ALLOW_ALL_ADMIN` and retire `live-app-r2` before relaxing the router rule. |
-| Admin | A caller is an admin when one of their groups is in the admin list. The actor template sets `LIVE_APP_ALLOW_ALL_ADMIN=true`, which makes each caller an admin. This is safe only behind the network control and the zone rule: `session-mesh` lets only `human_operator` route to `coder`. |
+| Network | The server cannot check that a header came from the ingress. `atenet-router` answers 403 when a client other than `session-mesh` names an actor in `live-apps/*` or `bosun-apps/*` ([rule](../home-cluster/platform/substrate/resources/atenet-router.yaml)). Its pod template carries the SHA-256 of `config.yaml`, so ArgoCD rolls it out at wave 0 before wave 5 creates `live-app-r2`. On rollback, disable `LIVE_APP_ALLOW_ALL_ADMIN` and retire `live-app-r2` before relaxing the router rule. |
+| Admin | A caller is an admin when one of their groups is in the admin list. The actor template sets `LIVE_APP_ALLOW_ALL_ADMIN=true`, which makes each caller an admin. This is safe only behind the network control and the zone rule: `session-mesh` lets only `human_operator` route to `coder`. A [Bosun app](#bosun-apps) has an admin list instead. |
 | Model | `roam-broker` accepts an actor JWT with audience `roam-broker` and atespace `live-apps`, on `:8081` only. That listener has the Messages API and nothing else. It gives the OpenRouter key to no actor. |
 | Path | A path with more than one spelling gets 400, as in [Roam](../roam/ARCHITECTURE.md). A file must have its real path in `public/`. |
 | Other sites | A write with an `Origin` that differs from the `Host` gets 403. |
@@ -60,6 +60,40 @@ flowchart LR
 - **Access.** `ate-bridge` is the editor of the atespace. `author-runner` only reads it, for the census of the HPA.
 - **Zone.** `live-apps` is in the mesh zone `coder`. Only `human_operator` has the `route` right to that zone ([review rule](../session-mesh/REVIEW.md)).
 - **State.** The app and `state.db` are in `/data` of the actor. A new actor starts from the starter.
+
+## Bosun apps
+
+Bosun can make a live app for the members of a Discord server ([HOME-2798](https://factory-plan.jomcgi.dev/factory/issue/HOME-2798)). It is the same image in a sandbox with fewer rights. The platform parts exist, but `session-mesh` does not permit the zone yet, so no app starts.
+
+```mermaid
+sequenceDiagram
+  participant D as discord-bridge
+  participant M as session-mesh
+  participant B as ate-bridge
+  participant A as Bosun app
+  participant P as member (untrusted)
+  D->>M: POST /routes/apps (zone bosun_app, name, groups)
+  M->>B: EnsureActor bosun_app/name
+  B->>A: egress policy without rules, resume
+  M-->>D: host name
+  D->>A: POST /_api/mutate {files}
+  P->>M: open the host
+  M->>M: check that a group of the member is in the audience
+  M->>A: request with the matched groups
+```
+
+| | Live app | Bosun app |
+| --- | --- | --- |
+| Template | `live-apps/live-app-r4` | [`bosun-apps/bosun-app-r1`](../home-cluster/platform/substrate/gvisor-fork/factory-v2-provision/bosun-app.yaml) |
+| Pool | [`live-app`](deploy/application.yaml) | [`bosun-apps`](deploy/bosun-apps.yaml) |
+| Mesh zone | `coder` | `bosun_app` |
+| Who opens it | `human_operator` | The groups on its route, for example `discord-<server-id>` |
+| Admin | Each caller | `authentik Admins`, and `discord-bridge` through the group `mesh-zone:bosun_bridge` |
+| Egress | The model and the mesh | None |
+
+- **No model in the sandbox.** `discord-bridge` calls the model and writes the files. The app has no address for a model or for the mesh.
+- **Matched groups.** The ingress sends only the groups that are on the route. Thus an admin group must be in the audience of the route to have an effect.
+- **Members.** Authentik lets the members of four Discord servers sign in to `session-mesh`. They get the zone `discord_member`, and only `authentik Admins` and `factory-operators` get `human_operator` ([blueprint](../home-cluster/platform/authentik/chart/factory-blueprints/factory-session-mesh.yaml)).
 
 ## Change a page
 

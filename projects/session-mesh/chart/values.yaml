@@ -70,6 +70,15 @@ wedges:
       # Labels that no one may claim, in addition to the built-in list and the
       # label of authHost.
       reservedAliases: []
+    # Opt-in API with which a service starts an app and gives it a route with an
+    # explicit audience: POST and DELETE /routes/apps on the control Service. It
+    # needs routeIdFormat "words" and adapters.provisioner.endpoint.
+    # Every replica must run a release with this key before you enable it.
+    appRoutes:
+      enabled: false
+      # The zone of a caller, and the zones where it may start apps, for example
+      # {bridge: [apps]}. A caller without an entry gets 403.
+      managedZones: {}
     proxyPort: 4001
     # Opt-in short-TTL cache for verified bearer callers (0 disables).
     # Must satisfy callerCacheTtlMs + leaseTtlMs < revocationBoundMs.

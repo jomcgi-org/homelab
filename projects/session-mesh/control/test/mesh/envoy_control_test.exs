@@ -620,6 +620,47 @@ defmodule Mesh.Ingress.EnvoyControlTest do
     assert for({:control, _, %{"type" => type}} <- late, type not in ["lookup_handle", "lease"], do: type) == []
   end
 
+  test "the module never gets a route of a managed zone without an audience", context do
+    app = %{owner_zone: "apps"}
+
+    ctx =
+      start(context, %{
+        envoy_module: @warm,
+        route_id_format: :words,
+        app_routes: %{enabled: true, managed_zones: %{"bridge" => ["apps"]}}
+      })
+
+    hidden = put(ctx, app)
+    open = put(ctx, Map.put(app, :allow_groups, ["one"])).route_id
+
+    # A peer sends one too.
+    peer = %{hidden | route_id: Hostname.mint_route_id()} |> Map.drop([:hostname, :owner_incarnation, :seq])
+    :ok = RouteSync.merge_remote_snapshot("peer", 1, [peer], [], ctx.opts)
+    assert RouteSync.route_id_taken?(peer.route_id, ctx.opts)
+
+    fake = connect(ctx.path)
+    %{"type" => "route_snapshot", "routes" => routes} = List.last(facts(fake))
+    assert Enum.sort(Enum.map(routes, & &1["route_id"])) == Enum.sort([ctx.route.route_id, open])
+    assert %{"type" => "lookup_handle"} = next(fake)
+
+    # The cold path gives no grant for it.
+    assert mint(ctx, hidden) == :revoked
+
+    # New ones do not reach the module, so the next message is of the last route.
+    put(ctx, app)
+    late = %{peer | route_id: Hostname.mint_route_id()}
+    :ok = RouteSync.merge_remote_snapshot("peer", 2, [late], [], ctx.opts)
+    id = put(ctx, Map.put(app, :allow_groups, ["one"])).route_id
+    assert %{"type" => "route_upsert", "route" => %{"route_id" => ^id}} = next(fake)
+
+    # A route that loses its audience goes away, and its streams end.
+    put(ctx, Map.merge(app, %{route_id: id, route_epoch: 2}))
+    assert %{"type" => "route_delete", "route_id" => ^id} = next(fake)
+    assert %{"type" => "cut", "scope" => "route", "route_id" => ^id} = next(fake)
+    put(ctx, Map.merge(app, %{route_id: id, route_epoch: 3, allow_groups: ["two"]}))
+    assert %{"type" => "route_upsert", "route" => %{"allow_groups" => ["two"]}} = next(fake)
+  end
+
   # A route with an audience of about this many bytes.
   defp large(ctx, bytes, change \\ %{}) do
     groups = for n <- 1..div(bytes, 1_000), do: String.pad_leading("#{n}", 997, "g")

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -82,6 +83,10 @@ func TestVerifyServiceCaller(t *testing.T) {
 	p := res.GetPrincipal()
 	if p.GetTenantId() != "homelab" || p.GetActorId() != "svc:roam-broker:roam-broker" || p.GetZone() != "roam_ui" {
 		t.Fatalf("unexpected principal: %+v", p)
+	}
+	// An app can name the zone of a service in its admin groups.
+	if !slices.Equal(p.GetGroups(), []string{"mesh-zone:roam_ui"}) {
+		t.Fatalf("unexpected groups: %v", p.GetGroups())
 	}
 	if p.GetRuntimeBinding().GetActivationId() != "pod-uid-123" || p.GetRuntimeBinding().GetRuntimeRef() != "roam-broker/roam-broker/roam-broker-abc" {
 		t.Fatalf("unexpected binding: %+v", p.GetRuntimeBinding())

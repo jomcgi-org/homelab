@@ -787,10 +787,10 @@ _ROUTER_CLIENTS = [
 
 def test_router_allows_only_the_expected_client_identities() -> None:
     # The router checks a client by its SPIFFE ID alone, and an allowed ID can
-    # reach any actor outside live-apps. engine-gate left the list when Joe
-    # deferred the Semgrep tier (2026-11-24). egress-scan, which parses
-    # untrusted bytes, must never be in this list, nor a wildcard, and neither
-    # may the deferred engine-gate ID. The list is in atenet-router.yaml.
+    # reach any actor outside live-apps and bosun-apps. engine-gate left the
+    # list when Joe deferred the Semgrep tier (2026-11-24). egress-scan, which
+    # parses untrusted bytes, must never be in this list, nor a wildcard, and
+    # neither may the deferred engine-gate ID. The list is in atenet-router.yaml.
     config = yaml.safe_load(
         _one(_docs(), "ConfigMap", "atenet-router-agentgateway-config")["data"][
             "config.yaml"
@@ -846,9 +846,10 @@ def _router_refusal(
     return None
 
 
-def test_only_session_mesh_reaches_the_live_apps() -> None:
-    # A live app makes each caller an admin (LIVE_APP_ALLOW_ALL_ADMIN), so only
-    # session-mesh, which checks the person, may reach one.
+@pytest.mark.parametrize("atespace", ["live-apps", "bosun-apps"])
+def test_only_session_mesh_reaches_the_live_apps(atespace: str) -> None:
+    # A live app takes the identity and the admin groups of a caller from its
+    # headers, so only session-mesh, which checks the person, may reach one.
     config = yaml.safe_load(
         _one(_docs(), "ConfigMap", "atenet-router-agentgateway-config")["data"][
             "config.yaml"
@@ -858,7 +859,7 @@ def test_only_session_mesh_reaches_the_live_apps() -> None:
     routes = config["routes"] + [r for li in listeners for r in li["routes"]]
     assert len(routes) == 4
     assert _SESSION_MESH_ID in _ROUTER_CLIENTS
-    live, other = ["live-apps/demo"], ["factory-r-homelab/session-1"]
+    live, other = [f"{atespace}/demo"], ["factory-r-homelab/session-1"]
     for route in routes:
         policy = route["policies"]
         assert "substrateIngress" in policy, route["name"]
@@ -873,7 +874,7 @@ def test_only_session_mesh_reaches_the_live_apps() -> None:
             ):
                 case = (route["name"], client, connect, inner)
                 assert _router_refusal(policy, client, connect, inner) == want, case
-            for name in (other, ["live-apps-other/demo"], ["other/live-apps"]):
+            for name in (other, [f"{atespace}-other/demo"], [f"other/{atespace}"]):
                 assert _router_refusal(policy, client, name, None) is None
                 assert _router_refusal(policy, client, None, name) is None
             # A second value cannot hide the target.
@@ -1044,7 +1045,7 @@ _FORK_OBJECTS = {
     ("Job", "ate-system", "code-runner-provision-13"),
     ("CiliumNetworkPolicy", "ate-system", "factory-v2-fork-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-factory-v2-fork-provision"),
-    ("Job", "ate-system", "factory-v2-fork-provision-32"),
+    ("Job", "ate-system", "factory-v2-fork-provision-33"),
 }
 _GVISOR_DEFAULT = "sandboxconfig.ate.dev/is-class-default"
 
@@ -1513,7 +1514,7 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
         ("gvisor-fork-conformance-9", _CONFORMANCE_CLI_TAG),
         ("code-runner-provision-12", _FORK_TAG),
         ("code-runner-provision-13", _FORK_TAG),
-        ("factory-v2-fork-provision-32", _FORK_TAG),
+        ("factory-v2-fork-provision-33", _FORK_TAG),
     ):
         job = _one(docs, "Job", job_name)
         (cli,) = [

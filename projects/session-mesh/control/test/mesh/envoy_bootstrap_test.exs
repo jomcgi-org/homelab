@@ -101,6 +101,27 @@ defmodule Mesh.Ingress.EnvoyBootstrapTest do
     assert proxy["route"]["upgrade_configs"] == [%{"upgrade_type" => "websocket"}]
   end
 
+  test "the public listener sends only /.mesh/ to the control plane" do
+    for opts <- [[port: 8080], [port: 8080, envoy_module: [control_socket: "/run/mesh/control.sock"]]] do
+      {:ok, %{"static_resources" => %{"listeners" => [listener]}}} =
+        YamlElixir.read_from_string(EnvoyBootstrap.yaml(opts))
+
+      [%{"filters" => [%{"typed_config" => manager}]}] = listener["filter_chains"]
+      [%{"routes" => routes}] = manager["route_config"]["virtual_hosts"]
+
+      control = for %{"route" => %{"cluster" => "mesh_control"}} = route <- routes, do: route["match"]
+      assert control == [%{"prefix" => "/.mesh/"}]
+
+      # These APIs are for callers inside the cluster. The path is the one of the
+      # application behind the host, and the authorization applies to it.
+      for path <- ["/routes/apps", "/routes/apps/a-brave-otter", "/routes/named/preview", "/mcp"] do
+        route = Enum.find(routes, &(&1["match"]["prefix"] && String.starts_with?(path, &1["match"]["prefix"])))
+        refute route["route"]["cluster"] in [nil, "mesh_control"]
+        refute is_map_key(route, "typed_per_filter_config")
+      end
+    end
+  end
+
   describe "with the Envoy module" do
     defp module(change \\ []) do
       [envoy_module: [control_socket: "/run/mesh/control.sock"] ++ change, port: 8080]
