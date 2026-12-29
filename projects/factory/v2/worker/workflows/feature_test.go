@@ -90,7 +90,7 @@ func newFeatureWorld(t *testing.T) *featureWorld {
 		if in.Role != author.OrchestratorRole || !in.Assignment.Interactive {
 			f.broken("the grant of %s has the role %q (interactive: %t)", in.TurnID, in.Role, in.Assignment.Interactive)
 		}
-		if in.ActorTemplate != "orchestrator-v2-r4" || in.Assignment.CLI != "claude" || !slices.Equal(in.ModelAllowlist, []string{in.Assignment.Model}) || in.Assignment.Model != "claude-opus-5-6" {
+		if in.ActorTemplate != "orchestrator-v2-r5" || in.Assignment.CLI != "claude" || !slices.Equal(in.ModelAllowlist, []string{in.Assignment.Model}) || in.Assignment.Model != "claude-opus-5-6" {
 			f.broken("the grant of %s has the template %q, the CLI %q and the models %q", in.TurnID, in.ActorTemplate, in.Assignment.CLI, in.ModelAllowlist)
 		}
 	}
@@ -278,8 +278,8 @@ func (f *featureWorld) update(name, id string, in any) *updateAnswer {
 
 func TestFeatureOrchestratorOverrides(t *testing.T) {
 	for _, tc := range []struct{ cli, model, template, wantModel string }{
-		{"claude", "", "orchestrator-v2-r4", "claude-opus-5-6"},
-		{"claude", "claude-sonnet-5-6", "orchestrator-v2-r4", "claude-sonnet-5-6"},
+		{"claude", "", "orchestrator-v2-r5", "claude-opus-5-6"},
+		{"claude", "claude-sonnet-5-6", "orchestrator-v2-r5", "claude-sonnet-5-6"},
 		{"codex", "", "orchestrator-v2-r3", "gpt-6.3-astra"},
 	} {
 		t.Run(tc.wantModel, func(t *testing.T) {

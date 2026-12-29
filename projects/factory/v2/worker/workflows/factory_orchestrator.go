@@ -645,7 +645,7 @@ func (f *factoryRun) turn() error {
 		TurnSeq:        s.TurnSequence,
 		Generation:     s.TurnSequence,
 		Atespace:       cmp.Or(s.OrchestratorAtespace, "factory-r-homelab-factory-orchestrator"),
-		ActorTemplate:  cmp.Or(s.OrchestratorTemplate, "factory-orchestrator-v2-r4"),
+		ActorTemplate:  cmp.Or(s.OrchestratorTemplate, "factory-orchestrator-v2-r5"),
 		Pool:           pool,
 		PoolName:       pool,
 		Role:           author.FactoryOrchestratorRole,

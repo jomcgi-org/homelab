@@ -532,7 +532,7 @@ invariants:
   mechanism:
   - projects/factory/v2/turn-agent/isolate.go
   - projects/factory/v2/turn-agent/evaluate.go
-  test: //projects/factory/v2/turn-agent:turn-agent_test
+  test: //projects/factory/v2/turn-agent:turn-agent_isolate_test
   state: live
 - id: KAGENT-PG-1
   statement: kagent-pg disables superuser access and provisions application roles through CNPG.

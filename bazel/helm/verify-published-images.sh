@@ -101,7 +101,7 @@ def lookup(mapping, path):
     return cur
 for path in ("broker.image", "factoryRun.image", "githubReceiver.image", "itsaplan.webImage",
              "observe.image", "v2.artifacts.image", "v2.seeds.claudeImage", "v2.seeds.codexImage",
-             "v2.temporal.image", "v2.worker.image"):
+             "v2.seeds.evaluatorImage", "v2.temporal.image", "v2.worker.image"):
     image = lookup(values, path)
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", image.get("digest") or ""):
         sys.exit(f"{path} requires a pinned digest")
@@ -161,7 +161,7 @@ while IFS= read -r chart_target || [[ -n "$chart_target" ]]; do
 			! _factory_pins "$candidate_values" >"$TMP/factory-candidate" ||
 			! _factory_pins "$final_values" >"$TMP/factory-final" ||
 			! cmp -s "$TMP/factory-candidate" "$TMP/factory-final"; then
-			_fail "$chart_name" "-" "ten matching factory image pins" "invalid" "per-key pin verification failed"
+			_fail "$chart_name" "-" "eleven matching factory image pins" "invalid" "per-key pin verification failed"
 			continue
 		fi
 	fi
