@@ -19,6 +19,8 @@ SERVERS = [
     "1512814732392927463",
     "1579434484175208529",
 ]
+# The servers whose members can open Bosun apps through session-mesh (HOME-2798).
+MESH_SERVERS = SERVERS[:4]
 
 
 def _applications():
@@ -150,13 +152,13 @@ def test_factory_operator_apps_keep_operator_group_bindings():
                 assert field.value == "name"
                 assert binding.get("enabled", True) and not binding.get("negate")
                 names.append(name.value)
-            # The edge alone admits household and the Discord server groups;
-            # it allows each on one host.
-            extra = (
-                ["household", *(f"discord-{g}" for g in SERVERS)]
-                if slug == "factory-edge"
-                else []
-            )
+            # The edge admits household and the Discord server groups, and it
+            # allows each on one host. The mesh admits the servers with Bosun
+            # apps, in the zone discord_member.
+            extra = {
+                "factory-edge": ["household", *(f"discord-{g}" for g in SERVERS)],
+                "factory-session-mesh": [f"discord-{g}" for g in MESH_SERVERS],
+            }.get(slug, [])
             assert sorted(names) == sorted(
                 ["authentik Admins", "factory-operators", *extra]
             )

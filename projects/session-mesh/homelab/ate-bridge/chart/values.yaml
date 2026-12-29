@@ -39,6 +39,7 @@ zoneMap:
   discord-explorer: discord_guild
   factory-intsec: intsec
   live-apps: coder
+  bosun-apps: bosun_app
   t3-operator: t3_operator
 # The WorkerPool of each atespace whose wakes raise the pool's demand
 # (factory_worker_pool_demand{source="pending"}), so it can scale from zero.
@@ -62,6 +63,9 @@ poolMap:
   live-apps:
     namespace: live-apps
     pool: live-apps
+  bosun-apps:
+    namespace: bosun-apps
+    pool: bosun-apps
 serviceCallers:
   enabled: true
   tokenAudience: "session-mesh-service"
@@ -69,19 +73,28 @@ serviceCallers:
   kubeTokenExpirationSeconds: 3600
   callers:
     factory/factory-broker: llm_broker
+    factory-discord/factory-discord-bridge: bosun_bridge
     roam-broker/roam-broker: roam_ui
     t3-ate/t3-ate-bridge: t3_operator
-# The template that EnsureActor uses for a new `<zone>/<name>` actor. A live app
-# is the only kind of actor that the mesh creates (projects/live-app).
+# The template that EnsureActor uses for a new `<zone>/<name>` actor. The mesh
+# creates only live apps (projects/live-app): the ones that a person starts, in
+# zone coder, and the ones of Bosun for a Discord server, in zone bosun_app.
 templateMap:
   coder:
     atespace: live-apps
     name: live-app-r4
+  bosun_app:
+    atespace: bosun-apps
+    name: bosun-app-r1
 # The egress policy (protojson ateapi.EgressPolicy) that EnsureActor and Wake
 # give a live-app actor before it runs. The gateway writes each actor JWT, so
 # the actor holds no credential. ate-bridge expands each .svc hostname with the
-# cluster domain at runtime so Substrate matches both forms.
+# cluster domain at runtime so Substrate matches both forms. `rules: []` denies
+# all egress. A zone that is not in this map gets no policy.
 egressPolicyMap:
+  # The Discord bridge writes the files of a Bosun app, so the app calls nothing.
+  bosun_app:
+    rules: []
   coder:
     rules:
       - http:

@@ -13,6 +13,11 @@ Includes: projects/home-cluster/platform/REVIEW.md
   - A zone in `extensions.meter.chargeHandleAdmitZones` never states who pays. `Mesh.Meter.Service` takes the tenant, user and actor from the open stream of the charge handle, and refuses `subjects`.
   - Set `upstream_target_header` only from the `runtime_ref` that `ResolveEndpoint` returned. Refuse the request when it is absent, and never forward a caller's value.
   - Enforce host-only upstream cookies in `Mesh.Ingress.Headers.sanitize_response/2` (drop any `Set-Cookie` with a `Domain` attribute or reserved mesh prefix). Sandbox previews run on `*.jomcgi.app`, a separate registrable domain from `jomcgi.dev` (RFC 1 §4.1), with durable Postgres route storage (`session-mesh-routes-db`), word-combo ephemeral route IDs, and named aliases restricted to `claimZones: ["coder"]` and tenant admins.
+- **App routes.** Keep each list in `wedges.ingress.appRoutes.managedZones` to the zones that the service needs. `bosun_bridge` may manage `bosun_app` only.
+  A route of this API always has `allow_groups`. Keep the refusal of the hex host in `Mesh.Ingress.AppRoutes.hidden?/2`, because that host has no audience. `Mesh.RouteSync` applies it to each read, so no grant of a peer or the store reaches the Envoy module.
+  Refuse each alias of an actor in a managed zone.
+  Drop the groups with the prefix `mesh-zone:` from each identity provider, in the Authentik mapping and in `Mesh.Ingress.Login`. Only the runtime adapter names a service.
+  Give `discord_member` no edge to a zone other than `bosun_app`.
 - **One-way security audit.** [RFC 1.1 §6](../../docs/rfc-001.1-elixir-envoy-implementation.md#6-example-instantiation-homelab-on-agent-substrate) accepts the write-down risk from `intsec` to `coder`, `reviewer`, `agent_operator` and `discord_guild`.
   Allow only `discover`, `ask` and `notify` with alias `security-audit`. Verify audit events before activation. Grant no reverse edge.
   Only `human_operator` can use `mesh explain` for this tenant. Keep `agent_operator` separate.

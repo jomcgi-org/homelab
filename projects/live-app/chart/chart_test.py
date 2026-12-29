@@ -17,6 +17,9 @@ _APPLICATION_YAML = Path(
         "APPLICATION_YAML", _CHART_DIR.parent / "deploy" / "application.yaml"
     )
 )
+_BOSUN_APPS_YAML = Path(
+    os.environ.get("BOSUN_APPS_YAML", _CHART_DIR.parent / "deploy" / "bosun-apps.yaml")
+)
 _POOL = "live-apps"
 _NAMESPACE = "live-apps"
 
@@ -204,3 +207,52 @@ def test_application_scales_to_zero(docs) -> None:
     rendered = {doc["kind"]: doc for doc in _render(values=values)}
     assert rendered["HorizontalPodAutoscaler"]["spec"]["minReplicas"] == 0
     assert rendered == docs
+
+
+def test_bosun_apps_application_is_the_same_pool_in_its_own_namespace(docs) -> None:
+    live, bosun = (
+        yaml.safe_load(path.read_text())
+        for path in (_APPLICATION_YAML, _BOSUN_APPS_YAML)
+    )
+    values = bosun["spec"]["source"]["helm"]["valuesObject"]
+    assert values == {
+        "pool": {
+            "namespace": "bosun-apps",
+            "name": "bosun-apps",
+            "minReplicas": 0,
+            "maxReplicas": 2,
+        }
+    }
+    assert bosun["metadata"]["name"] == "bosun-apps"
+    assert bosun["spec"]["source"]["helm"]["releaseName"] == "bosun-apps"
+    # The two Applications differ only in the names, the values and the version.
+    for app in (live, bosun):
+        assert app["spec"]["source"].pop("targetRevision")
+        del app["spec"]["source"]["helm"]
+        del app["metadata"]["name"]
+    assert bosun == yaml.safe_load(
+        yaml.safe_dump(live).replace("live-apps", "bosun-apps")
+    )
+
+    rendered = _render(values=values)
+    # The chart names each object after the pool, so none belongs to live-apps.
+    names = {(doc["kind"], doc["metadata"]["name"]) for doc in rendered}
+    assert names == {
+        ("Namespace", "bosun-apps"),
+        ("ServiceAccount", "bosun-apps-worker"),
+        ("WorkerPool", "bosun-apps"),
+        ("HorizontalPodAutoscaler", "bosun-apps"),
+        ("CiliumNetworkPolicy", "substrate-workers"),
+    }
+    namespaces = {doc["metadata"].get("namespace") for doc in rendered}
+    assert namespaces == {None, "bosun-apps"}
+    by_kind = {doc["kind"]: doc for doc in rendered}
+    labels = by_kind["WorkerPool"]["metadata"]["labels"]
+    assert labels["ate.dev/worker-pool-name"] == "bosun-apps"
+    assert labels["ate.dev/worker-pool-namespace"] == "bosun-apps"
+    hpa = by_kind["HorizontalPodAutoscaler"]["spec"]
+    assert (hpa["minReplicas"], hpa["maxReplicas"]) == (0, 2)
+    assert hpa["metrics"][0]["external"]["metric"]["selector"] == {
+        "matchLabels": {"pool_namespace": "bosun-apps", "pool": "bosun-apps"}
+    }
+    assert by_kind["CiliumNetworkPolicy"]["spec"] == docs["CiliumNetworkPolicy"]["spec"]

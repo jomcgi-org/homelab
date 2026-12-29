@@ -17,10 +17,12 @@ py_test(
         "Chart.yaml",
         "values.yaml",
         "//projects/live-app/deploy:application.yaml",
+        "//projects/live-app/deploy:bosun-apps.yaml",
         "@multitool//tools/helm",
     ] + glob(["templates/**/*"]),
     env = {
         "APPLICATION_YAML": "$(rootpath //projects/live-app/deploy:application.yaml)",
+        "BOSUN_APPS_YAML": "$(rootpath //projects/live-app/deploy:bosun-apps.yaml)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [

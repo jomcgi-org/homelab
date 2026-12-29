@@ -22,6 +22,29 @@
 {{- if and (not $named.enabled) (or $named.claimZones $named.reservedAliases) }}
 {{- fail "wedges.ingress.namedRoutes.claimZones and reservedAliases require namedRoutes.enabled" }}
 {{- end }}
+{{- $apps := $ingress.appRoutes | default dict }}
+{{- /* A quoted "false" would enable the API. */}}
+{{- if and (hasKey $apps "enabled") (not (kindIs "bool" $apps.enabled)) }}
+{{- fail "wedges.ingress.appRoutes.enabled must be a boolean" }}
+{{- end }}
+{{- if and $apps.managedZones (not $apps.enabled) }}
+{{- fail "wedges.ingress.appRoutes.managedZones requires appRoutes.enabled" }}
+{{- end }}
+{{- if and $apps.enabled (ne $routeIdFormat "words") }}
+{{- fail "wedges.ingress.appRoutes.enabled requires wedges.ingress.routeIdFormat=words" }}
+{{- end }}
+{{- if and $apps.enabled (not .Values.adapters.provisioner.endpoint) }}
+{{- fail "wedges.ingress.appRoutes.enabled requires adapters.provisioner.endpoint" }}
+{{- end }}
+{{- range $caller, $targets := $apps.managedZones }}
+{{- if not (and (trim $caller) (kindIs "slice" $targets) $targets) }}
+{{- fail "wedges.ingress.appRoutes.managedZones must map each caller zone to a list of zones" }}
+{{- end }}
+{{- /* A service must never manage the zone of the people who operate the mesh. */}}
+{{- if has "human_operator" $targets }}
+{{- fail "wedges.ingress.appRoutes.managedZones must not contain human_operator" }}
+{{- end }}
+{{- end }}
 {{- $routeStore := .Values.adapters.routeStore | default dict }}
 {{- $routeBackend := $routeStore.backend | default "runtime_derived" }}
 {{- if not (has $routeBackend (list "runtime_derived" "disk" "postgres")) }}
@@ -124,6 +147,13 @@ data:
           {{- end }}
           {{- with $named.reservedAliases }}
           reserved_aliases: {{ toJson . }}
+          {{- end }}
+        {{- end }}
+        {{- if $apps.enabled }}
+        app_routes:
+          enabled: true
+          {{- with $apps.managedZones }}
+          managed_zones: {{ toJson . }}
           {{- end }}
         {{- end }}
         {{- if gt (int ($ingress.callerCacheTtlMs | default 0)) 0 }}

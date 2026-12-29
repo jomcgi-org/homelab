@@ -217,6 +217,35 @@ expect_failure 'claimZones and reservedAliases require namedRoutes.enabled' \
 expect_failure 'claimZones and reservedAliases require namedRoutes.enabled' \
 	--set 'wedges.ingress.namedRoutes.reservedAliases={billing-ui}'
 
+# An older image refuses this key too.
+[[ $defaults != *app_routes* && $named != *app_routes* ]]
+no_apps=$("$helm" template test "$chart" --show-only templates/configmap.yaml \
+	--set wedges.ingress.appRoutes=null)
+[[ $no_apps != *app_routes* ]]
+app_routes=("${route_postgres[@]}" --set wedges.ingress.enabled=true --set wedges.ingress.routeIdFormat=words
+	--set adapters.provisioner.endpoint=provisioner:50051)
+apps=$("$helm" template test "$chart" --show-only templates/configmap.yaml "${app_routes[@]}" \
+	--set wedges.ingress.appRoutes.enabled=true \
+	--set 'wedges.ingress.appRoutes.managedZones.bridge={apps_a,apps_b}')
+[[ $apps == *$'        app_routes:\n          enabled: true\n          managed_zones: {"bridge":["apps_a","apps_b"]}\n'* ]]
+unmanaged=$("$helm" template test "$chart" --show-only templates/configmap.yaml "${app_routes[@]}" \
+	--set wedges.ingress.appRoutes.enabled=true)
+[[ $unmanaged == *$'        app_routes:\n          enabled: true\n'* && $unmanaged != *managed_zones* ]]
+expect_failure 'wedges.ingress.appRoutes.enabled must be a boolean' \
+	"${app_routes[@]}" --set-string wedges.ingress.appRoutes.enabled=false
+expect_failure 'appRoutes.managedZones requires appRoutes.enabled' \
+	"${app_routes[@]}" --set 'wedges.ingress.appRoutes.managedZones.bridge={apps_a}'
+expect_failure 'appRoutes.enabled requires wedges.ingress.routeIdFormat=words' \
+	"${app_routes[@]}" --set wedges.ingress.routeIdFormat=hex --set wedges.ingress.appRoutes.enabled=true
+expect_failure 'appRoutes.enabled requires adapters.provisioner.endpoint' \
+	"${app_routes[@]}" --set adapters.provisioner.endpoint= --set wedges.ingress.appRoutes.enabled=true
+expect_failure 'must map each caller zone to a list of zones' \
+	"${app_routes[@]}" --set wedges.ingress.appRoutes.enabled=true \
+	--set wedges.ingress.appRoutes.managedZones.bridge=apps_a
+expect_failure 'managedZones must not contain human_operator' \
+	"${app_routes[@]}" --set wedges.ingress.appRoutes.enabled=true \
+	--set 'wedges.ingress.appRoutes.managedZones.bridge={apps_a,human_operator}'
+
 # A quoted "false" must not enable the aliases.
 expect_failure 'wedges.ingress.namedRoutes.enabled must be a boolean' \
 	--set-string wedges.ingress.namedRoutes.enabled=false

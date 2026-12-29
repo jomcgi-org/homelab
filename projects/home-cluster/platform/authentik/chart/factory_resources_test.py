@@ -205,7 +205,20 @@ def test_factory_social_flows_and_application_grants():
             ],
         ),
         ("factory-auth.yaml", "argocd-app", [admins, operators]),
-        ("factory-session-mesh.yaml", "mesh-app", [admins, operators]),
+        (
+            "factory-session-mesh.yaml",
+            "mesh-app",
+            [admins, operators]
+            + [
+                ["authentik_core.group", ["name", "discord-" + server]]
+                for server in (
+                    "1501965852042330302",
+                    "185442367703220224",
+                    "1290668195249917964",
+                    "1512814732392927463",
+                )
+            ],
+        ),
         ("factory-grafana.yaml", "grafana-app", [admins, operators]),
         ("factory-itsaplan.yaml", "itsaplan-app", [admins, operators]),
         (

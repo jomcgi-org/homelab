@@ -39,7 +39,8 @@ type Config struct {
 	TemplateMap     map[string]*ateapi.ObjectRef
 	HumanAdminZones []string
 	// EgressPolicyMap holds the egress rules of each actor that EnsureActor
-	// starts from the template of a zone. ATE sets the policy metadata.
+	// starts from the template of a zone. ATE sets the policy metadata. A policy
+	// without rules denies all egress.
 	EgressPolicyMap map[string]*ateapi.EgressPolicy
 	// ClusterDomain is appended to cluster-relative .svc hostnames in
 	// EgressPolicyMap so Substrate matches both short and FQDN service names.
@@ -121,6 +122,8 @@ func actorUIDFromRoute(id string) string {
 
 // parseEgressPolicyMap reads a JSON object of zone to protojson EgressPolicy.
 // protojson refuses unknown fields, so a misspelled rule stops the bridge.
+// "rules": [] denies all egress. A policy without the key is an error, so that
+// a mistake in the values does not look like that choice.
 func parseEgressPolicyMap(raw string) (map[string]*ateapi.EgressPolicy, error) {
 	var zones map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(raw), &zones); err != nil {
@@ -131,6 +134,13 @@ func parseEgressPolicyMap(raw string) (map[string]*ateapi.EgressPolicy, error) {
 		policy := &ateapi.EgressPolicy{}
 		if err := protojson.Unmarshal(body, policy); err != nil {
 			return nil, fmt.Errorf("zone %q: %w", zone, err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(body, &fields); err != nil {
+			return nil, fmt.Errorf("zone %q: %w", zone, err)
+		}
+		if rules, ok := fields["rules"]; !ok || string(rules) == "null" {
+			return nil, fmt.Errorf("zone %q: rules is required; use [] to deny all egress", zone)
 		}
 		policies[zone] = policy
 	}
@@ -227,8 +237,10 @@ func newBridge(cfg Config, control ateapi.ControlClient, verifier TokenVerifier)
 		if cfg.TemplateMap[zone] == nil {
 			return nil, fmt.Errorf("egress policy for zone %q needs a template for that zone", zone)
 		}
-		if len(policy.GetRules()) == 0 {
-			return nil, fmt.Errorf("egress policy for zone %q needs at least one rule", zone)
+		// ensureEgressPolicy writes nothing for nil, so the actor would keep the
+		// rules of an earlier configuration. A policy without rules removes them.
+		if policy == nil {
+			return nil, fmt.Errorf("egress policy for zone %q is missing", zone)
 		}
 		expandedPolicies[zone] = expandClusterHostnames(policy, cfg.ClusterDomain)
 	}
@@ -400,6 +412,9 @@ func (b *bridge) verifyServiceCaller(ctx context.Context, raw string) (*meshv1.V
 			TenantId: b.cfg.TenantID,
 			ActorId:  actorID,
 			Zone:     zone,
+			// An app sees the groups of a caller, not its zone. The prefix keeps
+			// this group apart from the groups of the identity provider.
+			Groups: []string{"mesh-zone:" + zone},
 			RuntimeBinding: &meshv1.RuntimeBinding{
 				ActorUid:     actorID,
 				ActivationId: activation,

@@ -305,7 +305,8 @@ defmodule Mesh.ReviewIngressFrontendsTest do
         "nonce" => if(fault == :nonce, do: "other", else: oauth.nonce),
         "tenant_id" => "t",
         "zone" => "client",
-        "groups" => ["ops"]
+        # The runtime alone says that a caller is a service.
+        "groups" => ["mesh-zone:bridge", "ops", "mesh-zone:"]
       }
 
       signer = if fault == :signature, do: JOSE.JWK.generate_key({:okp, :Ed25519}), else: key
@@ -328,6 +329,31 @@ defmodule Mesh.ReviewIngressFrontendsTest do
       end
 
       assert {:error, :invalid_code} = Login.consume_oauth_state(oauth.state, opts)
+    end
+  end
+
+  test "no exchange function can put a caller in the group of a service" do
+    keys = start_supervised!({Keys, name: nil})
+    pg = __MODULE__.GroupsPG
+    start_supervised!(%{id: :pg, start: {:pg, :start_link, [pg]}})
+    login = start_supervised!({Login, name: nil, keys_server: keys, pg: pg})
+    opts = [ingress_login: login]
+
+    for {groups, kept} <- [
+          {["mesh-zone:bridge"], []},
+          {["a", "mesh-zone:bridge", "x-mesh-zone:b"], ["a", "x-mesh-zone:b"]},
+          {[], []}
+        ] do
+      {:ok, oauth} = Login.start_oauth("web", "/", opts)
+      viewer = %{TestSupport.principal("viewer", "client") | groups: groups}
+      exchange = fn _, _, _ -> {:ok, viewer, oauth.nonce} end
+
+      assert {:ok, %{code: code}} =
+               Login.complete_oauth(oauth.state, "code", [oidc_exchange: exchange] ++ opts)
+
+      assert {:ok, session} = Login.exchange_handoff_code(code, "web", opts)
+      assert session.principal.groups == kept
+      assert {:ok, %{groups: ^kept}} = Login.verify_cookie(session.cookie_value, "web", opts)
     end
   end
 

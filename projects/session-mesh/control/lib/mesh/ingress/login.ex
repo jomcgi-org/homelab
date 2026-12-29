@@ -9,6 +9,8 @@ defmodule Mesh.Ingress.Login do
 
   @max_ttl 30_000
   @type_header "mesh-session+jwt"
+  # The runtime adapter gives a service the group of its zone with this prefix.
+  @service_group "mesh-zone:"
 
   def start_link(opts \\ []) do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
@@ -90,6 +92,7 @@ defmodule Mesh.Ingress.Login do
          {:ok, %Principal{} = principal, nonce} <- exchange.(code, data.code_verifier, redirect),
          true <- is_binary(nonce) and Plug.Crypto.secure_compare(nonce, data.nonce),
          false <- Principal.expired?(principal),
+         principal = drop_service_groups(principal),
          {:ok, handoff} <- issue_handoff_code(principal, data.route_id, opts) do
       {:ok,
        %{
@@ -105,6 +108,14 @@ defmodule Mesh.Ingress.Login do
     _ -> {:error, :invalid_callback}
   catch
     _, _ -> {:error, :invalid_callback}
+  end
+
+  # Only the runtime can say that a caller is a service. An identity provider can
+  # have a group of any name, and an app would take it for the service.
+  defp drop_service_groups(principal) do
+    update_in(principal.groups, fn groups ->
+      Enum.reject(groups, &String.starts_with?(&1, @service_group))
+    end)
   end
 
   defp same_browser?(nil, _), do: true

@@ -38,16 +38,29 @@ defmodule Mesh.AuditTest do
            }
   end
 
-  test "only a launch keeps the zone and the app name" do
+  test "only a launch and an admin action keep the zone and the app name" do
     server = start_supervised!({Audit, name: nil})
     event = %{tenant_id: "t", actor_id: "a", zone: "apps", name: "notes", email: "x"}
-    for action <- [:launch, :notify], do: :ok = Audit.record(action, event, server: server)
-    assert [launch, notify] = Audit.recent_events(server)
+    for action <- [:launch, :admin, :notify], do: :ok = Audit.record(action, event, server: server)
+    assert [launch, admin, notify] = Audit.recent_events(server)
 
-    assert Map.delete(launch, :recorded_at) ==
-             %{tenant_id: "t", actor_id: "a", zone: "apps", name: "notes", action: :launch}
+    for {entry, action} <- [{launch, :launch}, {admin, :admin}] do
+      assert Map.delete(entry, :recorded_at) ==
+               %{tenant_id: "t", actor_id: "a", zone: "apps", name: "notes", action: action}
+    end
 
     assert Map.delete(notify, :recorded_at) == %{tenant_id: "t", actor_id: "a", action: :notify}
+  end
+
+  test "an actor ID can name a service, and no other identifier has a colon" do
+    server = start_supervised!({Audit, name: nil})
+    event = %{actor_id: "svc:chat:bridge", target_id: "svc:chat:bridge", tenant_id: "a:b"}
+    :ok = Audit.record(:admin, event, server: server)
+    assert [%{actor_id: "svc:chat:bridge"} = entry] = Audit.recent_events(server)
+    assert entry |> Map.keys() |> Enum.sort() == [:action, :actor_id, :recorded_at]
+
+    for id <- ["", ":", "a:", ":a", "a::b", "a.b", "svc:a.b:c", "a b", "a\n", nil, 7],
+        do: refute(Audit.valid_id?(:actor_id, id))
   end
 
   test "a launch keeps each zone name that the configuration permits" do

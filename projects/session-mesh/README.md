@@ -161,6 +161,34 @@ To move the alias to another actor of the tenant, add `"rebind": true`. This cut
 Rebind an alias only between versions of one application. The browser gives the stored data of the old owner to the new one, so another trust boundary needs another alias.
 To remove it, send `DELETE /routes/named/preview?tenant=t1`. A removed alias needs a rebind before anyone can use it again.
 
+### Let a service start apps
+
+A service, such as a chat bot, can start apps in fixed zones and choose who may open each one. Before you enable this, run a release that knows it on every replica.
+
+1. Set `wedges.ingress.routeIdFormat=words` and `adapters.provisioner.endpoint`.
+2. Set `wedges.ingress.appRoutes.enabled=true`. In `appRoutes.managedZones`, map the zone of the service to the zones where it may start apps, for example `{bridge: [apps]}`.
+3. In the policy, give `discover` and `route` to the zone of the service and to the zones of the users.
+
+```bash
+curl -X POST "$MESH_CONTROL_URL/routes/apps" \
+  -H "x-mesh-authorization: Bearer $MESH_CREDENTIAL" \
+  -d '{"zone": "apps", "name": "quiz", "allow_groups": ["team-1"]}'
+```
+
+The answer has `route_id`, `hostname`, `actor_uid` and `owner_zone`. The call waits for a new worker for up to `limits.coldWakeTimeoutMs`, so set the timeout of the client above it.
+
+| Field | Meaning |
+| --- | --- |
+| `zone`, `name` | The actor `<zone>/<name>`. A zone that the caller does not manage gets 403 |
+| `allow_groups` | The groups that may open the app, 1 to 64. The zone of the caller may always open it |
+| `endpoint` | The endpoint of the actor. The default is `http` |
+| `route_id` | Optional. The route that you expect. Another one gets 404 |
+
+Send the same call again to wake the app or to change `allow_groups`. The host stays. A change cuts the open streams.
+An actor in a managed zone gets no alias: `PUT /routes/named/<name>` answers 403.
+To remove the route, send `DELETE /routes/apps/<route_id>`. The actor stays, and its next route has another host. A route that the caller does not manage gets 404.
+The public listener does not serve these paths.
+
 ### Route sandboxes through a shared mTLS router
 
 Use these values when the runtime returns one `https` router URL for all actors.

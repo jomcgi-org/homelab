@@ -1,7 +1,10 @@
 load("//bazel/helm:defs.bzl", "argocd_app")
 
 exports_files(
-    ["application.yaml"],
+    [
+        "application.yaml",
+        "bosun-apps.yaml",
+    ],
     visibility = ["//projects/live-app/chart:__pkg__"],
 )
 
@@ -22,6 +25,7 @@ filegroup(
     name = "factory_render_inputs",
     srcs = [
         "application.yaml",
+        "bosun-apps.yaml",
         "kustomization.yaml",
     ],
     visibility = ["//projects:__pkg__"],

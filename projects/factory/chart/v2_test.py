@@ -537,6 +537,7 @@ def test_v2_workers_distinct_identities_and_trust_boundaries() -> None:
                 ("discord-unsafe", "discord-unsafe", "unsafe", 0),
                 ("t3-operator", "t3-operator", "t3-operator", 0),
                 ("live-apps", "live-apps", "live-apps", 0),
+                ("bosun-apps", "bosun-apps", "bosun-apps", 0),
             }
         if role == "reviewer-runner":
             assert cfg["censusTargets"] == [

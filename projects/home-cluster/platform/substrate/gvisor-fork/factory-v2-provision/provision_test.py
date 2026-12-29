@@ -65,7 +65,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-32"
+_PROVISION_JOB = "factory-v2-fork-provision-33"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -86,6 +86,7 @@ _TEMPLATE_NAMES = (
     "factory-orchestrator-v2",
     "t3-operator",
     "live-app",
+    "bosun-app",
     "bosun",
     "bosun-operator",
     "homelab",
@@ -490,6 +491,33 @@ def test_live_app_template_runs_the_server_behind_the_mesh() -> None:
     }
 
 
+def test_bosun_app_template_is_the_live_app_without_urls_or_open_admin() -> None:
+    t = yaml.safe_load((_HERE / "bosun-app.yaml").read_text())
+    assert t == json.loads((_HERE / "bosun-app.json").read_text())
+    env = {e["name"]: e["value"] for e in t["containers"][0]["env"]}
+    # The actor has no egress, so it gets no LLM, no mesh and no credential
+    # placeholder. A member of the Discord server is not an admin.
+    assert env == {
+        "LIVE_APP_PORT": "80",
+        "LIVE_APP_DIR": "/data/app",
+        "LIVE_APP_DATA_DIR": "/data/state",
+        "LIVE_APP_REQUIRE_MESH_HEADERS": "true",
+        "LIVE_APP_ALLOW_ALL_ADMIN": "false",
+        "LIVE_APP_ADMIN_GROUPS": "authentik Admins,mesh-zone:bosun_bridge",
+        "LIVE_APP_ALLOW_MEMBER_LLM": "false",
+        "NODE_EXTRA_CA_CERTS": "/etc/substrate/ca/egress-mitm.crt",
+    }
+    # All other parts are the ones of the live app: image, command, probe, limits.
+    live = yaml.safe_load((_HERE / "live-app.yaml").read_text())
+    live["metadata"] = {"atespace": "bosun-apps", "name": "bosun-app-r1"}
+    live["workerSelector"]["matchLabels"] = {
+        "ate.dev/worker-pool-name": "bosun-apps",
+        "ate.dev/worker-pool-namespace": "bosun-apps",
+    }
+    live["containers"][0]["env"] = t["containers"][0]["env"]
+    assert t == live
+
+
 # --- fork validation rules --------------------------------------------------
 
 _SECRET_MARKERS = ("TOKEN", "KEY", "SECRET", "PASSWORD")
@@ -597,7 +625,7 @@ def test_rule_check_rejects_disallowed_volumes_and_secret_env() -> None:
 def test_template_checks_pass_and_catch_edits() -> None:
     mod = _load()
     loaded = mod.load_and_validate_templates(_HERE)
-    assert len(loaded) == len(mod.TEMPLATES) == 24
+    assert len(loaded) == len(mod.TEMPLATES) == 25
 
     coder_spec = next(s for s in mod.TEMPLATES if s.name == "coder-v2-r12")
     coder_text = (_HERE / "coder-v2.yaml").read_text()
@@ -619,8 +647,11 @@ def test_template_checks_pass_and_catch_edits() -> None:
 
 def test_server_template_checks_catch_edits_and_keep_the_cli_checks() -> None:
     mod = _load()
-    # Only the live app runs without a turn-agent.
-    assert [s.name for s in mod.TEMPLATES if s.expected_cli is None] == ["live-app-r4"]
+    # Only the live apps run without a turn-agent.
+    assert [s.name for s in mod.TEMPLATES if s.expected_cli is None] == [
+        "live-app-r4",
+        "bosun-app-r1",
+    ]
     spec = next(s for s in mod.TEMPLATES if s.name == "live-app-r4")
     text = (_HERE / "live-app.yaml").read_text()
     assert mod.template_checks(spec, text) == []
@@ -639,8 +670,20 @@ def test_server_template_checks_catch_edits_and_keep_the_cli_checks() -> None:
     ):
         assert old in text
         assert mod.template_checks(spec, text.replace(old, new, 1)), new
+    # The checks of a Bosun app keep each member from the admin role.
+    bosun = next(s for s in mod.TEMPLATES if s.name == "bosun-app-r1")
+    text = (_HERE / "bosun-app.yaml").read_text()
+    assert mod.template_checks(bosun, text) == []
+    for old, new in (
+        ('ALL_ADMIN\n        value: "false"', 'ALL_ADMIN\n        value: "true"'),
+        ('MEMBER_LLM\n        value: "false"', 'MEMBER_LLM\n        value: "true"'),
+        ("mesh-zone:bosun_bridge", "mesh-zone:bosun_bridge,everyone"),
+        ("worker-pool-name: bosun-apps", "worker-pool-name: live-apps"),
+    ):
+        assert old in text
+        assert mod.template_checks(bosun, text.replace(old, new, 1)), new
     # A template without a CLI must name what it runs.
-    bare = dataclasses.replace(spec, expected_command=())
+    bare = dataclasses.replace(bosun, expected_command=())
     assert mod.template_checks(bare, text)
     # A turn-agent template keeps its checks.
     cli_spec = next(s for s in mod.TEMPLATES if s.name == "t3-operator-r5")
@@ -869,6 +912,7 @@ def test_atespaces_and_editors_match_slice_1_contract() -> None:
             "user:system:serviceaccount:factory:author-runner",
         ),
         ("live-apps", "user:system:serviceaccount:session-mesh:ate-bridge"),
+        ("bosun-apps", "user:system:serviceaccount:session-mesh:ate-bridge"),
         (
             "factory-discord-agent",
             "user:system:serviceaccount:factory-discord:factory-discord-bridge",
@@ -893,6 +937,7 @@ def test_atespaces_and_editors_match_slice_1_contract() -> None:
     assert mod.EXTRA_ROLE_BINDINGS == (
         ("t3-operator", "editor", "user:system:serviceaccount:t3-ate:t3-ate-bridge"),
         ("live-apps", "viewer", "user:system:serviceaccount:factory:author-runner"),
+        ("bosun-apps", "viewer", "user:system:serviceaccount:factory:author-runner"),
         (
             "factory-discord-agent",
             "viewer",
@@ -1167,6 +1212,7 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
         "factory-r-homelab-factory-orchestrator",
         "t3-operator",
         "live-apps",
+        "bosun-apps",
         "factory-discord-agent",
         "factory-discord-operator",
         "discord-1501965852042330302",
@@ -1187,21 +1233,25 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
     ]
     assert state["templates"][("factory-r-homelab", "coder-v1")] == v1_template
     # session-mesh starts the live apps; the census only reads them.
-    assert state["policies"]["live-apps"]["bindings"] == [
-        {
-            "role": "editor",
-            "members": ["user:system:serviceaccount:session-mesh:ate-bridge"],
-        },
-        {
-            "role": "viewer",
-            "members": ["user:system:serviceaccount:factory:author-runner"],
-        },
-    ]
+    for atespace in ("live-apps", "bosun-apps"):
+        assert state["policies"][atespace]["bindings"] == [
+            {
+                "role": "editor",
+                "members": ["user:system:serviceaccount:session-mesh:ate-bridge"],
+            },
+            {
+                "role": "viewer",
+                "members": ["user:system:serviceaccount:factory:author-runner"],
+            },
+        ]
     # All 5 v2 templates were created with CLUSTER_DOMAIN expanded.
     for spec in mod.TEMPLATES:
         created = state["templates"][(spec.atespace, spec.name)]
         env_vals = {e["name"]: e["value"] for e in created["containers"][0]["env"]}
         assert not [v for v in env_vals.values() if "${CLUSTER_DOMAIN}" in v]
+        if spec.atespace == "bosun-apps":
+            assert not [n for n in env_vals if n.endswith("_URL")]
+            continue
         if spec.expected_cli is None:
             assert f".{mod.CLUSTER_DOMAIN}:8081/" in env_vals["LIVE_APP_LLM_URL"]
             continue
