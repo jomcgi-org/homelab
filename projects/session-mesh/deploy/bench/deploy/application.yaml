@@ -16,9 +16,9 @@ spec:
     helm:
       releaseName: run
       valuesObject:
-        enabled: false
+        enabled: true
         run: bench
-        runID: fifth
+        runID: sixth
   destination:
     server: https://kubernetes.default.svc
     namespace: session-mesh-bench
