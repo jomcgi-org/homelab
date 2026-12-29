@@ -882,6 +882,16 @@ def test_only_session_mesh_reaches_the_live_apps() -> None:
                 assert _router_refusal(policy, client, values, None) == 404
 
 
+def _factory_v2_provision_job(docs: list[dict]) -> dict:
+    (provision_job,) = [
+        d
+        for d in docs
+        if d["kind"] == "Job"
+        and d["metadata"]["name"].startswith("factory-v2-fork-provision-")
+    ]
+    return provision_job
+
+
 def test_router_rolls_out_on_config_change_before_provisioning() -> None:
     # Deployment/atenet-router mounts a static ConfigMap, so its pod template
     # carries the SHA-256 of config.yaml. ArgoCD then rolls out the new router
@@ -894,13 +904,7 @@ def test_router_rolls_out_on_config_change_before_provisioning() -> None:
         "homelab.jomcgi.dev/config-sha256"
     ]
     assert got == want
-    (provision_job,) = [
-        d
-        for d in docs
-        if d["kind"] == "Job"
-        and d["metadata"]["name"].startswith("factory-v2-fork-provision-")
-    ]
-    assert _wave(router) < _wave(provision_job)
+    assert _wave(router) < _wave(_factory_v2_provision_job(docs))
 
 
 def test_each_atespace_injects_only_its_own_labelled_secrets() -> None:
@@ -1522,6 +1526,17 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
     for key, ref in refs.items():
         assert ref.startswith(_FORK_IMAGES), key
         assert re.search(r"@sha256:[0-9a-f]{64}$", ref), key
+
+
+def test_v2_pool_hpas_sync_after_provisioning() -> None:
+    # The census needs the atespaces and actor grants before it can publish
+    # demand. An unhealthy HPA in an earlier wave blocks provisioning.
+    docs = _docs()
+    provision_job = _factory_v2_provision_job(docs)
+    for ns, pool in _V2_SYSTRAP_POOLS:
+        hpa = _one(docs, "HorizontalPodAutoscaler", pool)
+        assert hpa["metadata"]["namespace"] == ns
+        assert _wave(hpa) > _wave(provision_job), pool
 
 
 def test_pilot_systrap_replicas_are_ignored_by_argocd() -> None:

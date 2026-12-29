@@ -98,7 +98,7 @@ metadata:
   name: pilot-systrap
   namespace: substrate-pilot-systrap
   annotations:
-    argocd.argoproj.io/sync-wave: "3"
+    argocd.argoproj.io/sync-wave: "6"
 spec:
   scaleTargetRef:
     apiVersion: ate.dev/v1
