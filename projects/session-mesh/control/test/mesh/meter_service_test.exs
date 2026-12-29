@@ -105,7 +105,11 @@ defmodule Mesh.Meter.ServiceTest do
         {^request, grant} ->
           {{:ok, grant}, state}
 
-        nil when state.refuse or units > state.budget - spent ->
+        # Like a grant whose only slot is busy: it stops only new work.
+        nil when state.refuse == :new_work and not is_map_key(request, :incurred) ->
+          {{:error, :insufficient_funds}, state}
+
+        nil when state.refuse == true or units > state.budget - spent ->
           {{:error, :insufficient_funds}, state}
 
         nil ->
@@ -403,6 +407,17 @@ defmodule Mesh.Meter.ServiceTest do
     assert body =~ ~s(session_mesh_meter_overage_units_total{unit_kind="#{@cash}"} 750\n)
     assert body =~ ~s(session_mesh_meter_units_spent_total{unit_kind="#{@cash}"} 1750\n)
     assert body =~ "session_mesh_meter_overage_pending 0\n"
+  end
+
+  test "a limit on new work does not stop an overage charge", ctx do
+    admission = admit(ctx)
+    :ok = Ledger.refuse(ctx.ledger, :new_work)
+    assert {402, _} = post(ctx, :admit, call(%{request_id: "call-2"}))
+
+    settle = %{handle: admission["handle"], actual_units: 1_300}
+    assert {200, %{"overage_units" => 300}} = post(ctx, :settle, settle)
+    assert %{spent: 1_300, held: 0, open: 0} = totals(ctx)
+    assert charges(ctx) == []
   end
 
   test "a refused or lost overage charge survives a restart and lands once", ctx do

@@ -365,6 +365,8 @@ func TestPostgresRefillPrivileges(t *testing.T) {
 			t.Errorf("%s: %s: got %v, want permission denied", role, query, err)
 		}
 	}
+	const incurred = `SELECT * FROM factory_v2.broker_reserve_incurred('r','coder','none','worker','provider','model-1',1)`
+	denied("factory_v2_artifacts", incurred)
 	for _, role := range []string{"factory_mesh_meter", "factory_broker_accounting"} {
 		if _, err := pgtest.OpenAsRole(t, db, role).Exec(`SELECT factory_v2.mesh_meter_refill_accounts()`); err != nil {
 			t.Errorf("%s cannot refill: %v", role, err)
@@ -376,6 +378,9 @@ func TestPostgresRefillPrivileges(t *testing.T) {
 		var opened bool
 		if err := pgtest.OpenAsRole(t, db, role).QueryRow(`SELECT factory_v2.mesh_meter_ensure_user_account('homelab','live-apps',$1)`, role).Scan(&opened); err != nil || !opened {
 			t.Errorf("%s cannot open a user account: %t, %v", role, opened, err)
+		}
+		if _, err := pgtest.OpenAsRole(t, db, role).Exec(incurred); err != nil {
+			t.Errorf("%s cannot record incurred work: %v", role, err)
 		}
 	}
 	const move = `SELECT * FROM factory_v2.mesh_meter_move_budget('allocate','r','tenant=homelab/factory-pool','tenant=homelab/factory-pool/wi=x',1,'why','me')`

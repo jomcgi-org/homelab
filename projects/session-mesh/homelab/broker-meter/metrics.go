@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"path"
@@ -20,6 +21,7 @@ const scrapeTimeout = 3 * time.Second
 // request, a reservation or a token.
 type meterMetrics struct {
 	rpcs         *prometheus.CounterVec
+	refusals     *prometheus.CounterVec
 	tokens       *prometheus.CounterVec
 	refills      prometheus.Counter
 	scrapeErrors prometheus.Counter
@@ -31,6 +33,10 @@ func newMeterMetrics() *meterMetrics {
 			Name: "broker_meter_rpc_requests_total",
 			Help: "Meter RPCs by method and gRPC status code.",
 		}, []string{"method", "code"}),
+		refusals: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "broker_meter_refusals_total",
+			Help: "Reserve and Settle calls that a limit refused, by the limit.",
+		}, []string{"reason"}),
 		tokens: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "broker_meter_usage_tokens_total",
 			Help: "Tokens in committed usage events by model and kind. Cached tokens are part of the input tokens.",
@@ -51,12 +57,18 @@ func newMeterMetrics() *meterMetrics {
 			m.rpcs.WithLabelValues(method, c.String())
 		}
 	}
+	for _, r := range refusals {
+		m.refusals.WithLabelValues(string(r))
+	}
 	return m
 }
 
 func (m *meterMetrics) countRPC(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
 	resp, err := next(ctx, req)
 	m.rpcs.WithLabelValues(path.Base(info.FullMethod), status.Code(err).String()).Inc()
+	if refused := refusal(""); errors.As(err, &refused) {
+		m.refusals.WithLabelValues(string(refused)).Inc()
+	}
 	return resp, err
 }
 
@@ -77,7 +89,7 @@ func (m *meterMetrics) countTokens(events []UsageEnvelope) {
 
 func (m *meterMetrics) handler(store LedgerStore) http.Handler {
 	reg := prometheus.NewRegistry()
-	reg.MustRegister(m.rpcs, m.tokens, m.refills, m.scrapeErrors, ledgerCollector{store, m.scrapeErrors})
+	reg.MustRegister(m.rpcs, m.refusals, m.tokens, m.refills, m.scrapeErrors, ledgerCollector{store, m.scrapeErrors})
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {

@@ -2197,6 +2197,7 @@ minutes, until Prometheus has sent every firing alert again.
 | [SessionMeshMeterBudgetExhausted](https://factory-runbooks.jomcgi.dev/SessionMeshMeterBudgetExhausted) | [session-mesh](platform/prometheus/resources/rules/session-mesh.md) |
 | [SessionMeshMeterBudgetLow](https://factory-runbooks.jomcgi.dev/SessionMeshMeterBudgetLow) | [session-mesh](platform/prometheus/resources/rules/session-mesh.md) |
 | [SessionMeshMeterLedgerOutage](https://factory-runbooks.jomcgi.dev/SessionMeshMeterLedgerOutage) | [session-mesh](platform/prometheus/resources/rules/session-mesh.md) |
+| [SessionMeshMeterOveragePending](https://factory-runbooks.jomcgi.dev/SessionMeshMeterOveragePending) | [session-mesh](platform/prometheus/resources/rules/session-mesh.md) |
 | [SessionMeshMeterUsageBacklog](https://factory-runbooks.jomcgi.dev/SessionMeshMeterUsageBacklog) | [session-mesh](platform/prometheus/resources/rules/session-mesh.md) |
 | [SessionMeshOverloadHigh](https://factory-runbooks.jomcgi.dev/SessionMeshOverloadHigh) | [session-mesh](platform/prometheus/resources/rules/session-mesh.md) |
 | [SessionMeshRevocationCutSlow](https://factory-runbooks.jomcgi.dev/SessionMeshRevocationCutSlow) | [session-mesh](platform/prometheus/resources/rules/session-mesh.md) |

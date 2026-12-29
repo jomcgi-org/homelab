@@ -51,6 +51,7 @@ A route grant has no deadline, but a replica drops the grants of a writer that i
 `Mesh.Store.Route` checks each retirement under the same lock. It refuses another kind, another tenant, a lower generation, and an owner or generation that the caller did not expect. `Mesh.Ingress.Login` puts the owner and the generation of an alias in the handoff code and the cookie, and `Mesh.Ingress.ExtAuthz` compares them with the live grant on each request.
 A `Mesh.RouteSync` pull sends only later grants and retirements to a member that already got a full answer. A peer that does not name the owner's sequence gets everything. So does a peer whose pull lacks the incremental marker, because an earlier release does not track the grants that it missed.
 Spend uses replay-safe `Reserve` and `Settle` with disk-backed pre-dispatch attempts (`MESH-10`).
+A cost above its estimate becomes a second `Reserve` with `incurred` set. The provider has done that work, so a refusal saves nothing and only hides the cost. `broker-meter` therefore debits the budgets without a slot or an open turn grant.
 A service that calls the provider itself, such as `factory-broker`, admits and settles over HTTP. The replica that admits an attempt owns it in its journal, and the other replicas forward the settlement to it.
 
 The home cluster runs three MCP replicas for `factory-r-homelab`, `factory-r-homelab-review`, `factory-r-homelab-planner` and Bosun/Discord.

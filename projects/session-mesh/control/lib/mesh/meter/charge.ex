@@ -110,7 +110,9 @@ defmodule Mesh.Meter.Charge do
       requested_units: units,
       request_hash: charge.charge_id,
       bucket_pct: ctx.bucket_pct,
-      ttl_seconds: @ttl_s
+      ttl_seconds: @ttl_s,
+      # The caller can have ended, or its next call can hold its only slot.
+      incurred: true
     }
 
     with {:ok, token} <- ChargeToken.mint(claims, ctx.token_opts),

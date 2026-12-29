@@ -74,15 +74,26 @@ groups:
           graph: 'min(broker_meter_account_remaining_microdollars{path={{ printf "%q" $labels.path }}}) / 1e6'
           runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshMeterBudgetLow"
       - alert: SessionMeshMeterBudgetExhausted
-        expr: increase(broker_meter_rpc_requests_total{method="Reserve",code="ResourceExhausted"}[5m]) > 0
+        expr: sum(increase(broker_meter_refusals_total{reason="budget_account"}[5m])) > 0
         labels:
           severity: critical
         annotations:
-          summary: 'broker-meter refused {{ $value | printf "%.0f" }} reservations with ResourceExhausted in the last 5 minutes, above the threshold of 0'
-          action: "Compare the remaining budget of each account prefix with the limits of the turn grant and the charge token."
+          summary: 'broker-meter refused {{ $value | printf "%.0f" }} calls in the last 5 minutes because a tenant or atespace account is empty or missing, above the threshold of 0'
+          action: "Check the remaining budget of each account prefix, and look for an atespace without an account."
           threshold: "0"
-          graph: 'sum(increase(broker_meter_rpc_requests_total{method="Reserve",code="ResourceExhausted"}[5m]))'
+          graph: 'sum(increase(broker_meter_refusals_total{reason="budget_account"}[5m]))'
           runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshMeterBudgetExhausted"
+      - alert: SessionMeshMeterOveragePending
+        expr: max(session_mesh_meter_overage_pending) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $value }} charges on one session-mesh replica for a cost above its estimate have waited for the meter for 30 minutes, above the threshold of 0'
+          action: "Read the reason of the last refused reservation in the broker-meter log. The mesh tries each charge again, at least once per hour."
+          threshold: "0"
+          graph: "max(session_mesh_meter_overage_pending)"
+          runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshMeterOveragePending"
       - alert: SessionMeshMeterUsageBacklog
         expr: max(broker_meter_pending_usage_events) > 50
         for: 5m

@@ -1,0 +1,17 @@
+{
+  "graph": "max(session_mesh_meter_overage_pending)",
+  "check": "max(session_mesh_meter_overage_pending)",
+  "condition": "le",
+  "limit": 0,
+  "steps": "1. A provider call cost more than its estimate. The mesh keeps the rest in its journal and charges it as a second reservation. The meter has not accepted that reservation, so the recorded spend is too low.\n\n2. Read the reason. A line with incurred=true is such a charge.\nkubectl -n session-mesh logs deploy/broker-meter --since=2h | grep \"meter refused a reservation\"\n\n3. budget_account: follow SessionMeshMeterBudgetExhausted. user_account and envelope: the charge lands after the refill at 00:00 UTC.\n\n4. grant_not_found: the turn has no row in turn_grant, so the charge cannot land and the mesh never drops it. Nothing deletes these rows, so find what did and restore the row with a migration.\n\n5. No refusal in the log: compare the codes of broker_meter_rpc_requests_total for Reserve and Settle. For Unavailable, follow SessionMeshMeterLedgerOutage, and check that the migration mesh_meter_incurred has run.\n\nThe mesh tries again after 5 seconds and doubles the delay up to one hour. A restart of the replica starts with the short delay.",
+  "links": [
+    {
+      "label": "Session Mesh dashboard",
+      "url": "https://factory-grafana.jomcgi.dev/d/session-mesh"
+    },
+    {
+      "label": "session-mesh architecture",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/session-mesh/ARCHITECTURE.md"
+    }
+  ]
+}

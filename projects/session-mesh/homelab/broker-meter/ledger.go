@@ -45,7 +45,9 @@ type ledgerTx interface {
 	// ensureUserAccount opens the account of a user below an atespace. It
 	// reports false for an atespace without a default user budget.
 	ensureUserAccount(tenant, atespace, user string) (bool, error)
-	reserve(id string, actor actorjwt.Identity, provider, model string, micros int64) (string, error)
+	// reserve holds the units on the turn grant and returns its turn ID.
+	// Incurred work needs no slot and no open grant.
+	reserve(id string, actor actorjwt.Identity, provider, model string, micros int64, incurred bool) (string, error)
 	settle(id string, micros int64, uncertain bool) error
 	due(now time.Time) ([]string, error)
 	prune(now time.Time) error
@@ -128,7 +130,7 @@ func (t postgresTx) adjust(path string, delta int64) error {
 	// The statement does not name the column, so this binary can run before the
 	// migration that adds it.
 	if e := (*pq.Error)(nil); errors.As(err, &e) && e.Code == checkViolation {
-		return exhausted
+		return refusedAccount(path)
 	}
 	if err != nil {
 		return err
@@ -138,7 +140,7 @@ func (t postgresTx) adjust(path string, delta int64) error {
 		return err
 	}
 	if n != 1 {
-		return exhausted
+		return refusedAccount(path)
 	}
 	return nil
 }
@@ -153,15 +155,19 @@ func (t postgresTx) ensureUserAccount(tenant, atespace, user string) (bool, erro
 
 // Use the same SECURITY DEFINER functions as v2grants.Store. Its standalone
 // methods use separate connections and cannot participate in this transaction.
-func (t postgresTx) reserve(id string, actor actorjwt.Identity, provider, model string, micros int64) (string, error) {
+func (t postgresTx) reserve(id string, actor actorjwt.Identity, provider, model string, micros int64, incurred bool) (string, error) {
+	query := `SELECT allowed, reason, turn_id FROM factory_v2.broker_reserve_call($1,$2,$3,$4,$5,$6,$7)`
+	if incurred {
+		query = `SELECT allowed, reason, turn_id FROM factory_v2.broker_reserve_incurred($1,$2,$3,$4,$5,$6,$7)`
+	}
 	var allowed bool
-	var turnID string
-	if err := t.tx.QueryRowContext(t.ctx, `SELECT allowed, turn_id FROM factory_v2.broker_reserve_call($1,$2,$3,$4,$5,$6,$7)`,
-		id, actor.Atespace, actor.ActorUID, actor.ActorName, provider, model, micros).Scan(&allowed, &turnID); err != nil {
+	var reason, turnID string
+	if err := t.tx.QueryRowContext(t.ctx, query,
+		id, actor.Atespace, actor.ActorUID, actor.ActorName, provider, model, micros).Scan(&allowed, &reason, &turnID); err != nil {
 		return "", err
 	}
 	if !allowed {
-		return "", exhausted
+		return "", refusedGrant(reason)
 	}
 	return turnID, nil
 }

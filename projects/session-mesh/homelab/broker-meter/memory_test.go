@@ -33,6 +33,7 @@ type memoryTx struct {
 	reserves, active, limit int
 	closed                  []debit
 	deny                    bool
+	incurred                map[string]bool
 	refills                 []time.Time
 	refilled                int
 	refillErr               error
@@ -45,7 +46,7 @@ type memoryLedger struct {
 }
 
 func newMemoryLedger(c chargeClaims) *memoryLedger {
-	t := memoryTx{records: make(map[string]memoryRecord), available: make(map[string]int64)}
+	t := memoryTx{records: make(map[string]memoryRecord), available: make(map[string]int64), incurred: make(map[string]bool)}
 	for _, path := range prefixes(&c) {
 		t.available[path] = 1000
 	}
@@ -59,6 +60,7 @@ func (s *memoryLedger) update(_ context.Context, fn func(ledgerTx) error) error 
 	t := s.memoryTx
 	t.records = maps.Clone(t.records)
 	t.available = maps.Clone(t.available)
+	t.incurred = maps.Clone(t.incurred)
 	if err := fn(&t); err != nil {
 		return err
 	}
@@ -85,7 +87,7 @@ func (t *memoryTx) write(kind, id string, value any, retain time.Time, lease *ti
 
 func (t *memoryTx) adjust(path string, delta int64) error {
 	if available, ok := t.available[path]; !ok || available < delta {
-		return exhausted
+		return refusedAccount(path)
 	}
 	t.available[path] -= delta
 	return nil
@@ -104,17 +106,21 @@ func (t *memoryTx) ensureUserAccount(tenant, atespace, user string) (bool, error
 	return true, nil
 }
 
-func (t *memoryTx) reserve(_ string, id actorjwt.Identity, provider, model string, micros int64) (string, error) {
+func (t *memoryTx) reserve(rid string, id actorjwt.Identity, provider, model string, micros int64, incurred bool) (string, error) {
 	if t.reserveErr != nil {
 		return "", unavailable
 	}
-	if t.deny || (t.limit > 0 && t.active >= t.limit) {
-		return "", exhausted
+	if !incurred && (t.deny || (t.limit > 0 && t.active >= t.limit)) {
+		return "", refusal("concurrency_exceeded")
 	}
 	t.actor, t.provider, t.model = id, provider, model
 	t.total += micros
 	t.reserves++
-	t.active++
+	if incurred {
+		t.incurred[rid] = true
+	} else {
+		t.active++
+	}
 	return "t", nil
 }
 
@@ -123,7 +129,9 @@ func (t *memoryTx) settle(id string, micros int64, uncertain bool) error {
 		return unavailable
 	}
 	t.closed = append(t.closed, debit{id, micros, uncertain})
-	t.active--
+	if !t.incurred[id] {
+		t.active--
+	}
 	return nil
 }
 

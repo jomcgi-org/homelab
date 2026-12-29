@@ -12,6 +12,7 @@ go_library(
         "ledger.go",
         "main.go",
         "metrics.go",
+        "refusal.go",
     ],
     embedsrcs = ["schema.sql"],
     importpath = "github.com/jomcgi/homelab/projects/session-mesh/homelab/broker-meter",
