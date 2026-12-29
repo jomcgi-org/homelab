@@ -35,6 +35,11 @@ _CLAUDE_SEED_IMAGE = (
     "2026.12.28.22.50.53-fdf38516d"
     "@sha256:6796ad21bc862c950d8e348a201266d6a88aaaa2286a02d938487ce0ccf1d4c2"
 )
+_REVIEWER_CLAUDE_SEED_IMAGE = (
+    "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:"
+    "2026.12.29.01.49.01-bd26542fe"
+    "@sha256:8807e2ffc8eeac7e509c5e8961971f22c2c115efd59fcec4e6ea17f2d989321d"
+)
 _LIVE_APP_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/live-app:"
     "2026.12.27.21.21.34-5cb4aedce"
@@ -44,7 +49,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-27"
+_PROVISION_JOB = "factory-v2-fork-provision-28"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -160,9 +165,9 @@ def _pool(filename: str, pool_name: str) -> dict:
         (
             "reviewer-v2-claude",
             "factory-r-homelab-review",
-            "reviewer-v2-claude-r12",
+            "reviewer-v2-claude-r13",
             "reviewer-v2",
-            _CLAUDE_SEED_IMAGE,
+            _REVIEWER_CLAUDE_SEED_IMAGE,
         ),
         (
             "pilot-systrap-v2",
@@ -1108,7 +1113,10 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
     mod.ate = fake_ate
     mod.apply(_HERE, tmp_path)
 
-    # Only retired r1 templates may ever be deleted; v1 templates are untouched.
+    assert (
+        "factory-r-homelab-review",
+        "reviewer-v2-claude-r12",
+    ) in mod.RETIRED_TEMPLATES
     assert all(
         (c[c.index("-a") + 1], c[2]) in mod.RETIRED_TEMPLATES
         for c in calls
@@ -1173,7 +1181,7 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
         ("factory-r-homelab", "seed-coder-v2-r12"),
         ("factory-r-homelab", "seed-coder-v2-claude-r12"),
         ("factory-r-homelab-review", "seed-reviewer-v2-r12"),
-        ("factory-r-homelab-review", "seed-reviewer-v2-claude-r12"),
+        ("factory-r-homelab-review", "seed-reviewer-v2-claude-r13"),
     }
     assert all(count == 2 for count in state["seed_polls"].values())
 

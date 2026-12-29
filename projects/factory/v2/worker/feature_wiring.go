@@ -41,7 +41,7 @@ func homelabWorkItem(project, issueKey string, issueID int64, title string) work
 		AuthorCLI:        "codex",
 		AuthorModel:      "gpt-6.3-astra",
 		ReviewerAtespace: "factory-r-homelab-review",
-		ReviewerTemplate: "reviewer-v2-claude-r12",
+		ReviewerTemplate: "reviewer-v2-claude-r13",
 		ReviewerPool:     "reviewer-v2",
 		ReviewerCLI:      "claude",
 		ReviewerModel:    "claude-sonnet-5-5",

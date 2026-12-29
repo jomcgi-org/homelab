@@ -251,7 +251,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab-review",
-        name="reviewer-v2-claude-r12",
+        name="reviewer-v2-claude-r13",
         workload="reviewer-v2",
         filename="reviewer-v2-claude",
         fork=True,
@@ -578,6 +578,7 @@ RETIRED_TEMPLATES: tuple[tuple[str, str], ...] = (
     ("factory-r-homelab-review", "reviewer-v2-r11"),
     ("factory-r-homelab-review", "reviewer-v2-claude-r11"),
     ("pilot-systrap", "pilot-systrap-v2-r11"),
+    ("factory-r-homelab-review", "reviewer-v2-claude-r12"),
     ("factory-r-homelab-planner", "planner-v2"),
     ("factory-intsec", "intsec-v2"),
     ("live-apps", "live-app-r1"),
