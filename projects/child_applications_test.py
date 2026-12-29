@@ -29,18 +29,19 @@ def test_inference_receives_approved_pull_item(rendered):
     assert helm["valuesObject"]["pullCredentialItem"] == item
 
 
-def test_nativelink_hpas_own_worker_replicas(rendered):
+def test_nativelink_hpa_owns_worker_replicas(rendered):
     resources = {(doc["kind"], doc["metadata"]["name"]): doc for doc in rendered}
     app = resources["Application", "nativelink"]["spec"]
     assert "RespectIgnoreDifferences=true" in app["syncPolicy"]["syncOptions"]
-    for name in ("nativelink-worker", "nativelink-worker-trusted"):
-        assert {
+    assert [d for d in app["ignoreDifferences"] if d["kind"] == "Deployment"] == [
+        {
             "group": "apps",
             "kind": "Deployment",
-            "name": name,
+            "name": "nativelink-worker",
             "namespace": "nativelink",
             "jsonPointers": ["/spec/replicas"],
-        } in app["ignoreDifferences"]
+        }
+    ]
 
 
 def test_rendered_children_survive_parent_prune_and_delete(rendered):

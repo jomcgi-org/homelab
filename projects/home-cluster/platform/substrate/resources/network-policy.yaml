@@ -448,8 +448,8 @@ spec:
         - ports:
             - port: "8888"
               protocol: TCP
-    # NativeLink in-cluster RBE gRPC endpoints for bazel-rbe actors (HOME-2496):
-    # 50051 = read-only AC for untrusted PR runners, 50052 = writable AC for trusted tagRefresh.
+    # NativeLink in-cluster RBE gRPC endpoint for bazel-rbe actors (HOME-2496).
+    # Every actor reads the Action Cache on 50051. Only workers write it (50052).
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: nativelink
@@ -457,8 +457,6 @@ spec:
       toPorts:
         - ports:
             - port: "50051"
-              protocol: TCP
-            - port: "50052"
               protocol: TCP
     # Bazel Remote Asset pull-through cache (bb-remote-asset, :8981 gRPC),
     # Zot OCI pull-through mirror (oci-mirror, :5000 HTTP), and Athens Go

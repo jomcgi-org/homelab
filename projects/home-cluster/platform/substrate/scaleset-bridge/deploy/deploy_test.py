@@ -114,9 +114,9 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     # CronJob bazel-weekly-rebase does the rebase. These are safety nets.
     assert values["tagRefresh"]["maxChainDepth"] == 500
     assert values["tagRefresh"]["maxBaseAge"] == "168h"
-    assert values["tagRefresh"]["extraEnv"] == {
-        "NATIVELINK_ENDPOINT": "grpc://nativelink-trusted.nativelink.svc:50052",
-    }
+    # tagRefresh is an ordinary NativeLink client: the workers write the cache.
+    assert values["tagRefresh"]["extraEnv"] == values["runners"]["extraEnv"]
+    assert values["tagRefresh"]["egress"]["httpRules"] == values["egress"]["httpRules"]
     assert "rbe" not in values["tagRefresh"]
     assert values["tagRefresh"]["coldQueue"] == {
         "enabled": True,

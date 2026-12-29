@@ -1612,25 +1612,20 @@ def test_code_runner_template_digest_and_ateapi_fork_flags() -> None:
         ],
         "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
     } in egress
-    # atenet-egress allows nativelink/nativelink:50051 (read-only PR AC) and :50052 (trusted tagRefresh AC).
-    assert {
-        "toEndpoints": [
-            {
-                "matchLabels": {
-                    "k8s:io.kubernetes.pod.namespace": "nativelink",
-                    "app.kubernetes.io/name": "nativelink",
-                }
-            }
-        ],
-        "toPorts": [
-            {
-                "ports": [
-                    {"port": "50051", "protocol": "TCP"},
-                    {"port": "50052", "protocol": "TCP"},
-                ]
-            }
-        ],
-    } in egress
+    # atenet-egress reaches nativelink on :50051 (read-only AC) only, never the
+    # writable AC (:50052) or the WorkerApi (:50062).
+    nativelink = {
+        "matchLabels": {
+            "k8s:io.kubernetes.pod.namespace": "nativelink",
+            "app.kubernetes.io/name": "nativelink",
+        }
+    }
+    assert [r for r in egress if nativelink in r.get("toEndpoints", [])] == [
+        {
+            "toEndpoints": [nativelink],
+            "toPorts": [{"ports": [{"port": "50051", "protocol": "TCP"}]}],
+        }
+    ]
     # atenet-egress allows S3 pull-through caches bb-remote-asset:8981, oci-mirror:5000, and athens:3000.
     assert {
         "toEndpoints": [

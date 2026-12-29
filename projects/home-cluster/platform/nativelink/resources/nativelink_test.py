@@ -52,7 +52,6 @@ def test_kustomize_renders_expected_resources(rendered):
     assert ("RoleBinding", "garage-init") in objs
     assert ("Deployment", "nativelink") in objs
     assert ("Deployment", "nativelink-worker") in objs
-    assert ("Deployment", "nativelink-worker-trusted") in objs
     assert ("Deployment", "bb-remote-asset") in objs
     assert ("Deployment", "oci-mirror") in objs
     assert ("Deployment", "athens") in objs
@@ -63,19 +62,28 @@ def test_kustomize_renders_expected_resources(rendered):
     assert ("Service", "nativelink") in objs
     assert ("Service", "nativelink-trusted") in objs
     assert ("Service", "nativelink-asset") in objs
-    assert ("Service", "nativelink-worker-api") in objs
     assert ("Service", "nativelink-pr-worker-api") in objs
     assert ("Service", "bb-remote-asset") in objs
     assert ("Service", "oci-mirror") in objs
     assert ("Service", "athens") in objs
     assert ("CiliumNetworkPolicy", "nativelink") in objs
     assert ("CiliumNetworkPolicy", "nativelink-worker") in objs
-    assert ("CiliumNetworkPolicy", "nativelink-worker-trusted") in objs
     assert ("CiliumNetworkPolicy", "bb-remote-asset") in objs
     assert ("CiliumNetworkPolicy", "oci-mirror") in objs
     assert ("CiliumNetworkPolicy", "athens") in objs
     assert ("ResourceQuota", "nativelink") in objs
     assert ("LimitRange", "nativelink") in objs
+
+
+def test_one_worker_pool_serves_every_client(rendered):
+    # The retired trusted pool and its WorkerApi must not come back by name.
+    names = {doc["metadata"]["name"] for doc in rendered}
+    assert not names & {"nativelink-worker-trusted", "nativelink-worker-api"}
+    assert [
+        doc["spec"]["scaleTargetRef"]["name"]
+        for doc in rendered
+        if doc["kind"] == "HorizontalPodAutoscaler"
+    ] == ["nativelink-worker"]
 
 
 def test_namespace_enforces_pod_security_restricted(rendered):
@@ -91,7 +99,6 @@ def test_workloads_are_digest_pinned_and_restricted(rendered):
     for key in (
         ("Deployment", "nativelink"),
         ("Deployment", "nativelink-worker"),
-        ("Deployment", "nativelink-worker-trusted"),
         ("Deployment", "bb-remote-asset"),
         ("Deployment", "oci-mirror"),
         ("Deployment", "athens"),
@@ -109,7 +116,7 @@ def test_workloads_are_digest_pinned_and_restricted(rendered):
                     {"key": "factory.jomcgi.dev/bazel-rbe", "operator": "DoesNotExist"}
                 ]
             }
-            if key[1] in ("nativelink-worker", "nativelink-worker-trusted"):
+            if key[1] == "nativelink-worker":
                 required = "requiredDuringSchedulingIgnoredDuringExecution"
                 assert affinity["nodeAffinity"][required] == {
                     "nodeSelectorTerms": [term]
@@ -156,7 +163,7 @@ def test_services_never_use_nodeport(rendered):
             assert doc["spec"].get("type", "ClusterIP") == "ClusterIP"
 
 
-def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
+def test_server_and_worker_configs_enforce_lru_caps_and_cas_verify(
     rendered,
 ):
     config_maps = {
@@ -172,8 +179,8 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
     }
     data = config_maps["nativelink-config"]["data"]
     server_cfg = data["server.json5"]
-    pr_worker_cfg = data["worker.json5"]
-    trusted_worker_cfg = data["worker-trusted.json5"]
+    worker_cfg = data["worker.json5"]
+    assert set(data) == {"server.json5", "worker.json5"}
 
     server = _config(server_cfg)
     stores = {store["name"]: store for store in server["stores"]}
@@ -205,12 +212,7 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
     assert {
         scheduler["name"]: scheduler["simple"]["allocation_strategy"]
         for scheduler in server["schedulers"]
-    } == {"TRUSTED_SCHEDULER": "least_loaded", "PR_SCHEDULER": "least_loaded"}
-    assert "read_only: true" in server_cfg
-    assert "0.0.0.0:50052" in server_cfg
-    assert "0.0.0.0:50053" in server_cfg
-    assert "0.0.0.0:50061" in server_cfg
-    assert "0.0.0.0:50062" in server_cfg
+    } == {"MAIN_SCHEDULER": "least_loaded"}
     # Garage S3 fast_slow tiering for large CAS_MAIN_STORE blobs and AC_ASSET_STORE.
     assert "experimental_cloud_object_store" in server_cfg
     assert 'provider: "aws"' in server_cfg
@@ -251,53 +253,92 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
     }
     assert all(r["onDemand"] is True and r["tlsVerify"] is True for r in sync_regs)
 
-    for cfg, cas_limit in (
-        (pr_worker_cfg, 4 * 1024**3),
-        (trusted_worker_cfg, 3 * 1024**3),
-    ):
-        for prop in (
-            "cpu_count",
-            "OSFamily",
-            "Arch",
-            "container-image",
-            "dockerNetwork",
-        ):
-            assert prop in server_cfg
-            assert prop in cfg
-        worker = _config(cfg)
-        local = worker["workers"][0]["local"]
-        assert local["max_inflight_tasks"] == 8
-        assert local["max_concurrent_input_downloads"] == 128
-        stores = {store["name"]: store for store in worker["stores"]}
-        fast = stores[local["cas_fast_slow_store"]]["fast_slow"]["fast"]
-        assert fast["filesystem"]["eviction_policy"]["max_bytes"] == cas_limit
-        assert 'values: ["off"]' in cfg
-        assert 'values: ["off", ""]' not in cfg
+    for prop in ("cpu_count", "OSFamily", "Arch", "container-image", "dockerNetwork"):
+        assert prop in server_cfg
+        assert prop in worker_cfg
+    worker = _config(worker_cfg)
+    local = worker["workers"][0]["local"]
+    assert local["max_inflight_tasks"] == 8
+    assert local["max_concurrent_input_downloads"] == 128
+    worker_stores = {store["name"]: store for store in worker["stores"]}
+    fast = worker_stores[local["cas_fast_slow_store"]]["fast_slow"]["fast"]
+    assert fast["filesystem"]["eviction_policy"]["max_bytes"] == 4 * 1024**3
+    assert 'values: ["off"]' in worker_cfg
+    assert 'values: ["off", ""]' not in worker_cfg
 
-    # PR workers must never point at :50052, :50061, or upload ActionResults.
-    pr_worker_code = "\n".join(
-        line
-        for line in pr_worker_cfg.splitlines()
-        if not line.lstrip().startswith("//")
+
+def _nativelink_config(rendered, name):
+    config_map = next(
+        doc
+        for doc in rendered
+        if doc["kind"] == "ConfigMap"
+        and doc["metadata"]["name"].startswith("nativelink-config-")
     )
-    assert "grpc://nativelink:50051" in pr_worker_code
-    assert "grpc://nativelink-pr-worker-api:50062" in pr_worker_code
-    assert "50052" not in pr_worker_code
-    assert "50061" not in pr_worker_code
-    assert 'upload_ac_results_strategy: "never"' in pr_worker_code
-    assert "ac_store" not in pr_worker_code
-
-    # Trusted workers serve TRUSTED_SCHEDULER (:50061) and write AC (:50052).
-    assert "grpc://nativelink-trusted:50052" in trusted_worker_cfg
-    assert "grpc://nativelink-worker-api:50061" in trusted_worker_cfg
-    assert 'ac_store: "GRPC_AC_STORE"' in trusted_worker_cfg
+    return _config(config_map["data"][name])
 
 
-def test_network_policies_isolate_pr_workers_from_trusted_ac_and_scheduler(rendered):
+def test_only_the_worker_port_writes_the_shared_action_cache(rendered):
+    server = _nativelink_config(rendered, "server.json5")
+    services = {
+        s["listener"]["http"]["socket_address"]: s["services"]
+        for s in server["servers"]
+    }
+    assert set(services) == {
+        "0.0.0.0:50051",
+        "0.0.0.0:50052",
+        "0.0.0.0:50053",
+        "0.0.0.0:50062",
+    }
+    # Clients read results and execute on :50051. They never upload a result.
+    client = services["0.0.0.0:50051"]
+    assert client["ac"] == [
+        {"instance_name": "", "ac_store": "AC_MAIN_STORE", "read_only": True}
+    ]
+    assert client["execution"][0]["scheduler"] == "MAIN_SCHEDULER"
+    # :50052 writes the same store and offers no other API.
+    assert services["0.0.0.0:50052"] == {
+        "ac": [{"instance_name": "", "ac_store": "AC_MAIN_STORE", "read_only": False}],
+        "health": {},
+    }
+    writers = {
+        address
+        for address, service in services.items()
+        for ac in service.get("ac", [])
+        if ac["ac_store"] == "AC_MAIN_STORE" and not ac.get("read_only")
+    }
+    assert writers == {"0.0.0.0:50052"}
+    assert services["0.0.0.0:50062"] == {
+        "worker_api": {"scheduler": "MAIN_SCHEDULER"},
+        "health": {},
+    }
+
+
+def test_worker_uploads_action_results_to_the_worker_port(rendered):
+    worker = _nativelink_config(rendered, "worker.json5")
+    grpc = {
+        store["name"]: (
+            store["grpc"]["store_type"],
+            [endpoint["address"] for endpoint in store["grpc"]["endpoints"]],
+        )
+        for store in worker["stores"]
+        if "grpc" in store
+    }
+    assert grpc == {
+        "GRPC_CAS_STORE": ("cas", ["grpc://nativelink:50051"]),
+        "GRPC_AC_STORE": ("ac", ["grpc://nativelink-trusted:50052"]),
+    }
+    local = worker["workers"][0]["local"]
+    assert local["worker_api_endpoint"] == {
+        "uri": "grpc://nativelink-pr-worker-api:50062"
+    }
+    # Without a strategy, NativeLink uploads the results of successful actions only.
+    assert local["upload_action_result"] == {"ac_store": "GRPC_AC_STORE"}
+
+
+def test_network_policies_admit_only_workers_to_the_writable_ac(rendered):
     objs = _by_kind_name(rendered)
     server_np = objs["CiliumNetworkPolicy", "nativelink"]["spec"]
-    pr_worker_np = objs["CiliumNetworkPolicy", "nativelink-worker"]["spec"]
-    trusted_worker_np = objs["CiliumNetworkPolicy", "nativelink-worker-trusted"]["spec"]
+    worker_np = objs["CiliumNetworkPolicy", "nativelink-worker"]["spec"]
 
     assert server_np["egress"] == [
         {
@@ -324,33 +365,13 @@ def test_network_policies_isolate_pr_workers_from_trusted_ac_and_scheduler(rende
             )
         ]
 
-    # :50052 (writable AC + TRUSTED_SCHEDULER) must admit only trusted workers
-    # and atenet-egress (never PR workers or generic nativelink-client pods).
-    port_50052 = _ingress_rules_for_port("50052")
-    assert len(port_50052) == 1
-    assert port_50052[0]["fromEndpoints"] == [
-        {"matchLabels": {"app.kubernetes.io/name": "nativelink-worker-trusted"}},
-        {
-            "matchLabels": {
-                "k8s:io.kubernetes.pod.namespace": "ate-system",
-                "app": "atenet-egress",
-            }
-        },
-    ]
-
-    # :50061 (TRUSTED_SCHEDULER WorkerApi) admits trusted workers only.
-    port_50061 = _ingress_rules_for_port("50061")
-    assert len(port_50061) == 1
-    assert port_50061[0]["fromEndpoints"] == [
-        {"matchLabels": {"app.kubernetes.io/name": "nativelink-worker-trusted"}}
-    ]
-
-    # :50062 (PR_SCHEDULER WorkerApi) admits PR workers only.
-    port_50062 = _ingress_rules_for_port("50062")
-    assert len(port_50062) == 1
-    assert port_50062[0]["fromEndpoints"] == [
-        {"matchLabels": {"app.kubernetes.io/name": "nativelink-worker"}}
-    ]
+    # The writable AC (:50052) and the WorkerApi (:50062) admit worker pods only:
+    # no atenet-egress (sandbox actors), no session forwarder and no client label.
+    worker_only = [{"matchLabels": {"app.kubernetes.io/name": "nativelink-worker"}}]
+    for port in ("50052", "50062"):
+        rules = _ingress_rules_for_port(port)
+        assert [rule["fromEndpoints"] for rule in rules] == [worker_only], port
+    assert _ingress_rules_for_port("50061") == []
 
     # :50053 (internal Remote Asset CAS + AC_ASSET_STORE) admits bb-remote-asset only.
     port_50053 = _ingress_rules_for_port("50053")
@@ -359,8 +380,8 @@ def test_network_policies_isolate_pr_workers_from_trusted_ac_and_scheduler(rende
         {"matchLabels": {"app.kubernetes.io/name": "bb-remote-asset"}}
     ]
 
-    # :50051 (public read-only AC + PR_SCHEDULER) admits PR workers, the
-    # session forwarder and egress.
+    # :50051 (read-only AC + MAIN_SCHEDULER) admits workers, the session
+    # forwarder and egress.
     port_50051 = _ingress_rules_for_port("50051")
     assert len(port_50051) == 1
     assert {
@@ -379,32 +400,17 @@ def test_network_policies_isolate_pr_workers_from_trusted_ac_and_scheduler(rende
         {"ports": [{"port": "50051", "protocol": "TCP"}]}
     ]
 
-    # PR worker egress is strictly :50051 + :50062 (no :50052, no :50061).
-    assert "ingress" not in pr_worker_np
-    assert pr_worker_np["egress"] == [
+    # Worker egress is strictly the client port, the writable AC and the WorkerApi.
+    assert "ingress" not in worker_np
+    assert worker_np["egress"] == [
         {
             "toEndpoints": [{"matchLabels": {"app.kubernetes.io/name": "nativelink"}}],
             "toPorts": [
                 {
                     "ports": [
                         {"port": "50051", "protocol": "TCP"},
-                        {"port": "50062", "protocol": "TCP"},
-                    ]
-                }
-            ],
-        }
-    ]
-
-    # Trusted worker egress is strictly :50052 + :50061.
-    assert "ingress" not in trusted_worker_np
-    assert trusted_worker_np["egress"] == [
-        {
-            "toEndpoints": [{"matchLabels": {"app.kubernetes.io/name": "nativelink"}}],
-            "toPorts": [
-                {
-                    "ports": [
                         {"port": "50052", "protocol": "TCP"},
-                        {"port": "50061", "protocol": "TCP"},
+                        {"port": "50062", "protocol": "TCP"},
                     ]
                 }
             ],
@@ -428,19 +434,16 @@ def test_server_uses_recreate_and_dedicated_retained_cache_pvc(rendered):
 
 def test_worker_init_container_forces_overwrite_on_restart(rendered):
     objs = _by_kind_name(rendered)
-    for name in ("nativelink-worker", "nativelink-worker-trusted"):
-        worker = objs["Deployment", name]
-        init_containers = worker["spec"]["template"]["spec"]["initContainers"]
-        copy_init = next(c for c in init_containers if c["name"] == "copy-nativelink")
-        assert copy_init.get("command") == ["/bin/cp"]
-        args = copy_init.get("args", [])
-        assert "/bin/nativelink" in args
-        assert "/opt/nativelink/nativelink" in args
-        flags = "".join(
-            a[1:] for a in args if a.startswith("-") and not a.startswith("--")
-        )
-        assert "L" in flags, "must dereference /bin/nativelink symlink"
-        assert "f" in flags, "must unlink read-only binary on pod sandbox restart"
+    worker = objs["Deployment", "nativelink-worker"]
+    init_containers = worker["spec"]["template"]["spec"]["initContainers"]
+    copy_init = next(c for c in init_containers if c["name"] == "copy-nativelink")
+    assert copy_init.get("command") == ["/bin/cp"]
+    args = copy_init.get("args", [])
+    assert "/bin/nativelink" in args
+    assert "/opt/nativelink/nativelink" in args
+    flags = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
+    assert "L" in flags, "must dereference /bin/nativelink symlink"
+    assert "f" in flags, "must unlink read-only binary on pod sandbox restart"
 
 
 def _parse_gi(value: str) -> float:
@@ -457,15 +460,9 @@ def _parse_cpu(value: str) -> float:
     return float(value)
 
 
-@pytest.mark.parametrize(
-    "name, minimum, maximum, up, down, window",
-    [
-        ("nativelink-worker", 2, 4, 2, 1, 600),
-        ("nativelink-worker-trusted", 1, 2, 1, 1, 300),
-    ],
-)
-def test_worker_autoscaling(rendered, name, minimum, maximum, up, down, window):
+def test_worker_autoscaling(rendered):
     objs = _by_kind_name(rendered)
+    name = "nativelink-worker"
     deployment = objs["Deployment", name]
     hpa = objs["HorizontalPodAutoscaler", name]
     assert hpa["apiVersion"] == "autoscaling/v2"
@@ -480,8 +477,8 @@ def test_worker_autoscaling(rendered, name, minimum, maximum, up, down, window):
         "kind": "Deployment",
         "name": name,
     }
-    assert deployment["spec"]["replicas"] == spec["minReplicas"] == minimum
-    assert spec["maxReplicas"] == maximum
+    assert deployment["spec"]["replicas"] == spec["minReplicas"] == 2
+    assert spec["maxReplicas"] == 6
     assert spec["metrics"] == [
         {
             "type": "Resource",
@@ -493,84 +490,68 @@ def test_worker_autoscaling(rendered, name, minimum, maximum, up, down, window):
     ]
     assert spec["behavior"]["scaleUp"] == {
         "stabilizationWindowSeconds": 0,
-        "policies": [{"type": "Pods", "value": up, "periodSeconds": 15}],
+        "policies": [{"type": "Pods", "value": 2, "periodSeconds": 15}],
     }
     assert spec["behavior"]["scaleDown"] == {
-        "stabilizationWindowSeconds": window,
-        "policies": [{"type": "Pods", "value": down, "periodSeconds": 60}],
+        "stabilizationWindowSeconds": 600,
+        "policies": [{"type": "Pods", "value": 1, "periodSeconds": 60}],
     }
 
 
 def test_worker_spread_and_memory_volumes(rendered):
     objs = _by_kind_name(rendered)
-    pr_worker = objs["Deployment", "nativelink-worker"]
-    trusted_worker = objs["Deployment", "nativelink-worker-trusted"]
-    config_map = next(
-        d
-        for d in rendered
-        if d["kind"] == "ConfigMap"
-        and d["metadata"]["name"].startswith("nativelink-config-")
-    )
-    for worker, cfg, request, limit, work_gi in (
-        (pr_worker, "worker.json5", "6Gi", "18Gi", 14),
-        (trusted_worker, "worker-trusted.json5", "5Gi", "16Gi", 12),
-    ):
-        rolling = worker["spec"]["strategy"]["rollingUpdate"]
-        assert rolling == {"maxSurge": 1, "maxUnavailable": 0}
+    worker = objs["Deployment", "nativelink-worker"]
+    rolling = worker["spec"]["strategy"]["rollingUpdate"]
+    assert rolling == {"maxSurge": 1, "maxUnavailable": 0}
 
-        pod_spec = worker["spec"]["template"]["spec"]
-        assert pod_spec["terminationGracePeriodSeconds"] == 300
-        spread = pod_spec["topologySpreadConstraints"]
-        assert len(spread) == 1
-        assert spread[0]["maxSkew"] == 1
-        assert spread[0]["topologyKey"] == "kubernetes.io/hostname"
-        assert spread[0]["whenUnsatisfiable"] == "DoNotSchedule"
-        assert spread[0]["labelSelector"] == worker["spec"]["selector"]
+    pod_spec = worker["spec"]["template"]["spec"]
+    assert pod_spec["terminationGracePeriodSeconds"] == 300
+    spread = pod_spec["topologySpreadConstraints"]
+    assert len(spread) == 1
+    assert spread[0]["maxSkew"] == 1
+    assert spread[0]["topologyKey"] == "kubernetes.io/hostname"
+    assert spread[0]["whenUnsatisfiable"] == "DoNotSchedule"
+    assert spread[0]["labelSelector"] == worker["spec"]["selector"]
 
-        assert not pod_spec.get("shareProcessNamespace")
-        worker_container = pod_spec["containers"][0]
-        assert worker_container["resources"] == {
-            "requests": {"cpu": "1", "memory": request},
-            "limits": {"cpu": "10", "memory": limit},
-        }
-        worker_cmd = " ".join(worker_container["command"])
-        assert "/var/lib/nativelink/work" in worker_cmd
-        assert "/tmp/rbe-tmp" in worker_cmd
-        assert "0o755" in worker_cmd
-        assert "os.waitpid(-1, 0)" in worker_cmd
-        assert "/opt/nativelink/nativelink" in worker_cmd
-        worker_env = {e["name"]: e["value"] for e in worker_container["env"]}
-        assert worker_env["TMPDIR"] == "/tmp/rbe-tmp"
+    assert not pod_spec.get("shareProcessNamespace")
+    worker_container = pod_spec["containers"][0]
+    assert worker_container["resources"] == {
+        "requests": {"cpu": "1", "memory": "6Gi"},
+        "limits": {"cpu": "10", "memory": "18Gi"},
+    }
+    worker_cmd = " ".join(worker_container["command"])
+    assert "/var/lib/nativelink/work" in worker_cmd
+    assert "/tmp/rbe-tmp" in worker_cmd
+    assert "0o755" in worker_cmd
+    assert "os.waitpid(-1, 0)" in worker_cmd
+    assert "/opt/nativelink/nativelink" in worker_cmd
+    worker_env = {e["name"]: e["value"] for e in worker_container["env"]}
+    assert worker_env["TMPDIR"] == "/tmp/rbe-tmp"
 
-        worker_mounts = {m["mountPath"]: m for m in worker_container["volumeMounts"]}
-        assert worker_mounts["/var/tmp"] == {
-            "name": "tmp",
-            "mountPath": "/var/tmp",
-            "subPath": "var-tmp",
-        }
+    worker_mounts = {m["mountPath"]: m for m in worker_container["volumeMounts"]}
+    assert worker_mounts["/var/tmp"] == {
+        "name": "tmp",
+        "mountPath": "/var/tmp",
+        "subPath": "var-tmp",
+    }
 
-        vols = {v["name"]: v for v in pod_spec["volumes"]}
-        assert _parse_gi(vols["work"]["emptyDir"]["sizeLimit"]) == work_gi
-        # content.exec can double the CAS outside max_bytes. Leave at least
-        # 6 GiB of the volume and 1 GiB of memory per action beyond it.
-        config = _config(config_map["data"][cfg])
-        fast = config["stores"][-1]["fast_slow"]["fast"]["filesystem"]
-        cas_gi = 2 * fast["eviction_policy"]["max_bytes"] / 1024**3
-        tasks = config["workers"][0]["local"]["max_inflight_tasks"]
-        assert work_gi - cas_gi >= 6
-        assert _parse_gi(limit) - cas_gi >= tasks
-        assert _parse_gi(vols["tmp"]["emptyDir"]["sizeLimit"]) <= 2.0
-        assert vols["tmp"]["emptyDir"]["medium"] == "Memory"
-        assert _parse_gi(vols["nativelink-bin"]["emptyDir"]["sizeLimit"]) <= 0.125
-        assert vols["nativelink-bin"]["emptyDir"]["medium"] == "Memory"
-
+    vols = {v["name"]: v for v in pod_spec["volumes"]}
+    assert _parse_gi(vols["work"]["emptyDir"]["sizeLimit"]) == 14
+    # content.exec can double the CAS outside max_bytes. Leave at least
+    # 6 GiB of the volume and 1 GiB of memory per action beyond it.
+    config = _nativelink_config(rendered, "worker.json5")
+    fast = config["stores"][-1]["fast_slow"]["fast"]["filesystem"]
+    cas_gi = 2 * fast["eviction_policy"]["max_bytes"] / 1024**3
+    tasks = config["workers"][0]["local"]["max_inflight_tasks"]
+    assert 14 - cas_gi >= 6
+    assert 18 - cas_gi >= tasks
+    assert _parse_gi(vols["tmp"]["emptyDir"]["sizeLimit"]) <= 2.0
+    assert vols["tmp"]["emptyDir"]["medium"] == "Memory"
+    assert _parse_gi(vols["nativelink-bin"]["emptyDir"]["sizeLimit"]) <= 0.125
+    assert vols["nativelink-bin"]["emptyDir"]["medium"] == "Memory"
     assert (
-        'work_directory: "/var/lib/nativelink/work/run"'
-        in config_map["data"]["worker.json5"]
-    )
-    assert (
-        'work_directory: "/var/lib/nativelink/work/run"'
-        in config_map["data"]["worker-trusted.json5"]
+        config["workers"][0]["local"]["work_directory"]
+        == "/var/lib/nativelink/work/run"
     )
 
 
@@ -601,7 +582,7 @@ def test_deployments_fit_namespace_quota_during_rollout(rendered):
             replicas += surge
         if name in maxima:
             # Terminating pods still count against quota outside maxSurge.
-            # Reserve space for two workers per pool to finish active actions.
+            # Reserve space for two workers to finish active actions.
             replicas += 2
         totals["pods"] += replicas
         pod = spec["template"]["spec"]

@@ -1,4 +1,4 @@
-// NativeLink v1.10.3 CAS + AC + isolated TRUSTED/PR schedulers + S3 tiering
+// NativeLink v1.10.3 CAS + shared AC + one scheduler + S3 tiering
 // (HOME-2495, HOME-2497).
 // A 5.5 GiB RAM tier caches CAS objects under 4 MiB and build AC entries.
 // LRU caps total 17.25 GiB on the 20 GiB local-path PVC. Garage S3
@@ -6,14 +6,14 @@
 //
 // Trust boundary:
 //   - CAS_MAIN_STORE wraps the backend in `verify` (verify_size + verify_hash)
-//     so no untrusted client or PR worker can write mismatched bytes under a
-//     content digest.
-//   - `public` (:50051) serves read-only AC_MAIN_STORE and schedules PR actions
-//     exclusively onto PR_SCHEDULER (:50062 -> nativelink-worker).
-//   - `trusted` (:50052) serves writable AC_MAIN_STORE and schedules trusted
-//     main/tagRefresh actions exclusively onto TRUSTED_SCHEDULER (:50061 ->
-//     nativelink-worker-trusted). PR workers have zero network access to :50052
-//     or :50061 and never share execution pods with trusted actions.
+//     so no client or worker can write mismatched bytes under a content digest.
+//   - `public` (:50051) serves every client (PR and merge_group runners,
+//     tagRefresh and sessions): read-only AC_MAIN_STORE, and execution on
+//     MAIN_SCHEDULER (:50062 -> nativelink-worker). It rejects
+//     UpdateActionResult.
+//   - `worker-ac` (:50052) serves writable AC_MAIN_STORE and no other API. The
+//     CiliumNetworkPolicy admits nativelink-worker pods only, which upload the
+//     results of the actions they ran.
 //   - `internal-asset` (:50053) serves CAS_MAIN_STORE and isolated writable
 //     AC_ASSET_STORE exclusively to bb-remote-asset (CiliumNetworkPolicy),
 //     keeping Remote Asset URI->digest mappings separate from AC_MAIN_STORE.
@@ -191,20 +191,7 @@
   ],
   schedulers: [
     {
-      name: "TRUSTED_SCHEDULER",
-      simple: {
-        allocation_strategy: "least_loaded",
-        supported_platform_properties: {
-          cpu_count: "minimum",
-          OSFamily: "exact",
-          Arch: "exact",
-          "container-image": "exact",
-          dockerNetwork: "exact",
-        },
-      },
-    },
-    {
-      name: "PR_SCHEDULER",
+      name: "MAIN_SCHEDULER",
       simple: {
         allocation_strategy: "least_loaded",
         supported_platform_properties: {
@@ -236,8 +223,8 @@
           {
             instance_name: "",
             ac_store: "AC_MAIN_STORE",
-            // Untrusted PR runners read from AC but cannot upload action
-            // results; PR workers also omit AC upload and are blocked from :50052.
+            // Clients read action results and never upload them. Only
+            // nativelink-worker writes AC_MAIN_STORE, through :50052.
             read_only: true,
           },
         ],
@@ -245,7 +232,7 @@
           {
             instance_name: "",
             cas_store: "CAS_MAIN_STORE",
-            scheduler: "PR_SCHEDULER",
+            scheduler: "MAIN_SCHEDULER",
           },
         ],
         bytestream: [
@@ -259,7 +246,7 @@
           {
             instance_name: "",
             remote_execution: {
-              scheduler: "PR_SCHEDULER",
+              scheduler: "MAIN_SCHEDULER",
             },
             remote_cache_compression: true,
           },
@@ -268,47 +255,18 @@
       },
     },
     {
-      name: "trusted",
+      name: "worker-ac",
       listener: {
         http: {
           socket_address: "0.0.0.0:50052",
         },
       },
       services: {
-        cas: [
-          {
-            instance_name: "",
-            cas_store: "CAS_MAIN_STORE",
-          },
-        ],
         ac: [
           {
             instance_name: "",
             ac_store: "AC_MAIN_STORE",
             read_only: false,
-          },
-        ],
-        execution: [
-          {
-            instance_name: "",
-            cas_store: "CAS_MAIN_STORE",
-            scheduler: "TRUSTED_SCHEDULER",
-          },
-        ],
-        bytestream: [
-          {
-            instance_name: "",
-            cas_store: "CAS_MAIN_STORE",
-            recover_unknown_uuid_resumes: true,
-          },
-        ],
-        capabilities: [
-          {
-            instance_name: "",
-            remote_execution: {
-              scheduler: "TRUSTED_SCHEDULER",
-            },
-            remote_cache_compression: true,
           },
         ],
         health: {},
@@ -352,21 +310,7 @@
       },
     },
     {
-      name: "internal-trusted",
-      listener: {
-        http: {
-          socket_address: "0.0.0.0:50061",
-        },
-      },
-      services: {
-        worker_api: {
-          scheduler: "TRUSTED_SCHEDULER",
-        },
-        health: {},
-      },
-    },
-    {
-      name: "internal-pr",
+      name: "internal-worker",
       listener: {
         http: {
           socket_address: "0.0.0.0:50062",
@@ -374,7 +318,7 @@
       },
       services: {
         worker_api: {
-          scheduler: "PR_SCHEDULER",
+          scheduler: "MAIN_SCHEDULER",
         },
         health: {},
       },

@@ -19,8 +19,8 @@ spec:
   hard:
     pods: "40"
     requests.cpu: "24"
-    # 34Gi at both HPA maxima, 8Gi for other workloads during rollout,
-    # and 33Gi for one surge pod and two draining workers per pool.
+    # 36Gi at the worker HPA maximum, 8Gi for other workloads during rollout,
+    # and 18Gi for one surge worker and two draining workers.
     requests.memory: 80Gi
     limits.cpu: "220"
     limits.memory: 340Gi
