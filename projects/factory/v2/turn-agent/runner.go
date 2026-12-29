@@ -399,9 +399,7 @@ func ExecuteTurnCommand(
 	}
 	_ = gw.Close()
 
-	if stopping.Load() {
-		cmd.WaitDelay = drainGrace // An orphan can hold stderr open too.
-	}
+	cmd.WaitDelay = drainGrace // An orphan can hold stderr open too.
 	waitErr := cmd.Wait()
 	close(doneCh)
 	watchdogWG.Wait()

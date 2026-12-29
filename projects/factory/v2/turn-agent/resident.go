@@ -296,7 +296,11 @@ func (r *resident) turn(ctx context.Context, messages []meshMessage) error {
 	}
 	inbox.stop() // It reads what settle changes.
 	if execRes.Aborted {
-		log.Printf("turn-agent: the control plane aborted wake %d, and the session stays", r.wake)
+		if r.sessionID != "" {
+			log.Printf("turn-agent: the control plane aborted wake %d, and the session stays", r.wake)
+		} else {
+			log.Printf("turn-agent: the control plane aborted wake %d, and the next turn starts from the handoff brief", r.wake)
+		}
 	}
 	r.settle(delivered, execRes.ExitCode != 0 || execRes.TimedOut, execRes.Aborted)
 	r.acknowledge(ctx)

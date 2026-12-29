@@ -143,7 +143,12 @@ fi
 if [ -e "$RUN_DIR/hang" ]; then
   rm "$RUN_DIR/hang"
   echo '{"type":"system","session_id":"sess-res"}'
-  echo '{"type":"assistant","version":"2.1.329","message":{"role":"assistant","content":[{"type":"text","text":"half done"}]}}' > "$proj/sess-res.jsonl"
+  if [ -e "$RUN_DIR/hang-open-tool" ]; then
+    rm "$RUN_DIR/hang-open-tool"
+    echo '{"type":"assistant","version":"2.1.329","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu-1","name":"Bash","input":{"command":"sleep 120"}}]}}' > "$proj/sess-res.jsonl"
+  else
+    echo '{"type":"assistant","version":"2.1.329","message":{"role":"assistant","content":[{"type":"text","text":"half done"}]}}' > "$proj/sess-res.jsonl"
+  fi
   sleep 120 > /dev/null 2>&1 &
   echo $! > "$RUN_DIR/orphan.tmp"; mv "$RUN_DIR/orphan.tmp" "$RUN_DIR/orphan"
   wait
@@ -641,6 +646,38 @@ func TestResidentAbortStopsTheTurnAndStaysWarm(t *testing.T) {
 	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Errorf("a process of the aborted CLI stays: %v", err)
 	}
+}
+
+// When SIGTERM aborts the CLI inside an open tool call, ValidateSessionJSONL
+// refuses the session archive, r.sessionID is cleared, and the next turn starts
+// a fresh session with the handoff brief.
+func TestResidentAbortWithOpenToolCallUsesHandoffBrief(t *testing.T) {
+	adoptOrphans(t)
+	rig := newResidentRig(t, nil)
+	rig.cfg.ProcRoot, rig.cfg.HeartbeatInterval = "/proc", 20*time.Millisecond
+	if err := os.WriteFile(filepath.Join(rig.runDir, "hang"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rig.runDir, "hang-open-tool"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rig.mesh.send("m-pivot", "orchestrator", "retry cleanly")
+	rig.mesh.script = func(string) {
+		if _, err := os.Stat(filepath.Join(rig.runDir, "orphan")); err == nil && rig.turns() == 1 {
+			rig.abortTo(1)
+		}
+	}
+	rig.simulate(1, func(int) {})
+	if got := rig.turns(); got != 2 {
+		t.Fatalf("%d turns, want 2", got)
+	}
+	if m := rig.manifest(1); !m.Aborted || m.ExitCode == 0 {
+		t.Errorf("wake 1: %+v", m)
+	}
+	if args2 := rig.file("args", 2); strings.Contains(args2, "--resume") {
+		t.Errorf("wake 2 resumed an open-tool session: %s", args2)
+	}
+	contains(t, "prompt 2", rig.file("prompt", 2), "Your earlier session cannot resume", "m-pivot")
 }
 
 // A mesh message is data for the model. No text in it stops a turn.

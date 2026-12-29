@@ -300,6 +300,18 @@ func (f *factoryRun) forget(key string) {
 	f.state.Attempts = slices.DeleteFunc(f.state.Attempts, func(a FactoryAttempts) bool { return a.IssueKey == key })
 }
 
+func (f *factoryRun) markStopped(key string) {
+	if a := f.attempts(key); a != nil {
+		a.Stopped = true
+		return
+	}
+	s := &f.state
+	if len(s.Attempts) >= maxFactoryAttempts {
+		s.Attempts = slices.Delete(s.Attempts, 0, 1)
+	}
+	s.Attempts = append(s.Attempts, FactoryAttempts{IssueKey: key, Stopped: true})
+}
+
 func (f *factoryRun) active(key string) bool {
 	return slices.ContainsFunc(f.state.Active, func(r author.PortfolioRun) bool { return r.IssueKey == key })
 }
@@ -800,6 +812,9 @@ func (f *factoryRun) cancelRun(in author.FactoryIntentSummary) error {
 		done, err = abortChildTurn(f.apply, f.do, cancel)
 	} else {
 		err = f.do(f.apply.StopChild, cancel, &done)
+		if err == nil && done {
+			f.markStopped(in.IssueKey)
+		}
 	}
 	if err == nil && !done {
 		return errors.New("it had nothing to stop")
