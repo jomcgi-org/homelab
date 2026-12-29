@@ -112,6 +112,14 @@ def test_stage_3_live_applications_and_values():
             "dsnSecretKey": "DATABASE_URL",
         },
     }
+    # RFC 2 section 3.2: 24 h for workers and 7 d for orchestrators.
+    day = 24 * 60 * 60
+    assert values["wakeZones"] == {
+        "coder": {"parkedTtlS": day},
+        "reviewer": {"parkedTtlS": day},
+        "orchestrator": {"parkedTtlS": 7 * day},
+        "factory_orchestrator": {"parkedTtlS": 7 * day},
+    }
     assert values["wedges"]["ingress"] == {
         "enabled": True,
         "mode": "ext_authz",
