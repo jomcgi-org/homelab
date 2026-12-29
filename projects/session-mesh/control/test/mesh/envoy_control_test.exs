@@ -428,11 +428,25 @@ defmodule Mesh.Ingress.EnvoyControlTest do
     assert next(fake) == :closed
 
     # The kill leaves the file behind, and the supervisor starts a successor.
+    # Wait for init/1 to finish replacing the socket file, not just registration.
     old = Process.whereis(ctx.opts[:envoy_control])
     Process.exit(old, :kill)
     assert File.exists?(ctx.path)
 
-    wait(fn -> Process.whereis(ctx.opts[:envoy_control]) not in [nil, old] end)
+    wait(fn ->
+      case Process.whereis(ctx.opts[:envoy_control]) do
+        pid when is_pid(pid) and pid != old ->
+          try do
+            EnvoyControl.lease_valid?(pid) == false
+          catch
+            :exit, _ -> false
+          end
+
+        _ ->
+          false
+      end
+    end)
+
     assert leased(connect(ctx.path)).epoch > 0
     :ok = stop_supervised(Mesh.Supervisor)
     refute File.exists?(ctx.path)
