@@ -230,6 +230,11 @@ type Bridge struct {
 	// PeerAgent answers the question of a linked server's Bosun (peers.go). It
 	// has no tools, so it cannot ask a further server; nil answers none.
 	PeerAgent Agent
+	// HistoryReader answers the history tools of an OpenRouter turn
+	// (openrouter_tools.go), and Reminders keeps the reminders that such a turn
+	// sets (reminders.go). Without one, a turn does not get its tools.
+	HistoryReader HistoryReader
+	Reminders     ReminderStore
 	// Failures keeps each failed turn's reason (failure.go); nil keeps
 	// none. TurnMetrics counts them; nil counts none.
 	Failures    FailureRecorder
@@ -799,7 +804,12 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		// Each channel, a thread included, is one session (Joe, 2026-11-27).
 		answer, err = agent.Turn(agentCtx, key, m.ID, prompt, images...)
 	default:
-		agentCtx = withPeerCaller(withTurnPlace(agentCtx, place), m.Author.ID, m.ID, b.fromOperator(m))
+		operator := b.fromOperator(m)
+		agentCtx = withPeerCaller(withTurnPlace(agentCtx, place), m.Author.ID, m.ID, operator)
+		agentCtx = withToolTurn(agentCtx, toolTurn{
+			guildID: m.GuildID, channelID: m.ChannelID, messageID: m.ID,
+			authorID: m.Author.ID, authorName: m.Author.Username, operator: operator, scope: scope,
+		})
 		answer, err = b.Agent.Turn(agentCtx, m.ID, prompt)
 	}
 	record.agent = time.Since(start)

@@ -103,9 +103,9 @@ const peerOpenRouterSystemPrompt = "You are Bosun, the assistant of a Discord se
 
 // wireOpenRouter sends the default agent's turns straight to the policy's model
 // (HOME-2799). Without `openrouter` in the policy, the default pool keeps them.
-// With its `peers`, the turns of linked servers get the peer tools, and the
-// question of another server goes to the same model without tools, so its turn
-// cannot ask a further server.
+// The bridge gives each turn its tools (Bridge.turnTools). With `peers`, the turns
+// of linked servers also get the peer tools, and the question of another server
+// goes to the same model without tools, so its turn cannot ask a further server.
 // invariant: HOME-2791-2
 func wireOpenRouter(log *slog.Logger, b *discord.Bridge) error {
 	cfg := b.Config.OpenRouter
@@ -120,11 +120,9 @@ func wireOpenRouter(log *slog.Logger, b *discord.Bridge) error {
 		return fmt.Errorf("the policy sets openrouter: %w", err)
 	}
 	base := firstEnv("OPENROUTER_BASE_URL")
-	agent := &discord.OpenRouterAgent{Config: *cfg, BaseURL: base, KeyFile: key}
-	b.Agent = agent
+	b.Agent = &discord.OpenRouterAgent{Config: *cfg, BaseURL: base, KeyFile: key, Tools: b}
 	log.Info("default turns call OpenRouter", "model", cfg.Model, "providers", cfg.Provider.Only)
 	if cfg.Peers {
-		agent.Peers = b
 		peerCfg := *cfg
 		peerCfg.Peers, peerCfg.SystemPrompt = false, peerOpenRouterSystemPrompt
 		b.PeerAgent = &discord.OpenRouterAgent{Config: peerCfg, BaseURL: base, KeyFile: key, Timeout: peerTurnTimeout}

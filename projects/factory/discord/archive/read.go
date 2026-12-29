@@ -5,10 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/lib/pq"
 )
 
 // Caps on one tool call's answer.
@@ -82,6 +85,9 @@ type SearchArgs struct {
 	From    string `json:"from,omitempty"`
 	To      string `json:"to,omitempty"`
 	Limit   int    `json:"limit,omitempty"`
+	// AllowedChannels limits the call to these channel and thread IDs; nil is no
+	// limit, and an empty list reads nothing. It is never an argument of a model.
+	AllowedChannels []string `json:"-"`
 }
 
 // AroundArgs are history_around's arguments.
@@ -90,6 +96,8 @@ type AroundArgs struct {
 	MessageID string `json:"message_id"`
 	Before    *int   `json:"before,omitempty"`
 	After     *int   `json:"after,omitempty"`
+	// AllowedChannels is as in SearchArgs. A message outside them is not found.
+	AllowedChannels []string `json:"-"`
 }
 
 // DayArgs are history_day's arguments.
@@ -99,6 +107,8 @@ type DayArgs struct {
 	Date    string `json:"date"`
 	After   string `json:"after,omitempty"`
 	Limit   int    `json:"limit,omitempty"`
+	// AllowedChannels is as in SearchArgs.
+	AllowedChannels []string `json:"-"`
 }
 
 func (r *Reader) server(id string) error {
@@ -113,6 +123,7 @@ const columns = `id::text, channel_id::text, channel_name, COALESCE(thread_paren
 
 // Search finds messages by words, author, channel and time. With a query,
 // the best matches come first; without one, the newest.
+// invariant: HOME-2681-1
 func (r *Reader) Search(ctx context.Context, a SearchArgs) (Result, error) {
 	if err := r.server(a.Server); err != nil {
 		return Result{}, err
@@ -170,6 +181,12 @@ func (r *Reader) Search(ctx context.Context, a SearchArgs) (Result, error) {
 	if q == "" && len(where) == 2 {
 		return Result{}, &ParamError{"query", "give a query, or at least one of author, channel, from and to"}
 	}
+	if a.AllowedChannels != nil {
+		if len(a.AllowedChannels) == 0 {
+			return r.result(a.Server, nil, limit), nil
+		}
+		add("channel_id = ANY ($?::bigint[])", pq.Array(a.AllowedChannels))
+	}
 	args = append(args, limit+1)
 	sqlText := "SELECT " + columns + " FROM discord_message WHERE " + strings.Join(where, " AND ") +
 		" ORDER BY " + order + " LIMIT $" + strconv.Itoa(len(args))
@@ -197,6 +214,9 @@ func (r *Reader) Around(ctx context.Context, a AroundArgs) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if a.AllowedChannels != nil && len(a.AllowedChannels) == 0 {
+		return Result{}, ErrNotFound
+	}
 	var channel string
 	err = r.DB.QueryRowContext(ctx, `SELECT channel_id::text FROM discord_message WHERE id = $1::bigint AND guild_id = $2::bigint`,
 		a.MessageID, a.Server).Scan(&channel)
@@ -205,6 +225,9 @@ func (r *Reader) Around(ctx context.Context, a AroundArgs) (Result, error) {
 	}
 	if err != nil {
 		return Result{}, err
+	}
+	if a.AllowedChannels != nil && !slices.Contains(a.AllowedChannels, channel) {
+		return Result{}, ErrNotFound // As for an unknown ID: it says nothing of the channel.
 	}
 	older, err := r.query(ctx, a.Server, "SELECT "+columns+` FROM discord_message
 		WHERE guild_id = $1::bigint AND channel_id = $2::bigint AND id < $3::bigint ORDER BY id DESC LIMIT $4`,
@@ -259,6 +282,13 @@ func (r *Reader) Day(ctx context.Context, a DayArgs) (Result, error) {
 		}
 		args = append(args, a.After)
 		where += " AND id > $" + strconv.Itoa(len(args)) + "::bigint"
+	}
+	if a.AllowedChannels != nil {
+		if len(a.AllowedChannels) == 0 {
+			return r.result(a.Server, nil, limit), nil
+		}
+		args = append(args, pq.Array(a.AllowedChannels))
+		where += " AND channel_id = ANY ($" + strconv.Itoa(len(args)) + "::bigint[])"
 	}
 	args = append(args, limit+1)
 	msgs, err := r.query(ctx, a.Server, "SELECT "+columns+" FROM discord_message WHERE "+where+

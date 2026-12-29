@@ -22,14 +22,27 @@ import (
 // schema applied. The live queue and the next backfill pass hold the work.
 var errArchiveNotReady = errors.New("archive: database not ready")
 
-// lazyStore is the archive store once runArchive connects it.
-type lazyStore struct{ s atomic.Pointer[archive.Store] }
+// lazyStore is the archive store once runArchive connects it. servers is the
+// allowlist of its history reads.
+type lazyStore struct {
+	s       atomic.Pointer[archive.Store]
+	servers map[string]bool
+}
 
 func (l *lazyStore) store() (*archive.Store, error) {
 	if s := l.s.Load(); s != nil {
 		return s, nil
 	}
 	return nil, errArchiveNotReady
+}
+
+// reader reads the messages with the bridge's own login.
+func (l *lazyStore) reader() (*archive.Reader, error) {
+	s, err := l.store()
+	if err != nil {
+		return nil, err
+	}
+	return &archive.Reader{DB: s.DB, Servers: l.servers}, nil
 }
 
 func (l *lazyStore) Upsert(ctx context.Context, rows []archive.Row) error {
@@ -120,6 +133,62 @@ func (l *lazyStore) SpendSince(ctx context.Context, userID string, since time.Ti
 	return s.SpendSince(ctx, userID, since)
 }
 
+func (l *lazyStore) Search(ctx context.Context, a archive.SearchArgs) (archive.Result, error) {
+	r, err := l.reader()
+	if err != nil {
+		return archive.Result{}, err
+	}
+	return r.Search(ctx, a)
+}
+
+func (l *lazyStore) Around(ctx context.Context, a archive.AroundArgs) (archive.Result, error) {
+	r, err := l.reader()
+	if err != nil {
+		return archive.Result{}, err
+	}
+	return r.Around(ctx, a)
+}
+
+func (l *lazyStore) Day(ctx context.Context, a archive.DayArgs) (archive.Result, error) {
+	r, err := l.reader()
+	if err != nil {
+		return archive.Result{}, err
+	}
+	return r.Day(ctx, a)
+}
+
+func (l *lazyStore) CreateReminder(ctx context.Context, r archive.Reminder, maxActive int) (archive.Reminder, error) {
+	s, err := l.store()
+	if err != nil {
+		return archive.Reminder{}, err
+	}
+	return s.CreateReminder(ctx, r, maxActive)
+}
+
+func (l *lazyStore) ListReminders(ctx context.Context, guildID, authorID string, allowedChannels []string, limit int) ([]archive.Reminder, error) {
+	s, err := l.store()
+	if err != nil {
+		return nil, err
+	}
+	return s.ListReminders(ctx, guildID, authorID, allowedChannels, limit)
+}
+
+func (l *lazyStore) CancelReminder(ctx context.Context, id int64, guildID, authorID string, allowedChannels []string, now time.Time) (bool, error) {
+	s, err := l.store()
+	if err != nil {
+		return false, err
+	}
+	return s.CancelReminder(ctx, id, guildID, authorID, allowedChannels, now)
+}
+
+func (l *lazyStore) ClaimDueReminders(ctx context.Context, now time.Time, limit int) ([]archive.Reminder, error) {
+	s, err := l.store()
+	if err != nil {
+		return nil, err
+	}
+	return s.ClaimDueReminders(ctx, now, limit)
+}
+
 // newArchive builds the verbatim message archive (HOME-909), or returns nil
 // when ARCHIVE_DATABASE_URL_FILE is not set. The file is a mounted Secret
 // key that factory-db-setup fills; runArchive waits for it.
@@ -132,7 +201,10 @@ func newArchive(log *slog.Logger, policy discord.Config, places *discord.Places,
 		log.Info("archive off: ARCHIVE_DATABASE_URL_FILE is not set")
 		return nil, nil
 	}
-	store := &lazyStore{}
+	store := &lazyStore{servers: map[string]bool{}}
+	for guild := range policy.Guilds {
+		store.servers[guild] = true
+	}
 	return &discord.Archiver{
 		Store:       store,
 		Places:      places,
@@ -158,9 +230,11 @@ func connectArchive(ctx context.Context) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	// One writer for live events and one for the backfill.
-	db.SetMaxOpenConns(2)
-	db.SetMaxIdleConns(2)
+	// Live events, the backfill, turn usage, history reads and reminders share
+	// the factory_discord_archive role, which allows at most 4 connections
+	// (projects/factory/db/resources/cluster.yaml).
+	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(4)
 	db.SetConnMaxIdleTime(5 * time.Minute)
 	mctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()

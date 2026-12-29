@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
-	"github.com/jomcgi/homelab/projects/factory/discord/turnplace"
 )
 
 // An OpenRouter turn is a Chat Completions call from the bridge itself
@@ -27,11 +26,11 @@ import (
 //	bridge -> system prompt + prompt -> OpenRouter -> pinned provider -> model
 //	bridge <- answer, tokens and cost <-
 //
-// Without tools, the model gets text and returns text in one call, so Discord
-// text can change what an answer says and nothing else. Only a turn in an open
-// channel of a linked server gets tools, and only the peer tools (HOME-2791):
+// The bridge gives each turn its tools (Bridge.turnTools, openrouter_tools.go):
+// memory, message history, reminders and the peer tools. Without a tool, the
+// model gets text and returns text in one call.
 //
-//	call with tools -> tool calls -> Bridge.callPeerTool -> results -> next call
+//	call with tools -> tool calls -> turnTools.call -> results -> next call
 //	                -> text: the answer
 //	last call, tool_choice: none -> text: the answer
 
@@ -41,11 +40,11 @@ const OpenRouterBase = "https://openrouter.ai/api/v1"
 const (
 	// openRouterTimeout bounds one call, with the model's reasoning.
 	openRouterTimeout = 2 * time.Minute
-	// openRouterToolTimeout bounds a whole turn with the peer tools, all its
-	// calls and tools included.
+	// openRouterToolTimeout bounds a whole turn with tools, all its calls and
+	// tools included.
 	openRouterToolTimeout = 3 * time.Minute
-	// maxOpenRouterToolSteps bounds the model calls of a turn with the peer
-	// tools. The last one sets tool_choice "none", so it gives an answer.
+	// maxOpenRouterToolSteps bounds the model calls of a turn with tools. The
+	// last one sets tool_choice "none", so it gives an answer.
 	maxOpenRouterToolSteps = 6
 	// maxOpenRouterToolCallsPerStep bounds the tools that run for one message.
 	maxOpenRouterToolCallsPerStep = 4
@@ -65,7 +64,8 @@ type OpenRouterConfig struct {
 	MaxTokens int                `json:"maxTokens,omitempty"`
 	Reasoning bool               `json:"reasoning,omitempty"`
 	Provider  OpenRouterProvider `json:"provider"`
-	// Peers gives the peer tools (peers.go) to the turns of linked servers.
+	// Peers gives the peer tools (peers.go) to the turns of linked servers. The
+	// other tools need no switch.
 	Peers bool `json:"peers,omitempty"`
 }
 
@@ -101,7 +101,7 @@ func (c OpenRouterConfig) maxTokens() int {
 }
 
 // OpenRouterAgent answers each turn with one Chat Completions call, or with a
-// few when the turn has the peer tools.
+// few when the turn has tools.
 type OpenRouterAgent struct {
 	Config  OpenRouterConfig
 	BaseURL string // OpenRouterBase when empty
@@ -109,13 +109,14 @@ type OpenRouterAgent struct {
 	// without a restart.
 	KeyFile string
 	// Timeout bounds a turn. Zero is openRouterTimeout, or openRouterToolTimeout
-	// for a turn with the peer tools.
+	// for a turn with tools.
 	Timeout time.Duration
 	HTTP    *http.Client
-	// Peers runs the peer tools; nil gives no turn a tool. It is always nil for
-	// the agent that answers another server, so an ask starts no further ask.
+	// Tools gives each turn its tools and runs them; nil gives no turn a tool.
+	// It is always nil for the agent that answers another server, so an ask
+	// reads no more than its prompt and starts no further ask.
 	// invariant: HOME-2791-2
-	Peers *Bridge
+	Tools *Bridge
 }
 
 type openRouterRequest struct {
@@ -159,15 +160,6 @@ type openRouterToolCall struct {
 		Arguments string `json:"arguments"`
 	} `json:"function"`
 }
-
-// openRouterPeerTools is PeerTools in the form of a Chat Completions request.
-var openRouterPeerTools = func() []openRouterTool {
-	var tools []openRouterTool
-	for _, t := range PeerTools {
-		tools = append(tools, openRouterTool{Type: "function", Function: openRouterFunction{t.Name, t.Description, t.InputSchema}})
-	}
-	return tools
-}()
 
 type openRouterReasoning struct {
 	Enabled bool `json:"enabled"`
@@ -240,20 +232,6 @@ func (u *openRouterUsage) known() bool {
 	return u != nil && (u.PromptTokens > 0 || u.CompletionTokens > 0 || u.Cost > 0)
 }
 
-// peerSource returns the server whose turn gets the peer tools. Only an open
-// place of a linked server has them, and the place comes from the bridge.
-// invariant: HOME-2791-1
-func (a *OpenRouterAgent) peerSource(ctx context.Context) (guild string, ok bool) {
-	if a.Peers == nil {
-		return "", false
-	}
-	p, ok := ctx.Value(turnPlaceKey{}).(turnplace.Place)
-	if !ok || p == (turnplace.Place{}) || p.Private || !a.Peers.Config.Peers.HasTargets(p.Server) {
-		return "", false
-	}
-	return p.Server, true
-}
-
 // Turn sends prompt after the system prompt and returns the model's answer. A
 // failure holds an HTTP status or a reason code, and no text of the response.
 func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, error) {
@@ -267,23 +245,27 @@ func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, e
 	if err != nil {
 		return "", &AgentUnavailable{Step: "model key not readable", Err: err}
 	}
-	guild, peers := a.peerSource(ctx)
+	var tools turnTools
+	if a.Tools != nil {
+		tools = a.Tools.turnTools(ctx)
+	}
+	hasTools := len(tools.list) > 0
 	timeout := a.Timeout
 	if timeout <= 0 {
 		timeout = openRouterTimeout
-		if peers {
+		if hasTools {
 			timeout = openRouterToolTimeout
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	request := a.Config.request(prompt)
-	if peers {
-		request.Tools = openRouterPeerTools
+	for _, t := range tools.list {
+		request.Tools = append(request.Tools, t.spec)
 	}
 	seenIDs := map[string]bool{}
 	for step := 1; ; step++ {
-		if peers && step == maxOpenRouterToolSteps {
+		if hasTools && step == maxOpenRouterToolSteps {
 			request.ToolChoice = "none"
 		}
 		out, err := a.complete(ctx, key, request, record)
@@ -294,10 +276,10 @@ func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, e
 		if err != nil {
 			return "", err
 		}
-		if !peers || step == maxOpenRouterToolSteps || len(choice.Message.ToolCalls) == 0 {
+		if !hasTools || step == maxOpenRouterToolSteps || len(choice.Message.ToolCalls) == 0 {
 			return choice.answer(a.Config.maxTokens())
 		}
-		msgs, err := a.runTools(ctx, guild, step, seenIDs, choice)
+		msgs, err := runTools(ctx, tools, step, seenIDs, choice)
 		if err != nil {
 			return "", err
 		}
@@ -317,9 +299,9 @@ func nextToolCallID(step, index int, reserved map[string]bool) string {
 // runTools runs the tool calls of one message, and returns that message with a
 // result for each call. A refused call is a result too, so the model can go on.
 // If the turn context ends, dispatch stops immediately so later calls spend no
-// peer quota.
+// quota.
 // invariant: HOME-2791-1
-func (a *OpenRouterAgent) runTools(ctx context.Context, guild string, step int, seenIDs map[string]bool, c openRouterChoice) ([]openRouterMessage, error) {
+func runTools(ctx context.Context, tools turnTools, step int, seenIDs map[string]bool, c openRouterChoice) ([]openRouterMessage, error) {
 	said := openRouterMessage{Role: "assistant"}
 	if len(c.Message.Content) > 0 {
 		said.Content = c.Message.Content
@@ -364,13 +346,13 @@ func (a *OpenRouterAgent) runTools(ctx context.Context, guild string, step int, 
 		said.ToolCalls = append(said.ToolCalls, call)
 
 		var out any
-		refused := errPeerCalls
+		refused := errToolCalls
 		switch {
 		case duplicate:
-			refused = errPeerDuplicate
-			a.Peers.Log.InfoContext(ctx, "tool call refused", "from_guild", guild, "reason", refused.reason)
+			refused = errToolDuplicate
+			tools.log.InfoContext(ctx, "tool call refused", "reason", refused.reason)
 		case i < maxOpenRouterToolCallsPerStep:
-			out, refused = a.Peers.callPeerTool(ctx, a.Peers.Log, guild, call.Function.Name, args)
+			out, refused = tools.call(ctx, call.Function.Name, args)
 		}
 		if ctx.Err() != nil {
 			return nil, openRouterCallError(ctx, ctx.Err())
@@ -382,7 +364,7 @@ func (a *OpenRouterAgent) runTools(ctx context.Context, guild string, step int, 
 		results = append(results, openRouterMessage{Role: "tool", ToolCallID: call.ID, Content: string(text)})
 	}
 	if n := len(c.Message.ToolCalls) - maxOpenRouterToolCallsPerStep; n > 0 {
-		a.Peers.Log.InfoContext(ctx, "tool calls refused", "from_guild", guild, "count", n, "reason", errPeerCalls.reason)
+		tools.log.InfoContext(ctx, "tool calls refused", "count", n, "reason", errToolCalls.reason)
 	}
 	return append([]openRouterMessage{said}, results...), nil
 }

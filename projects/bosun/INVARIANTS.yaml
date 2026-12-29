@@ -105,11 +105,22 @@ invariants:
   test: //projects/factory/discord/artifacts:artifacts_test
   state: live
 - id: HOME-2681-1
-  statement: In an open or private place, a turn recalls only its own channel and open channels in the same server. Each thread counts as a separate channel. A channel is open only if its permissions show that every member can read it. With no known place, a turn recalls only its own channel. Without a channel ID, it recalls nothing.
+  statement: In an open or private place, a turn recalls only its own channel and open channels in the same server. Each thread counts as a separate channel. A channel is open only if its permissions show that every member can read it. With no known place, a turn recalls only its own channel. Without a channel ID, it recalls nothing. The memory, history and reminder tools of an OpenRouter turn read only these channels of the turn's own server, and the model cannot name another server.
   mechanism:
+  - projects/factory/discord/archive/read.go
+  - projects/factory/discord/archive/reminders.go
   - projects/factory/discord/bridge.go
   - projects/factory/discord/hindsight.go
+  - projects/factory/discord/openrouter_tools.go
   - projects/factory/discord/places.go
+  - projects/factory/discord/reminders.go
+  test: //projects/factory/discord:discord_test
+  state: live
+- id: HOME-2681-2
+  statement: The bridge posts a reminder at most once, and only in the channel where its author set it. The server, channel, author and message of a reminder come from the turn, never from the model. A reminder never goes to an operator channel and pings nobody.
+  mechanism:
+  - projects/factory/discord/archive/reminders.go
+  - projects/factory/discord/reminders.go
   test: //projects/factory/discord:discord_test
   state: live
 - id: HOME-2683-1
@@ -125,6 +136,7 @@ invariants:
   mechanism:
   - projects/factory/discord/mcp_servers.go
   - projects/factory/discord/openrouter.go
+  - projects/factory/discord/openrouter_tools.go
   - projects/factory/discord/peers.go
   - projects/factory/discord/peers_mcp.go
   test: //projects/factory/discord:discord_test
