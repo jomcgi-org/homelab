@@ -72,6 +72,8 @@ type Assignment struct {
 	StaticConfigPath   string                 `json:"static_config_path,omitempty"`
 	TargetFiles        []string               `json:"target_files,omitempty"`
 	MCPConfigPath      string                 `json:"-"`
+	T3MCP              bool                   `json:"t3_mcp,omitempty"`
+	T3MCPURL           string                 `json:"-"`
 	TrustHooks         bool                   `json:"-"`
 }
 

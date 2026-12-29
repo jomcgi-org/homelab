@@ -22,6 +22,7 @@ var AllowedEventTypes = map[string]bool{
 	"tool_result": true,
 	"usage":       true,
 	"done":        true,
+	"mcp_request": true,
 }
 
 // Event is one published turn stream event.

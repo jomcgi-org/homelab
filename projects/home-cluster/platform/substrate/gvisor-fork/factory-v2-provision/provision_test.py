@@ -945,6 +945,7 @@ def test_atespaces_and_editors_match_slice_1_contract() -> None:
             "viewer",
             "user:system:serviceaccount:session-mesh:ate-bridge",
         ),
+        ("t3-operator", "viewer", "user:system:serviceaccount:session-mesh:ate-bridge"),
     )
     assert mod.KVM_POOLS == ("coder-v2", "reviewer-v2")
 

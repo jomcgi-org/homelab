@@ -6,7 +6,9 @@
 (* prompts for a cancel, and puts each call of a session behind the calls  *)
 (* before it. A call waits for the bridge, which may never answer. All     *)
 (* output goes through one outbox to one writer, and the client may stop   *)
-(* reading stdout for ever. README.md lists the assumptions.               *)
+(* reading stdout for ever. A running prompt can also ask the client, for  *)
+(* the MCP tools of T3 Code, and the client may never answer. README.md    *)
+(* lists the assumptions.                                                  *)
 (*                                                                         *)
 (* The model has no fairness. "Never stuck" is a state predicate: while    *)
 (* something waits, a step that ends the wait is enabled, and that step    *)
@@ -24,6 +26,8 @@ TransportBugs == {
     "bridge_call_on_reader",
     "reader_writes",
     "reply_to_notification",
+    "reply_to_answer",
+    "prompt_waits_for_client",
     "cancel_misses_waiting_prompt",
     "replies_overtake_updates",
     "eof_waits_for_turn",
@@ -35,9 +39,9 @@ ASSUME MaxUpdates \in Nat /\ UpdateRoom \in Nat \ {0}
 
 \* The frames of the client. "init" needs no bridge. "load" and "prompt" are
 \* calls of one session. "cancel" stops that session's prompt. "note" is a
-\* request method without an ID.
+\* request method without an ID. "answer" is the response to an "ask".
 Requests == {"init", "load", "prompt"}
-Frames == Requests \cup {"cancel", "note"}
+Frames == Requests \cup {"cancel", "note", "answer"}
 
 VARIABLES
     unsent,   \* frames that the client can still send, each once
@@ -51,13 +55,14 @@ VARIABLES
     stopped,  \* the client stopped the prompt: a cancel after it, or EOF
     ended,    \* the prompt's context ended
     updates,  \* count of updates that the prompt streamed
-    outbox,   \* frames for stdout, oldest first: "update" or the answered frame
+    asked,    \* the request of the prompt to the client: "none", "pending", "done"
+    outbox,   \* frames for stdout, oldest first: "update", "ask" or the answered frame
     replies,  \* [Frames -> count of replies]
     late,     \* stdout got an update after the reply to its prompt
     phase     \* "serve", "drain" (after EOF), "stop" or "exited"
 
 vars == <<unsent, stdin, eof, term, blocked, reader, waiting, call, stopped,
-          ended, updates, outbox, replies, late, phase>>
+          ended, updates, asked, outbox, replies, late, phase>>
 
 client == <<unsent, eof, term, blocked>>
 
@@ -69,7 +74,8 @@ TypeOK ==
     /\ waiting \in Seq({"load", "prompt"})
     /\ call \in [Requests -> {"none", "waiting", "running", "answered"}]
     /\ updates \in 0..MaxUpdates
-    /\ outbox \in Seq({"update", "note"} \cup Requests)
+    /\ asked \in {"none", "pending", "done"}
+    /\ outbox \in Seq({"update", "ask", "note", "answer"} \cup Requests)
     /\ replies \in [Frames -> 0..2]
     /\ phase \in {"serve", "drain", "stop", "exited"}
 
@@ -85,6 +91,7 @@ Init ==
     /\ stopped = FALSE
     /\ ended = FALSE
     /\ updates = 0
+    /\ asked = "none"
     /\ outbox = <<>>
     /\ replies = [f \in Frames |-> 0]
     /\ late = FALSE
@@ -94,32 +101,37 @@ Init ==
 (* The client and the signal. None of these steps has to happen. *)
 
 \* One frame in the pipe is enough: the frames behind it change nothing.
+\* The client answers a request that it read, also after the prompt ended.
 Send(f) ==
     /\ f \in unsent
+    /\ f = "answer" =>
+        asked = "pending" /\ \A i \in 1..Len(outbox) : outbox[i] # "ask"
     /\ ~eof
     /\ stdin = "empty"
     /\ unsent' = unsent \ {f}
     /\ stdin' = f
     /\ UNCHANGED <<eof, term, blocked, reader, waiting, call, stopped, ended,
-                   updates, outbox, replies, late, phase>>
+                   updates, outbox, replies, asked, late, phase>>
 
 CloseStdin ==
     /\ ~eof
     /\ eof' = TRUE
     /\ UNCHANGED <<unsent, stdin, term, blocked, reader, waiting, call,
-                   stopped, ended, updates, outbox, replies, late, phase>>
+                   stopped, ended, updates, outbox, replies, asked, late,
+                   phase>>
 
 Terminate ==
     /\ ~term
     /\ term' = TRUE
     /\ UNCHANGED <<unsent, stdin, eof, blocked, reader, waiting, call,
-                   stopped, ended, updates, outbox, replies, late, phase>>
+                   stopped, ended, updates, outbox, replies, asked, late,
+                   phase>>
 
 BlockStdout ==
     /\ ~blocked
     /\ blocked' = TRUE
     /\ UNCHANGED <<unsent, stdin, eof, term, reader, waiting, call, stopped,
-                   ended, updates, outbox, replies, late, phase>>
+                   ended, updates, outbox, replies, asked, late, phase>>
 
 -----------------------------------------------------------------------------
 (* The reader. *)
@@ -139,7 +151,8 @@ ReadLocal ==
     /\ call' = [call EXCEPT !["init"] = "answered"]
     /\ Reply("init")
     /\ reader' = IF Bug = "reader_writes" /\ blocked THEN "init" ELSE "free"
-    /\ UNCHANGED <<client, waiting, stopped, ended, updates, late, phase>>
+    /\ UNCHANGED <<client, waiting, stopped, ended, updates, asked, late,
+                   phase>>
 
 ReadNotification ==
     /\ CanRead
@@ -147,6 +160,19 @@ ReadNotification ==
     /\ stdin' = "empty"
     /\ IF Bug = "reply_to_notification"
        THEN Reply("note")
+       ELSE UNCHANGED <<outbox, replies>>
+    /\ UNCHANGED <<client, reader, waiting, call, stopped, ended, updates,
+                   asked, late, phase>>
+
+\* The reader gives a response to the call that waits for it, and never answers
+\* it. Bug reply_to_answer: the reader takes it for a request with no method.
+ReadAnswer ==
+    /\ CanRead
+    /\ stdin = "answer"
+    /\ stdin' = "empty"
+    /\ asked' = "done"
+    /\ IF Bug = "reply_to_answer"
+       THEN Reply("answer")
        ELSE UNCHANGED <<outbox, replies>>
     /\ UNCHANGED <<client, reader, waiting, call, stopped, ended, updates,
                    late, phase>>
@@ -163,8 +189,8 @@ ReadCall ==
        ELSE /\ waiting' = Append(waiting, stdin)
             /\ call' = [call EXCEPT ![stdin] = "waiting"]
             /\ UNCHANGED reader
-    /\ UNCHANGED <<client, stopped, ended, updates, outbox, replies, late,
-                   phase>>
+    /\ UNCHANGED <<client, stopped, ended, updates, outbox, replies, asked,
+                   late, phase>>
 
 \* A waiting prompt is answered at once, because the call before it may hang.
 \* A running prompt loses its context.
@@ -190,7 +216,7 @@ ReadCancel ==
     /\ stdin = "cancel"
     /\ stdin' = "empty"
     /\ StopPrompt
-    /\ UNCHANGED <<client, reader, updates, late, phase>>
+    /\ UNCHANGED <<client, reader, updates, asked, late, phase>>
 
 \* EOF stops every prompt. Other calls get a grace period.
 ReadEOF ==
@@ -202,7 +228,7 @@ ReadEOF ==
     /\ IF Bug = "eof_waits_for_turn"
        THEN UNCHANGED <<waiting, call, outbox, replies, stopped, ended>>
        ELSE StopPrompt
-    /\ UNCHANGED <<client, stdin, reader, updates, late>>
+    /\ UNCHANGED <<client, stdin, reader, updates, asked, late>>
 
 -----------------------------------------------------------------------------
 (* The calls of the session. *)
@@ -216,7 +242,7 @@ StartCall ==
     /\ waiting' = Tail(waiting)
     /\ call' = [call EXCEPT ![Head(waiting)] = "running"]
     /\ UNCHANGED <<client, stdin, reader, stopped, ended, updates, outbox,
-                   replies, late, phase>>
+                   replies, asked, late, phase>>
 
 \* The bridge sends an event. Without room in the outbox, the stream waits. A
 \* stopped prompt closes its open tools, and these updates never wait.
@@ -228,24 +254,37 @@ StreamUpdate ==
     /\ updates' = updates + 1
     /\ outbox' = Append(outbox, "update")
     /\ UNCHANGED <<client, stdin, reader, waiting, call, stopped, ended,
-                   replies, late, phase>>
+                   replies, asked, late, phase>>
+
+\* An event of the turn asks for a tool of the client. The stream goes on, and
+\* the request does not wait for room.
+AskClient ==
+    /\ call["prompt"] = "running"
+    /\ phase # "exited"
+    /\ asked = "none"
+    /\ asked' = "pending"
+    /\ outbox' = Append(outbox, "ask")
+    /\ UNCHANGED <<client, stdin, reader, waiting, call, stopped, ended,
+                   updates, replies, late, phase>>
 
 Finish(r) ==
     /\ call' = [call EXCEPT ![r] = "answered"]
     /\ Reply(r)
     /\ reader' = IF reader = r THEN "free" ELSE reader
-    /\ UNCHANGED <<client, stdin, waiting, stopped, ended, updates, late,
-                   phase>>
+    /\ UNCHANGED <<client, stdin, waiting, stopped, ended, updates, asked,
+                   late, phase>>
 
 BridgeAnswers(r) ==
     /\ call[r] = "running"
     /\ phase # "exited"
     /\ Finish(r)
 
-\* A stopped prompt answers without the bridge.
+\* A stopped prompt answers without the bridge and without the client.
+\* Bug prompt_waits_for_client: the end of the turn waits for the "answer".
 EndStoppedPrompt ==
     /\ call["prompt"] = "running"
     /\ ended
+    /\ Bug = "prompt_waits_for_client" => asked # "pending"
     /\ phase # "exited"
     /\ Finish("prompt")
 
@@ -279,7 +318,7 @@ WriteFrame ==
     /\ late' = (late \/ (outbox[NextOut] = "update" /\ Written("prompt")))
     /\ reader' = IF reader = outbox[NextOut] THEN "free" ELSE reader
     /\ UNCHANGED <<client, stdin, waiting, call, stopped, ended, updates,
-                   replies, phase>>
+                   asked, replies, phase>>
 
 -----------------------------------------------------------------------------
 (* The end of Serve. *)
@@ -293,7 +332,7 @@ EndGrace ==
     /\ Bug = "eof_waits_for_turn" => CallsEnded
     /\ phase' = "stop"
     /\ UNCHANGED <<client, stdin, reader, waiting, call, stopped, ended,
-                   updates, outbox, replies, late>>
+                   updates, outbox, replies, asked, late>>
 
 SeeTerm ==
     /\ term
@@ -301,7 +340,7 @@ SeeTerm ==
     /\ reader = "free"
     /\ phase' = "stop"
     /\ UNCHANGED <<client, stdin, reader, waiting, call, stopped, ended,
-                   updates, outbox, replies, late>>
+                   updates, outbox, replies, asked, late>>
 
 \* Everything is written, or the flush limit is over, which needs a client that
 \* does not read (A5). Bug exit_waits_for_stdout: Serve waits for the writer.
@@ -311,11 +350,12 @@ Exit ==
        \/ blocked /\ Bug # "exit_waits_for_stdout"
     /\ phase' = "exited"
     /\ UNCHANGED <<client, stdin, reader, waiting, call, stopped, ended,
-                   updates, outbox, replies, late>>
+                   updates, outbox, replies, asked, late>>
 
 -----------------------------------------------------------------------------
 
-ReadStep == ReadLocal \/ ReadNotification \/ ReadCall \/ ReadCancel
+ReadStep ==
+    ReadLocal \/ ReadNotification \/ ReadCall \/ ReadCancel \/ ReadAnswer
 
 \* The steps that need neither the bridge nor the client. Each one makes the
 \* remaining work smaller, so an enabled step in each state means an exit.
@@ -336,6 +376,7 @@ Next ==
     \/ Terminate
     \/ BlockStdout
     \/ StreamUpdate
+    \/ AskClient
     \/ \E r \in Requests : BridgeAnswers(r)
     \/ OwnStep
 
@@ -358,7 +399,7 @@ StopEndsPrompt ==
 \* After EOF or SIGTERM the process can always go on to its exit.
 ExitNeverWaits == ((eof \/ term) /\ phase # "exited") => ENABLED OwnStep
 
-\* Each request gets one reply, and a notification gets none.
+\* Each request gets one reply, and a notification or an answer gets none.
 OneReply ==
     /\ \A f \in Frames \ Requests : replies[f] = 0
     /\ \A r \in Requests : replies[r] = (IF call[r] = "answered" THEN 1 ELSE 0)

@@ -32,6 +32,10 @@ temporal:
   port: 7233
   temporalNamespace: factory
 
+t3Mcp:
+  allowedAtespaces:
+    - t3-operator
+
 sessionMesh:
   enabled: true
   serviceCaller:
@@ -78,7 +82,7 @@ agents:
     description: Interactive scale-to-zero Systrap direct-ATE operator sandbox streaming live SSE from factory-artifacts.
     harness: claude
     model: claude-sonnet-5-5
-    egressSummary: factory-artifacts SSE + broker Claude relay
+    egressSummary: factory-artifacts SSE + broker Claude relay + session-mesh MCP
 
   - id: factory-r-homelab/coder-v2
     namespace: factory-r-homelab

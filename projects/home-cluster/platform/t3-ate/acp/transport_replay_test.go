@@ -7,6 +7,8 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -31,9 +33,11 @@ type transportReplay struct {
 	*stdio
 	session string
 	load    chan struct{}           // closed when the bridge answered the load
+	loading atomic.Bool             // the client sent the load, whose answer waits for load
 	events  chan protocol.TurnEvent // what the bridge sends in the turn
 	sent    map[string]bool         // model: Frames without unsent
 	updates int
+	asked   bool // the bridge asked for a tool of the client
 	stopped bool // the client stopped the prompt
 	eof     bool
 	term    bool
@@ -48,7 +52,7 @@ const (
 )
 
 func newTransportReplay(t *testing.T) *transportReplay {
-	b := &hookBridge{mockBridge: newMockBridge()}
+	b := newMCPBridge()
 	r := &transportReplay{
 		stdio:  startStdio(t, b),
 		load:   make(chan struct{}),
@@ -56,9 +60,13 @@ func newTransportReplay(t *testing.T) *transportReplay {
 		sent:   map[string]bool{},
 	}
 	r.session = r.open()
+	r.server.setT3MCPServer(r.session, []byte(offeredT3))
 	synctest.Wait()
 	r.got = nil
 	b.agents = func(ctx context.Context) error {
+		if !r.loading.Load() {
+			return nil // a prompt asks too
+		}
 		select {
 		case <-r.load:
 			return nil
@@ -107,7 +115,9 @@ func (r *transportReplay) send(frame string, write func()) bool {
 	return true
 }
 
-func (r *transportReplay) onSession() string { return `{"sessionId":` + strconv.Quote(r.session) + `}` }
+func (r *transportReplay) onSession() string {
+	return `{"sessionId":` + strconv.Quote(r.session) + `,"mcpServers":` + offeredT3 + `}`
+}
 
 // transportSteps maps TLA+ action names to steps. A step returns false if it is not enabled.
 var transportSteps = map[string]func(r *transportReplay) bool{
@@ -118,7 +128,10 @@ var transportSteps = map[string]func(r *transportReplay) bool{
 		return r.send("note", func() { r.stdio.send(`{"jsonrpc":"2.0","method":"session/new","params":{}}`) })
 	},
 	"Send(load), ReadCall": func(r *transportReplay) bool {
-		return r.send("load", func() { r.stdio.call(replayLoad, MethodSessionLoad, r.onSession()) })
+		return r.send("load", func() {
+			r.loading.Store(true)
+			r.stdio.call(replayLoad, MethodSessionLoad, r.onSession())
+		})
 	},
 	"Send(prompt), ReadCall": func(r *transportReplay) bool {
 		return r.send("prompt", func() { r.stdio.prompt(replayPrompt, r.session) })
@@ -161,6 +174,22 @@ var transportSteps = map[string]func(r *transportReplay) bool{
 			r.events <- protocol.TurnEvent{Type: protocol.EventText, Text: "x"}
 		}
 		return true
+	},
+	"AskClient": func(r *transportReplay) bool {
+		if r.asked || r.callPrompt() != "running" {
+			return false
+		}
+		r.asked = true
+		r.events <- protocol.TurnEvent{Type: protocol.EventMCPRequest, TaskID: "turn-1", MCPCallID: "call-1", MCPMethod: "tools/list"}
+		return true
+	},
+	// The client answers the first request. The server then sends the MCP handshake, which gets no
+	// answer.
+	"Send(answer), ReadAnswer": func(r *transportReplay) bool {
+		i := slices.IndexFunc(r.got, func(m rawEnvelope) bool { return m.Method == MethodMCPConnect })
+		return i >= 0 && r.send("answer", func() {
+			r.stdio.send(`{"jsonrpc":"2.0","id":` + string(r.got[i].ID) + `,"result":{"connectionId":"conn-1"}}`)
+		})
 	},
 	"BridgeAnswers(prompt)": func(r *transportReplay) bool {
 		if r.callPrompt() != "running" {
@@ -243,6 +272,9 @@ func (r *transportReplay) checkReplies() {
 			}
 			continue
 		}
+		if strings.HasPrefix(m.Method, "mcp/") {
+			continue // a request of the server
+		}
 		id := string(m.ID)
 		if n, err := strconv.Atoi(id); err != nil || n < replayInit || n > replayPrompt || answered[id] {
 			r.fail("OneReply: a second reply, or a reply to a notification, with ID " + id)
@@ -285,6 +317,11 @@ func TestTransportModelReplay(t *testing.T) {
 		{"bridge_call_on_reader", []string{"Send(load), ReadCall", "Send(init), ReadLocal"}},
 		{"reader_writes", []string{"BlockStdout", "Send(init), ReadLocal", "Send(load), ReadCall"}},
 		{"reply_to_notification", []string{"Send(note), ReadNotification"}},
+		{"reply_to_answer", []string{
+			"Send(prompt), ReadCall", "AskClient", "WriteFrame", "Send(answer), ReadAnswer", "WriteFrame",
+		}},
+		{"prompt_waits_for_client", []string{"Send(prompt), ReadCall", "AskClient", "Send(cancel), ReadCancel"}},
+		{"prompt_waits_for_client at the end of stdin", []string{"Send(prompt), ReadCall", "AskClient", "CloseStdin, ReadEOF"}},
 		{"cancel_misses_waiting_prompt", []string{"Send(prompt), ReadCall", "CloseStdin, ReadEOF"}},
 		// The real server starts a lone prompt at once, so a load holds this one back.
 		{"cancel_misses_waiting_prompt behind a load", []string{

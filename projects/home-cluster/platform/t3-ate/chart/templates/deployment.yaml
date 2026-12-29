@@ -79,6 +79,10 @@ spec:
             - --ate-ca-file=/var/run/secrets/ate-ca/trust-bundle.pem
             - --ate-token-file=/var/run/secrets/ate/token
             {{- end }}
+            {{- if has "factory-intsec" (.Values.t3Mcp.allowedAtespaces | default list) }}
+            {{- fail "t3Mcp.allowedAtespaces forbids factory-intsec" }}
+            {{- end }}
+            - {{ printf "--t3-mcp-atespaces=%s" (join "," (.Values.t3Mcp.allowedAtespaces | default list)) | quote }}
             {{- if .Values.sessionMesh.enabled }}
             {{- if .Values.sessionMesh.operatorSecret }}
             - {{ printf "--mesh-url=https://%s:%d/mcp" .Values.sessionMesh.operatorHost (int .Values.sessionMesh.operatorPort) | quote }}

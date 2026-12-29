@@ -12,7 +12,32 @@ import (
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
 )
 
-const defaultTemporalNamespace = "factory"
+const (
+	defaultTemporalNamespace = "factory"
+
+	// intsecAtespace never gets session-mesh or T3 Code tools.
+	intsecAtespace = "factory-intsec"
+)
+
+// ParseT3MCPAtespaces reads a comma-separated allowlist of atespaces whose
+// actors can call T3 Code tools. An empty list turns the relay off.
+func ParseT3MCPAtespaces(csv string) ([]string, error) {
+	var out []string
+	for _, part := range strings.Split(csv, ",") {
+		atespace := strings.TrimSpace(part)
+		if atespace == "" {
+			continue
+		}
+		if atespace == intsecAtespace {
+			return nil, fmt.Errorf("t3-mcp-atespaces forbids %s", intsecAtespace)
+		}
+		if err := protocol.ValidateSessionID(atespace); err != nil {
+			return nil, fmt.Errorf("t3-mcp-atespaces: invalid atespace %q", atespace)
+		}
+		out = append(out, atespace)
+	}
+	return out, nil
+}
 
 // Config defines the bridge's config-driven authorized agent registry of
 // direct-ATE / Temporal targets, optional monitor-only Substrate atespaces,

@@ -10,6 +10,8 @@ import (
 	"os"
 	"syscall"
 	"testing"
+
+	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/bridge"
 )
 
 // The flag keeps the API without authentication off TCP.
@@ -35,6 +37,7 @@ func TestChartFlagsReachTheOptions(t *testing.T) {
 		"--temporal-address=temporal", "--temporal-namespace=namespace", "--temporal-server-name=temporal-name",
 		"--temporal-tls-cert=cert", "--temporal-tls-key=key", "--temporal-tls-ca=temporal-ca",
 		"--ate-endpoint=ate", "--ate-server-name=ate-name", "--ate-ca-file=ate-ca", "--ate-token-file=ate-token",
+		"--t3-mcp-atespaces=t3-operator,other",
 		"--unix-socket=socket", "--unix-socket-mode=0600", "--api-unix-only=true", "--listen=", "--probe=/readyz",
 	})
 	want := options{
@@ -42,11 +45,26 @@ func TestChartFlagsReachTheOptions(t *testing.T) {
 		temporalAddress: "temporal", temporalNamespace: "namespace", temporalServerName: "temporal-name",
 		temporalTLSCert: "cert", temporalTLSKey: "key", temporalTLSCA: "temporal-ca",
 		ateEndpoint: "ate", ateServerName: "ate-name", ateCAFile: "ate-ca", ateTokenFile: "ate-token",
-		unixSocket: "socket", unixSocketMode: "0600", apiUnixOnly: true, probePath: "/readyz",
+		t3MCPAtespaces: "t3-operator,other",
+		unixSocket:     "socket", unixSocketMode: "0600", apiUnixOnly: true, probePath: "/readyz",
 		authMode: "none", authUserHeader: "X-Forwarded-User", authGroupsHeader: "X-Forwarded-Groups",
 	}
 	if err != nil || got != want {
 		t.Errorf("options = %+v, %v; want %+v", got, err, want)
+	}
+}
+
+func TestT3MCPAtespacesNeverHaveIntsec(t *testing.T) {
+	if opts, err := parseFlags(nil); err != nil || opts.t3MCPAtespaces != "" {
+		t.Errorf("default = %q, %v; want no atespace", opts.t3MCPAtespaces, err)
+	}
+	t.Setenv("T3_ATE_T3_MCP_ATESPACES", "t3-operator,factory-intsec")
+	opts, err := parseFlags(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := bridge.ParseT3MCPAtespaces(opts.t3MCPAtespaces); err == nil {
+		t.Errorf("factory-intsec is accepted: %v", got)
 	}
 }
 

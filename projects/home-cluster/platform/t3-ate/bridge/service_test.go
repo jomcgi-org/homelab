@@ -26,6 +26,8 @@ type fakeArtifacts struct {
 	revoked   []string
 	events    []protocol.TurnEvent
 	streamFn  func(ctx context.Context, turnID string, onEvent func(protocol.TurnEvent) error) error
+	respondFn func(turnID, callID string, resp protocol.MCPCallResponse) error
+	reserveFn func(ReserveGrantRequest) error
 
 	mu      sync.Mutex
 	turns   map[string]*TurnStatus // by <atespace>/<actor>
@@ -34,6 +36,11 @@ type fakeArtifacts struct {
 }
 
 func (f *fakeArtifacts) ReserveGrant(_ context.Context, req ReserveGrantRequest) (*GrantReceipt, error) {
+	if f.reserveFn != nil {
+		if err := f.reserveFn(req); err != nil {
+			return nil, err
+		}
+	}
 	for _, old := range f.reserved {
 		if old.Atespace == req.Atespace && old.ActorName == req.ActorName {
 			return nil, fmt.Errorf("%w: factory-artifacts grant_conflict", ErrConflict)
@@ -54,7 +61,15 @@ func (f *fakeArtifacts) ActivateGrant(_ context.Context, turnID, actorName, acto
 }
 
 func (f *fakeArtifacts) RevokeGrant(_ context.Context, turnID, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.revoked = append(f.revoked, turnID)
+	for _, turn := range f.turns {
+		if turn.Grant.TurnID == turnID && turn.Grant.State == "active" {
+			now := time.Now()
+			turn.Grant.State, turn.Grant.RevokedAt = "revoked", &now
+		}
+	}
 	return nil
 }
 
@@ -68,6 +83,13 @@ func (f *fakeArtifacts) StreamTurn(ctx context.Context, turnID string, _ int64, 
 		}
 	}
 	return nil
+}
+
+func (f *fakeArtifacts) RespondMCP(_ context.Context, turnID, callID string, resp protocol.MCPCallResponse) error {
+	if f.respondFn == nil {
+		return fmt.Errorf("%w: mcp_call_not_found", ErrNotFound)
+	}
+	return f.respondFn(turnID, callID, resp)
 }
 
 type fakeAte struct {
@@ -565,7 +587,7 @@ func TestSessionMeshAllowlistGrantAndEgressPolicy(t *testing.T) {
 		Ate:                  ateCtl,
 		ArtifactsURL:         "http://factory-artifacts.factory.svc:8080",
 		SessionMeshActorHost: "session-mesh-session-mesh.session-mesh.svc",
-		SessionMeshAtespaces: []string{"factory-r-homelab"},
+		SessionMeshAtespaces: []string{"factory-r-homelab", "t3-operator"},
 		ClusterDomain:        "example.test",
 	}
 	svc, err := NewService(testConfig(), NewMemoryThreadStore(), runner, ateCtl, nil, nil)
@@ -602,7 +624,7 @@ func TestSessionMeshAllowlistGrantAndEgressPolicy(t *testing.T) {
 		t.Fatalf("unexpected session-mesh headers: %+v", meshRule.ReplaceHeaders)
 	}
 
-	// Non-allowlisted atespace (t3-operator) gets neither SESSION_MESH_URL nor session-mesh egress rule.
+	// So does t3-operator.
 	opThread, err := svc.CreateThread(context.Background(), protocol.CreateThreadRequest{AgentID: "t3-operator/t3-operator"})
 	if err != nil {
 		t.Fatal(err)
@@ -610,10 +632,507 @@ func TestSessionMeshAllowlistGrantAndEgressPolicy(t *testing.T) {
 	if err := svc.RunTurn(context.Background(), opThread.SessionID, protocol.TurnRequest{Text: "hello"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := art.reserved[1].Assignment.Env["SESSION_MESH_URL"]; got != "" {
+	if got := art.reserved[1].Assignment.Env["SESSION_MESH_URL"]; got != wantURL {
+		t.Fatalf("t3-operator SESSION_MESH_URL = %q, want %q", got, wantURL)
+	}
+	if got := ateCtl.egressRules[1]; len(got) != 3 || !slices.Equal(got[2].Hostnames, wantHosts) {
+		t.Fatalf("t3-operator egress rules = %+v, want session-mesh as the third", got)
+	}
+
+	// An atespace that is not in the allowlist gets neither the URL nor the rule.
+	runner.SessionMeshAtespaces = []string{"factory-r-homelab"}
+	if err := svc.RunTurn(context.Background(), opThread.SessionID, protocol.TurnRequest{Text: "hello"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := art.reserved[2].Assignment.Env["SESSION_MESH_URL"]; got != "" {
 		t.Fatalf("t3-operator unexpectedly got SESSION_MESH_URL = %q", got)
 	}
-	if got := len(ateCtl.egressRules[1]); got != 2 {
+	if got := len(ateCtl.egressRules[2]); got != 2 {
 		t.Fatalf("t3-operator egress rules = %d, want 2 without session-mesh", got)
+	}
+}
+
+// An actor from an older seed sends the last message of the CLI twice.
+func TestRepeatedFinalTextIsShownOnce(t *testing.T) {
+	text := func(s string) protocol.TurnEvent { return protocol.TurnEvent{Type: protocol.EventText, Text: s} }
+	art := &fakeArtifacts{events: []protocol.TurnEvent{
+		text("Done."),
+		{Type: protocol.EventToolCall, ToolName: "Bash"},
+		text("Done."),
+		{Type: protocol.EventUsage},
+		text("Done."),
+		{Type: protocol.EventDone},
+	}}
+	svc := turnService(t, art, &fakeAte{})
+	thread, err := svc.CreateThread(t.Context(), protocol.CreateThreadRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shown []string
+	show := func(ev protocol.TurnEvent) error {
+		if ev.Type == protocol.EventText || ev.Type == protocol.EventToolCall {
+			shown = append(shown, ev.Type)
+		}
+		return nil
+	}
+	want := []string{protocol.EventText, protocol.EventToolCall, protocol.EventText}
+	if err := svc.RunTurn(t.Context(), thread.SessionID, protocol.TurnRequest{Text: "hello"}, show); err != nil || !slices.Equal(shown, want) {
+		t.Errorf("RunTurn showed %v, %v, want %v", shown, err, want)
+	}
+	if history, err := svc.GetHistory(t.Context(), thread.SessionID); err != nil || len(history.Messages) != 2 || history.Messages[1].Text != "Done.Done." {
+		t.Errorf("history = %+v, %v", history.Messages, err)
+	}
+	shown = nil
+	if err := svc.runner.WatchTurn(t.Context(), &ThreadRecord{ActiveTurnID: "t"}, protocol.AgentDescriptor{}, show); err != nil || !slices.Equal(shown, want) {
+		t.Errorf("WatchTurn showed %v, %v, want %v", shown, err, want)
+	}
+}
+
+// sessionTurns is a factory-artifacts whose turns end their stream before they
+// commit, as turn-agent does.
+type sessionTurns struct {
+	*fakeArtifacts
+	svc    *Service
+	runner *DirectATETurnRunner
+	ate    *fakeAte
+	thread string
+}
+
+func newSessionTurns(t *testing.T, commitWait time.Duration) *sessionTurns {
+	t.Helper()
+	s := &sessionTurns{fakeArtifacts: &fakeArtifacts{turns: map[string]*TurnStatus{}}, ate: &fakeAte{}}
+	s.streamFn = func(_ context.Context, turnID string, onEvent func(protocol.TurnEvent) error) error {
+		turn := &TurnStatus{}
+		turn.Grant.TurnID, turn.Grant.State = turnID, "active"
+		s.mu.Lock()
+		s.turns[turnID] = turn
+		s.mu.Unlock()
+		return onEvent(protocol.TurnEvent{Type: protocol.EventDone})
+	}
+	s.runner = &DirectATETurnRunner{Artifacts: s.fakeArtifacts, Ate: s.ate, CommitWait: commitWait, CommitPoll: time.Millisecond}
+	svc, err := NewService(testConfig(), nil, s.runner, s.ate, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, err := svc.CreateThread(t.Context(), protocol.CreateThreadRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.svc, s.thread = svc, thread.SessionID
+	return s
+}
+
+// commitTurn commits a turn with these blobs. As on the server, a turn with a
+// revoked grant cannot commit.
+func (s *sessionTurns) commitTurn(turnID, manifest string, blobs ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	turn := s.turns[turnID]
+	if turn.Grant.State != "active" {
+		return
+	}
+	raw := fmt.Sprintf(`{"commit":{"manifest_json":%s},"committed":true}`, manifest)
+	if err := json.Unmarshal([]byte(raw), turn); err != nil {
+		panic(err)
+	}
+	for _, name := range blobs {
+		turn.Blobs = append(turn.Blobs, InputRef{Name: name, S3Key: "turns/" + turnID + "/" + name, SHA256: "sha-" + name})
+	}
+	turn.Grant.State = "committed"
+}
+
+// run sends a prompt as t3-ate-acp does: it closes its request at the done event.
+func (s *sessionTurns) run(t *testing.T, turnID string, onDone func()) error {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	return s.svc.RunTurn(ctx, s.thread, protocol.TurnRequest{MessageID: turnID, Text: "hello"}, func(ev protocol.TurnEvent) error {
+		if ev.Type == protocol.EventDone {
+			cancel()
+			if onDone != nil {
+				onDone()
+			}
+		}
+		return nil
+	})
+}
+
+func (s *sessionTurns) record(t *testing.T) *ThreadRecord {
+	t.Helper()
+	rec, err := s.svc.threads.GetThread(t.Context(), s.thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+const archivedManifest = `{"session_id":"cli-1","session_archived":true}`
+
+func TestNextTurnResumesTheCLISession(t *testing.T) {
+	s := newSessionTurns(t, 10*time.Second)
+	err := s.run(t, "turn-1", func() {
+		time.AfterFunc(20*time.Millisecond, func() {
+			s.commitTurn("turn-1", archivedManifest, "result.json", sessionBlob, "transcript.jsonl.gz", "untracked.tar.gz")
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(s.revoked, []string{"turn-1"}) || len(s.ate.deleted) != 1 {
+		t.Errorf("revoked %v and deleted %v, want the grant and the actor of turn-1", s.revoked, s.ate.deleted)
+	}
+	if err := s.run(t, "turn-2", func() { s.commitTurn("turn-2", `{"session_id":"cli-2","session_archived":true}`, sessionBlob) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.run(t, "turn-3", func() { s.commitTurn("turn-3", archivedManifest, sessionBlob) }); err != nil {
+		t.Fatal(err)
+	}
+
+	first, second, third := s.reserved[0], s.reserved[1], s.reserved[2]
+	if first.Assignment.Resume || first.Assignment.SessionID != s.thread || first.InputKeys != nil || first.TurnSeq != 1 {
+		t.Errorf("turn 1 = %+v with %+v, want a new session", first, first.Assignment)
+	}
+	want := []InputRef{{Name: sessionBlob, S3Key: "turns/turn-1/" + sessionBlob, SHA256: "sha-" + sessionBlob}}
+	if !second.Assignment.Resume || second.Assignment.SessionID != "cli-1" || !slices.Equal(second.InputKeys, want) || second.TurnSeq != 2 {
+		t.Errorf("turn 2 = %+v with %+v, want session cli-1 and inputs %+v", second, second.Assignment, want)
+	}
+	if !third.Assignment.Resume || third.Assignment.SessionID != "cli-2" || len(third.InputKeys) != 1 || third.InputKeys[0].S3Key != "turns/turn-2/"+sessionBlob {
+		t.Errorf("turn 3 = %+v with %+v, want session cli-2", third, third.Assignment)
+	}
+}
+
+// T3 Code can send the next prompt before the last turn committed.
+func TestFastFollowUpWaitsForTheCLISession(t *testing.T) {
+	for _, interrupt := range []bool{false, true} {
+		s := newSessionTurns(t, 10*time.Second)
+		waiting, followUp := make(chan struct{}), make(chan error, 1)
+		err := s.run(t, "turn-1", func() {
+			go func() {
+				followUp <- s.svc.RunTurn(t.Context(), s.thread, protocol.TurnRequest{MessageID: "turn-2", Text: "next", InterruptActive: interrupt}, func(ev protocol.TurnEvent) error {
+					switch {
+					case ev.Phase == "saving_last_turn":
+						close(waiting)
+					case ev.Type == protocol.EventDone:
+						s.commitTurn("turn-2", archivedManifest, sessionBlob)
+					}
+					return nil
+				})
+			}()
+			go func() {
+				<-waiting
+				s.commitTurn("turn-1", archivedManifest, sessionBlob)
+			}()
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := <-followUp; err != nil {
+			t.Fatal(err)
+		}
+		if len(s.reserved) != 2 || !s.reserved[1].Assignment.Resume || s.reserved[1].Assignment.SessionID != "cli-1" {
+			t.Errorf("interrupt %t: turn 2 = %+v, want session cli-1", interrupt, s.reserved[1].Assignment)
+		}
+		if rec := s.record(t); rec.State != RuntimeReady || rec.ActiveTurnID != "" {
+			t.Errorf("interrupt %t: thread = %+v, want it ready", interrupt, rec)
+		}
+	}
+}
+
+// The session of turn 1 must not come back: the user saw the answer of turn 2.
+func TestTurnWithoutACLISessionStartsANewOne(t *testing.T) {
+	for name, onDone := range map[string]func(*sessionTurns){
+		"no commit in time": func(*sessionTurns) {},
+		"cancelled": func(s *sessionTurns) {
+			_ = s.RevokeGrant(context.Background(), "turn-2", "cancelled")
+		},
+		"grant is gone": func(s *sessionTurns) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			delete(s.turns, "turn-2")
+		},
+		"no valid session": func(s *sessionTurns) { s.commitTurn("turn-2", `{"session_id":"cli-2"}`, "result.json") },
+		"wrong session name": func(s *sessionTurns) {
+			s.commitTurn("turn-2", `{"session_id":"--help","session_archived":true}`, sessionBlob)
+		},
+		"no session blob": func(s *sessionTurns) { s.commitTurn("turn-2", archivedManifest, "result.json") },
+		"reverted meanwhile": func(s *sessionTurns) {
+			_, _ = s.svc.RevertThread(context.Background(), s.thread)
+			s.commitTurn("turn-2", archivedManifest, sessionBlob)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSessionTurns(t, 50*time.Millisecond)
+			if err := s.run(t, "turn-1", func() { s.commitTurn("turn-1", archivedManifest, sessionBlob) }); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.run(t, "turn-2", func() { onDone(s) }); err != nil {
+				t.Fatalf("a turn that is done failed: %v", err)
+			}
+			rec := s.record(t)
+			if rec.CLISessionID != "" || rec.ResumeInputs != nil {
+				t.Errorf("session %q with %+v, want none", rec.CLISessionID, rec.ResumeInputs)
+			}
+			if err := s.run(t, "turn-3", func() { s.commitTurn("turn-3", archivedManifest, sessionBlob) }); err != nil {
+				t.Fatal(err)
+			}
+			if next := s.reserved[2]; next.Assignment.Resume || next.InputKeys != nil || next.Assignment.SessionID != s.thread {
+				t.Errorf("turn 3 = %+v with %+v, want a new session", next, next.Assignment)
+			}
+			if !slices.Contains(s.revoked, "turn-2") || len(s.ate.deleted) != 3 {
+				t.Errorf("revoked %v and deleted %v, want turn-2 cleaned up", s.revoked, s.ate.deleted)
+			}
+		})
+	}
+}
+
+func TestRevertAndDeleteDropTheCLISession(t *testing.T) {
+	for name, end := range map[string]func(*Service, string) error{
+		"revert": func(svc *Service, id string) error {
+			_, err := svc.RevertThread(context.Background(), id)
+			return err
+		},
+		"delete": func(svc *Service, id string) error {
+			_, err := svc.DeleteThread(context.Background(), id, false)
+			return err
+		},
+	} {
+		s := newSessionTurns(t, time.Second)
+		if err := s.run(t, "turn-1", func() { s.commitTurn("turn-1", archivedManifest, sessionBlob) }); err != nil {
+			t.Fatal(err)
+		}
+		if s.record(t).CLISessionID != "cli-1" {
+			t.Fatalf("%s: turn 1 saved no session", name)
+		}
+		if err := end(s.svc, s.thread); err != nil {
+			t.Fatal(err)
+		}
+		if rec := s.record(t); rec.CLISessionID != "" || rec.ResumeInputs != nil {
+			t.Errorf("%s kept session %q with %+v", name, rec.CLISessionID, rec.ResumeInputs)
+		}
+	}
+}
+
+// Without the base commit of the turn, git cannot apply these patches, and
+// turn-agent stops before it starts the CLI.
+func TestPatchesResumeOnlyWithTheirBase(t *testing.T) {
+	const withBase = `{"session_id":"cli-1","session_archived":true,"base_sha":"abc"}`
+	workspace := []string{"patch.bundle", sessionBlob, "untracked.tar.gz", "wip.patch"}
+	for _, tc := range []struct {
+		manifest    string
+		blobs, want []string
+	}{
+		{withBase, append([]string{baseBlob}, workspace...), []string{sessionBlob, baseBlob, "patch.bundle", "wip.patch", "untracked.tar.gz"}},
+		{withBase, []string{sessionBlob, baseBlob}, []string{sessionBlob, baseBlob}},
+		{withBase, workspace, []string{sessionBlob}},
+		{archivedManifest, workspace, []string{sessionBlob}},
+	} {
+		s := newSessionTurns(t, time.Second)
+		if err := s.run(t, "turn-1", func() { s.commitTurn("turn-1", tc.manifest, tc.blobs...) }); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, input := range s.record(t).ResumeInputs {
+			got = append(got, input.Name)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s with %v: inputs = %v, want %v", tc.manifest, tc.blobs, got, tc.want)
+		}
+	}
+}
+
+// start sends a prompt in the background. The first result is the phase in which
+// the turn waits for its place.
+func (s *sessionTurns) start(t *testing.T, req protocol.TurnRequest) (<-chan string, <-chan error) {
+	phase, result := make(chan string, 8), make(chan error, 1)
+	req.Text = "next"
+	go func() {
+		result <- s.svc.RunTurn(t.Context(), s.thread, req, func(ev protocol.TurnEvent) error {
+			if ev.Type == protocol.EventPhase {
+				phase <- ev.Phase
+			}
+			if ev.Type == protocol.EventDone {
+				s.commitTurn(req.MessageID, strings.Replace(archivedManifest, "cli-1", "cli-"+req.MessageID, 1), sessionBlob)
+			}
+			return nil
+		})
+	}()
+	return phase, result
+}
+
+func TestFollowUpsRunOneAtATime(t *testing.T) {
+	s := newSessionTurns(t, 10*time.Second)
+	stream, running := s.streamFn, 0
+	s.streamFn = func(ctx context.Context, turnID string, onEvent func(protocol.TurnEvent) error) error {
+		s.mu.Lock()
+		running++
+		if running > 1 {
+			t.Errorf("%s runs next to another turn", turnID)
+		}
+		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			running--
+		}()
+		time.Sleep(time.Millisecond)
+		return stream(ctx, turnID, onEvent)
+	}
+	var results []<-chan error
+	if err := s.run(t, "turn-1", func() {
+		for i := range 4 {
+			phase, result := s.start(t, protocol.TurnRequest{MessageID: fmt.Sprintf("turn-%d", i+2)})
+			if got := <-phase; got != "saving_last_turn" {
+				t.Errorf("follow-up %d waits in phase %q", i, got)
+			}
+			results = append(results, result)
+		}
+		s.commitTurn("turn-1", archivedManifest, sessionBlob)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, result := range results {
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Each turn continues the session of the turn before it, in the order of the prompts.
+	var got []string
+	for _, req := range s.reserved {
+		got = append(got, req.TurnID+" "+req.Assignment.SessionID)
+	}
+	if want := []string{"turn-1 " + s.thread, "turn-2 cli-1", "turn-3 cli-turn-2", "turn-4 cli-turn-3", "turn-5 cli-turn-4"}; !slices.Equal(got, want) {
+		t.Errorf("turns = %q, want %q", got, want)
+	}
+	if rec := s.record(t); rec.State != RuntimeReady || rec.ActiveTurnID != "" || len(s.svc.turns) != 0 {
+		t.Errorf("thread = %+v with queue %v, want it ready", rec, s.svc.turns)
+	}
+}
+
+func TestDeleteDuringTheWaitStartsNoActor(t *testing.T) {
+	s := newSessionTurns(t, 10*time.Second)
+	var results []<-chan error
+	if err := s.run(t, "turn-1", func() {
+		for _, req := range []protocol.TurnRequest{{MessageID: "turn-2"}, {MessageID: "turn-3"}} {
+			phase, result := s.start(t, req)
+			<-phase
+			results = append(results, result)
+		}
+		if _, err := s.svc.DeleteThread(t.Context(), s.thread, false); err != nil {
+			t.Error(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, result := range results {
+		if err := <-result; !errors.Is(err, ErrSessionGone) {
+			t.Errorf("follow-up = %v, want ErrSessionGone", err)
+		}
+	}
+	if rec := s.record(t); !rec.Gone() || rec.ActiveTurnID != "" {
+		t.Errorf("thread = %+v, want it deleted", rec)
+	}
+	if len(s.reserved) != 1 || len(s.ate.created) != 1 {
+		t.Errorf("grants %v and actors %v, want those of turn-1", s.reserved, s.ate.created)
+	}
+}
+
+// blockTurn makes turn-1 run until its context ends.
+func (s *sessionTurns) blockTurn(t *testing.T) <-chan error {
+	stream, streaming := s.streamFn, make(chan struct{})
+	s.streamFn = func(ctx context.Context, turnID string, onEvent func(protocol.TurnEvent) error) error {
+		if turnID != "turn-1" {
+			return stream(ctx, turnID, onEvent)
+		}
+		close(streaming)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	_, result := s.start(t, protocol.TurnRequest{MessageID: "turn-1"})
+	<-streaming
+	return result
+}
+
+func TestInterruptEndsTheTurnsBeforeIt(t *testing.T) {
+	s := newSessionTurns(t, 10*time.Second)
+	first := s.blockTurn(t)
+	phase, second := s.start(t, protocol.TurnRequest{MessageID: "turn-2"})
+	if got := <-phase; got != "waiting_for_active_turn" {
+		t.Errorf("turn 2 waits in phase %q", got)
+	}
+	phase, third := s.start(t, protocol.TurnRequest{MessageID: "turn-3", InterruptActive: true})
+	if got := <-phase; got != "cancelling_active_turn" {
+		t.Errorf("turn 3 waits in phase %q", got)
+	}
+	for name, result := range map[string]<-chan error{"turn 1": first, "turn 2": second} {
+		if err := <-result; !errors.Is(err, context.Canceled) {
+			t.Errorf("%s = %v, want it cancelled", name, err)
+		}
+	}
+	if err := <-third; err != nil {
+		t.Fatal(err)
+	}
+	if len(s.reserved) != 2 || s.reserved[1].TurnID != "turn-3" || !slices.Contains(s.revoked, "turn-1") {
+		t.Errorf("grants %+v, revoked %v", s.reserved, s.revoked)
+	}
+}
+
+// A late cancel names a turn that waits or that is over. The running turn goes on.
+func TestCancelEndsOnlyItsTurn(t *testing.T) {
+	s := newSessionTurns(t, 10*time.Second)
+	first := s.blockTurn(t)
+	phase, second := s.start(t, protocol.TurnRequest{MessageID: "turn-2"})
+	<-phase
+	for _, turnID := range []string{"turn-0", "turn-2"} {
+		if _, err := s.svc.CancelTurn(t.Context(), s.thread, turnID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := <-second; !errors.Is(err, context.Canceled) {
+		t.Errorf("turn 2 = %v, want it cancelled", err)
+	}
+	select {
+	case err := <-first:
+		t.Fatalf("turn 1 ended: %v", err)
+	default:
+	}
+	if rec := s.record(t); rec.ActiveTurnID != "turn-1" || rec.State != RuntimeRunning {
+		t.Errorf("thread = %+v, want turn-1 active", rec)
+	}
+	if _, err := s.svc.CancelTurn(t.Context(), s.thread, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-first; !errors.Is(err, context.Canceled) {
+		t.Errorf("turn 1 = %v, want it cancelled", err)
+	}
+}
+
+func TestThreadStoreClearsOnlyTheNamedTurn(t *testing.T) {
+	ctx, store := t.Context(), NewMemoryThreadStore()
+	thread, err := store.CreateThread(ctx, protocol.AgentDescriptor{ID: "a/b"}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, turnID := range []string{"old", "new"} {
+		if _, err := store.SetActiveTurn(ctx, thread.ID, turnID, "WORKING"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ clear, active, state string }{
+		{"old", "new", RuntimeRunning},
+		{"", "new", RuntimeRunning},
+		{"new", "", RuntimeReady},
+	} {
+		if err := store.ClearActiveTurn(ctx, thread.ID, tc.clear); err != nil {
+			t.Fatal(err)
+		}
+		if rec, _ := store.GetThread(ctx, thread.ID); rec.ActiveTurnID != tc.active || rec.State != tc.state {
+			t.Errorf("after clear %q: turn %q in state %s, want %q in %s", tc.clear, rec.ActiveTurnID, rec.State, tc.active, tc.state)
+		}
+	}
+	if _, err := store.DeleteThread(ctx, thread.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetActiveTurn(ctx, thread.ID, "late", "WORKING"); !errors.Is(err, ErrSessionGone) {
+		t.Errorf("a turn of a deleted thread = %v, want ErrSessionGone", err)
 	}
 }

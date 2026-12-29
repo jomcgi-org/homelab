@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -37,6 +38,50 @@ func (t *TurnStatus) ended() bool {
 	g := &t.Grant
 	return t.Committed || g.RevokedAt != nil || g.State != "reserved" && g.State != "active" ||
 		!g.ExpiresAt.IsZero() && time.Now().After(g.ExpiresAt)
+}
+
+// sessionBlob is the CLI session that turn-agent archives for the next turn.
+const sessionBlob = "session/cli_state.jsonl.gz"
+
+// baseBlob is the git repository that a turn started from.
+const baseBlob = "base.bundle"
+
+// resumeState returns the CLI session of a committed turn and the inputs that
+// continue it. Both are empty if turn-agent archived no valid session.
+func (t *TurnStatus) resumeState() (cliSessionID string, inputs []InputRef) {
+	if t.Commit == nil {
+		return "", nil
+	}
+	var manifest struct {
+		SessionID string `json:"session_id"`
+		Archived  bool   `json:"session_archived"`
+		BaseSHA   string `json:"base_sha"`
+	}
+	// The actor wrote the manifest, and the session ID becomes a CLI argument.
+	if json.Unmarshal(t.Commit.Manifest, &manifest) != nil || !manifest.Archived || protocol.ValidateSessionID(manifest.SessionID) != nil {
+		return "", nil
+	}
+	blobs := make(map[string]InputRef, len(t.Blobs))
+	for _, blob := range t.Blobs {
+		blobs[blob.Name] = blob
+	}
+	session, ok := blobs[sessionBlob]
+	if !ok {
+		return "", nil
+	}
+	inputs = []InputRef{session}
+	// turn-agent makes the repository from the base bundle, and the other files
+	// belong to that repository. Without it, a patch would stop the next turn
+	// before its agent starts.
+	if base, ok := blobs[baseBlob]; ok && manifest.BaseSHA != "" {
+		inputs = append(inputs, base)
+		for _, name := range []string{"patch.bundle", "wip.patch", "untracked.tar.gz"} {
+			if blob, ok := blobs[name]; ok {
+				inputs = append(inputs, blob)
+			}
+		}
+	}
+	return manifest.SessionID, inputs
 }
 
 // result is the outcome of a turn that ended.
@@ -325,10 +370,10 @@ func (s *Service) streamUntilEnd(ctx context.Context, turnID string, onEvent fun
 			}
 		}
 	}()
-	err = s.artifacts.StreamTurn(stream, turnID, 0, func(ev protocol.TurnEvent) error {
+	err = s.artifacts.StreamTurn(stream, turnID, 0, dropMCPRequests(func(ev protocol.TurnEvent) error {
 		sawDone = sawDone || ev.Type == protocol.EventDone
 		return onEvent(ev)
-	})
+	}))
 	if ctx.Err() == nil && stream.Err() != nil {
 		err = nil // the grant ended
 	}

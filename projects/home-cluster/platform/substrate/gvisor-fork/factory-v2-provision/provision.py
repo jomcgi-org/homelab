@@ -210,6 +210,7 @@ EXTRA_ROLE_BINDINGS: tuple[tuple[str, str, str], ...] = (
         "viewer",
         "user:system:serviceaccount:session-mesh:ate-bridge",
     ),
+    ("t3-operator", "viewer", "user:system:serviceaccount:session-mesh:ate-bridge"),
 )
 
 TEMPLATES: tuple[TemplateSpec, ...] = (

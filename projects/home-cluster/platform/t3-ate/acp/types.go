@@ -46,6 +46,11 @@ const (
 	MethodSessionSetMode         = "session/set_mode"
 	MethodSessionSetConfigOption = "session/set_config_option"
 	MethodSessionUpdate          = "session/update"
+
+	// The server calls these on the client, for MCP over ACP.
+	MethodMCPConnect    = "mcp/connect"
+	MethodMCPMessage    = "mcp/message"
+	MethodMCPDisconnect = "mcp/disconnect"
 )
 
 // ACP session/update discriminator values.
@@ -84,6 +89,14 @@ type Response struct {
 // Notification is an outgoing JSON-RPC 2.0 notification (no id).
 type Notification struct {
 	JSONRPC string `json:"jsonrpc"`
+	Method  string `json:"method"`
+	Params  any    `json:"params,omitempty"`
+}
+
+// ClientRequest is a JSON-RPC 2.0 request from this server to the client.
+type ClientRequest struct {
+	JSONRPC string `json:"jsonrpc"`
+	ID      string `json:"id"`
 	Method  string `json:"method"`
 	Params  any    `json:"params,omitempty"`
 }
@@ -129,11 +142,48 @@ type PromptCapabilities struct {
 	EmbeddedContext bool `json:"embeddedContext,omitempty"`
 }
 
+// MCPCapabilities advertises the MCP transports that sessions accept. T3 Code offers its own tools
+// over ACP only if ACP is true.
+type MCPCapabilities struct {
+	ACP bool `json:"acp,omitempty"`
+}
+
 // AgentCapabilities advertises what this ACP provider supports.
 type AgentCapabilities struct {
 	LoadSession         bool                 `json:"loadSession"`
 	SessionCapabilities *SessionCapabilities `json:"sessionCapabilities,omitempty"`
 	PromptCapabilities  *PromptCapabilities  `json:"promptCapabilities,omitempty"`
+	MCPCapabilities     *MCPCapabilities     `json:"mcpCapabilities,omitempty"`
+}
+
+// MCPServerEntry is one entry of mcpServers in session/new, session/load and session/resume. Only an
+// entry of type "acp" has a ServerID.
+type MCPServerEntry struct {
+	Type     string `json:"type"`
+	Name     string `json:"name"`
+	ServerID string `json:"serverId"`
+}
+
+// MCPConnectParams are the parameters of mcp/connect.
+type MCPConnectParams struct {
+	ServerID string `json:"serverId"`
+}
+
+// MCPConnectResult is the client's result of mcp/connect.
+type MCPConnectResult struct {
+	ConnectionID string `json:"connectionId"`
+}
+
+// MCPMessageParams carry one MCP request or notification in mcp/message.
+type MCPMessageParams struct {
+	ConnectionID string          `json:"connectionId"`
+	Method       string          `json:"method"`
+	Params       json.RawMessage `json:"params,omitempty"`
+}
+
+// MCPDisconnectParams are the parameters of mcp/disconnect.
+type MCPDisconnectParams struct {
+	ConnectionID string `json:"connectionId"`
 }
 
 // AuthMethod describes an ACP authentication method.

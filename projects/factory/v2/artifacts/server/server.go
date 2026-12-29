@@ -62,7 +62,10 @@ type Config struct {
 	Metrics                  *Metrics
 	MetricsHandler           http.Handler
 	MaxBlobBytes             int64
-	Logger                   *slog.Logger
+	// MCPCallTimeout is the longest wait for one MCP response. Zero means
+	// DefaultMCPCallTimeout.
+	MCPCallTimeout time.Duration
+	Logger         *slog.Logger
 }
 
 // Server serves both internal control-plane endpoints and actor outbound endpoints.
@@ -73,6 +76,7 @@ type Server struct {
 	actorVerifier ActorVerifier
 	internalAuth  *InternalAuth
 	hub           *sse.Hub
+	mcp           *mcpBroker
 	otlpRelay     *otlp.Relay
 	metrics       *Metrics
 	maxBlobBytes  int64
@@ -135,6 +139,7 @@ func New(cfg Config) (*Server, error) {
 		actorVerifier: cfg.ActorVerifier,
 		internalAuth:  &InternalAuth{Reviewer: cfg.TokenReviewer, Logger: logger},
 		hub:           sse.NewHub(512),
+		mcp:           newMCPBroker(cfg.MCPCallTimeout),
 		otlpRelay:     otlpRelay,
 		metrics:       m,
 		maxBlobBytes:  maxBlob,
@@ -193,6 +198,12 @@ func New(cfg Config) (*Server, error) {
 	s.mux.HandleFunc("GET /v1/turns/{turn_id}/blobs/{name...}", s.handleActorGetBlob)
 	s.mux.HandleFunc("POST /v1/commit", s.handleActorCommit)
 
+	// MCP relay to T3 Code: strictly standard mode only.
+	if s.mode == ModeStandard {
+		s.mux.HandleFunc("POST /v1/mcp/call", s.handleActorMCPCall)
+		s.mux.Handle("POST /internal/v1/turns/{turn_id}/mcp/responses/{call_id}", internal(s.handleInternalMCPResponse))
+	}
+
 	// Allowlisted OTLP relay: strictly standard mode only.
 	if s.mode == ModeStandard && s.otlpRelay != nil {
 		s.mux.HandleFunc("POST /v1/otel/traces", s.handleActorOTLPTraces)
@@ -250,6 +261,7 @@ type TurnAssignmentSpec struct {
 	StaticConfigPath   string            `json:"static_config_path,omitempty"`
 	Env                map[string]string `json:"env,omitempty"`
 	TargetFiles        []string          `json:"target_files,omitempty"`
+	T3MCP              bool              `json:"t3_mcp,omitempty"`
 }
 
 type reserveGrantRequest struct {
@@ -530,6 +542,7 @@ func (s *Server) handleRevokeGrant(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
+	s.mcp.cancelTurn(turnID)
 	s.hub.Close(turnID)
 	writeJSON(w, http.StatusOK, grant)
 }
@@ -970,6 +983,7 @@ type assignmentResponse struct {
 	StaticConfigPath   string            `json:"static_config_path,omitempty"`
 	Env                map[string]string `json:"env,omitempty"`
 	TargetFiles        []string          `json:"target_files,omitempty"`
+	T3MCP              bool              `json:"t3_mcp,omitempty"`
 }
 
 func (s *Server) handleActorAssignment(w http.ResponseWriter, r *http.Request) {
@@ -1022,6 +1036,7 @@ func (s *Server) handleActorAssignment(w http.ResponseWriter, r *http.Request) {
 		StaticConfigPath:   spec.StaticConfigPath,
 		Env:                spec.Env,
 		TargetFiles:        spec.TargetFiles,
+		T3MCP:              spec.T3MCP,
 	})
 }
 
@@ -1158,7 +1173,8 @@ func (s *Server) handleActorEvents(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "turn_id_mismatch")
 		return
 	}
-	if !sse.AllowedEventTypes[req.Type] {
+	// Only POST /v1/mcp/call publishes mcp_request, after it checks t3_mcp.
+	if !sse.AllowedEventTypes[req.Type] || req.Type == mcpRequestEvent {
 		writeJSONError(w, http.StatusBadRequest, "invalid_event_type")
 		return
 	}

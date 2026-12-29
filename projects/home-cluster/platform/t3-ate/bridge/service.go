@@ -58,6 +58,11 @@ type ThreadRecord struct {
 	ActiveTurnID     string
 	ActiveTurnState  string
 	TurnGeneration   int64
+
+	// The CLI session that the next turn resumes, and the inputs that restore
+	// it. Both are empty if the next turn starts a new session.
+	CLISessionID string
+	ResumeInputs []InputRef
 }
 
 // Gone reports whether the thread has been deleted.
@@ -81,7 +86,15 @@ type ThreadStore interface {
 	CreateThread(ctx context.Context, agent protocol.AgentDescriptor, requestID, title string) (*ThreadRecord, error)
 	GetThread(ctx context.Context, id string) (*ThreadRecord, error)
 	ListThreads(ctx context.Context, agentID string) ([]*ThreadRecord, error)
+	// SetActiveTurn starts a turn. It returns ErrSessionGone for a deleted thread.
 	SetActiveTurn(ctx context.Context, id, turnID, state string) (*ThreadRecord, error)
+	// ClearActiveTurn ends a turn. It changes nothing if turnID is no longer the
+	// active turn.
+	ClearActiveTurn(ctx context.Context, id, turnID string) error
+	// SetResumeState saves what the next turn continues from. It returns
+	// ErrConflict if turnID is no longer the active turn, for example after a
+	// revert or a delete.
+	SetResumeState(ctx context.Context, id, turnID, cliSessionID string, inputs []InputRef) (*ThreadRecord, error)
 	MarkCrashed(ctx context.Context, id, reason, msg string) (*ThreadRecord, error)
 	RevertThread(ctx context.Context, id string) (*ThreadRecord, error)
 	DeleteThread(ctx context.Context, id string, force bool) (*ThreadRecord, error)
@@ -118,6 +131,8 @@ const (
 	defaultResumeColdStartMax = 90 * time.Second
 	defaultResumeRetryBackoff = 2 * time.Second
 	defaultSteerWaitLimit     = 10 * time.Second
+	defaultCommitWait         = 15 * time.Second
+	defaultCommitPoll         = 250 * time.Millisecond
 )
 
 // MemoryThreadStore is a concurrency-safe in-memory ThreadStore enforcing
@@ -201,18 +216,51 @@ func (m *MemoryThreadStore) SetActiveTurn(_ context.Context, id, turnID, state s
 	if !ok {
 		return nil, ErrNotFound
 	}
+	if turnID == "" {
+		return nil, fmt.Errorf("%w: a turn needs an ID", ErrInvalidInput)
+	}
+	if rec.Gone() {
+		return nil, ErrSessionGone
+	}
 	rec.ActiveTurnID = turnID
 	rec.ActiveTurnState = state
-	if turnID != "" {
-		rec.TurnGeneration++
-		// factory-artifacts gives one grant to an actor name, so each turn needs a new name.
-		rec.ActorName = protocol.ActorName(fmt.Sprintf("%s-%d", rec.ID, rec.TurnGeneration))
-		if !rec.Gone() {
-			rec.State = RuntimeRunning
-		}
-	} else if !rec.Gone() && !rec.Crashed() {
+	rec.TurnGeneration++
+	// factory-artifacts gives one grant to an actor name, so each turn needs a new name.
+	rec.ActorName = protocol.ActorName(fmt.Sprintf("%s-%d", rec.ID, rec.TurnGeneration))
+	rec.State = RuntimeRunning
+	cp := *rec
+	return &cp, nil
+}
+
+func (m *MemoryThreadStore) ClearActiveTurn(_ context.Context, id, turnID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.threads[id]
+	if !ok {
+		return ErrNotFound
+	}
+	if turnID == "" || rec.ActiveTurnID != turnID {
+		return nil
+	}
+	rec.ActiveTurnID, rec.ActiveTurnState = "", ""
+	if !rec.Gone() && !rec.Crashed() {
 		rec.State = RuntimeReady
 	}
+	return nil
+}
+
+func (m *MemoryThreadStore) SetResumeState(_ context.Context, id, turnID, cliSessionID string, inputs []InputRef) (*ThreadRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.threads[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	if rec.Gone() || turnID == "" || rec.ActiveTurnID != turnID {
+		return nil, fmt.Errorf("%w: turn %s is not active", ErrConflict, turnID)
+	}
+	rec.CLISessionID = cliSessionID
+	rec.ResumeInputs = slices.Clone(inputs) // copies of the record share it, so it never changes in place
 	cp := *rec
 	return &cp, nil
 }
@@ -248,6 +296,7 @@ func (m *MemoryThreadStore) RevertThread(_ context.Context, id string) (*ThreadR
 	rec.FailureMsg = ""
 	rec.ActiveTurnID = ""
 	rec.ActiveTurnState = ""
+	rec.CLISessionID, rec.ResumeInputs = "", nil
 	cp := *rec
 	return &cp, nil
 }
@@ -262,6 +311,7 @@ func (m *MemoryThreadStore) DeleteThread(_ context.Context, id string, _ bool) (
 	rec.State = RuntimeDeleted
 	rec.ActiveTurnID = ""
 	rec.ActiveTurnState = ""
+	rec.CLISessionID, rec.ResumeInputs = "", nil
 	cp := *rec
 	return &cp, nil
 }
@@ -301,10 +351,17 @@ type DirectATETurnRunner struct {
 	BrokerActorHost      string
 	SessionMeshActorHost string
 	SessionMeshAtespaces []string
-	ClusterDomain        string
-	ResumeTimeout        time.Duration
-	ResumeRetryBackoff   time.Duration
-	Logger               *slog.Logger
+	// T3MCPAtespaces are the atespaces whose actors can call T3 Code tools.
+	T3MCPAtespaces     []string
+	ClusterDomain      string
+	ResumeTimeout      time.Duration
+	ResumeRetryBackoff time.Duration
+	// Threads keeps the CLI session of each thread. NewService sets it.
+	Threads ThreadStore
+	// CommitWait limits the wait for the commit of a turn after its done event.
+	CommitWait time.Duration
+	CommitPoll time.Duration
+	Logger     *slog.Logger
 }
 
 func (r *DirectATETurnRunner) sessionMeshHost() string {
@@ -319,10 +376,23 @@ func (r *DirectATETurnRunner) sessionMeshEnabledFor(atespace string) bool {
 		return false
 	}
 	sp := strings.TrimSpace(atespace)
-	if sp == "" || sp == "factory-intsec" || len(r.SessionMeshAtespaces) == 0 {
+	if sp == "" || sp == intsecAtespace || len(r.SessionMeshAtespaces) == 0 {
 		return false
 	}
 	return slices.Contains(r.SessionMeshAtespaces, sp)
+}
+
+func (r *DirectATETurnRunner) logger() *slog.Logger {
+	if r.Logger != nil {
+		return r.Logger
+	}
+	return slog.Default()
+}
+
+// t3MCPEnabledFor reports if the actors of an atespace can call T3 Code tools.
+func (r *DirectATETurnRunner) t3MCPEnabledFor(atespace string) bool {
+	sp := strings.TrimSpace(atespace)
+	return sp != "" && sp != intsecAtespace && slices.Contains(r.T3MCPAtespaces, sp)
 }
 
 func (r *DirectATETurnRunner) sessionMeshURL() string {
@@ -518,6 +588,94 @@ func (r *DirectATETurnRunner) deleteActorBestEffort(atespace, actorName, actorUI
 	}
 }
 
+// saveResumeState waits until turn-agent committed the turn, and saves its CLI
+// session on the thread. The caller must not revoke the grant or delete the
+// actor before it returns, because the upload runs after the done event. A turn
+// that saves no session clears the one before it. Otherwise the next turn would
+// continue from before this turn, and the user would not know.
+func (r *DirectATETurnRunner) saveResumeState(ctx context.Context, thread *ThreadRecord, turnID string) {
+	if r.Threads == nil {
+		return
+	}
+	logger := r.logger().With("sessionId", thread.ID, "turnId", turnID)
+	wait, poll := r.CommitWait, r.CommitPoll
+	if wait <= 0 {
+		wait = defaultCommitWait
+	}
+	if poll <= 0 {
+		poll = defaultCommitPoll
+	}
+	// t3-ate-acp closes its request at the done event, so ctx is no longer valid
+	// here. A cancel of the turn revokes the grant, and that ends the wait.
+	base := context.WithoutCancel(ctx)
+	ctx, cancel := context.WithTimeout(base, wait)
+	defer cancel()
+	save := func(cliSessionID string, inputs []InputRef) {
+		saveCtx, cancel := context.WithTimeout(base, 5*time.Second)
+		defer cancel()
+		if _, err := r.Threads.SetResumeState(saveCtx, thread.ID, thread.ActiveTurnID, cliSessionID, inputs); err != nil {
+			logger.Warn("failed to save the CLI session of the turn", "error", err)
+		}
+	}
+	for {
+		turn, err := r.Artifacts.GetTurn(ctx, turnID)
+		switch {
+		case err == nil && turn.Committed:
+			cliSessionID, inputs := turn.resumeState()
+			if cliSessionID == "" {
+				logger.Warn("turn archived no CLI session, so the next turn starts a new one")
+			}
+			save(cliSessionID, inputs)
+			return
+		case err == nil && turn.ended():
+			logger.Warn("turn ended without a commit, so the next turn starts a new CLI session", "outcome", turn.result())
+			save("", nil)
+			return
+		case isNotFound(err):
+			logger.Warn("turn has no grant, so the next turn starts a new CLI session", "error", err)
+			save("", nil)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			logger.Warn("turn did not commit in time, so the next turn starts a new CLI session", "wait", wait, "error", err)
+			save("", nil)
+			return
+		case <-time.After(poll):
+		}
+	}
+}
+
+// dropRepeatedText leaves out a text event that repeats the last one. The CLI
+// repeats its last message as the result of the turn, and an actor from an older
+// seed sends both.
+func dropRepeatedText(emit func(protocol.TurnEvent) error) func(protocol.TurnEvent) error {
+	last := ""
+	return func(ev protocol.TurnEvent) error {
+		switch ev.Type {
+		case protocol.EventText:
+			if ev.Text != "" && ev.Text == last {
+				return nil
+			}
+			last = ev.Text
+		case protocol.EventToolCall:
+			last = "" // the agent said the same thing again after more work
+		}
+		return emit(ev)
+	}
+}
+
+// dropMCPRequests leaves out the MCP calls of the actor. Only the client that
+// started the turn answers them, never one that watches it.
+func dropMCPRequests(emit func(protocol.TurnEvent) error) func(protocol.TurnEvent) error {
+	return func(ev protocol.TurnEvent) error {
+		if ev.Type == protocol.EventMCPRequest {
+			return nil
+		}
+		return emit(ev)
+	}
+}
+
 func (r *DirectATETurnRunner) RunTurn(
 	ctx context.Context,
 	thread *ThreadRecord,
@@ -551,16 +709,23 @@ func (r *DirectATETurnRunner) RunTurn(
 		Prompt:      req.Text,
 		SessionID:   thread.ID,
 		Interactive: true,
+		T3MCP:       req.T3MCP && r.t3MCPEnabledFor(agent.Atespace),
 	}
 	if r.sessionMeshEnabledFor(agent.Atespace) {
 		if meshURL := r.sessionMeshURL(); meshURL != "" {
 			assignment.Env = map[string]string{"SESSION_MESH_URL": meshURL}
 		}
 	}
+	var inputs []InputRef
+	if thread.CLISessionID != "" && len(thread.ResumeInputs) > 0 {
+		assignment.Resume, assignment.SessionID = true, thread.CLISessionID
+		inputs = thread.ResumeInputs
+	}
 
-	_, err := r.Artifacts.ReserveGrant(ctx, ReserveGrantRequest{
+	grant := ReserveGrantRequest{
 		TurnID:         turnID,
 		WorkflowID:     thread.ID,
+		TurnSeq:        int(thread.TurnGeneration),
 		Atespace:       agent.Atespace,
 		PoolNamespace:  agent.PoolNamespace,
 		PoolName:       agent.Pool,
@@ -568,17 +733,29 @@ func (r *DirectATETurnRunner) RunTurn(
 		Generation:     thread.TurnGeneration,
 		Role:           agent.Name,
 		ModelAllowlist: []string{agent.Model},
+		InputKeys:      inputs,
 		Assignment:     assignment,
-	})
+	}
+	_, err := r.Artifacts.ReserveGrant(ctx, grant)
+	if assignment.T3MCP && errors.Is(err, ErrInvalidInput) {
+		// factory-artifacts from before the T3 Code tools refuses an assignment
+		// with a field that it does not know. The turn runs without the tools.
+		r.logger().Warn("factory-artifacts refused the grant, so the turn tries again without T3 Code tools", "turnId", turnID, "error", err)
+		without := *assignment
+		without.T3MCP = false
+		grant.Assignment = &without
+		_, err = r.Artifacts.ReserveGrant(ctx, grant)
+	}
 	if err != nil {
 		return turnID, "", err
 	}
 
+	var sawDone bool
 	defer func() {
 		revokeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		reason := "completed"
-		if ctx.Err() != nil {
+		if ctx.Err() != nil && !sawDone {
 			reason = "cancelled"
 		}
 		if rerr := r.Artifacts.RevokeGrant(revokeCtx, turnID, reason); rerr != nil && r.Logger != nil {
@@ -634,8 +811,7 @@ func (r *DirectATETurnRunner) RunTurn(
 	}
 
 	var assistantText strings.Builder
-	var sawDone bool
-	streamErr := r.Artifacts.StreamTurn(ctx, turnID, 0, func(ev protocol.TurnEvent) error {
+	streamErr := r.Artifacts.StreamTurn(ctx, turnID, 0, dropRepeatedText(func(ev protocol.TurnEvent) error {
 		if ev.TaskID == "" {
 			ev.TaskID = turnID
 		}
@@ -646,7 +822,10 @@ func (r *DirectATETurnRunner) RunTurn(
 			sawDone = true
 		}
 		return emit(ev)
-	})
+	}))
+	if sawDone {
+		r.saveResumeState(ctx, thread, turnID)
+	}
 	if streamErr != nil {
 		return turnID, assistantText.String(), streamErr
 	}
@@ -675,7 +854,7 @@ func (r *DirectATETurnRunner) WatchTurn(
 	}); err != nil {
 		return err
 	}
-	return r.Artifacts.StreamTurn(ctx, thread.ActiveTurnID, 0, emit)
+	return r.Artifacts.StreamTurn(ctx, thread.ActiveTurnID, 0, dropMCPRequests(dropRepeatedText(emit)))
 }
 
 func (r *DirectATETurnRunner) CancelTurn(ctx context.Context, _ *ThreadRecord, _ protocol.AgentDescriptor, turnID string) error {
@@ -699,9 +878,16 @@ type Service struct {
 	temporal  TemporalController
 	logger    *slog.Logger
 
-	mu          sync.Mutex
-	activeTasks map[string]string             // sessionID -> active turnID
-	turnCancels map[string]context.CancelFunc // sessionID -> cancel fn
+	mu    sync.Mutex
+	turns map[string][]*turnSlot // by session ID: the turn that runs, then those that wait
+}
+
+// turnSlot is the place of one turn in the queue of its thread.
+type turnSlot struct {
+	turnID    string
+	cancel    context.CancelFunc
+	ready     chan struct{} // closed when the turn can run
+	finishing bool          // the turn sent its done event, and the runner saves its CLI session
 }
 
 // NewService constructs a validated Service. ateCtl and temporalCtl may be nil
@@ -729,6 +915,11 @@ func NewService(
 
 	agentMap := make(map[string]protocol.AgentDescriptor, len(cfg.Agents))
 	agentsCopy := cloneAgentDescriptors(cfg.Agents)
+	direct, _ := runner.(*DirectATETurnRunner)
+	for i := range agentsCopy {
+		// The runner decides this, not the config file.
+		agentsCopy[i].T3MCP = direct != nil && direct.t3MCPEnabledFor(agentsCopy[i].Atespace)
+	}
 	for _, a := range agentsCopy {
 		agentMap[a.ID] = a
 	}
@@ -737,8 +928,11 @@ func NewService(
 	copy(monCopy, cfg.MonitorAtespaces)
 
 	var artifacts ArtifactsClient
-	if direct, ok := runner.(*DirectATETurnRunner); ok {
+	if direct != nil {
 		artifacts = direct.Artifacts
+		if direct.Threads == nil {
+			direct.Threads = threads
+		}
 	}
 
 	return &Service{
@@ -748,15 +942,14 @@ func NewService(
 			Agents:            agentsCopy,
 			MonitorAtespaces:  monCopy,
 		},
-		agents:      agentMap,
-		threads:     threads,
-		runner:      runner,
-		artifacts:   artifacts,
-		ate:         ateCtl,
-		temporal:    temporalCtl,
-		logger:      logger,
-		activeTasks: make(map[string]string),
-		turnCancels: make(map[string]context.CancelFunc),
+		agents:    agentMap,
+		threads:   threads,
+		runner:    runner,
+		artifacts: artifacts,
+		ate:       ateCtl,
+		temporal:  temporalCtl,
+		logger:    logger,
+		turns:     make(map[string][]*turnSlot),
 	}, nil
 }
 
@@ -876,8 +1069,9 @@ func (s *Service) prepareTurn(ctx context.Context, sessionID string, req protoco
 	if req.Text == "" && len(req.Images) == 0 {
 		return nil, fmt.Errorf("%w: turn request requires text or images", ErrInvalidInput)
 	}
-	if strings.TrimSpace(req.MessageID) == "" {
-		req.MessageID = uuid.NewString()
+	// The runner uses this ID as the turn ID, so it must be valid here already.
+	if req.MessageID = strings.TrimSpace(req.MessageID); protocol.ValidateSessionID(req.MessageID) != nil {
+		req.MessageID = "turn-" + uuid.NewString()
 	}
 	return &preparedTurn{
 		thread:          rec,
@@ -900,8 +1094,25 @@ func (s *Service) executeTurn(ctx context.Context, p *preparedTurn, emit func(pr
 	if emit == nil {
 		emit = func(protocol.TurnEvent) error { return nil }
 	}
-	rec := p.thread
 	agent := p.agent
+	turnID := p.req.MessageID
+	turnCtx, cancel := context.WithCancel(ctx)
+	slot := s.enterTurn(p.thread.ID, turnID, cancel)
+	defer func() {
+		cancel()
+		s.leaveTurn(p.thread.ID, slot)
+	}()
+	waitErr := s.waitForTurn(turnCtx, p, slot, emit)
+	// The thread can have changed during the wait. A delete also ends the wait.
+	rec, err := s.threads.GetThread(context.WithoutCancel(ctx), p.thread.ID)
+	switch {
+	case err != nil:
+		return err
+	case rec.Gone():
+		return fmt.Errorf("%w: session %s", ErrSessionGone, rec.ID)
+	case waitErr != nil:
+		return waitErr
+	}
 
 	if rec.Crashed() {
 		if err := emit(protocol.TurnEvent{
@@ -923,34 +1134,15 @@ func (s *Service) executeTurn(ctx context.Context, p *preparedTurn, emit func(pr
 		rec = reverted
 	}
 
-	if p.interruptActive {
-		if activeID := s.getActiveTask(rec.ID); activeID != "" {
-			if err := emit(protocol.TurnEvent{
-				Type:   protocol.EventPhase,
-				TaskID: activeID,
-				Phase:  "cancelling_active_turn",
-			}); err != nil {
-				return err
-			}
-			_, _ = s.CancelTurn(ctx, rec.ID, activeID)
-		}
-	}
-
-	turnCtx, cancel := context.WithCancel(ctx)
-	turnID := strings.TrimSpace(p.req.MessageID)
-	if turnID == "" {
-		turnID = "turn-" + uuid.NewString()
-	}
-	s.setActiveTask(rec.ID, turnID, cancel)
-	defer func() {
-		cancel()
-		s.clearActiveTask(rec.ID, turnID)
-		_, _ = s.threads.SetActiveTurn(context.Background(), rec.ID, "", "")
-	}()
 	started, err := s.threads.SetActiveTurn(ctx, rec.ID, turnID, "WORKING")
 	if err != nil {
 		return fmt.Errorf("bridge: start turn %s: %w", turnID, err)
 	}
+	defer func() {
+		if err := s.threads.ClearActiveTurn(context.WithoutCancel(ctx), rec.ID, turnID); err != nil {
+			s.logger.Warn("failed to clear the active turn", "sessionId", rec.ID, "turnId", turnID, "error", err)
+		}
+	}()
 	rec = started
 
 	nowTS := time.Now().UTC().Format(time.RFC3339)
@@ -963,7 +1155,12 @@ func (s *Service) executeTurn(ctx context.Context, p *preparedTurn, emit func(pr
 		})
 	}
 
-	actualTurnID, assistantText, err := s.runner.RunTurn(turnCtx, rec, agent, p.req, emit)
+	actualTurnID, assistantText, err := s.runner.RunTurn(turnCtx, rec, agent, p.req, func(ev protocol.TurnEvent) error {
+		if ev.Type == protocol.EventDone {
+			s.setFinishing(slot)
+		}
+		return emit(ev)
+	})
 	if err != nil {
 		return err
 	}
@@ -976,6 +1173,46 @@ func (s *Service) executeTurn(ctx context.Context, p *preparedTurn, emit func(pr
 		})
 	}
 	return nil
+}
+
+// waitForTurn waits until the turns of the thread before this one are over, so
+// that a thread has one actor at a time. A turn that interrupts cancels them. It
+// does not cancel one that is past its done event, because the client sends its
+// next prompt then, while the runner still saves the CLI session for this turn.
+func (s *Service) waitForTurn(ctx context.Context, p *preparedTurn, slot *turnSlot, emit func(protocol.TurnEvent) error) error {
+	before, finishing := s.turnsBefore(p.thread.ID, slot)
+	if len(before) > 0 {
+		ev := protocol.TurnEvent{Type: protocol.EventPhase, TaskID: before[0].turnID, Phase: "waiting_for_active_turn"}
+		switch {
+		case finishing:
+			ev = protocol.TurnEvent{Type: protocol.EventPhase, Phase: "saving_last_turn", Detail: "waiting for the agent session of the last turn"}
+		case p.interruptActive:
+			ev.Phase = "cancelling_active_turn"
+		}
+		if err := emit(ev); err != nil {
+			return err
+		}
+	}
+	if p.interruptActive {
+		for i, other := range before {
+			if i == 0 && finishing {
+				continue
+			}
+			other.cancel()
+			if i > 0 {
+				continue // it has no grant yet
+			}
+			if err := s.runner.CancelTurn(ctx, p.thread, p.agent, other.turnID); err != nil {
+				s.logger.Warn("turn runner cancel returned error", "sessionId", p.thread.ID, "turnId", other.turnID, "error", err)
+			}
+		}
+	}
+	select {
+	case <-slot.ready:
+		return ctx.Err()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 type preparedWatch struct {
@@ -992,7 +1229,7 @@ func (s *Service) prepareWatch(ctx context.Context, sessionID string) (*prepared
 		return nil, fmt.Errorf("%w: session %s", ErrSessionGone, rec.ID)
 	}
 	if rec.ActiveTurnID == "" {
-		if active := s.getActiveTask(rec.ID); active != "" {
+		if active := s.runningTurn(rec.ID); active != "" {
 			rec.ActiveTurnID = active
 		}
 	}
@@ -1026,7 +1263,7 @@ func (s *Service) CancelTurn(ctx context.Context, sessionID, taskID string) (pro
 	}
 	targetTurn := strings.TrimSpace(taskID)
 	if targetTurn == "" {
-		targetTurn = s.getActiveTask(rec.ID)
+		targetTurn = s.runningTurn(rec.ID)
 	}
 	if targetTurn == "" {
 		targetTurn = rec.ActiveTurnID
@@ -1034,7 +1271,7 @@ func (s *Service) CancelTurn(ctx context.Context, sessionID, taskID string) (pro
 	if targetTurn == "" {
 		return protocol.ActionResponse{}, ErrNoActiveTurn
 	}
-	s.cancelActiveTask(rec.ID)
+	s.cancelTurns(rec.ID, targetTurn)
 	if err := s.runner.CancelTurn(ctx, rec, agent, targetTurn); err != nil {
 		s.logger.Warn("turn runner cancel returned error", "sessionId", rec.ID, "turnId", targetTurn, "error", err)
 	}
@@ -1042,6 +1279,30 @@ func (s *Service) CancelTurn(ctx context.Context, sessionID, taskID string) (pro
 		SessionID: rec.ID,
 		Message:   fmt.Sprintf("cancelled turn %s", targetTurn),
 	}, nil
+}
+
+// RespondMCP answers an MCP call of the actor that runs the active turn of
+// sessionID.
+func (s *Service) RespondMCP(ctx context.Context, sessionID, turnID, callID string, resp protocol.MCPCallResponse) error {
+	rec, _, err := s.getAllowedSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	for _, id := range []string{turnID, callID} {
+		if err := protocol.ValidateSessionID(id); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		}
+	}
+	if (len(resp.Result) == 0) == (resp.Error == nil) {
+		return fmt.Errorf("%w: an mcp response has a result or an error", ErrInvalidInput)
+	}
+	if s.runningTurn(rec.ID) != turnID {
+		return fmt.Errorf("%w: turn %s is not active", ErrNoActiveTurn, turnID)
+	}
+	if s.artifacts == nil {
+		return fmt.Errorf("%w: factory-artifacts client not configured", ErrUnavailable)
+	}
+	return s.artifacts.RespondMCP(ctx, turnID, callID, resp)
 }
 
 // SuspendThread suspends the Substrate actor backing sessionID.
@@ -1101,17 +1362,19 @@ func (s *Service) DeleteThread(ctx context.Context, sessionID string, force bool
 	if err != nil {
 		return protocol.ActionResponse{}, err
 	}
-	if active := s.getActiveTask(rec.ID); active != "" {
-		s.cancelActiveTask(rec.ID)
+	// First the mark, so that a turn that waits for its place cannot start.
+	if rec, err = s.threads.DeleteThread(ctx, rec.ID, force); err != nil {
+		return protocol.ActionResponse{}, err
+	}
+	active := s.runningTurn(rec.ID)
+	s.cancelTurns(rec.ID, "")
+	if active != "" {
 		_ = s.runner.CancelTurn(ctx, rec, agent, active)
 	}
 	if s.ate != nil {
 		if derr := s.ate.DeleteActor(ctx, agent.Atespace, rec.ActorName, ""); derr != nil && s.logger != nil {
 			s.logger.Warn("delete thread actor cleanup failed", "sessionId", rec.ID, "actor", rec.ActorName, "error", derr)
 		}
-	}
-	if _, err := s.threads.DeleteThread(ctx, rec.ID, force); err != nil {
-		return protocol.ActionResponse{}, err
 	}
 	return protocol.ActionResponse{
 		SessionID: rec.ID,
@@ -1338,7 +1601,7 @@ func (s *Service) enrichThread(ctx context.Context, rec *ThreadRecord, agent pro
 		ActiveTaskID:     rec.ActiveTurnID,
 		ActiveTaskState:  rec.ActiveTurnState,
 	}
-	if active := s.getActiveTask(rec.ID); active != "" && detail.ActiveTaskID == "" {
+	if active := s.runningTurn(rec.ID); active != "" && detail.ActiveTaskID == "" {
 		detail.ActiveTaskID = active
 		detail.ActiveTaskState = "WORKING"
 	}
@@ -1382,36 +1645,69 @@ func threadSummary(rec *ThreadRecord) protocol.ThreadSummary {
 	}
 }
 
-func (s *Service) setActiveTask(sessionID, turnID string, cancel context.CancelFunc) {
+// enterTurn puts a turn at the end of the queue of its thread.
+func (s *Service) enterTurn(sessionID, turnID string, cancel context.CancelFunc) *turnSlot {
+	slot := &turnSlot{turnID: turnID, cancel: cancel, ready: make(chan struct{})}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.activeTasks[sessionID] = turnID
-	if cancel != nil {
-		s.turnCancels[sessionID] = cancel
+	s.turns[sessionID] = append(s.turns[sessionID], slot)
+	if len(s.turns[sessionID]) == 1 {
+		close(slot.ready)
+	}
+	return slot
+}
+
+// leaveTurn takes a turn out of the queue. The next turn starts if this one ran.
+func (s *Service) leaveTurn(sessionID string, slot *turnSlot) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	queue := s.turns[sessionID]
+	i := slices.Index(queue, slot)
+	queue = slices.Delete(queue, i, i+1)
+	if len(queue) == 0 {
+		delete(s.turns, sessionID)
+		return
+	}
+	s.turns[sessionID] = queue
+	if i == 0 {
+		close(queue[0].ready)
 	}
 }
 
-func (s *Service) getActiveTask(sessionID string) string {
+// turnsBefore returns the turns in front of slot. The first one runs, and
+// finishing says that it is past its done event.
+func (s *Service) turnsBefore(sessionID string, slot *turnSlot) (before []*turnSlot, finishing bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.activeTasks[sessionID]
+	queue := s.turns[sessionID]
+	before = slices.Clone(queue[:slices.Index(queue, slot)])
+	return before, len(before) > 0 && before[0].finishing
 }
 
-func (s *Service) clearActiveTask(sessionID, turnID string) {
+// runningTurn returns the turn ID of the first turn in the queue, or "".
+func (s *Service) runningTurn(sessionID string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.activeTasks[sessionID] == turnID {
-		delete(s.activeTasks, sessionID)
-		delete(s.turnCancels, sessionID)
+	if queue := s.turns[sessionID]; len(queue) > 0 {
+		return queue[0].turnID
 	}
+	return ""
 }
 
-func (s *Service) cancelActiveTask(sessionID string) {
+func (s *Service) setFinishing(slot *turnSlot) {
 	s.mu.Lock()
-	cancel := s.turnCancels[sessionID]
-	s.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	defer s.mu.Unlock()
+	slot.finishing = true
+}
+
+// cancelTurns ends the turn with this ID, or all turns of the thread for "".
+func (s *Service) cancelTurns(sessionID, turnID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, slot := range s.turns[sessionID] {
+		if turnID == "" || slot.turnID == turnID {
+			slot.cancel() // it only closes channels, so it can run under the lock
+		}
 	}
 }
 

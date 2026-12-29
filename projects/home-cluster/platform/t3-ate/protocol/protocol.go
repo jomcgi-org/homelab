@@ -3,6 +3,8 @@
 package protocol
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -19,6 +21,9 @@ const (
 	EventToolResult = "tool_result"
 	EventUsage      = "usage"
 	EventDone       = "done"
+	// EventMCPRequest asks the client that owns the turn for one MCP call. The
+	// client answers on POST /v1/threads/{id}/turns/{turnId}/mcp/responses/{callId}.
+	EventMCPRequest = "mcp_request"
 )
 
 // Tool call lifecycle states in TurnEvent.ToolStatus.
@@ -67,6 +72,8 @@ type AgentDescriptor struct {
 	Model             string   `json:"model,omitempty"`
 	EgressSummary     string   `json:"egressSummary,omitempty"`
 	RepoPatterns      []string `json:"repoPatterns,omitempty"`
+	// T3MCP says that the bridge accepts TurnRequest.T3MCP for this agent.
+	T3MCP bool `json:"t3Mcp,omitempty"`
 }
 
 // AgentsResponse is returned by GET /v1/agents.
@@ -224,6 +231,8 @@ type TurnRequest struct {
 	Text            string       `json:"text"`
 	Images          []ImageInput `json:"images,omitempty"`
 	InterruptActive bool         `json:"interruptActive,omitempty"`
+	// T3MCP says that the client can relay MCP calls of the actor to T3 Code.
+	T3MCP bool `json:"t3Mcp,omitempty"`
 }
 
 // TurnEvent is one JSON payload in a text/event-stream turn response.
@@ -245,6 +254,39 @@ type TurnEvent struct {
 	StopReason   string `json:"stopReason,omitempty"`
 	TaskState    string `json:"taskState,omitempty"`
 	Error        string `json:"error,omitempty"`
+
+	// Set for EventMCPRequest only.
+	MCPCallID string          `json:"mcpCallId,omitempty"`
+	MCPMethod string          `json:"mcpMethod,omitempty"`
+	MCPParams json.RawMessage `json:"mcpParams,omitempty"`
+}
+
+// MaxMCPResponseBytes is the limit of the body of one MCP response. It is the
+// limit of factory-artifacts too.
+const MaxMCPResponseBytes = 2 << 20
+
+// MCPCallError is the JSON-RPC error of an MCP call.
+type MCPCallError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+// MCPCallResponse answers one EventMCPRequest with a result or an error.
+type MCPCallResponse struct {
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  *MCPCallError   `json:"error,omitempty"`
+}
+
+// Encode returns the JSON of the response. It keeps <, > and & as they are,
+// because their escapes can take a result with HTML over MaxMCPResponseBytes.
+func (r MCPCallResponse) Encode() ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(r); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 // CancelRequest is sent to POST /v1/threads/{sessionId}/cancel.

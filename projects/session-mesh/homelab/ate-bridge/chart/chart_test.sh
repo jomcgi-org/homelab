@@ -15,6 +15,7 @@ for required in \
 	'--service-callers={\"factory/factory-broker\":\"llm_broker\",\"roam-broker/roam-broker\":\"roam_ui\",\"t3-ate/t3-ate-bridge\":\"t3_operator\"}' \
 	'--service-token-audience=session-mesh-service' \
 	'\"live-apps\":\"coder\"' \
+	'\"t3-operator\":\"t3_operator\"' \
 	'--template-map={\"coder\":{\"atespace\":\"live-apps\",\"name\":\"live-app-r4\"}}' \
 	'"--metrics-listen=:9090"' \
 	'containerPort: 9090' \
