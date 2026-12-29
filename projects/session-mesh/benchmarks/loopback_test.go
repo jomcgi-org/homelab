@@ -179,6 +179,7 @@ func TestLoopbackLatency(t *testing.T) {
 	if asked[4] > requests/100 {
 		t.Errorf("the warm path asked the control plane %d times", asked[4])
 	}
+	logMetrics(t, times[4], times[5])
 }
 
 // get sends one GET with the credential of the path.
@@ -258,9 +259,12 @@ func authorizations(t *testing.T, r route) (total int) {
 // unpack installs the published release with its Erlang runtime.
 func unpack(t *testing.T, work string) string {
 	t.Helper()
+	// Without OTP_INSTALL, the Erlang of the image runs the release.
 	cmd := exec.Command("bash", "-euc", `
-		cp -RL "$(dirname "$OTP_INSTALL")"/. "$0/otp/"
-		"$0/otp/Install" -minimal "$0/otp" >/dev/null
+		if [ -n "$OTP_INSTALL" ]; then
+			cp -RL "$(dirname "$OTP_INSTALL")"/. "$0/otp/"
+			"$0/otp/Install" -minimal "$0/otp" >/dev/null
+		fi
 		tar -xf "$RELEASE_TAR" -C "$0"`, work)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("unpack: %v: %s", err, out)

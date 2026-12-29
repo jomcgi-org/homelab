@@ -4,6 +4,12 @@ load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
+filegroup(
+    name = "oracle_inputs",
+    srcs = ["BUILD"] + glob(["*.go"]),
+    visibility = ["//projects/session-mesh/envoy-module/evaluator:__pkg__"],
+)
+
 go_library(
     name = "bench_lib",
     srcs = [
@@ -36,14 +42,23 @@ go_binary(
 go_test(
     name = "bench_test",
     size = "small",
-    srcs = ["bench_test.go"],
+    srcs = [
+        "bench_test.go",
+        "metrics_parse_test.go",
+        "metrics_test.go",
+    ],
     embed = [":bench_lib"],
+    deps = ["//projects/factory/v2/evaluation"],
 )
 
 go_test(
     name = "loopback_test",
     size = "medium",
-    srcs = ["loopback_test.go"],
+    testonly = False,  # envoy-module/evaluator:layer carries it
+    srcs = [
+        "loopback_test.go",
+        "metrics_test.go",
+    ],
     # The measured numbers are in the log of a passing run too.
     args = ["-test.v"],
     data = [
@@ -67,6 +82,7 @@ go_test(
         "@platforms//os:linux",
         "@platforms//cpu:x86_64",
     ],
+    visibility = ["//projects/session-mesh/envoy-module/evaluator:__pkg__"],
 )
 
 sh_test(
