@@ -30,6 +30,9 @@ v2:
     codexImage:
       tag: test
       digest: sha256:000000000000000000000000000000000000000000000000000000000000000c
+    evaluatorImage:
+      tag: test
+      digest: sha256:000000000000000000000000000000000000000000000000000000000000000f
   temporal:
     image:
       tag: test

@@ -65,6 +65,7 @@ helm_chart(
         "v2.artifacts.image": "//projects/factory/v2/artifacts/image:image.info",
         "v2.seeds.claudeImage": "//projects/factory/v2/seeds/claude:image.info",
         "v2.seeds.codexImage": "//projects/factory/v2/seeds/codex:image.info",
+        "v2.seeds.evaluatorImage": "//projects/factory/v2/seeds/evaluator:image.info",
         "v2.temporal.image": "//projects/factory/v2/temporal-server/image:image.info",
         "v2.worker.image": "//projects/factory/v2/worker/image:image.info",
     },
