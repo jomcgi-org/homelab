@@ -3,6 +3,7 @@ package discord
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/jomcgi/homelab/projects/factory/discord/archive"
 )
 
 // Peer messages (HOME-2791). The Bosun of one Discord server can ask the Bosun
@@ -22,7 +25,9 @@ import (
 //	turn in server A -> peer_post -> B's open channel (default: configured inbox or busiest open channel)
 //
 // The policy links the servers, and nothing is linked by default. The source is
-// the signed place of the calling turn (peers_mcp.go), never an argument.
+// the place of the calling turn, never an argument: a direct-ATE turn has it in
+// its signed token (peers_mcp.go), and an OpenRouter turn in its context
+// (openrouter.go).
 
 // Limits of the peer tools, in characters.
 const (
@@ -162,13 +167,16 @@ type peerError struct{ reason, text string }
 func (e *peerError) Error() string { return "peer call refused: " + e.reason }
 
 var (
-	errPeerTarget   = &peerError{"not_linked", "That server is not linked to this one. peers_list names the servers that you can reach."}
-	errPeerDraining = &peerError{"draining", "Bosun restarts now; try again later."}
-	errPeerLimit    = &peerError{"limit", "The limit for messages between servers is reached; try again later."}
-	errPeerOffline  = &peerError{"target_not_known", "The linked server is not available now; try again later."}
-	errPeerNoInbox  = &peerError{"no_channel", "That server has no open channel available for posts now."}
-	errPeerBadInbox = &peerError{"channel_not_allowed", "That channel is not an open channel of that server."}
-	errPeerSend     = &peerError{"send_failed", "Discord did not take the message."}
+	errPeerTarget    = &peerError{"not_linked", "That server is not linked to this one. peers_list names the servers that you can reach."}
+	errPeerDraining  = &peerError{"draining", "Bosun restarts now; try again later."}
+	errPeerLimit     = &peerError{"limit", "The limit for messages between servers is reached; try again later."}
+	errPeerOffline   = &peerError{"target_not_known", "The linked server is not available now; try again later."}
+	errPeerNoInbox   = &peerError{"no_channel", "That server has no open channel available for posts now."}
+	errPeerBadInbox  = &peerError{"channel_not_allowed", "That channel is not an open channel of that server."}
+	errPeerSend      = &peerError{"send_failed", "Discord did not take the message."}
+	errPeerTool      = &peerError{"unknown_tool", "Unknown tool. The tools are peers_list, peer_ask and peer_post."}
+	errPeerCalls     = &peerError{"too_many_calls", fmt.Sprintf("Not run: one message can call at most %d tools.", maxOpenRouterToolCallsPerStep)}
+	errPeerDuplicate = &peerError{"duplicate_call", "Duplicate tool call id; not run."}
 )
 
 // peerText checks a text of the calling model.
@@ -234,6 +242,76 @@ func (b *Bridge) peerScope(guildID string) (RecallScope, string) {
 	return scope, unknown
 }
 
+// peerCaller is who started the turn that calls a peer tool.
+type peerCaller struct {
+	userID, messageID string
+	operator          bool
+}
+
+type peerCallerKey struct{}
+
+// withPeerCaller names who pays for the asks of the turn of ctx.
+func withPeerCaller(ctx context.Context, userID, messageID string, operator bool) context.Context {
+	return context.WithValue(ctx, peerCallerKey{}, peerCaller{userID, messageID, operator})
+}
+
+// callPeerTool runs one peer tool for a turn of the server fromGuild. The log
+// gets server IDs and fixed words, and no text of a question, an answer or a
+// message.
+// invariant: HOME-2791-1
+func (b *Bridge) callPeerTool(ctx context.Context, l *slog.Logger, fromGuild, tool, args string) (out any, refused *peerError) {
+	var (
+		err    error
+		target string
+	)
+	decode := func(v any) bool {
+		if derr := decodeStrict(args, v); derr != nil {
+			err = &peerError{"bad_arguments", "Invalid arguments: " + strings.TrimPrefix(derr.Error(), "json: ")}
+		}
+		return err == nil
+	}
+	switch tool {
+	case "peers_list":
+		if decode(&struct{}{}) {
+			out = map[string]any{"servers": b.PeerList(fromGuild)}
+		}
+	case "peer_ask":
+		var a struct {
+			Guild    string `json:"guild"`
+			Question string `json:"question"`
+		}
+		if decode(&a) {
+			target = a.Guild
+			out, err = b.PeerAsk(ctx, fromGuild, a.Guild, a.Question)
+		}
+	case "peer_post":
+		var a struct {
+			Guild   string `json:"guild"`
+			Channel string `json:"channel"`
+			Message string `json:"message"`
+		}
+		if decode(&a) {
+			target = a.Guild
+			out, err = b.PeerPost(ctx, fromGuild, a.Guild, a.Channel, a.Message)
+		}
+	default:
+		tool, err = "unknown", errPeerTool // The name is text of the model.
+	}
+	if !b.Config.Peers.Allowed(fromGuild, target) {
+		target = "" // Text of the model, so not for the log.
+	}
+	l = l.With("tool", tool, "from_guild", fromGuild, "guild", target)
+	if err != nil {
+		if !errors.As(err, &refused) {
+			refused = &peerError{"failed", "The call failed; try again later."}
+		}
+		l.InfoContext(ctx, "tool refused", "reason", refused.reason)
+		return nil, refused
+	}
+	l.InfoContext(ctx, "tool ok")
+	return out, nil
+}
+
 // PeerAnswer is the result of peer_ask.
 type PeerAnswer struct {
 	FromGuild string `json:"from_guild"`
@@ -245,8 +323,11 @@ type PeerAnswer struct {
 
 // PeerAsk answers the question of one server's Bosun from the open memory of a
 // linked server, in one turn without tools. It stores nothing in either server.
+// The turn that answers has its own hold and its own cost in the cost limits, on
+// the user whose message asked.
 // invariant: HOME-2791-1
 // invariant: HOME-2791-2
+// invariant: HOME-2799-2
 func (b *Bridge) PeerAsk(ctx context.Context, fromGuild, targetGuild, question string) (PeerAnswer, error) {
 	if !b.Config.Peers.Allowed(fromGuild, targetGuild) {
 		return PeerAnswer{}, errPeerTarget
@@ -261,6 +342,23 @@ func (b *Bridge) PeerAsk(ctx context.Context, fromGuild, targetGuild, question s
 		l.WarnContext(ctx, "peer ask not possible", "reason", unknown, "agent", b.PeerAgent != nil)
 		return PeerAnswer{}, errPeerOffline
 	}
+	caller, known := ctx.Value(peerCallerKey{}).(peerCaller)
+	if known {
+		l = l.With("message", caller.messageID)
+	}
+	record := turnRecord{}
+	// The turn that asks holds its own message ID, so the ask needs another one.
+	// A direct-ATE turn names no user here: only the global limit binds its ask.
+	holdID, userID := "peer-"+rand.Text(), cmp.Or(caller.userID, "peer:"+fromGuild)
+	if ok, _ := b.Costs.Reserve(b.now(), holdID, userID, caller.operator || !known); !ok {
+		return PeerAnswer{}, errPeerLimit
+	}
+	defer func() {
+		b.Costs.Settle(ctx, archive.TurnUsage{
+			At: b.now(), UserID: userID, GuildID: targetGuild, MessageID: holdID, Model: record.model,
+			InputTokens: record.inputTokens, OutputTokens: record.outputTokens, CostMicros: record.costMicros,
+		})
+	}()
 	if err := b.startPeer("ask:"+fromGuild, cmp.Or(b.Config.PeerAskLimit, defaultPeerAskLimit)); err != nil {
 		return PeerAnswer{}, err
 	}
@@ -272,7 +370,6 @@ func (b *Bridge) PeerAsk(ctx context.Context, fromGuild, targetGuild, question s
 		memories = b.recall(rctx, l, targetGuild, scope, question)
 		cancel()
 	}
-	record := turnRecord{}
 	prompt := PeerAskPrompt(b.Places.Lookup(targetGuild, "").Server, fromGuild, b.guildName(fromGuild), question, memories, b.now())
 	start := time.Now()
 	answer, err := b.PeerAgent.Turn(context.WithValue(ctx, turnRecordKey{}, &record), "peer-"+targetGuild, prompt)
@@ -458,7 +555,15 @@ func (b *Bridge) PeerPost(ctx context.Context, fromGuild, targetGuild, channelID
 	// NewReply allows no mention.
 	text := "-# Message from Bosun in " + plainName(b.guildName(fromGuild)) + "\n" + message
 	if err := b.Replies.Send(ctx, targetCh, NewReply(text, "")); err != nil {
-		b.Log.WarnContext(ctx, "peer post failed", "from_guild", fromGuild, "guild", targetGuild, "channel", targetCh, "error", err)
+		var he *HTTPError
+		switch {
+		case errors.As(err, &he):
+			b.Log.WarnContext(ctx, "peer post failed", "from_guild", fromGuild, "guild", targetGuild, "channel", targetCh, "status", he.Status)
+		case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+			b.Log.WarnContext(ctx, "peer post failed", "from_guild", fromGuild, "guild", targetGuild, "channel", targetCh, "reason", "timeout")
+		default:
+			b.Log.WarnContext(ctx, "peer post failed", "from_guild", fromGuild, "guild", targetGuild, "channel", targetCh, "reason", "send_failed")
+		}
 		return PeerPosted{}, errPeerSend
 	}
 	return PeerPosted{Posted: true, GuildID: targetGuild, GuildName: b.guildName(targetGuild), ChannelID: targetCh, ChannelName: name}, nil

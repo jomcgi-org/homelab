@@ -86,14 +86,18 @@ bridge:
     allowedAtespaces: []
   # The peer tools (bosun-peers, HOME-2791): the Bosun of one Discord server asks
   # the Bosun of a linked one, or posts in an open channel (defaulting to the
-  # server's busiest open channel or optional `peerInboxChannel`). The bridge
-  # serves them itself at POST /peers/mcp. `policy.peerGroups`, `policy.peerLinks`
-  # and optional `peerInboxChannel` of a guild link the servers; without them, no
-  # turn gets the tools. It needs `networkPolicy.cilium: true`.
+  # server's busiest open channel or optional `peerInboxChannel`).
+  # `policy.peerGroups` and `policy.peerLinks` link the servers, and optional
+  # `peerInboxChannel` of a guild names its channel for posts; without a link, no
+  # turn gets the tools. With `openrouter.enabled`, the default turns call the
+  # tools inside the bridge, and `pools` can stay empty. For direct-ATE turns, the
+  # bridge serves them at POST /peers/mcp to the actors of `pools`, which needs
+  # `networkPolicy.cilium: true`.
   peers:
     enabled: false
-    # The pools whose turns may call the tools, by their key under `pools`. With
-    # `enabled`, an empty list, an unknown pool or a pool that is off fails the render.
+    # The direct-ATE pools whose turns may call the tools, by their key under
+    # `pools`. With `enabled`, an unknown pool or a pool that is off fails the
+    # render, and so does an empty list without `openrouter.enabled`.
     pools: []
   # Direct model calls for the turns of the default agent (HOME-2799). `enabled`
   # is the one switch: it gives the bridge the key and the way out to
@@ -283,8 +287,8 @@ pools:
 
       Pages. In some tasks you have four tools: template, put, list and delete. They
       publish web pages that people open from a link. Look at your tool list. When
-      the four tools are not there, you have no tools at all: if the message then
-      asks for a page, say that you cannot make one in this answer, answer in text,
+      the four page tools are not there, you cannot make a page: if the message then
+      asks for one, say that you cannot make one in this answer, answer in text,
       and never invent a link. Make a page only when the tagging message asks for a
       page, a report, a comparison or an explainer to keep. A page takes minutes, so
       answer everything else in the message itself. To make a page, call template

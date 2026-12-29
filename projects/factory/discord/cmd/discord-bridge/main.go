@@ -8,6 +8,8 @@
 // (HOME-164, HOME-836). With ARCHIVE_DATABASE_URL_FILE, it also keeps the
 // verbatim archive of every message for Bosun's history tools (HOME-909). With
 // PEER_MCP_AUDIENCE, it serves the peer tools at POST /peers/mcp (HOME-2791).
+// With `openrouter.peers` in the policy, OpenRouter turns call the same tools
+// inside the bridge.
 package main
 
 import (

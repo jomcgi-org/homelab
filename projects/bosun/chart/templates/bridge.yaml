@@ -12,10 +12,14 @@ streams from factory-artifacts (/v1/turns/{turn_id}/stream).
 {{- $peers := $b.peers | default dict }}
 {{- $peerPools := $peers.pools | default list }}
 {{- $peerAtespaces := list }}
-{{- if $peers.enabled }}
-{{- if not $peerPools }}
+{{- $or := $b.openrouter | default dict }}
+{{- /* An OpenRouter turn calls the peer tools inside the bridge. Only a direct-ATE
+pool needs the MCP path, its token check and its network rules. */}}
+{{- $mcpPeers := and $peers.enabled (gt (len $peerPools) 0) }}
+{{- if and $peers.enabled (not $or.enabled) (not $peerPools) }}
 {{- fail "bridge.peers.pools is empty: with bridge.peers.enabled, name each pool whose turns may call the peer tools" }}
 {{- end }}
+{{- if $mcpPeers }}
 {{- /* The HTTP rule below keeps actors away from the other paths of the bridge. */}}
 {{- if not .Values.networkPolicy.cilium }}
 {{- fail "bridge.peers.enabled needs networkPolicy.cilium: only its policy limits an actor to POST /peers/mcp" }}
@@ -75,7 +79,6 @@ streams from factory-artifacts (/v1/turns/{turn_id}/stream).
   )
 ) (deepCopy $b.policy) }}
 {{- /* One switch: without it, the bridge gets neither the key nor the model. */}}
-{{- $or := $b.openrouter | default dict }}
 {{- if $or.enabled }}
 {{- $model := $policy.openrouter | default dict }}
 {{- if not $model.model }}
@@ -83,6 +86,12 @@ streams from factory-artifacts (/v1/turns/{turn_id}/stream).
 {{- end }}
 {{- if not (trim ($model.systemPrompt | default "")) }}
 {{- $_ := set $model "systemPrompt" (required "bridge.openrouter.enabled needs a system prompt: set pools.agent.systemPrompt" (index .Values.pools "agent").systemPrompt) }}
+{{- end }}
+{{- /* bridge.peers.enabled is the one switch of the peer tools. */}}
+{{- if $peers.enabled }}
+{{- $_ := set $model "peers" true }}
+{{- else }}
+{{- $_ := unset $model "peers" }}
 {{- end }}
 {{- $_ := set $policy "openrouter" $model }}
 {{- else }}
@@ -314,7 +323,7 @@ spec:
               value: {{ join "," $sm.allowedAtespaces | quote }}
             {{- end }}
             {{- end }}
-            {{- if $peers.enabled }}
+            {{- if $mcpPeers }}
             - name: ACTOR_JWT_ISSUER
               value: {{ .Values.substrate.actorJwtIssuer | quote }}
             - name: ACTOR_JWT_CA_FILE
@@ -389,7 +398,7 @@ spec:
             - name: ate-ca
               mountPath: /var/run/secrets/ate-ca
               readOnly: true
-            {{- if $peers.enabled }}
+            {{- if $mcpPeers }}
             - name: substrate-servicedns
               mountPath: /run/substrate-servicedns
               readOnly: true
@@ -451,7 +460,7 @@ spec:
                       podcert.ate.dev/canarying: live
                   optional: true
                   path: trust-bundle.pem
-        {{- if $peers.enabled }}
+        {{- if $mcpPeers }}
         # Substrate's service-DNS trust bundle, to verify the certificate of the
         # actor JWT issuer. Unlike ate-ca, it must exist when the bridge starts.
         - name: substrate-servicedns
@@ -495,7 +504,7 @@ spec:
     matchLabels:
       app.kubernetes.io/name: factory-discord-bridge
   {{- $hindsightViewEnabled := and (.Values.hindsightView | default dict).enabled (gt (len ($b.policy.guilds | default dict)) 0) }}
-  {{- if or (and $b.notify.enabled $b.notify.allowedCallers) $hindsightViewEnabled $peers.enabled }}
+  {{- if or (and $b.notify.enabled $b.notify.allowedCallers) $hindsightViewEnabled $mcpPeers }}
   ingress:
     {{- if and $b.notify.enabled $b.notify.allowedCallers }}
     - fromEndpoints:
@@ -527,7 +536,7 @@ spec:
               - method: GET
                 path: "^/places$"
     {{- end }}
-    {{- if $peers.enabled }}
+    {{- if $mcpPeers }}
     # The peer tools. The egress gateway injects the actor JWT.
     - fromEndpoints:
         - matchLabels:
@@ -560,7 +569,7 @@ spec:
         - ports:
             - port: "443"
               protocol: TCP
-    {{- if $peers.enabled }}
+    {{- if $mcpPeers }}
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}

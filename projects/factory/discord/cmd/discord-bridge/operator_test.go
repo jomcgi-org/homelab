@@ -308,3 +308,44 @@ func TestAPlaceBoundServerOnAnotherPoolGivesAWarning(t *testing.T) {
 		t.Errorf("log:\n%s\nwant:\n%s", out.String(), want)
 	}
 }
+
+// With `peers`, the default agent gets the peer tools, and the question of
+// another server goes to an agent without them. Without it, the peer agent of the
+// pool stays.
+// invariant: HOME-2791-1
+// invariant: HOME-2791-2
+func TestThePolicyGivesOpenRouterTurnsThePeerTools(t *testing.T) {
+	var out bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&out, nil))
+	t.Setenv("OPENROUTER_API_KEY_FILE", "/key")
+	t.Setenv("OPENROUTER_BASE_URL", "https://example.test/v1")
+	pool := (&directATEFactory{log: log}).peerRunner(discord.DirectAtePool{Atespace: "a", Pool: "p"}).Stateless()
+	for _, before := range []discord.Agent{nil, pool} {
+		b := &discord.Bridge{PeerAgent: before, Config: discord.Config{OpenRouter: &discord.OpenRouterConfig{Model: "m", SystemPrompt: "s", MaxTokens: 7}}}
+		if err := wireOpenRouter(log, b); err != nil {
+			t.Fatal(err)
+		}
+		if b.Agent.(*discord.OpenRouterAgent).Peers != nil || b.PeerAgent != before || strings.Contains(out.String(), "peer tools on") {
+			t.Errorf("peers off: agent %T, peer agent %T, log %s", b.Agent, b.PeerAgent, out.String())
+		}
+	}
+
+	b := &discord.Bridge{PeerAgent: pool, Config: discord.Config{OpenRouter: &discord.OpenRouterConfig{Model: "m", SystemPrompt: "s", MaxTokens: 7, Peers: true}}}
+	if err := wireOpenRouter(log, b); err != nil {
+		t.Fatal(err)
+	}
+	agent := b.Agent.(*discord.OpenRouterAgent)
+	if agent.Peers != b || agent.Config.SystemPrompt != "s" || agent.Timeout != 0 {
+		t.Errorf("default agent: peers %t, prompt %q, timeout %s", agent.Peers == b, agent.Config.SystemPrompt, agent.Timeout)
+	}
+	want := &discord.OpenRouterAgent{
+		Config:  discord.OpenRouterConfig{Model: "m", SystemPrompt: peerOpenRouterSystemPrompt, MaxTokens: 7},
+		BaseURL: "https://example.test/v1", KeyFile: "/key", Timeout: 2 * time.Minute,
+	}
+	if !reflect.DeepEqual(b.PeerAgent, discord.Agent(want)) {
+		t.Errorf("peer agent = %+v, want %+v", b.PeerAgent, want)
+	}
+	if !strings.Contains(out.String(), "openrouter peer tools on") {
+		t.Errorf("log %s", out.String())
+	}
+}

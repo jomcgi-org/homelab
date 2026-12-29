@@ -121,17 +121,19 @@ invariants:
   test: //projects/factory/discord:discord_test
   state: live
 - id: HOME-2791-1
-  statement: Only a turn in an open channel of a Discord server that the policy links to another server gets the peer tools. The bridge takes the source server only from the signed place of the turn's actor JWT, and refuses a target that the policy does not link to it.
+  statement: Only a turn in an open channel of a Discord server that the policy links to another server gets the peer tools. The bridge takes the source server only from the place that it gave the turn (signed in the actor JWT of a direct-ATE turn, in the bridge's own memory for an OpenRouter turn), never from the model, and refuses a target that the policy does not link to it.
   mechanism:
   - projects/factory/discord/mcp_servers.go
+  - projects/factory/discord/openrouter.go
   - projects/factory/discord/peers.go
   - projects/factory/discord/peers_mcp.go
   test: //projects/factory/discord:discord_test
   state: live
 - id: HOME-2791-2
-  statement: A linked server learns only from memories of channels that every member of the asked server can read, through a turn without tools. A post of a linked server goes only to an open non-operator channel (defaulting to the server's configured inbox or busiest open channel) and pings nobody.
+  statement: A linked server learns only from memories of channels that every member of the asked server can read, through a direct-ATE or OpenRouter turn without tools. A post of a linked server goes only to an open non-operator channel (defaulting to the server's configured inbox or busiest open channel) and pings nobody.
   mechanism:
   - projects/factory/discord/cmd/discord-bridge/operator.go
+  - projects/factory/discord/openrouter.go
   - projects/factory/discord/peers.go
   - projects/factory/discord/places.go
   test: //projects/factory/discord:discord_test
@@ -143,12 +145,13 @@ invariants:
   test: //projects/factory/discord:discord_test
   state: live
 - id: HOME-2799-2
-  statement: A public turn starts only when the cost that the bridge knows for the window, a fixed hold for each turn in flight and the hold of the new turn fit into the global cost limit and, except for Joe, into the limit of its user. The bridge reads the cost of earlier turns back after a restart, and starts no turn that has a cost limit before that.
+  statement: A public turn starts only when the cost that the bridge knows for the window, a fixed hold for each turn in flight and the hold of the new turn fit into the global cost limit and, except for Joe, into the limit of its user. The bridge reads the cost of earlier turns back after a restart, and starts no turn that has a cost limit before that. The turn that answers a peer ask needs its own hold in the same limits, on the user whose OpenRouter turn asked.
   mechanism:
   - projects/bosun/deploy/values.yaml
   - projects/factory/discord/archive/usage.go
   - projects/factory/discord/bridge.go
   - projects/factory/discord/cost_quota.go
+  - projects/factory/discord/peers.go
   test: //projects/factory/discord:discord_test
   state: live
 - id: HOME-2799-3

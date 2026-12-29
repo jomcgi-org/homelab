@@ -35,8 +35,9 @@ type CostLimit struct {
 
 const (
 	// turnReserveMicros is what a turn holds of each limit while it waits and
-	// runs, so turns at the same time cannot pass a limit together. A turn on
-	// the deployed model costs less.
+	// runs, so turns at the same time cannot pass a limit together. One call of
+	// the deployed model costs less. A turn with the peer tools can cost more,
+	// and Settle counts its real cost.
 	turnReserveMicros = 5000
 	// maxUnsaved bounds the turns that wait for the database.
 	maxUnsaved = 1000

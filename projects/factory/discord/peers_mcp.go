@@ -205,8 +205,7 @@ func (h *PeersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	writePeer(w, http.StatusOK, resp)
 }
 
-// call runs one tool. The log gets server IDs and fixed words, and no text of a
-// question, an answer or a message.
+// call runs one tool for the server of the signed place.
 func (h *PeersHandler) call(ctx context.Context, id actorjwt.Identity, place turnplace.Place, raw json.RawMessage) any {
 	var p struct {
 		Name      string          `json:"name"`
@@ -218,57 +217,10 @@ func (h *PeersHandler) call(ctx context.Context, id actorjwt.Identity, place tur
 	if len(p.Arguments) == 0 {
 		p.Arguments = json.RawMessage("{}")
 	}
-	var (
-		out    any
-		err    error
-		target string
-	)
-	decode := func(v any) bool {
-		if derr := decodeStrict(string(p.Arguments), v); derr != nil {
-			err = &peerError{"bad_arguments", "Invalid arguments: " + strings.TrimPrefix(derr.Error(), "json: ")}
-		}
-		return err == nil
+	out, refused := h.Bridge.callPeerTool(ctx, h.Log.With("actor", id.Subject), place.Server, p.Name, string(p.Arguments))
+	if refused != nil {
+		return peerToolError(refused.text)
 	}
-	switch p.Name {
-	case "peers_list":
-		if decode(&struct{}{}) {
-			out = map[string]any{"servers": h.Bridge.PeerList(place.Server)}
-		}
-	case "peer_ask":
-		var a struct {
-			Guild    string `json:"guild"`
-			Question string `json:"question"`
-		}
-		if decode(&a) {
-			target = a.Guild
-			out, err = h.Bridge.PeerAsk(ctx, place.Server, a.Guild, a.Question)
-		}
-	case "peer_post":
-		var a struct {
-			Guild   string `json:"guild"`
-			Channel string `json:"channel"`
-			Message string `json:"message"`
-		}
-		if decode(&a) {
-			target = a.Guild
-			out, err = h.Bridge.PeerPost(ctx, place.Server, a.Guild, a.Channel, a.Message)
-		}
-	default:
-		return peerToolError("Unknown tool: " + p.Name)
-	}
-	if !h.Bridge.Config.Peers.Allowed(place.Server, target) {
-		target = "" // Text of the model, so not for the log.
-	}
-	l := h.Log.With("tool", p.Name, "actor", id.Subject, "from_guild", place.Server, "guild", target)
-	if err != nil {
-		var pe *peerError
-		if !errors.As(err, &pe) {
-			pe = &peerError{"failed", "The call failed; try again later."}
-		}
-		l.Info("tool refused", "reason", pe.reason)
-		return peerToolError(pe.text)
-	}
-	l.Info("tool ok")
 	text, _ := json.Marshal(out)
 	return map[string]any{
 		"content":           []map[string]any{{"type": "text", "text": string(text)}},
