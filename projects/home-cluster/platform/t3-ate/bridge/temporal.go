@@ -28,7 +28,7 @@ const (
 
 // TemporalController abstracts Factory v2 Temporal workflow attach, /steer, and /decide RPCs.
 type TemporalController interface {
-	DescribeWorkflow(ctx context.Context, workflowID string) (*protocol.WorkflowStatusResponse, error)
+	DescribeWorkflow(ctx context.Context, workflowID, runID string) (*protocol.WorkflowStatusResponse, error)
 	SteerWorkflow(ctx context.Context, req protocol.WorkflowSteerRequest) (*protocol.WorkflowUpdateResponse, error)
 	DecideWorkflow(ctx context.Context, req protocol.WorkflowDecideRequest) (*protocol.WorkflowUpdateResponse, error)
 }
@@ -163,12 +163,12 @@ type temporalUpdateAck struct {
 }
 
 // DescribeWorkflow inspects a running or recent workflow execution in Temporal.
-func (c *SDKTemporalClient) DescribeWorkflow(ctx context.Context, workflowID string) (*protocol.WorkflowStatusResponse, error) {
+func (c *SDKTemporalClient) DescribeWorkflow(ctx context.Context, workflowID, runID string) (*protocol.WorkflowStatusResponse, error) {
 	id, err := validateWorkflowID(workflowID)
 	if err != nil {
 		return nil, err
 	}
-	desc, err := c.sdk.DescribeWorkflowExecution(ctx, id, "")
+	desc, err := c.sdk.DescribeWorkflowExecution(ctx, id, runID)
 	if err != nil {
 		return nil, temporalError("describe workflow", err)
 	}

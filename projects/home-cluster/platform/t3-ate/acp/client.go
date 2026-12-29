@@ -594,10 +594,21 @@ func (c *HTTPClient) RevertActor(ctx context.Context, atespace, name string) (*p
 
 // DescribeWorkflow attaches/inspects a Temporal workflow via GET /v1/workflows/status.
 func (c *HTTPClient) DescribeWorkflow(ctx context.Context, workflowID string) (*protocol.WorkflowStatusResponse, error) {
+	return c.DescribeWorkflowRun(ctx, workflowID, "")
+}
+
+// DescribeWorkflowRun selects a Temporal run. Older bridges ignore runId.
+func (c *HTTPClient) DescribeWorkflowRun(ctx context.Context, workflowID, runID string) (*protocol.WorkflowStatusResponse, error) {
 	var out protocol.WorkflowStatusResponse
 	path := "/v1/workflows/status?id=" + url.QueryEscape(workflowID)
+	if runID != "" {
+		path += "&runId=" + url.QueryEscape(runID)
+	}
 	if err := c.doJSON(ctx, http.MethodGet, path, nil, &out); err != nil {
 		return nil, err
+	}
+	if runID != "" && out.RunID != runID {
+		return nil, fmt.Errorf("bridge returned run %q, requested %q", out.RunID, runID)
 	}
 	return &out, nil
 }

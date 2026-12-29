@@ -197,7 +197,7 @@ func TestTemporalClientFollowsItsConfig(t *testing.T) {
 	answered := make(chan struct{})
 	go func() {
 		defer close(answered)
-		_, _ = c.DescribeWorkflow(ctx, "wi/a")
+		_, _ = c.DescribeWorkflow(ctx, "wi/a", "")
 	}()
 	if err := <-handshake; err != nil {
 		t.Errorf("the client does not use TLS: %v", err)
@@ -246,7 +246,7 @@ func TestTemporalOutageDoesNotStopTheBridge(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	if _, err := c.DescribeWorkflow(ctx, "wi/a"); !errors.Is(err, ErrUnavailable) {
+	if _, err := c.DescribeWorkflow(ctx, "wi/a", ""); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("DescribeWorkflow() = %v, want ErrUnavailable", err)
 	}
 }

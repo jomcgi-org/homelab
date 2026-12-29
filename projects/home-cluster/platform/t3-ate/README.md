@@ -92,6 +92,28 @@ In T3 Code, add a **Local ACP command**:
 
 One process serves many threads. A slow bridge call holds back only its own thread. The process stops its turns and exits within 3 s after stdin closes, and within 1 s after SIGTERM. A turn stops when the bridge sends nothing for 45 s. [`acp/specs/`](acp/specs/README.md) models this.
 
+### Use the local bridge from MCP or the CLI
+
+The socket owner can use the bridge without a kubeconfig or cluster ingress.
+Use `t3-ate-acp` for ACP threads, `t3-ate-mcp` for MCP tools, or curl for HTTP.
+
+```bash
+curl --unix-socket /run/t3-ate-client/bridge.sock http://localhost/v1/actors
+go build -o "$HOME/.local/bin/t3-ate-mcp" ./projects/home-cluster/platform/t3-ate/cmd/t3-ate-mcp
+realpath "$HOME/.local/bin/t3-ate-mcp"
+```
+
+In T3 Code, add an MCP server named `t3-ate-mcp` to the local environment.
+Select stdio and use the absolute path from `realpath` as the command.
+Leave the arguments empty. Ask an agent to call `ate_list_actors` to check
+the connection. Set `include_seeds` to true to show seed actors.
+
+The server can inspect actors, read transcripts, send mesh messages, suspend
+or revert actors, and inspect or steer Factory v2 workflows. To select a
+specific Temporal run, use `run_id` with a bridge that supports `runId`.
+The MCP command accepts the same socket, bridge URL and token file options
+as the ACP command above.
+
 ## Workspace Git Context Propagation
 
 When a T3 thread starts inside a local git repository (unless `--no-git-context` is set):
