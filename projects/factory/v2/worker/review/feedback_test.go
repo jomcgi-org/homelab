@@ -8,21 +8,22 @@ import (
 )
 
 func TestFeedbackHasThePlaceAndTheDetail(t *testing.T) {
+	const fence = "\x60\x60\x60"
 	findings := []Finding{
 		{ID: "b:style", Severity: SeverityMedium, Path: "b.go", Title: "Whole file"},
 		{ID: "low", Severity: SeverityLow, Path: "c.go", Line: 1, Title: "Does not block"},
-		{ID: "a:race", Severity: SeverityHigh, Path: "pkg/@x/a.go", Line: 12, Title: "Lost\nupdate", Detail: "  Two writers.\r\n\n```go\nx++\n```\n"},
+		{ID: "a:race", Severity: SeverityHigh, Path: "pkg/@x/a.go", Line: 12, Title: "Lost\nupdate", Detail: "  Two writers.\r\n\n" + fence + "go\nx++\n" + fence + "\n"},
 		{ID: "none", Severity: SeverityMedium, Title: "No place", Detail: " \n"},
 	}
 	want := []string{
-		"[high] a:race (pkg/@x/a.go:12): Lost update\n  Two writers.\n  ```go\n  x++\n  ```",
+		"[high] a:race (pkg/@x/a.go:12): Lost update\n  Two writers.\n  " + fence + "go\n  x++\n  " + fence,
 		"[medium] b:style (b.go): Whole file",
 		"[medium] none: No place",
 	}
 	if got := BlockingNotes(findings); fmt.Sprintf("%q", got) != fmt.Sprintf("%q", want) {
 		t.Errorf("notes\n%q, want\n%q", got, want)
 	}
-	const summary = "- [high] `a:race` `pkg/@x/a.go:12`: Lost update\n  > Two writers.\n  > ```go\n  > x++\n  > ```\n- [medium] `b:style` `b.go`: Whole file"
+	const summary = "- [high] `a:race` `pkg/@x/a.go:12`: Lost update\n  > Two writers.\n  > " + fence + "go\n  > x++\n  > " + fence + "\n- [medium] `b:style` `b.go`: Whole file"
 	if got := formatBlockingSummary([]Finding{findings[2], findings[0]}); got != summary {
 		t.Errorf("summary\n%s\nwant\n%s", got, summary)
 	}
@@ -33,7 +34,7 @@ func TestFeedbackHasThePlaceAndTheDetail(t *testing.T) {
 
 // CheckVerdict reads HTML comments in the summary, so a model cannot write one.
 func TestFeedbackHasNoMarkerAndNoMention(t *testing.T) {
-	f := Finding{ID: "x`" + v1GateOnlyMarker, Severity: SeverityHigh, Path: "a`" + v1RetryMarker, Title: "ask @joe " + v1GateOnlyMarker, Detail: "<!-<!--- @joe\x00 " + v1RetryMarker}
+	f := Finding{ID: "x`" + v1GateOnlyMarker, Severity: SeverityHigh, Path: "a`" + v1RetryMarker, Title: "ask @joe " + v1GateOnlyMarker, Detail: "<!-<!--- @joe\x00\u2028" + v1RetryMarker}
 	got := formatBlockingSummary([]Finding{f})
 	if strings.Contains(got, "<!--") || strings.Contains(got, "@") || strings.Contains(got, "\x00") || strings.Count(got, "`") != 4 {
 		t.Errorf("summary %q", got)
@@ -54,7 +55,7 @@ func TestFeedbackIsBounded(t *testing.T) {
 			}
 			notes, summary := BlockingNotes(findings), formatBlockingSummary(findings)
 			raw, _ := json.Marshal(notes)
-			if len(raw) > maxNotesBytes || len(summary) > maxSummaryBytes || strings.Contains(string(raw)+summary, "�") {
+			if len(raw) > maxNotesBytes || len(summary) > maxSummaryBytes || strings.Contains(string(raw)+summary, "\ufffd") {
 				t.Errorf("%s of %d findings: %d bytes of notes and %d of summary", name, count, len(raw), len(summary))
 			}
 			if count > 5 {
