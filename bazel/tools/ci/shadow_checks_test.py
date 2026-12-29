@@ -133,6 +133,8 @@ def bazel_command(tmp_path, text, start, end):
             "endpoint": "grpc://localhost:1",
             "install_base": "/bazel-install",
             "out_root": "/bazel-out",
+            "ws": str(ROOT),
+            "warm_tmp": str(tmp_path),
             "merge_base": "main",
             "seed_pid": "",
             "INPUT_TARGET": "",
@@ -187,9 +189,151 @@ def test_warm_seed_ends_on_the_test_graph():
     test graph from the snapshot."""
     warm = WARM.read_text()
     commands = re.findall(r'"\$\{bazel_cmd\[@\]\}" (\w+)', warm)
-    assert commands == ["build", "test", "test", "info"]
+    assert commands == [
+        *("shutdown", "build"),
+        *("mod", "info"),
+        *("test", "test", "info"),
+    ]
     call = warm.index("if ! parity_tools_build")
     assert call < warm.index('"${bazel_cmd[@]}" test')
+
+
+def run_warm_part(tmp_path, start, end, bazel, **env):
+    """Run a part of bazel-warm.sh with a stand-in for its Bazel command."""
+    warm = WARM.read_text()
+    calls, stand_in = tmp_path / "calls", tmp_path / "bazel"
+    calls.touch()
+    stand_in.write_text(f"#!/bin/bash\necho \"$*\" >>'{calls}'\n{bazel}\n")
+    stand_in.chmod(0o755)
+    result = subprocess.run(
+        [
+            "bash",
+            "-euo",
+            "pipefail",
+            "-c",
+            f"bazel_cmd=('{stand_in}')\ndownloader_flags=(--repo_env=GOPROXY=x)\n"
+            + warm[warm.index(start) : warm.index(end)]
+            + "\necho the script goes on",
+        ],
+        env={
+            "PATH": os.environ["PATH"],
+            "out_root": str(tmp_path / "bazel-out"),
+            "warm_tmp": str(tmp_path),
+            "ws": str(ROOT),
+            "endpoint": "grpc://localhost:1",
+            **env,
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.endswith("the script goes on\n")
+    return result, calls.read_text().splitlines()
+
+
+@pytest.mark.parametrize(
+    ("limit", "shutdown"),
+    [({"BAZEL_WARM_MAX_JVM_RSS_KB": "1"}, True), ({}, False)],
+    ids=["over", "under"],
+)
+@pytest.mark.parametrize("bazel", ["exit 0", "exit 1"])
+def test_warm_restarts_a_bazel_server_over_the_rss_limit(
+    tmp_path, limit, shutdown, bazel
+):
+    server = tmp_path / "bazel-out/0123abcd/server"
+    server.mkdir(parents=True)
+    # This process stands in for the server: more than 1 KiB, less than 3.5 GiB.
+    (server / "server.pid.txt").write_text(str(os.getpid()))
+    result, calls = run_warm_part(
+        tmp_path, "max_jvm_rss_kb=", "# ---- 4b. ", bazel, **limit
+    )
+    assert re.search(rf"server {os.getpid()} RSS \d+ KiB", result.stdout)
+    assert calls == (["shutdown"] if shutdown else [])
+    assert ("restarting the Bazel server" in result.stdout) == shutdown
+
+
+@pytest.mark.parametrize("pid", [None, "", "999999999"])
+def test_warm_keeps_going_without_a_bazel_server(tmp_path, pid):
+    if pid is not None:
+        server = tmp_path / "bazel-out/0123abcd/server"
+        server.mkdir(parents=True)
+        (server / "server.pid.txt").write_text(pid)
+    _, calls = run_warm_part(
+        tmp_path,
+        "max_jvm_rss_kb=",
+        "# ---- 4b. ",
+        "exit 0",
+        BAZEL_WARM_MAX_JVM_RSS_KB="1",
+    )
+    assert calls == []
+
+
+PRUNE = ("prune_external_repos() {", "# ---- 4c. ")
+
+
+def output_base_with_a_dead_repo(tmp_path):
+    external = tmp_path / "output-base/external"
+    active = [f"module{n}+" for n in range(12)]
+    for name in [*active, "module+ext+dead"]:
+        (external / name).mkdir(parents=True)
+        (external / f"@{name}.marker").touch()
+    lines = "".join(f'{{"canonicalName":"{name}"}}\n' for name in active)
+    (tmp_path / "repos").write_text(lines)
+    return external
+
+
+def test_warm_prunes_what_bazel_no_longer_lists(tmp_path):
+    external = output_base_with_a_dead_repo(tmp_path)
+    result, calls = run_warm_part(
+        tmp_path,
+        *PRUNE,
+        f"case $1 in mod) cat '{tmp_path}/repos' ;; info) echo '{external.parent}' ;; esac",
+    )
+    assert "pruned 1 dead external repos" in result.stdout
+    assert len(list(external.iterdir())) == 24
+    assert not (external / "module+ext+dead").exists()
+
+    mod, info = calls
+    assert mod.startswith("mod show_repo --all_repos --output=streamed_jsonproto ")
+    assert info == "info output_base"
+    # Other repository flags than the test command invalidate its graph.
+    for flag in (
+        "--config=nativelink",
+        "--remote_cache=grpc://localhost:1",
+        "--repo_env=GOPROXY=x",
+        "--lockfile_mode=update",
+        "--repository_cache=",
+        "--repo_contents_cache=",
+    ):
+        assert flag in mod.split()
+
+
+@pytest.mark.parametrize("fails", ["mod", "info"])
+def test_warm_prunes_nothing_when_bazel_fails(tmp_path, fails):
+    external = output_base_with_a_dead_repo(tmp_path)
+    result, _ = run_warm_part(
+        tmp_path,
+        *PRUNE,
+        f"cat '{tmp_path}/repos'; [ $1 != {fails} ]",
+    )
+    assert "WARNING: external prune failed" in result.stderr
+    assert (external / "module+ext+dead").exists()
+
+
+def test_warm_snapshot_holds_no_test_logs(tmp_path):
+    bin_dir = tmp_path / "bazel-out/0123abcd/execroot/_main/bazel-out/k8-fastbuild"
+    (bin_dir / "testlogs/pkg/a_test").mkdir(parents=True)
+    (bin_dir / "bin").mkdir()
+    run_warm_part(
+        tmp_path,
+        "# The server keeps the test results",
+        "printf '%s\\n' \"${server_pid}\"",
+        "exit 0",
+        warm_home=str(tmp_path / "home"),
+        warm_tmp=str(tmp_path / "tmp"),
+    )
+    assert [path.name for path in bin_dir.iterdir()] == ["bin"]
 
 
 def test_required_workflow_includes_merge_group_and_non_docker_parity_gates(jobs):
