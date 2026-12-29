@@ -33,6 +33,8 @@ unpack_hex() {
 # Stage a writable Mix project. Paths may be absolute or execroot-relative.
 # MIX_GENERATED_PB_SRCS is a space-separated Bazel $(locations ...) list.
 # Preserve paths under proto/ so different packages can use the same basename.
+# MIX_DEPS_TAR is the output of mix_deps.sh for the same MIX_ENV and replaces
+# the package tars. Without it, the dependencies compile here.
 setup_project() {
 	local -a generated
 	local src rel
@@ -41,7 +43,11 @@ setup_project() {
 	[[ $out = /* ]] || out="$PWD/$out"
 	cp -RL "$(dirname "$3")"/. "$work/project/"
 	shift 5
-	unpack_hex "$@"
+	if [[ -n ${MIX_DEPS_TAR:-} ]]; then
+		tar -xf "$MIX_DEPS_TAR" -C "$work/project"
+	else
+		unpack_hex "$@"
+	fi
 
 	read -r -a generated <<<"${MIX_GENERATED_PB_SRCS:-}"
 	for src in "${generated[@]}"; do
@@ -52,5 +58,5 @@ setup_project() {
 	done
 	cd "$work/project" || exit 1
 	# Path dependencies need compilation before Mix can skip lock checks.
-	mix deps.compile --no-deps-check >&2
+	[[ -n ${MIX_DEPS_TAR:-} ]] || mix deps.compile --no-deps-check >&2
 }

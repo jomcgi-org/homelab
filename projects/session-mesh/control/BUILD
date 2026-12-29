@@ -12,43 +12,110 @@ filegroup(
 
 exports_files(["mix.exs"])
 
+# Compile the Hex dependencies once. Keep lib/, config/ and test/ out of the
+# inputs, so that a code change reuses the result.
 genrule(
-    name = "mix_test",
+    name = "mix_deps_test",
     srcs = [
-        ":srcs",
         "mix.exs",
         "//bazel/erlang:hex_tarballs",
-        "//projects/session-mesh/adapters/kubernetes:kubernetes-adapter",
-        "//projects/session-mesh/adapters/meter:meter-adapter",
-        "//projects/session-mesh/adapters/substrate:substrate-adapter",
-        "//projects/session-mesh/proto/mesh/v1:elixir_srcs",
         "@elixir_1_18_4//:bin/elixir",
         "@elixir_1_18_4//:elixir",
-        "@envoy_proxy_test_bin//:binary",
         "@hex_archive//file",
         "@otp_ubuntu2204_amd64//:Install",
         "@otp_ubuntu2204_amd64//:otp",
-        "@postgres_test//:postgres",
         "@rebar3//file",
     ],
-    outs = ["mix_test.txt"],
-    cmd = "for f in $(locations @postgres_test//:postgres); do " +
-          "case $$f in */bin/initdb) export POSTGRES_BIN_DIR=\"$$PWD/$${f%/initdb}\"; break;; esac; done; " +
-          "test -x \"$$POSTGRES_BIN_DIR/postgres\"; " +
-          "ENVOY_BIN=\"$$PWD/$(location @envoy_proxy_test_bin//:binary)\" " +
-          "SUBSTRATE_ADAPTER_BIN=\"$$PWD/$(location //projects/session-mesh/adapters/substrate:substrate-adapter)\" " +
-          "KUBERNETES_ADAPTER_BIN=\"$$PWD/$(location //projects/session-mesh/adapters/kubernetes:kubernetes-adapter)\" " +
-          "METER_ADAPTER_BIN=\"$$PWD/$(location //projects/session-mesh/adapters/meter:meter-adapter)\" " +
-          "MIX_REBAR3_SRC=\"$(location @rebar3//file)\" " +
-          "MIX_GENERATED_PB_SRCS=\"$(locations //projects/session-mesh/proto/mesh/v1:elixir_srcs)\" " +
-          "$(location //bazel/erlang:mix_test.sh) \"$(location @otp_ubuntu2204_amd64//:Install)\" " +
+    outs = ["mix_deps_test.tar"],
+    cmd = "MIX_ENV=test MIX_REBAR3_SRC=\"$(location @rebar3//file)\" " +
+          "$(location //bazel/erlang:mix_deps.sh) \"$(location @otp_ubuntu2204_amd64//:Install)\" " +
           "\"$(location @elixir_1_18_4//:bin/elixir)\" \"$(location :mix.exs)\" \"$@\" " +
           "\"$(location @hex_archive//file)\" $(locations //bazel/erlang:hex_tarballs)",
-    tags = ["verification"],
     tools = [
+        "//bazel/erlang:mix_deps.sh",
         "//bazel/erlang:mix_setup.sh",
-        "//bazel/erlang:mix_test.sh",
     ],
+)
+
+# The tests that start the default epmd stay in one shard: shards can share a
+# network, and the end of one shard can stop the epmd that it started.
+_CLUSTER_TESTS = [
+    "test/mesh/cluster_3node_test.exs",
+    "test/mesh/meter_cluster_test.exs",
+    "test/mesh/rate_lease_test.exs",
+    "test/mesh/soak_upgrade_test.exs",
+]
+
+# Slow files that ExUnit runs one at a time.
+_SERIAL_TESTS = [
+    "test/mesh/cluster_tls_test.exs",
+    "test/mesh/durable_stores_test.exs",
+    "test/mesh/envoy_headers_property_test.exs",
+    "test/mesh/envoy_integration_test.exs",
+    "test/mesh/ingress_convergence_test.exs",
+    "test/mesh/meter_budget_race_test.exs",
+    "test/mesh/meter_stateful_fuzz_test.exs",
+    "test/mesh/review_core_regression_test.exs",
+]
+
+# A new test file goes to the "async" shard. mix_exunit_test checks the split.
+_SHARDS = {
+    "async": glob(
+        ["test/**/*_test.exs"],
+        exclude = _CLUSTER_TESTS + _SERIAL_TESTS,
+    ),
+    "cluster": _CLUSTER_TESTS,
+    "serial": _SERIAL_TESTS,
+}
+
+[
+    genrule(
+        name = "mix_test_" + shard,
+        srcs = [
+            ":mix_deps_test",
+            ":srcs",
+            "mix.exs",
+            "//projects/session-mesh/adapters/kubernetes:kubernetes-adapter",
+            "//projects/session-mesh/adapters/meter:meter-adapter",
+            "//projects/session-mesh/adapters/substrate:substrate-adapter",
+            "//projects/session-mesh/proto/mesh/v1:elixir_srcs",
+            "@elixir_1_18_4//:bin/elixir",
+            "@elixir_1_18_4//:elixir",
+            "@envoy_proxy_test_bin//:binary",
+            "@hex_archive//file",
+            "@otp_ubuntu2204_amd64//:Install",
+            "@otp_ubuntu2204_amd64//:otp",
+            "@postgres_test//:postgres",
+            "@rebar3//file",
+        ],
+        outs = ["mix_test_" + shard + ".txt"],
+        cmd = "for f in $(locations @postgres_test//:postgres); do " +
+              "case $$f in */bin/initdb) export POSTGRES_BIN_DIR=\"$$PWD/$${f%/initdb}\"; break;; esac; done; " +
+              "test -x \"$$POSTGRES_BIN_DIR/postgres\"; " +
+              "ENVOY_BIN=\"$$PWD/$(location @envoy_proxy_test_bin//:binary)\" " +
+              "SUBSTRATE_ADAPTER_BIN=\"$$PWD/$(location //projects/session-mesh/adapters/substrate:substrate-adapter)\" " +
+              "KUBERNETES_ADAPTER_BIN=\"$$PWD/$(location //projects/session-mesh/adapters/kubernetes:kubernetes-adapter)\" " +
+              "METER_ADAPTER_BIN=\"$$PWD/$(location //projects/session-mesh/adapters/meter:meter-adapter)\" " +
+              "MIX_REBAR3_SRC=\"$(location @rebar3//file)\" " +
+              "MIX_DEPS_TAR=\"$(location :mix_deps_test)\" " +
+              "MIX_GENERATED_PB_SRCS=\"$(locations //projects/session-mesh/proto/mesh/v1:elixir_srcs)\" " +
+              "EXUNIT_FILES=\"" + " ".join(files) + "\" " +
+              "$(location //bazel/erlang:mix_test.sh) \"$(location @otp_ubuntu2204_amd64//:Install)\" " +
+              "\"$(location @elixir_1_18_4//:bin/elixir)\" \"$(location :mix.exs)\" \"$@\" " +
+              "\"$(location @hex_archive//file)\"",
+        tags = ["verification"],
+        tools = [
+            "//bazel/erlang:mix_setup.sh",
+            "//bazel/erlang:mix_test.sh",
+        ],
+    )
+    for shard, files in _SHARDS.items()
+]
+
+filegroup(
+    name = "mix_test",
+    srcs = [":mix_test_" + shard for shard in _SHARDS],
+    tags = ["verification"],
 )
 
 genrule(
@@ -106,9 +173,16 @@ genrule(
 
 sh_test(
     name = "mix_exunit_test",
-    srcs = [":verification_wrapper"],
-    args = ["$(rootpath :mix_test)"],
-    data = [":mix_test"],
+    srcs = ["//bazel/erlang:exunit_shards_check.sh"],
+    args = [
+        "$(rootpath mix.exs)",
+        "$(rootpaths :mix_test)",
+    ],
+    data = [
+        "mix.exs",
+        ":mix_test",
+        ":srcs",
+    ],
 )
 
 sh_test(

@@ -25,6 +25,7 @@ py_test(
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
         "RCLONE_BIN": "$(rootpath @multitool//tools/rclone)",
     },
+    shard_count = 4,
     deps = [
         "@pip//pytest",
         "@pip//pyyaml",

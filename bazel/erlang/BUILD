@@ -2,7 +2,9 @@ load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 
 exports_files(
     [
+        "exunit_shards_check.sh",
         "gen_elixir.sh",
+        "mix_deps.sh",
         "mix_release.sh",
         "mix_setup.sh",
         "mix_test.sh",
