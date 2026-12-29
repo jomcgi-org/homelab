@@ -773,7 +773,7 @@ func (b *bridge) Wake(ctx context.Context, req *meshv1.WakeRequest) (*meshv1.Wak
 		if err != nil {
 			return actor{}, err
 		}
-		if req.ActivationId != a.activation() {
+		if req.ActivationId != a.activation() && a.state != ateapi.ActorState_ACTOR_STATE_SUSPENDED {
 			return actor{}, notFound
 		}
 		return b.resume(work, a, gen)
