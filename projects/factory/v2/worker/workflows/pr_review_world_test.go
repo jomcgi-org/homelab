@@ -67,7 +67,8 @@ const (
 )
 
 // worldTurn is one turn of the reviewer's model. Its result is "clean",
-// "proved", "defects" or "model" when it gives a report. A turn without a
+// "proved", "defects" or "model" when it gives a report. "forgets" is a report
+// that says nothing about the open findings of the last head. A turn without a
 // complete report opens no file ("partial"), no file without a diff ("skips"),
 // or writes no JSON ("broken"). Or its model ends with an error ("exits"), its
 // actor is gone ("fails"), or it takes too long ("hangs"). Or the provider is out
@@ -83,7 +84,7 @@ type worldTurn struct {
 }
 
 func (t *worldTurn) reviewed() bool {
-	return slices.Contains([]string{"clean", "proved", "defects", "model"}, t.result)
+	return slices.Contains([]string{"clean", "proved", "defects", "model", "forgets"}, t.result)
 }
 
 func (t *worldTurn) exits() bool { return t.result == "exits" || t.result == "shed" }
@@ -125,6 +126,7 @@ type reviewWorld struct {
 	approved string            // the head that a person approved
 	weak     map[string]string // the invariant file that a head weakens
 	green    map[string]bool   // the heads that passed CI
+	quick    bool              // CI passes each head at once
 	checks   []review.CheckRun
 	group    string // the commit of the PR's merge group
 	groups   int
@@ -230,8 +232,11 @@ func (w *reviewWorld) changes(format string, args ...any) {
 func (w *reviewWorld) newHead(weak string) {
 	w.heads++
 	w.head = worldSHA("head", w.heads)
-	w.weak[w.head] = weak
+	w.weak[w.head], w.green[w.head] = weak, w.quick
 }
+
+// passesAtOnce makes CI pass the present head and each later one.
+func (w *reviewWorld) passesAtOnce() { w.quick, w.green[w.head] = true, true }
 
 func (w *reviewWorld) pushes(weak string) {
 	w.newHead(weak)
@@ -698,7 +703,7 @@ func (w *reviewWorld) postCheck(req *http.Request) (any, error) {
 
 // putReport writes the comment of the review, which moves updated_at.
 func (w *reviewWorld) putReport(req *http.Request) (any, error) {
-	const bot = "homelab-reviewer[bot]"
+	const bot = review.DefaultCheckApp + "[bot]"
 	var in struct{ Body string }
 	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
 		return nil, httpStatus(http.StatusBadRequest)
@@ -812,6 +817,9 @@ func (w *reviewWorld) startModel(id string) error {
 		t.result = "shed"
 	}
 	w.note("model: turn %d starts, and it ends with %q", w.models, t.result)
+	if !w.green[t.head] {
+		w.broken("ChecksFirst: the model reviews %.7s, and CI did not pass it", t.head)
+	}
 	if w.truth[t.input] != nil {
 		w.broken("ReviewedOnce: the model reviews an input that has a review")
 	}
@@ -891,6 +899,9 @@ func (w *reviewWorld) endTurn(id string) error {
 	}
 
 	report := review.ReviewReport{Summary: "Done.", Findings: []review.Finding{}}
+	if t.result != "defects" && t.result != "forgets" {
+		report.Previous = []review.PreviousAccount{{ID: "a.go:bug", Status: review.StatusFixed}}
+	}
 	switch t.result {
 	case "defects":
 		report.Findings = append(report.Findings, review.Finding{ID: "a.go:bug", Severity: review.SeverityHigh, Path: "a.go", Line: 1, Title: "a bug"})
@@ -1159,7 +1170,7 @@ func (w *reviewWorld) shows() string {
 func (w *reviewWorld) done() bool {
 	verdict := w.verdict()
 	return w.state == "draft" && len(w.tried) == 0 ||
-		w.shows() == verdict && verdict != review.VerdictWaitingCI && verdict != review.VerdictNoReport
+		w.shows() == verdict && verdict != "nothing" && verdict != review.VerdictWaitingCI && verdict != review.VerdictNoReport
 }
 
 // held says that the PR needs a person now.
@@ -1167,10 +1178,13 @@ func (w *reviewWorld) held() bool {
 	return (w.label || w.weak[w.head] != "") && w.approved != w.head
 }
 
-// verdict is what the review, the holds and CI say now.
+// verdict is what the review, the holds and CI say now. A head that did not pass
+// CI gets no review.
 func (w *reviewWorld) verdict() string {
 	t := w.truth[w.input()]
 	switch {
+	case t == nil && !w.green[w.head]:
+		return "nothing"
 	case t == nil && len(w.tried[w.input()]) >= worldTries:
 		return review.VerdictNoReport
 	case t == nil:

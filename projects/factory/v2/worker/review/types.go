@@ -421,7 +421,9 @@ type CandidateReview struct {
 	FindingsSHA256   string     `json:"findings_sha256,omitempty"`
 	Findings         []Finding  `json:"findings,omitempty"`
 	ModelRuns        []ModelRun `json:"model_runs,omitempty"`
-	CreatedAt        time.Time  `json:"created_at,omitempty"`
+	// Previous is what the reviewer said about the findings of the last head.
+	Previous  []PreviousAccount `json:"previous,omitempty"`
+	CreatedAt time.Time         `json:"created_at,omitempty"`
 }
 
 // RoundBlocker classifies one blocking finding on a later head (HOME-1519-1..3).

@@ -63,6 +63,7 @@ tla_spec_tests(
             ("misses_review", "ReviewedOnce"),
             ("forgets_turn", "ReviewedOnce"),
             ("unbounded_turns", "TurnsBounded"),
+            ("skips_ci", "ChecksFirst"),
             ("stale_head", "TurnKept"),
             ("leaks_slot", "SlotFreed"),
         ]

@@ -1,6 +1,7 @@
 package workflows_test
 
 import (
+	"context"
 	"fmt"
 	"math/rand"
 	"slices"
@@ -8,7 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/mock"
+	"go.temporal.io/sdk/workflow"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
 )
 
 // The invariants of pr_review.tla, on the real PRReviewWorkflow and the real
@@ -21,7 +27,7 @@ import (
 //     (reviewWorld.postCheck).
 //   - HoldShows: what the check may say while a turn runs
 //     (reviewWorld.holdShows).
-//   - ReviewedOnce, TurnsBounded: the turns that the factory pays for
+//   - ReviewedOnce, TurnsBounded, ChecksFirst: the turns that the factory pays for
 //     (reviewWorld.startModel).
 //   - TurnKept: what may cancel a turn (reviewWorld.stopTurn).
 //   - IdleIsCheap: a reconcile pass costs no read of a PR that did not change
@@ -186,13 +192,14 @@ func TestPRReviewReplay(t *testing.T) {
 	)
 	for _, tr := range []struct {
 		name  string
+		late  bool // CI passes a head after the first round, and not at once
 		setup func(*reviewWorld)
 		steps reviewSteps
 		model func(turn int) string
 		want  string // what the check says at the end
 		turns int    // the turns that the factory paid for
 	}{
-		{name: "the review of a head that passes CI later", want: approved, turns: 1},
+		{name: "the review of a head that passes CI later", late: true, want: approved, turns: 1},
 		{name: "restarts/the run continues as new after each round", want: approved, turns: 2, model: gives("partial"), steps: reviewSteps{
 			"PrepareReview 1": restarts,
 			"PrepareReview 2": restarts,
@@ -269,38 +276,38 @@ func TestPRReviewReplay(t *testing.T) {
 			w.green[w.head] = true
 			failsCalls("StageReviewInputs", "github.file", 3, 3)(w)
 		}},
-		{name: "late_hold/a person holds a queued PR and edits its body", want: gated, turns: 2, steps: reviewSteps{
+		{name: "late_hold/a person holds a queued PR and edits its body", late: true, want: gated, turns: 2, steps: reviewSteps{
 			"rest 1": (*reviewWorld).passes,
 			"rest 2": (*reviewWorld).queues,
 			"rest 3": inTurn(lost(labels(true)), (*reviewWorld).edits),
 		}},
-		{name: "late_hold/a person holds a queued PR during its next turn", want: gated, turns: 2, steps: reviewSteps{
+		{name: "late_hold/a person holds a queued PR during its next turn", late: true, want: gated, turns: 2, steps: reviewSteps{
 			"rest 1":              (*reviewWorld).passes,
 			"rest 2":              (*reviewWorld).queues,
 			"rest 3":              (*reviewWorld).edits,
 			"AcquireReviewSlot 2": labels(true),
 		}},
-		{name: "late_hold/GitHub refuses the check of the merge group three times", want: gated, turns: 2, setup: func(w *reviewWorld) {
+		{name: "late_hold/GitHub refuses the check of the merge group three times", late: true, want: gated, turns: 2, setup: func(w *reviewWorld) {
 			w.takes = 12 * time.Minute
-			failsCalls("VerifyAndPublishReview", "github.check.write", 5, 7)(w)
+			failsCalls("VerifyAndPublishReview", "github.check.write", 4, 6)(w)
 		}, steps: reviewSteps{
 			"rest 1":              (*reviewWorld).passes,
 			"rest 2":              (*reviewWorld).queues,
 			"rest 3":              (*reviewWorld).edits,
 			"AcquireReviewSlot 2": labels(true),
 		}},
-		{name: "late_hold/GitHub refuses the check of the merge group before the turn", want: gated, turns: 2, setup: failsCalls("VerifyAndPublishReview", "github.check.write", 5, 7), steps: reviewSteps{
+		{name: "late_hold/GitHub refuses the check of the merge group before the turn", late: true, want: gated, turns: 2, setup: failsCalls("VerifyAndPublishReview", "github.check.write", 4, 6), steps: reviewSteps{
 			"rest 1": (*reviewWorld).passes,
 			"rest 2": (*reviewWorld).queues,
 			"rest 3": inTurn(lost(labels(true)), (*reviewWorld).edits),
 		}},
-		{name: "late_hold/a person holds the PR while the run waits to try a turn again", want: gated, turns: 3, model: gives("clean", "partial"), steps: reviewSteps{
+		{name: "late_hold/a person holds the PR while the run waits to try a turn again", late: true, want: gated, turns: 3, model: gives("clean", "partial"), steps: reviewSteps{
 			"rest 1":          (*reviewWorld).passes,
 			"rest 2":          (*reviewWorld).edits,
 			"PrepareReview 4": labels(true),
 			"PrepareReview 5": func(w *reviewWorld) { w.closed("the run waits") },
 		}},
-		{name: "late_hold/a person holds a queued PR in the pause after an outage", want: gated, turns: 2, setup: func(w *reviewWorld) {
+		{name: "late_hold/a person holds a queued PR in the pause after an outage", late: true, want: gated, turns: 2, setup: func(w *reviewWorld) {
 			for nth := 4; nth <= 7; nth++ {
 				w.down("PrepareReview", nth, 3)
 			}
@@ -341,15 +348,29 @@ func TestPRReviewReplay(t *testing.T) {
 		{name: "polls_ci_only/the webhook of a draft that is ready gets lost", want: approved, turns: 1, setup: func(w *reviewWorld) { w.state = "draft" }, steps: reviewSteps{
 			"rest 1": lost((*reviewWorld).readies),
 		}},
-		{name: "polls_ci_only/the webhook of the checks gets lost", want: approved, turns: 1, steps: reviewSteps{
-			"rest 1": inTurn(), // the report of the run moves updated_at once
-			"rest 2": lost((*reviewWorld).passes),
+		{name: "polls_ci_only/the webhook of the checks gets lost", late: true, want: approved, turns: 1, steps: reviewSteps{
+			"rest 1": lost((*reviewWorld).passes),
 		}},
 
-		{name: "a person makes a PR that waits for its checks a draft", want: approved, turns: 1, steps: reviewSteps{
-			"AwaitTurnCommit 1": (*reviewWorld).drafts,
-			"rest 1":            inTurn(), // the report of the run moves updated_at once
-			"rest 2":            inTurn(),
+		{name: "a person makes a PR that waits for its checks a draft", late: true, want: approved, turns: 1, steps: reviewSteps{
+			"rest 1": (*reviewWorld).drafts,
+			"rest 2": inTurn(),
+		}},
+
+		{name: "skips_ci/a head fails CI, and the next one passes", late: true, want: approved, turns: 1, steps: reviewSteps{
+			"rest 1": pushesHead,
+			"rest 2": inTurn(), // a reconcile pass reads the checks again
+		}},
+
+		{name: "later head/the reviewer says that the finding of the last head is fixed", want: approved, turns: 2, model: gives("defects"), steps: reviewSteps{
+			"rest 1": pushesHead,
+		}},
+		{name: "later head/the report leaves out the finding of the last head", want: changes, turns: 2, model: gives("defects", "forgets"), steps: reviewSteps{
+			"rest 1": pushesHead,
+		}},
+		{name: "later head/the next run knows the finding of the last head", want: changes, turns: 2, model: gives("defects", "forgets"), steps: reviewSteps{
+			"rest 1": (*reviewWorld).closes,
+			"end 1":  inTurn((*reviewWorld).reopens, pushesHead),
 		}},
 
 		{name: "leaks_slot/factory-artifacts is down when the turn ends", want: approved, turns: 1, setup: failsCalls("", "slot.release", 1, 5)},
@@ -357,55 +378,55 @@ func TestPRReviewReplay(t *testing.T) {
 			"AwaitTurnCommit 1": pushesHead,
 		}},
 
-		{name: "misses_group/the webhook of a merge group gets lost", want: approved, turns: 1, steps: reviewSteps{
+		{name: "misses_group/the webhook of a merge group gets lost", late: true, want: approved, turns: 1, steps: reviewSteps{
 			"rest 1": (*reviewWorld).passes,
 			"rest 2": lost((*reviewWorld).queues),
 		}},
-		{name: "misses_group/GitHub shows the commit of a group after the last attempt", want: approved, turns: 1, setup: showsGroupsAfter(5 * time.Minute), steps: reviewSteps{
+		{name: "misses_group/GitHub shows the commit of a group after the last attempt", late: true, want: approved, turns: 1, setup: showsGroupsAfter(5 * time.Minute), steps: reviewSteps{
 			"rest 1": (*reviewWorld).passes,
 			"rest 2": (*reviewWorld).queues,
 		}},
-		{name: "late_group/GitHub shows the commit of a new group late", want: approved, turns: 1, setup: showsGroupsAfter(5 * time.Second), steps: reviewSteps{
+		{name: "late_group/GitHub shows the commit of a new group late", late: true, want: approved, turns: 1, setup: showsGroupsAfter(5 * time.Second), steps: reviewSteps{
 			"rest 1": (*reviewWorld).passes,
 			"rest 2": (*reviewWorld).queues,
 		}},
-		{name: "late_group/an old group asks for its check after the next one", want: approved, turns: 1, steps: reviewSteps{
+		{name: "late_group/an old group asks for its check after the next one", late: true, want: approved, turns: 1, steps: reviewSteps{
 			"rest 1": (*reviewWorld).passes,
 			"rest 2": inTurn(late((*reviewWorld).queues), (*reviewWorld).leavesQueue, (*reviewWorld).queues, arrives),
 		}},
-		{name: "late_group/GitHub does not have the old group that asks for its check", want: approved, turns: 1, setup: func(w *reviewWorld) { w.prunes = true }, steps: reviewSteps{
+		{name: "late_group/GitHub does not have the old group that asks for its check", late: true, want: approved, turns: 1, setup: func(w *reviewWorld) { w.prunes = true }, steps: reviewSteps{
 			"rest 1": (*reviewWorld).passes,
 			"rest 2": inTurn(late((*reviewWorld).queues), (*reviewWorld).leavesQueue, (*reviewWorld).queues, arrives),
 		}},
-		{name: "late_group/a person holds the PR after an old group asked for its check", want: gated, turns: 1, steps: reviewSteps{
+		{name: "late_group/a person holds the PR after an old group asked for its check", late: true, want: gated, turns: 1, steps: reviewSteps{
 			"rest 1": (*reviewWorld).passes,
 			"rest 2": inTurn(late((*reviewWorld).queues), (*reviewWorld).leavesQueue, (*reviewWorld).queues),
 			"rest 3": arrives,
 			"rest 4": labels(true),
 		}},
-		{name: "late_group/a person holds the PR during a turn, and an old group asked last", want: gated, turns: 2, steps: reviewSteps{
+		{name: "late_group/a person holds the PR during a turn, and an old group asked last", late: true, want: gated, turns: 2, steps: reviewSteps{
 			"rest 1":              (*reviewWorld).passes,
 			"rest 2":              inTurn(late((*reviewWorld).queues), (*reviewWorld).leavesQueue, (*reviewWorld).queues),
 			"rest 3":              arrives,
 			"rest 4":              (*reviewWorld).edits,
 			"AcquireReviewSlot 2": labels(true),
 		}},
-		{name: "late_group/the end of a group comes after the start of the next one", want: approved, turns: 1, steps: reviewSteps{
+		{name: "late_group/the end of a group comes after the start of the next one", late: true, want: approved, turns: 1, steps: reviewSteps{
 			"rest 1":                   (*reviewWorld).passes,
 			"rest 2":                   (*reviewWorld).queues,
-			"VerifyAndPublishReview 3": inTurn(late((*reviewWorld).leavesQueue), (*reviewWorld).queues, arrives),
+			"VerifyAndPublishReview 2": inTurn(late((*reviewWorld).leavesQueue), (*reviewWorld).queues, arrives),
 		}},
-		{name: "late_group/GitHub does not have the commit of an ended group", want: approved, turns: 1, setup: func(w *reviewWorld) { w.prunes = true }, steps: reviewSteps{
+		{name: "late_group/GitHub does not have the commit of an ended group", late: true, want: approved, turns: 1, setup: func(w *reviewWorld) { w.prunes = true }, steps: reviewSteps{
 			"rest 1":                   (*reviewWorld).passes,
 			"rest 2":                   (*reviewWorld).queues,
-			"VerifyAndPublishReview 3": (*reviewWorld).leavesQueue,
+			"VerifyAndPublishReview 2": (*reviewWorld).leavesQueue,
 		}},
-		{name: "late_group/a person holds a PR whose group has its check", want: gated, turns: 1, steps: reviewSteps{
+		{name: "late_group/a person holds a PR whose group has its check", late: true, want: gated, turns: 1, steps: reviewSteps{
 			"rest 1": (*reviewWorld).passes,
 			"rest 2": (*reviewWorld).queues,
 			"rest 3": labels(true),
 		}},
-		{name: "late_group/the end of a group comes after the check of the next one", want: gated, turns: 1, steps: reviewSteps{
+		{name: "late_group/the end of a group comes after the check of the next one", late: true, want: gated, turns: 1, steps: reviewSteps{
 			"rest 1": (*reviewWorld).passes,
 			"rest 2": (*reviewWorld).queues,
 			"rest 3": inTurn(late((*reviewWorld).leavesQueue), (*reviewWorld).queues),
@@ -415,6 +436,9 @@ func TestPRReviewReplay(t *testing.T) {
 		t.Run(tr.name, func(t *testing.T) {
 			w := newReviewWorld(t)
 			w.model = tr.model
+			if !tr.late {
+				w.passesAtOnce()
+			}
 			if tr.setup != nil {
 				tr.setup(w)
 			}
@@ -466,6 +490,7 @@ func TestPRReviewWaitsForQuota(t *testing.T) {
 	} {
 		t.Run(tr.name, func(t *testing.T) {
 			w := newReviewWorld(t)
+			w.passesAtOnce()
 			if tr.setup != nil {
 				tr.setup(w)
 			}
@@ -495,6 +520,7 @@ func TestPRReviewCountsAFailureBeforeAWarning(t *testing.T) {
 		for warnedTurn := 1; warnedTurn <= 3; warnedTurn++ {
 			t.Run(fmt.Sprintf("%s, and the warning starts in turn %d", failure, warnedTurn), func(t *testing.T) {
 				w := newReviewWorld(t)
+				w.passesAtOnce()
 				w.model = func(turn int) string {
 					if turn == warnedTurn {
 						w.after(time.Minute, func() { w.warns(10 * time.Minute) })
@@ -565,6 +591,9 @@ func playReviewSeed(t *testing.T, seed int64) *reviewWorld {
 	}
 	if seed%7 == 3 { // it takes nothing from rng, so the other seeds keep their traces
 		w.warns(time.Duration(seed%50) * 5 * time.Minute)
+	}
+	if oneIn(2) {
+		w.passesAtOnce()
 	}
 	budget, changes, faults, outages := 10+rng.Intn(60), rng.Intn(9), rng.Intn(6), rng.Intn(3)
 	weak := pick(reviewCalls...)
@@ -672,4 +701,54 @@ func playReviewSeed(t *testing.T, seed int64) *reviewWorld {
 	}
 	w.play()
 	return w
+}
+
+// The checks of a head cost time, and a review costs quota. So no turn starts
+// while a required check fails or runs. An older worker started one, and the
+// replay of its history must start it too (HOME-2529).
+func TestPRReviewWaitsForTheRequiredChecks(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		version workflow.Version
+		pending bool
+		slots   int
+	}{
+		{"a check fails or runs", 1, true, 0},
+		{"the checks passed", 1, false, 1},
+		{"the history of an older worker", workflow.DefaultVersion, true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, runnerActs, reviewActs := newGuardedPRReviewEnv(t)
+			if tc.pending {
+				env.OnGetVersion("pr-review-after-checks", workflow.DefaultVersion, workflow.Version(1)).Return(tc.version)
+			}
+			reads := 0
+			env.OnActivity(reviewActs.PrepareReview, mock.Anything, mock.Anything).Return(
+				func(context.Context, review.PrepareReviewInput) (review.PrepareReviewResult, error) {
+					reads++
+					res := review.PrepareReviewResult{Action: review.ActionReview, HeadSHA: "head", BasisHash: "basis"}
+					if tc.pending {
+						res.PendingRequiredChecks = []string{"pr-checks"}
+					}
+					return res, nil
+				})
+			slots := 0
+			env.OnActivity(runnerActs.AcquireReviewSlot, mock.Anything, mock.Anything).Return(
+				func(context.Context, activities.AcquireReviewSlotInput) (activities.AcquireReviewSlotResult, error) {
+					slots++
+					env.CancelWorkflow()
+					return activities.AcquireReviewSlotResult{}, context.Canceled
+				})
+			env.OnActivity(runnerActs.CancelReviewSlot, mock.Anything, mock.Anything).Return(nil)
+			// The reconcile pass has no newer updated_at, and still wakes the run.
+			env.RegisterDelayedCallback(func() {
+				env.SignalWorkflow(workflows.SignalPRHeadUpdated, workflows.PRHeadSignal{HeadSHA: "head", EventKind: "pull_request", Action: "reconcile"})
+			}, 10*time.Minute)
+			env.RegisterDelayedCallback(env.CancelWorkflow, 20*time.Minute)
+			env.ExecuteWorkflow(workflows.PRReviewWorkflow, workflows.PRReviewInput{Owner: "o", Repo: "r", PRNumber: 1, HeadSHA: "head"})
+			if slots != tc.slots || slots == 0 && reads != 2 {
+				t.Errorf("the run took %d slots after %d reads, want %d", slots, reads, tc.slots)
+			}
+		})
+	}
 }

@@ -26,7 +26,8 @@ updates the model and the replay traces in the same PR.
           ├─ gate ─▶ slot ─▶ actor ─▶ model turn ─▶ report ──┤
           │                                ▲          │      │
           │                                └── none ──┘      │
-          └─ no report from 3 turns in a row ────────────────┘
+          ├─ no report from 3 turns in a row ────────────────┘
+          └─ a required check did not pass ─▶ wait
 ```
 
 An input is what the model reads: the head, the title, the description, the
@@ -56,7 +57,7 @@ must approve now, a check that passes fails at once (`gate`).
   each step of the run.
 - **Webhook.** It can come late, or get lost. A pass reads each open PR and its
   merge group every 10 minutes. It wakes the run when `updated_at` is newer than
-  the last read, when the check of an open PR waits for CI, or when the group has
+  the last read, when the run waits for CI on an open PR, or when the group has
   no check.
 - **Fault.** An activity can fail before or after its effect. A turn can give no
   complete report. The provider can be out of quota (`StageFault`): then the run
@@ -71,6 +72,7 @@ must approve now, a check that passes fails at once (`gate`).
 | `HoldShows` | While a turn runs, a PR that needs a person has no check that passes. |
 | `ChangesHaveDefect` | The check asks the author for changes only for a finding. |
 | `ReviewedOnce` | No turn starts for an input that has a review. |
+| `ChecksFirst` | No turn starts for a head that did not pass the required checks. |
 | `TurnsBounded` | After 3 turns without a report the next turn is a rare retry. |
 | `TurnKept` | A late webhook does not cancel the turn of the PR's head. |
 | `SlotFreed` | A turn that ended has no row in the review admission. |
@@ -105,6 +107,7 @@ this model fixed the others.
 | `misses_review` | An outage of factory-artifacts looks like no stored review | `ReviewedOnce` |
 | `forgets_turn` | An outage at the publish loses a turn that ended | `ReviewedOnce` |
 | `unbounded_turns` | Each turn without a report starts the next one | `TurnsBounded` |
+| `skips_ci` | A turn starts before the required checks pass | `ChecksFirst` |
 | `stale_head` | A late webhook moves the run back to an old head | `TurnKept` |
 | `leaks_slot` | A release that fails leaves the slot to a dead turn | `SlotFreed` |
 
@@ -126,6 +129,10 @@ failed invariant.
 
 - The run's comment moves `updated_at`, so the next pass costs one more read of
   the PR.
+- A required check that runs again after it passed. The run then starts no turn,
+  and a stored review gets the check "Waiting for required checks".
+- The findings of the last head. The review's comment keeps them for the next
+  head, and the replay covers it (`later head`).
 - The wait for Claude quota. factory-broker says when a call is next worth a try
   (`shed_until`), and the run reads the PR again then, or at a signal. The model
   has a run that reads the PR again (`dirty`), and the replay covers the time.
@@ -156,6 +163,6 @@ failed invariant.
 
 | Config | Bounds | Distinct states | Time |
 |---|---|---|---|
-| `pr_review.cfg` | 2 turns, 2 webhooks on the way | 807,790 (depth 41) | 7 s |
-| `pr_review_live.cfg` | 1 turn, 1 webhook on the way | 156,807 (depth 41) | 93 s |
+| `pr_review.cfg` | 2 turns, 2 webhooks on the way | 524,156 (depth 43) | 22 s |
+| `pr_review_live.cfg` | 1 turn, 1 webhook on the way | 101,191 (depth 42) | 48 s |
 | Witness and broken protocols | 1 or 2 of each | TLC stops at the violation | 1 s to 2 s each |

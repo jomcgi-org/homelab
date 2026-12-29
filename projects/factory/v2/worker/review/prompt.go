@@ -144,9 +144,17 @@ func BuildReviewPrompt(in PromptInput) string {
 		prior := append([]Finding(nil), in.PriorFindings...)
 		sort.Slice(prior, func(i, j int) bool { return prior[i].ID < prior[j].ID })
 		b.WriteString("\n## Prior Findings To Account For\n\n")
+		b.WriteString("This is a later head. The last review of this change left these findings open (REVIEW.md \"Later heads\"):\n\n")
+		var list strings.Builder
 		for _, f := range prior {
-			fmt.Fprintf(&b, "- %s [%s] %s (%s:%d)\n", untrustedLine(f.ID), f.Severity, untrustedLine(f.Title), untrustedLine(f.Path), f.Line)
+			fmt.Fprintf(&list, "- %s [%s] %s (%s:%d)\n", untrustedLine(f.ID), f.Severity, untrustedLine(f.Title), untrustedLine(f.Path), f.Line)
+			for line := range strings.Lines(f.Detail) {
+				list.WriteString("  " + strings.TrimSpace(line) + "\n")
+			}
 		}
+		writeUntrusted(&b, "PRIOR FINDINGS", list.String())
+		b.WriteString("\nCheck each one against the code of this head. Give each one an entry in `previous`, with its exact ID: `{\"id\": \"...\", \"status\": \"fixed|justified|open\", \"note\": \"...\"}`. Report an open one also in `findings`, with the same ID and severity. A finding without an entry stays open.\n")
+		b.WriteString("Start the note of a finding that was a mistake with `withdrawn`. Start the note of one that a person decided on this change with `decision:`, and name the comment as `issuecomment-<number>`, with the number in `## Trusted Comments`.\n")
 	}
 
 	if strings.TrimSpace(in.RegressionEvidence) != "" {
@@ -175,6 +183,7 @@ func BuildReviewPrompt(in PromptInput) string {
 	b.WriteString("\n## Output Contract\n\n")
 	b.WriteString("After calling `Read` on every non-removed changed file under `/workspace/<path>`, output a single JSON findings report matching:\n")
 	b.WriteString("```json\n{\"summary\": \"...\", \"findings\": [{\"id\": \"<path>:<rule>\", \"severity\": \"critical|high|medium|low\", \"path\": \"...\", \"line\": 1, \"title\": \"...\", \"detail\": \"...\"}], \"previous\": []}\n```\n")
+	b.WriteString("When the change does not touch the line of a finding, add `\"cause\"` to it: the changed file, and how that change introduced or exposed the failure.\n")
 	// Claude Code's own ReportFindings tool tells the model not to print its
 	// findings as text, and a turn result holds only the last message.
 	b.WriteString("Your last message must be this JSON report, also when it has no findings: the harness reads only that message. Do not call the `ReportFindings` tool, because nothing reads its input.\n")
