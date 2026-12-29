@@ -327,6 +327,12 @@ export const allProjects: Project[] = [
     path: "projects/capacity-forecast",
   },
   {
+    name: "clinical-calc",
+    what: "Calculators for clinicians, on an exact Rust engine that runs in the browser. The first gives weight-based doses of local anaesthetic.",
+    status: "not-deployed",
+    path: "projects/clinical-calc",
+  },
+  {
     name: "bosun",
     what: "Standalone Helm chart, Argo CD Application and runtime helpers for Bosun on Factory v2 Agent Substrate pools.",
     status: "live",

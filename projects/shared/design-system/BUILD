@@ -2,6 +2,12 @@
 # gazelle:ignore
 load("@aspect_rules_js//js:defs.bzl", "js_library", "js_test")
 
+# The token block for a page that takes it as one file.
+exports_files(
+    ["tokens/survey/roles.css"],
+    visibility = ["//projects/clinical-calc/web:__pkg__"],
+)
+
 # The theme of the images that Bosun and the alert relay post in Discord.
 exports_files(
     [

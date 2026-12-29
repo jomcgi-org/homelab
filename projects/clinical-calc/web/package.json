@@ -1,0 +1,30 @@
+{
+  "name": "@homelab/clinical-calc-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "inputs": "node dev-inputs.mjs",
+    "dev": "vite",
+    "build": "vite build",
+    "test": "vitest run",
+    "test:browser": "node browser-test.mjs dist",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@sparticuz/chromium": "158.0.1",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "axe-core": "4.14.1",
+    "happy-dom": "21.0.4",
+    "playwright": "1.66.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  }
+}

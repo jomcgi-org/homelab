@@ -1,0 +1,3 @@
+# Copies of the Bazel outputs that dev-inputs.mjs makes.
+/public/licences/
+/src/generated/
