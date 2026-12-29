@@ -3,7 +3,7 @@
 This project gives clinicians exact dose calculators in a static web page. The
 first one calculates weight-based volumes of local anaesthetic. The page has no
 server code: a WebAssembly file does each calculation in the browser. Its address
-will be `https://lacalc.jomcgi.app/`. No host serves the page yet.
+is `https://lacalc.jomcgi.app/`.
 
 ```mermaid
 flowchart LR
@@ -17,13 +17,18 @@ flowchart LR
   engine -- "wasm32 build" --> wasm
   generator -- "writes if all pass" --> bundle[verification-bundle.json]
   bundle -- "shown on" --> page
+  argo[Argo CD] -- "runs on each release" --> job["deploy Job (API token)"]
+  job -- "wrangler deploy" --> worker[Cloudflare Worker, files only]
+  worker -- "HTML, script, WebAssembly" --> page
 ```
 
 | Component | Role | Code | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- |
-| Engine | Reads, checks, calculates and rounds | `rust/` | Text from the page | none |
+| Engine (`rust`) | Reads, checks, calculates and rounds | `rust/` | Text from the page | none |
 | Specifications | The clinical rules as scenarios | `specs/` | none | none |
-| Web page | Shows the form, the answers and the evidence | `web/` | Text from the clinician | none |
+| Web page (`web`) | Shows the form, the answers and the evidence | `web/` | Text from the clinician | none |
+| Deploy Job | Publishes the built site to Cloudflare | `run.sh`, `chart/`, `deploy/` | none | Cloudflare API token |
+| Check Job | Compares the public address with the release | `check.mjs`, `chart/` | Answers of the public address | none |
 
 ## Engine
 
@@ -91,6 +96,16 @@ request, and the cluster has no pod for the page. The custom domain
 `lacalc.jomcgi.app` has its own DNS record. That record takes precedence over the
 `*.jomcgi.app` wildcard record, which goes to the cluster through the tunnel.
 
+Argo CD runs two hook Jobs on each release, and no pod runs between releases.
+Both use one image, which has the base and the wrangler CLI of jomcgi-site.
+
+- **`clinical-calc-deploy`** holds the API token and reaches only
+  `api.cloudflare.com`.
+- **`clinical-calc-check`** runs after it, holds no credential and reaches only
+  the public address. A release passes only when that address serves its files.
+
+[README.md](README.md#hosting) has the credential and the rollback.
+
 ## Add a calculator
 
 The Rust registry fills the catalogue, and the page offers each calculator of
@@ -99,8 +114,8 @@ the catalogue in its selector. A new calculator also needs a form in `FORMS` of
 
 ## Direction
 
-Decided and not yet live. A row leaves when the work ships or its issue closes.
+Decided and not yet done. A row leaves when the work ships or its issue closes.
 
 | Direction | Tracks | State |
 | --- | --- | --- |
-| Deploy the Worker from Argo CD with `wrangler`, with a Cloudflare API token for the `jomcgi.app` zone in 1Password. A later pull request adds this | No issue yet | `designed` |
+| Create the 1Password item, verify the first deployment, then set the status to live in `projects/jomcgi-site/web/src/homelab-data.ts` | No issue yet | `designed` |

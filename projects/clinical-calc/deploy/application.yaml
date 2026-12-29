@@ -1,0 +1,44 @@
+# The clinical calculators at lacalc.jomcgi.app. A sync runs the deploy Job,
+# which publishes Worker clinical-calc with the token in 1Password item
+# jomcgi-app-cloudflare, then the PostSync check of the public address. Listed
+# in projects/home-cluster/platform/kustomization.yaml.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: clinical-calc
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: ghcr.io/jomcgi/homelab/charts
+    chart: clinical-calc
+    targetRevision: 0.1.0
+    helm:
+      releaseName: clinical-calc
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: clinical-calc
+  syncPolicy:
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/enforce-version: latest
+        pod-security.kubernetes.io/warn: restricted
+        pod-security.kubernetes.io/audit: restricted
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    retry:
+      limit: -1
+      refresh: true
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m

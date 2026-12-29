@@ -1,6 +1,8 @@
 """Chart and Application inputs for consumer DNS renders."""
 
 CONSUMER_DNS_INPUTS = [
+    "//projects/clinical-calc/chart",
+    "//projects/clinical-calc/deploy:application.yaml",
     "//projects/factory-landing/chart",
     "//projects/factory-landing/deploy:application.yaml",
     "//projects/factory-public/chart",

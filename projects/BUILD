@@ -58,6 +58,7 @@ py_test(
     data = [
         "//projects/bosun/deploy:factory_render_inputs",
         "//projects/capacity-forecast/deploy:factory_render_inputs",
+        "//projects/clinical-calc/deploy:factory_render_inputs",
         "//projects/factory:buckets/application.yaml",
         "//projects/factory:buckets/kustomization.yaml",
         "//projects/factory-landing/deploy:factory_render_inputs",

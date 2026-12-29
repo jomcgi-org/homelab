@@ -22,6 +22,9 @@ data:
     vaults/k8s-homelab/items/factory-r2-offsite-backups
   cfgate-system: |-
     vaults/k8s-homelab/items/factory-cloudflare-api-token
+  clinical-calc: |-
+    vaults/k8s-homelab/items/ghcr-read-permissions
+    vaults/k8s-homelab/items/jomcgi-app-cloudflare
   code-runner: |-
     vaults/k8s-homelab/items/factory-workers-ai
   discord-1501965852042330302: |-

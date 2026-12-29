@@ -2,8 +2,8 @@
 
 An exact calculation engine for clinical calculators, and a static web page for
 it. The first calculator is the local anaesthetic dosing calculator. An earlier
-version is live today at `lacalc.awilkinson.org.uk`. This version has no
-deployment yet: see [Hosting](#hosting). Design and reasons:
+version is live today at `lacalc.awilkinson.org.uk`. Argo CD deploys this version
+to Cloudflare: see [Hosting](#hosting). Design and reasons:
 [ARCHITECTURE.md](ARCHITECTURE.md).
 
 | Address | Page |
@@ -34,6 +34,8 @@ flowchart LR
 | [rust/src/wasm_abi.rs](rust/src/wasm_abi.rs) | The WebAssembly functions |
 | [rust/tests/new_calculator_example.rs](rust/tests/new_calculator_example.rs) | A small calculator to copy as a start |
 | [wrangler.jsonc](wrangler.jsonc) | The Cloudflare Worker that serves `web/dist` |
+| [run.sh](run.sh) and [check.mjs](check.mjs) | The deploy, and the check of the public address after it |
+| [chart](chart/) and [deploy](deploy/) | The two Argo CD Jobs, and the Application |
 | [web/src](web/src/) | The page: the calculator, the verification and the Rust reference |
 
 ## Rules of the engine
@@ -77,6 +79,12 @@ mathematical proof for every input.
 | `test`, `typecheck` | The page on the real WebAssembly file and bundle, in Vitest |
 | `browser_test` | The built site in Chromium, with axe and the production policy |
 
+| Target in `//projects/clinical-calc` | Result |
+| --- | --- |
+| `image` | The image of both Jobs: the site, the wrangler CLI and the check |
+| `run_test`, `check_test` | `run.sh` with a stub wrangler, and `check.mjs` against a local server with one fault at a time |
+| `chart:clinical_calc_chart_test`, `deploy:template_test` | The rendered Jobs, Secrets and network policies |
+
 Run them with `ci test -- //projects/clinical-calc/...`.
 
 ## Work on the page
@@ -106,10 +114,40 @@ the cluster needs no pod. `lacalc.jomcgi.app` is a custom domain of the Worker.
 Its own DNS record takes precedence over the `*.jomcgi.app` wildcard record of
 the tunnel.
 
-**No deployment is automatic yet, and the address is not live.** A later pull
-request adds the Argo CD job that runs `wrangler deploy`, with a Cloudflare API
-token for the `jomcgi.app` zone in 1Password. Until then, work continues on the
-calculator.
+```mermaid
+flowchart LR
+  main[merge to main] -->|"CI publishes image and chart"| pin[targetRevision]
+  pin -->|"Argo CD syncs"| deploy["clinical-calc-deploy (Sync)"]
+  deploy -->|wrangler deploy| worker[Worker clinical-calc]
+  deploy -->|then| check["clinical-calc-check (PostSync)"]
+  check -->|HTTPS| worker
+```
+
+A change to the site makes a new image and a new chart version. CI writes the
+version to [deploy/application.yaml](deploy/application.yaml), and Argo CD syncs
+it. The ConfigMap `clinical-calc-release` holds the chart version, the host and
+the image digest. Argo CD does not compare hooks, so this ConfigMap makes each
+release a sync.
+
+The check asks for the three addresses, the WebAssembly file, the redirect of
+`/docs` and an unknown address. It compares the files with those of the image, so
+an old release fails. It repeats for 5 minutes, because a deploy takes time to
+reach each Cloudflare location. A failure of either Job fails the sync, and Argo
+CD tries again.
+
+**Credential.** The deploy Job reads the 1Password item
+`jomcgi-app-cloudflare` in the vault `k8s-homelab`:
+
+| Field | Value |
+| --- | --- |
+| `api-token` | A Cloudflare API token with the permissions of the jomcgi-site deploy token, for zone `jomcgi.app` |
+| `account-id` | The ID of the Cloudflare account that has the zone |
+
+The item must exist before the first sync. Without it, the deploy Job cannot
+start and the address does not change.
+
+**Rollback.** Lower `targetRevision` to an earlier chart version in a pull
+request. The next sync deploys the site of that version.
 
 ## WebAssembly interface
 

@@ -79,7 +79,7 @@ Public apps at [jomcgi.dev](https://jomcgi.dev) (`/hikes`, `/stars`, `/scotland`
 - [**Hiking routes**](projects/hikes/): Scottish route finder with weather-based recommendations at `jomcgi.dev/hikes`.
 - [**Grimoire**](projects/grimoire/): D&D campaign manager. Its private campaign app runs at `grimoire.jomcgi.dev`; the public rules and lore corpus is off. See [projects/grimoire/ARCHITECTURE.md](projects/grimoire/ARCHITECTURE.md).
 - [**Trip tracker**](projects/trips/): travel routes rebuilt from photo EXIF data, with elevation profiles. Not currently deployed.
-- [**Clinical calculators**](projects/clinical-calc/): Rust-to-WebAssembly local anaesthetic dosing calculator with integrated Gherkin verification and Rust API docs (`lacalc.jomcgi.app`). Not currently deployed.
+- [**Clinical calculators**](projects/clinical-calc/): Rust-to-WebAssembly local anaesthetic dosing calculator with integrated Gherkin verification and Rust API docs. Argo CD deploys it to a Cloudflare Worker at `lacalc.jomcgi.app`.
 
 ## Infrastructure patterns
 
@@ -107,7 +107,7 @@ for Linux amd64, Linux arm64, and Darwin arm64. `ci` validates locally and Build
 projects/               # Services, operators and sites, each with its deploy config (major dirs shown)
 ├── factory/            #   Software factory: umbrella chart, Temporal workers, broker, tracker, its databases
 ├── bosun/              #   Standalone Bosun chart, Argo CD Application and runtime helpers
-├── clinical-calc/      #   Rust-to-WASM clinical calculator with integrated BDD verification and Rust API docs (not deployed)
+├── clinical-calc/      #   Rust-to-WASM clinical calculator with integrated BDD verification and Rust API docs, on a Cloudflare Worker
 ├── home-cluster/       #   Home cluster: k3s nodes, Argo CD root and platform/<component> (chart + Application)
 ├── grimoire/           #   Grimoire and its data (database, buckets, identities)
 ├── inference/          #   CPU embedding service for Grimoire using voyage-4-nano

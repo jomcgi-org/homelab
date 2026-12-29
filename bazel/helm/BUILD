@@ -56,6 +56,7 @@ SKIPPED_MANIFEST_SETS = {
     "projects/bosun/chart": "Factory-cluster chart; it renders CiliumNetworkPolicy and WorkerPool, whose CRD schemas are not among the pinned inputs. Rendered by //projects/bosun/deploy:template_test and //projects/bosun/chart:chart_test.",
     "projects/bosun/deploy/values.yaml": "The bosun chart's deploy values; see projects/bosun/chart.",
     "projects/capacity-forecast/chart": "Renders CiliumNetworkPolicy, whose schema is outside this gate. //projects/capacity-forecast/chart:lint_test checks the Helm chart.",
+    "projects/clinical-calc/chart": "Renders CiliumNetworkPolicy, whose schema is outside this gate. Rendered by //projects/clinical-calc/deploy:template_test and //projects/clinical-calc/chart:clinical_calc_chart_test.",
     "projects/stars-forecast/chart": "Renders CiliumNetworkPolicy. Covered by the Stars chart render test.",
     "projects/factory-landing/chart": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by //projects/factory-landing/deploy:template_test and //projects/factory-landing/chart:landing_test.",
     "projects/factory-public/chart": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by //projects/factory-public/deploy:template_test and //projects/factory-public/chart:public_test.",
