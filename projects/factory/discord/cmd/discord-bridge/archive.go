@@ -237,6 +237,14 @@ func (l *lazyStore) ListActiveApps(ctx context.Context, guildID string, allowedC
 	return s.ListActiveApps(ctx, guildID, allowedChannels)
 }
 
+func (l *lazyStore) ListAllActiveApps(ctx context.Context, guildID string) ([]archive.AppRecord, error) {
+	s, err := l.store()
+	if err != nil {
+		return nil, err
+	}
+	return s.ListAllActiveApps(ctx, guildID)
+}
+
 func (l *lazyStore) TouchApp(ctx context.Context, guildID, routeID, title string) (archive.AppRecord, error) {
 	s, err := l.store()
 	if err != nil {
