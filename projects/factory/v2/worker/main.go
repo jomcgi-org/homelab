@@ -324,6 +324,7 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 	switch cfg.Role {
 	case roles.RoleAuthorRunner:
 		w.RegisterWorkflow(workflows.WorkItemWorkflow)
+		w.RegisterWorkflow(workflows.FeatureWorkflow)
 		w.RegisterWorkflow(workflows.ScheduledPassWorkflow)
 		w.RegisterWorkflow(workflows.PilotTurnWorkflow)
 		w.RegisterActivity(runnerActs)
@@ -348,6 +349,7 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 			return err
 		}
 		authorActs.Meter = meter
+		authorActs.WorkItems = &liveWorkItemRunner{Temporal: temporalClient}
 		w.RegisterActivity(authorActs)
 		w.RegisterActivity(buildAuthorApplyPassActivities(cfg, temporalClient, meter))
 		w.RegisterActivity(runnerActs.ExecuteScheduledPass)

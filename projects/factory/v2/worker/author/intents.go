@@ -1,0 +1,470 @@
+package author
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"go.temporal.io/sdk/temporal"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
+)
+
+const (
+	// OrchestratorIntentsSchema is the version of the intents that an
+	// orchestrator commits (RFC 3 section 5).
+	OrchestratorIntentsSchema = "orchestrator_intents_v1"
+
+	// OrchestratorRole is the zone of a feature orchestrator, which is the role
+	// of its turn grant.
+	OrchestratorRole = "orchestrator"
+
+	// The purposes of an orchestrator turn. Each allows its own intents.
+	PurposePlan       = "plan"
+	PurposeCoordinate = "coordinate"
+	PurposeVerify     = "verify"
+
+	IntentSyncSubtasks       = "sync_subtasks"
+	IntentStartWorkItem      = "start_work_item"
+	IntentTransferBudget     = "transfer_budget"
+	IntentRequestHumanChoice = "request_human_choice"
+	IntentCloseFeature       = "close_feature"
+
+	// The types of a refusal. The same request always gets the same answer, so
+	// Temporal does not retry it.
+	RefusedTurn        = "OrchestratorTurnRefused"       // the turn has no valid intents
+	RefusedIntent      = "OrchestratorIntentRefused"     // an intent breaks a guardrail
+	RefusedBudgetCap   = "ChildBudgetCapExceeded"        // more than twice the initial envelope
+	RefusedBudgetEmpty = "ParentBudgetExhausted"         // the parent envelope has no free units
+	RefusedAcceptance  = "FeatureAcceptanceNotSatisfied" // VAL-5
+
+	maxIntents = 10
+	// maxFeatureChildren and the limits on areas keep the state of a feature
+	// below the payload limit.
+	maxFeatureChildren = 24
+	maxChildAreas      = 4
+	maxAreaBytes       = 80
+	maxSubtaskBytes    = 8000
+	maxRefusalBytes    = 1000
+)
+
+// refuse is an error that the same request always gets.
+func refuse(kind, format string, args ...any) error {
+	return temporal.NewNonRetryableApplicationError(CutText(fmt.Sprintf(format, args...), maxRefusalBytes), kind, nil)
+}
+
+// Refusal returns the type and the text of a refusal, or "".
+func Refusal(err error) (kind, text string) {
+	var app *temporal.ApplicationError
+	if !errors.As(err, &app) {
+		return "", ""
+	}
+	switch app.Type() {
+	case RefusedTurn, RefusedIntent, RefusedBudgetCap, RefusedBudgetEmpty, RefusedAcceptance:
+		return app.Type(), app.Message()
+	}
+	return "", ""
+}
+
+// CutText cuts text to at most limit bytes of valid UTF-8.
+func CutText(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	for limit > 0 && !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+	return text[:limit]
+}
+
+// SubtaskIntent is one sub-issue of a sync_subtasks intent. BlockedBy names
+// other subtasks by slug, or sub-issues of the feature by key.
+type SubtaskIntent struct {
+	Slug        string   `json:"slug"`
+	IssueKey    string   `json:"issue_key,omitempty"` // an existing sub-issue to change
+	Title       string   `json:"title"`
+	Description string   `json:"description"`
+	Areas       []string `json:"areas"`
+	BlockedBy   []string `json:"blocked_by,omitempty"`
+}
+
+type syncSubtasksIntent struct {
+	Kind     string          `json:"kind"`
+	Subtasks []SubtaskIntent `json:"subtasks"`
+}
+
+type startWorkItemIntent struct {
+	Kind     string `json:"kind"`
+	IssueKey string `json:"issue_key"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+type transferBudgetIntent struct {
+	Kind        string `json:"kind"`
+	IssueKey    string `json:"issue_key"`
+	AmountUnits uint64 `json:"amount_units"`
+	Reason      string `json:"reason"`
+}
+
+// ChoiceOption is one answer that a person can pick.
+type ChoiceOption struct {
+	Label       string `json:"label"`
+	Detail      string `json:"detail"`
+	Recommended bool   `json:"recommended,omitempty"`
+}
+
+type humanChoiceIntent struct {
+	Kind     string         `json:"kind"`
+	Question string         `json:"question"`
+	Options  []ChoiceOption `json:"options"`
+}
+
+// AcceptanceItem is the verdict on one item of the Done-when list.
+type AcceptanceItem struct {
+	Item     int    `json:"item"`
+	Verdict  string `json:"verdict"`
+	Evidence string `json:"evidence"`
+}
+
+type closeFeatureIntent struct {
+	Kind           string           `json:"kind"`
+	Summary        string           `json:"summary"`
+	DoneWhenDigest string           `json:"done_when_digest"`
+	Report         []AcceptanceItem `json:"report"`
+}
+
+// orchestratorIntents are the intents of one turn, each decoded into its own
+// type: *syncSubtasksIntent, *startWorkItemIntent, *transferBudgetIntent,
+// *humanChoiceIntent or *closeFeatureIntent.
+type orchestratorIntents struct {
+	Summary string
+	Intents []any
+}
+
+var (
+	slugPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	areaPattern   = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
+	jsonFenceOpen = regexp.MustCompile("(?m)^```(?:json)?[ \t]*\r?\n[ \t\r\n]*\\{")
+
+	purposeIntents = map[string][]string{
+		PurposePlan:       {IntentSyncSubtasks, IntentRequestHumanChoice},
+		PurposeCoordinate: {IntentSyncSubtasks, IntentStartWorkItem, IntentTransferBudget, IntentRequestHumanChoice},
+		PurposeVerify:     {IntentSyncSubtasks, IntentCloseFeature, IntentRequestHumanChoice},
+	}
+)
+
+// strictJSON decodes one JSON value and refuses unknown fields and other data.
+func strictJSON(raw []byte, out any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(out); err != nil {
+		return err
+	}
+	if dec.More() {
+		return errors.New("more than one JSON value")
+	}
+	return nil
+}
+
+// intentObject returns the only JSON object of the model's last message: the
+// message itself, or its one fenced block.
+func intentObject(text string) (json.RawMessage, error) {
+	text = strings.TrimSpace(text)
+	if strings.HasPrefix(text, "{") {
+		return json.RawMessage(text), nil
+	}
+	loc := jsonFenceOpen.FindStringIndex(text)
+	if loc == nil {
+		return nil, errors.New("the last message has no JSON object")
+	}
+	rest := text[loc[1]-1:]
+	var object json.RawMessage
+	dec := json.NewDecoder(strings.NewReader(rest))
+	if err := dec.Decode(&object); err != nil {
+		return nil, err
+	}
+	if jsonFenceOpen.MatchString(rest[dec.InputOffset():]) {
+		return nil, errors.New("the last message has more than one JSON object")
+	}
+	return object, nil
+}
+
+// parseIntents validates the shape of the intents. The apply activities check
+// them against the tracker and the meter.
+func parseIntents(text, featureKey, purpose string) (orchestratorIntents, error) {
+	var out orchestratorIntents
+	object, err := intentObject(text)
+	if err != nil {
+		return out, err
+	}
+	var doc struct {
+		Schema     string            `json:"schema"`
+		FeatureKey string            `json:"feature_key"`
+		Summary    string            `json:"summary"`
+		Intents    []json.RawMessage `json:"intents"`
+	}
+	if err := strictJSON(object, &doc); err != nil {
+		return out, err
+	}
+	switch {
+	case doc.Schema != OrchestratorIntentsSchema:
+		return out, fmt.Errorf("the schema is %q, want %q", CutText(doc.Schema, 64), OrchestratorIntentsSchema)
+	case doc.FeatureKey != featureKey:
+		return out, fmt.Errorf("the intents are for %q, want %q", CutText(doc.FeatureKey, 64), featureKey)
+	case len(doc.Intents) == 0 || len(doc.Intents) > maxIntents:
+		return out, fmt.Errorf("the turn has %d intents, want 1 to %d", len(doc.Intents), maxIntents)
+	}
+	out.Summary = doc.Summary
+	syncs := 0
+	for i, raw := range doc.Intents {
+		var head struct {
+			Kind string `json:"kind"`
+		}
+		if err := json.Unmarshal(raw, &head); err != nil {
+			return out, fmt.Errorf("intent %d: %w", i, err)
+		}
+		if !slices.Contains(purposeIntents[purpose], head.Kind) {
+			return out, fmt.Errorf("intent %d: a %s turn cannot use %q", i, purpose, CutText(head.Kind, 64))
+		}
+		var intent interface{ validate() error }
+		switch head.Kind {
+		case IntentSyncSubtasks:
+			syncs++
+			intent = &syncSubtasksIntent{}
+		case IntentStartWorkItem:
+			intent = &startWorkItemIntent{}
+		case IntentTransferBudget:
+			intent = &transferBudgetIntent{}
+		case IntentRequestHumanChoice:
+			intent = &humanChoiceIntent{}
+		case IntentCloseFeature:
+			intent = &closeFeatureIntent{}
+		}
+		if err := strictJSON(raw, intent); err != nil {
+			return out, fmt.Errorf("intent %d (%s): %w", i, head.Kind, err)
+		}
+		if err := intent.validate(); err != nil {
+			return out, fmt.Errorf("intent %d (%s): %w", i, head.Kind, err)
+		}
+		if (head.Kind == IntentRequestHumanChoice || head.Kind == IntentCloseFeature) && len(doc.Intents) > 1 {
+			return out, fmt.Errorf("%s must be the only intent of a turn", head.Kind)
+		}
+		out.Intents = append(out.Intents, intent)
+	}
+	if syncs > 1 {
+		return out, errors.New("a turn can have one sync_subtasks")
+	}
+	return out, nil
+}
+
+func (in *syncSubtasksIntent) validate() error {
+	if len(in.Subtasks) == 0 || len(in.Subtasks) > maxFeatureChildren {
+		return fmt.Errorf("%d subtasks, want 1 to %d", len(in.Subtasks), maxFeatureChildren)
+	}
+	seen := map[string]bool{}
+	for i := range in.Subtasks {
+		s := &in.Subtasks[i]
+		s.Title = strings.TrimSpace(s.Title)
+		s.Description = strings.TrimSpace(s.Description)
+		switch {
+		case !slugPattern.MatchString(s.Slug):
+			return fmt.Errorf("subtask %d has no valid slug", i)
+		case seen[s.Slug] || (s.IssueKey != "" && seen[s.IssueKey]):
+			return fmt.Errorf("two subtasks are the same as %q", s.Slug)
+		case s.IssueKey != "" && !homeIssue.MatchString(s.IssueKey):
+			return fmt.Errorf("subtask %q has no valid issue key", s.Slug)
+		case s.Title == "" || len(s.Title) > 200 || strings.ContainsAny(s.Title, "\r\n"):
+			return fmt.Errorf("subtask %q needs a title of one line and at most 200 bytes", s.Slug)
+		case s.Description == "" || len(s.Description) > maxSubtaskBytes:
+			return fmt.Errorf("subtask %q needs a description of at most %d bytes", s.Slug, maxSubtaskBytes)
+		case strings.Contains(s.Description, subtaskMarkerPrefix):
+			return fmt.Errorf("subtask %q has a reserved marker", s.Slug)
+		case len(s.Areas) == 0 || len(s.Areas) > maxChildAreas:
+			return fmt.Errorf("subtask %q needs 1 to %d areas", s.Slug, maxChildAreas)
+		}
+		for _, area := range s.Areas {
+			if len(area) > maxAreaBytes || !areaPattern.MatchString(area) {
+				return fmt.Errorf("subtask %q has an invalid area", s.Slug)
+			}
+		}
+		seen[s.Slug] = true
+		if s.IssueKey != "" {
+			seen[s.IssueKey] = true
+		}
+	}
+	return nil
+}
+
+func (in *startWorkItemIntent) validate() error {
+	if !homeIssue.MatchString(in.IssueKey) {
+		return errors.New("needs a HOME key")
+	}
+	return nil
+}
+
+func (in *transferBudgetIntent) validate() error {
+	if !homeIssue.MatchString(in.IssueKey) || in.AmountUnits == 0 || strings.TrimSpace(in.Reason) == "" {
+		return errors.New("needs a HOME key, an amount and a reason")
+	}
+	return nil
+}
+
+func (in *humanChoiceIntent) validate() error {
+	if q := strings.TrimSpace(in.Question); q == "" || len(q) > 2000 {
+		return errors.New("needs a question of at most 2000 bytes")
+	}
+	if len(in.Options) < 2 || len(in.Options) > 4 {
+		return fmt.Errorf("%d options, want 2 to 4", len(in.Options))
+	}
+	recommended := 0
+	for _, o := range in.Options {
+		if strings.TrimSpace(o.Label) == "" || len(o.Label) > 200 || len(o.Detail) > 1000 {
+			return errors.New("each option needs a label of at most 200 bytes and a detail of at most 1000 bytes")
+		}
+		if o.Recommended {
+			recommended++
+		}
+	}
+	if recommended != 1 {
+		return errors.New("one option must be the recommended one")
+	}
+	return nil
+}
+
+func (in *closeFeatureIntent) validate() error {
+	if s := strings.TrimSpace(in.Summary); s == "" || len(s) > 2000 {
+		return errors.New("needs a summary of at most 2000 bytes")
+	}
+	if len(in.Report) == 0 {
+		return errors.New("needs an acceptance report")
+	}
+	for _, r := range in.Report {
+		if len(r.Evidence) > 1000 {
+			return errors.New("the evidence of an item is at most 1000 bytes")
+		}
+	}
+	return nil
+}
+
+// OrchestratorTurnRef names a committed turn. Each activity that applies an
+// intent reads and verifies the committed bytes again.
+type OrchestratorTurnRef struct {
+	TurnID         string `json:"turn_id"`
+	ManifestSHA256 string `json:"manifest_sha256"`
+	FeatureKey     string `json:"feature_key"`
+	Purpose        string `json:"purpose"`
+}
+
+// OrchestratorIntentSummary is the part of an intent that the workflow uses.
+// Text of the tracker stays in the committed blob.
+type OrchestratorIntentSummary struct {
+	Kind        string `json:"kind"`
+	IssueKey    string `json:"issue_key,omitempty"`
+	AmountUnits uint64 `json:"amount_units,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+// ReadOrchestratorIntentsResult lists the valid intents of a turn in order.
+type ReadOrchestratorIntentsResult struct {
+	Intents []OrchestratorIntentSummary `json:"intents"`
+}
+
+// ReadOrchestratorIntents verifies the committed result of an orchestrator turn
+// and returns its intents. It applies nothing.
+func (a *AuthorApplyActivities) ReadOrchestratorIntents(ctx context.Context, ref OrchestratorTurnRef) (ReadOrchestratorIntentsResult, error) {
+	intents, err := a.committedIntents(ctx, ref)
+	if err != nil {
+		return ReadOrchestratorIntentsResult{}, err
+	}
+	var out ReadOrchestratorIntentsResult
+	for _, intent := range intents.Intents {
+		var s OrchestratorIntentSummary
+		switch in := intent.(type) {
+		case *syncSubtasksIntent:
+			s = OrchestratorIntentSummary{Kind: in.Kind}
+		case *startWorkItemIntent:
+			s = OrchestratorIntentSummary{Kind: in.Kind, IssueKey: in.IssueKey, Reason: in.Reason}
+		case *transferBudgetIntent:
+			s = OrchestratorIntentSummary{Kind: in.Kind, IssueKey: in.IssueKey, AmountUnits: in.AmountUnits, Reason: in.Reason}
+		case *humanChoiceIntent:
+			s = OrchestratorIntentSummary{Kind: in.Kind, Reason: in.Question}
+		case *closeFeatureIntent:
+			s = OrchestratorIntentSummary{Kind: in.Kind}
+		}
+		s.Reason = CutText(plainText(s.Reason), 300)
+		out.Intents = append(out.Intents, s)
+	}
+	return out, nil
+}
+
+// committedIntents reads the intents of a turn from factory-artifacts. The
+// manifest must have the digest of the commit and the orchestrator zone, and
+// must name the digest of result.json.
+func (a *AuthorApplyActivities) committedIntents(ctx context.Context, ref OrchestratorTurnRef) (orchestratorIntents, error) {
+	var none orchestratorIntents
+	if a.Artifacts == nil {
+		return none, errors.New("author-apply: artifacts store not configured")
+	}
+	if ref.TurnID == "" || ref.ManifestSHA256 == "" || !homeIssue.MatchString(ref.FeatureKey) {
+		return none, refuse(RefusedTurn, "the turn, its manifest digest and its feature are required")
+	}
+	raw, sum, err := a.blob(ctx, ref.TurnID, "manifest.json")
+	if err != nil {
+		return none, err
+	}
+	if len(raw) == 0 || !strings.EqualFold(sum, ref.ManifestSHA256) {
+		return none, refuse(RefusedTurn, "manifest.json does not have the committed digest")
+	}
+	var manifest review.TurnManifest
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return none, refuse(RefusedTurn, "manifest.json: %v", err)
+	}
+	switch {
+	case manifest.TurnID != ref.TurnID:
+		return none, refuse(RefusedTurn, "manifest.json is of another turn")
+	case manifest.Role != OrchestratorRole:
+		return none, refuse(RefusedTurn, "the zone %q cannot use orchestrator intents", CutText(manifest.Role, 64))
+	case manifest.TimedOut || manifest.ExitCode != 0:
+		return none, refuse(RefusedTurn, "the turn ended with exit code %d (timed out: %t)", manifest.ExitCode, manifest.TimedOut)
+	}
+	i := slices.IndexFunc(manifest.Artifacts, func(e review.ArtifactEntry) bool { return e.Name == "result.json" })
+	if i < 0 {
+		return none, refuse(RefusedTurn, "manifest.json has no result.json")
+	}
+	raw, sum, err = a.blob(ctx, ref.TurnID, "result.json")
+	if err != nil {
+		return none, err
+	}
+	if len(raw) == 0 || !strings.EqualFold(sum, manifest.Artifacts[i].SHA256) {
+		return none, refuse(RefusedTurn, "result.json does not have the digest of the manifest")
+	}
+	var result review.TurnResult
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return none, refuse(RefusedTurn, "result.json: %v", err)
+	}
+	intents, err := parseIntents(result.FinalText, ref.FeatureKey, ref.Purpose)
+	if err != nil {
+		return none, refuse(RefusedTurn, "%v", err)
+	}
+	return intents, nil
+}
+
+// theIntent returns the only intent of type T in a turn.
+func theIntent[T any](ctx context.Context, a *AuthorApplyActivities, ref OrchestratorTurnRef) (*T, error) {
+	intents, err := a.committedIntents(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	for _, intent := range intents.Intents {
+		if in, ok := intent.(*T); ok {
+			return in, nil
+		}
+	}
+	return nil, refuse(RefusedTurn, "the turn has no such intent")
+}

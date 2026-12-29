@@ -1,0 +1,144 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	commonpb "go.temporal.io/api/common/v1"
+	enumspb "go.temporal.io/api/enums/v1"
+	"go.temporal.io/api/serviceerror"
+	"go.temporal.io/api/workflowservice/v1"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/converter"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
+)
+
+// memoBudgetRun names the request that started a run of a sub-issue.
+const memoBudgetRun = "budget_run_id"
+
+// homelabWorkItem is a work item with the actors and the operators of the
+// homelab. The tracker reconciler and the features start their items from it.
+func homelabWorkItem(project, issueKey string, issueID int64, title string) workflows.WorkItemInput {
+	return workflows.WorkItemInput{
+		Binding:          "homelab",
+		Project:          project,
+		IssueKey:         issueKey,
+		IssueID:          issueID,
+		Repository:       defaultRepoFull,
+		BaseRef:          defaultBaseBranch,
+		Branch:           "factory/" + strings.ToLower(issueKey),
+		ExpectedTitle:    title,
+		AuthorAtespace:   "factory-r-homelab",
+		AuthorTemplate:   "coder-v2-r12",
+		AuthorPool:       "coder-v2",
+		AuthorCLI:        "codex",
+		AuthorModel:      "gpt-6.3-astra",
+		ReviewerAtespace: "factory-r-homelab-review",
+		ReviewerTemplate: "reviewer-v2-claude-r12",
+		ReviewerPool:     "reviewer-v2",
+		ReviewerCLI:      "claude",
+		ReviewerModel:    "claude-sonnet-5-5",
+		AllowedOperators: []string{"jomcgi"},
+	}
+}
+
+type workflowDescriber interface {
+	DescribeWorkflowExecution(ctx context.Context, workflowID, runID string) (*workflowservice.DescribeWorkflowExecutionResponse, error)
+	SignalWorkflow(ctx context.Context, workflowID, runID, signalName string, arg any) error
+}
+
+// liveWorkItemRunner gives author-apply the runs of the sub-issues of a feature.
+type liveWorkItemRunner struct {
+	Temporal workflowStarter
+}
+
+var _ author.WorkItemRunner = (*liveWorkItemRunner)(nil)
+
+// latest reads the latest run of a work item. ok is false when it has none.
+func (r *liveWorkItemRunner) latest(ctx context.Context, id string) (open bool, budgetRunID string, ok bool, err error) {
+	describer, can := r.Temporal.(workflowDescriber)
+	if !can {
+		return false, "", false, errors.New("the Temporal client cannot read a workflow")
+	}
+	res, err := describer.DescribeWorkflowExecution(ctx, id, "")
+	var notFound *serviceerror.NotFound
+	if errors.As(err, &notFound) {
+		return false, "", false, nil
+	}
+	if err != nil {
+		return false, "", false, fmt.Errorf("read %s: %w", id, err)
+	}
+	info := res.GetWorkflowExecutionInfo()
+	if field := info.GetMemo().GetFields()[memoBudgetRun]; field != nil {
+		if err := memoText(field, &budgetRunID); err != nil {
+			return false, "", false, fmt.Errorf("read the memo of %s: %w", id, err)
+		}
+	}
+	return info.GetStatus() == enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING, budgetRunID, true, nil
+}
+
+func memoText(p *commonpb.Payload, out *string) error {
+	return converter.GetDefaultDataConverter().FromPayload(p, out)
+}
+
+func (r *liveWorkItemRunner) StartWorkItem(ctx context.Context, in author.WorkItemStart) (bool, error) {
+	id := workflows.WorkItemWorkflowID(in.Binding, in.Project, in.IssueKey)
+	open, budgetRunID, ok, err := r.latest(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if ok && budgetRunID == in.BudgetRunID {
+		return true, nil // an earlier attempt of this request started it
+	}
+	if open {
+		return false, nil
+	}
+	item := homelabWorkItem(in.Project, in.IssueKey, in.IssueID, in.Title)
+	item.Binding, item.Repository, item.BaseRef = in.Binding, in.Repository, in.BaseRef
+	item.FeatureKey, item.FeatureWorkflowID = in.FeatureKey, in.FeatureWorkflowID
+	item.BudgetEnabled, item.BudgetRunID = in.BudgetEnabled, in.BudgetRunID
+	if len(in.AllowedOperators) > 0 {
+		item.AllowedOperators = in.AllowedOperators
+	}
+	_, err = r.Temporal.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
+		ID:                                       id,
+		TaskQueue:                                string(roles.RoleAuthorRunner),
+		WorkflowIDReusePolicy:                    enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
+		WorkflowExecutionErrorWhenAlreadyStarted: true,
+		Memo:                                     map[string]any{memoBudgetRun: in.BudgetRunID},
+	}, workflows.WorkItemWorkflow, item)
+	var already *serviceerror.WorkflowExecutionAlreadyStarted
+	if errors.As(err, &already) {
+		// The reconciler or an attempt with a lost reply was first.
+		_, budgetRunID, _, err := r.latest(ctx, id)
+		return err == nil && budgetRunID == in.BudgetRunID, err
+	}
+	if err != nil {
+		return false, fmt.Errorf("start WorkItemWorkflow %s: %w", id, err)
+	}
+	return true, nil
+}
+
+func (r *liveWorkItemRunner) StopWorkItem(ctx context.Context, binding, project, issueKey, requestedBy, reason string) error {
+	describer, can := r.Temporal.(workflowDescriber)
+	if !can {
+		return errors.New("the Temporal client cannot signal a workflow")
+	}
+	id := workflows.WorkItemWorkflowID(binding, project, issueKey)
+	err := describer.SignalWorkflow(ctx, id, "", workflows.SignalWorkItemStop, workflows.WorkItemStopSignal{RequestedBy: requestedBy, Reason: reason})
+	var notFound *serviceerror.NotFound
+	if errors.As(err, &notFound) {
+		return nil
+	}
+	return err
+}
+
+func (r *liveWorkItemRunner) WorkItemRunning(ctx context.Context, binding, project, issueKey string) (bool, error) {
+	open, _, _, err := r.latest(ctx, workflows.WorkItemWorkflowID(binding, project, issueKey))
+	return open, err
+}

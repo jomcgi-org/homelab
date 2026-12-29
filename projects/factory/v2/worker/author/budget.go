@@ -1,6 +1,7 @@
 package author
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -18,6 +19,8 @@ import (
 const (
 	factoryPool          = "tenant=homelab/factory-pool"
 	WorkItemBudgetMicros = 10_000_000
+	// FeatureBudgetMicros is the default envelope of a feature ($30).
+	FeatureBudgetMicros = 30_000_000
 )
 
 var homeIssue = regexp.MustCompile(`^HOME-[1-9][0-9]*$`)
@@ -75,45 +78,216 @@ func FactoryPoolAvailable(ctx context.Context, meter BudgetMeter) (uint64, error
 	return res.Balance.Available, nil
 }
 
+// WorkItemBudget names the envelope of one run of a work item. With a
+// FeatureKey the envelope is a child of the feature, else of the factory pool.
 type WorkItemBudget struct {
-	IssueKey string `json:"issue_key"`
-	RunID    string `json:"run_id"`
+	IssueKey    string `json:"issue_key"`
+	RunID       string `json:"run_id"`
+	FeatureKey  string `json:"feature_key,omitempty"`
+	AmountUnits uint64 `json:"amount_units,omitempty"` // WorkItemBudgetMicros when zero
 }
 
-func (a *AuthorApplyActivities) budgetPath(in WorkItemBudget) (string, error) {
+// FeatureBudgetInput names the envelope of one run of a feature.
+type FeatureBudgetInput struct {
+	FeatureKey  string `json:"feature_key"`
+	RunID       string `json:"run_id"`
+	AmountUnits uint64 `json:"amount_units,omitempty"` // FeatureBudgetMicros when zero
+}
+
+// ChildBudgetTransferInput asks for a top-up of a child inside one feature.
+// The workflow reads FundedUnits from the meter and records it before the
+// move, so that a retry after a lost reply is not a second top-up.
+type ChildBudgetTransferInput struct {
+	FeatureKey         string `json:"feature_key"`
+	IssueKey           string `json:"issue_key"`
+	RequestKey         string `json:"request_key"` // the same for each attempt of one top-up
+	InitialAmountUnits uint64 `json:"initial_amount_units"`
+	FundedUnits        uint64 `json:"funded_units"`
+	AmountUnits        uint64 `json:"amount_units"`
+	Reason             string `json:"reason,omitempty"`
+}
+
+// BudgetBalance is the compact state of one envelope.
+type BudgetBalance struct {
+	FundedUnits    uint64 `json:"funded_units"`
+	UsedUnits      uint64 `json:"used_units"`
+	AllocatedUnits uint64 `json:"allocated_units"`
+	AvailableUnits uint64 `json:"available_units"`
+}
+
+func featurePath(featureKey string) (string, error) {
+	if !homeIssue.MatchString(featureKey) {
+		return "", refuse(RefusedIntent, "%q is not the HOME key of a feature", featureKey)
+	}
+	return factoryPool + "/feature=" + featureKey, nil
+}
+
+// budgetPaths gives the parent and the child envelope of a work item.
+func (a *AuthorApplyActivities) budgetPaths(in WorkItemBudget) (parent, child string, err error) {
 	if a.Meter == nil {
-		return "", errors.New("work item budget requires a meter")
+		return "", "", errors.New("work item budget requires a meter")
 	}
 	if !homeIssue.MatchString(in.IssueKey) || in.RunID == "" {
-		return "", errors.New("work item budget requires a HOME key and run ID")
+		return "", "", errors.New("work item budget requires a HOME key and run ID")
 	}
-	return factoryPool + "/wi=" + in.IssueKey, nil
+	parent = factoryPool
+	if in.FeatureKey != "" {
+		if parent, err = featurePath(in.FeatureKey); err != nil {
+			return "", "", err
+		}
+	}
+	return parent, parent + "/wi=" + in.IssueKey, nil
 }
 
 func (a *AuthorApplyActivities) AllocateWorkItemBudget(ctx context.Context, in WorkItemBudget) error {
-	path, err := a.budgetPath(in)
+	parent, child, err := a.budgetPaths(in)
 	if err != nil {
 		return err
 	}
 	_, err = a.Meter.Allocate(ctx, &meshv1.AllocateRequest{
-		RequestId: "allocate-" + in.RunID, ParentPath: factoryPool, ChildPath: path,
-		AmountUnits: WorkItemBudgetMicros, Reason: "Start " + in.IssueKey,
+		RequestId: "allocate-" + in.RunID, ParentPath: parent, ChildPath: child,
+		AmountUnits: cmp.Or(in.AmountUnits, WorkItemBudgetMicros), Reason: "Start " + in.IssueKey,
 	})
 	return err
 }
 
 func (a *AuthorApplyActivities) ReclaimWorkItemBudget(ctx context.Context, in WorkItemBudget) error {
-	path, err := a.budgetPath(in)
+	parent, child, err := a.budgetPaths(in)
 	if err != nil {
 		return err
 	}
-	_, err = a.Meter.Reclaim(ctx, &meshv1.ReclaimRequest{
-		RequestId: "reclaim-" + in.RunID, ParentPath: factoryPool, ChildPath: path,
-		Reason: "Finish " + in.IssueKey,
+	return a.reclaim(ctx, "reclaim-"+in.RunID, child, parent, "Finish "+in.IssueKey)
+}
+
+func (a *AuthorApplyActivities) reclaim(ctx context.Context, requestID, child, parent, reason string) error {
+	_, err := a.Meter.Reclaim(ctx, &meshv1.ReclaimRequest{
+		RequestId: requestID, ParentPath: parent, ChildPath: child, Reason: reason,
 	})
 	// A lost Allocate reply also schedules cleanup. It may never have committed.
 	if grpcstatus.Code(err) == codes.NotFound {
 		return nil
+	}
+	return err
+}
+
+func (a *AuthorApplyActivities) featureBudgetPath(in FeatureBudgetInput) (string, error) {
+	if a.Meter == nil {
+		return "", errors.New("feature budget requires a meter")
+	}
+	if in.RunID == "" {
+		return "", errors.New("feature budget requires a run ID")
+	}
+	return featurePath(in.FeatureKey)
+}
+
+// AllocateFeatureBudget opens the envelope of a feature from the factory pool.
+func (a *AuthorApplyActivities) AllocateFeatureBudget(ctx context.Context, in FeatureBudgetInput) error {
+	path, err := a.featureBudgetPath(in)
+	if err != nil {
+		return err
+	}
+	_, err = a.Meter.Allocate(ctx, &meshv1.AllocateRequest{
+		RequestId: "allocate-feature-" + in.RunID, ParentPath: factoryPool, ChildPath: path,
+		AmountUnits: cmp.Or(in.AmountUnits, FeatureBudgetMicros), Reason: "Start feature " + in.FeatureKey,
+	})
+	return budgetError(err)
+}
+
+// ReclaimFeatureBudget returns the free units of a feature to the factory pool.
+// Units that a child still holds stay with the child.
+func (a *AuthorApplyActivities) ReclaimFeatureBudget(ctx context.Context, in FeatureBudgetInput) error {
+	path, err := a.featureBudgetPath(in)
+	if err != nil {
+		return err
+	}
+	return a.reclaim(ctx, "reclaim-feature-"+in.RunID, path, factoryPool, "Finish feature "+in.FeatureKey)
+}
+
+// TransferChildBudget tops up a child from its own feature. All units that the
+// child got stay at or below twice its initial envelope (VAL-3). A refusal has
+// the type RefusedBudgetCap, and only the factory orchestrator can go above it.
+func (a *AuthorApplyActivities) TransferChildBudget(ctx context.Context, in ChildBudgetTransferInput) error {
+	if in.FeatureKey == "" {
+		return refuse(RefusedIntent, "a top-up of %s needs its feature", in.IssueKey)
+	}
+	feature, child, err := a.budgetPaths(WorkItemBudget{IssueKey: in.IssueKey, RunID: in.RequestKey, FeatureKey: in.FeatureKey})
+	if err != nil {
+		return err
+	}
+	if in.AmountUnits == 0 || in.InitialAmountUnits == 0 {
+		return refuse(RefusedIntent, "a top-up of %s needs an amount and the initial envelope", in.IssueKey)
+	}
+	balance, err := a.balance(ctx, child)
+	if grpcstatus.Code(err) == codes.NotFound {
+		return refuse(RefusedIntent, "%s has no envelope in %s", in.IssueKey, in.FeatureKey)
+	}
+	if err != nil {
+		return err
+	}
+	// The balance has this top-up already when the reply of an attempt was lost.
+	replay := balance.FundedUnits == in.FundedUnits+in.AmountUnits
+	if exceedsChildCap(in.FundedUnits, in.AmountUnits, in.InitialAmountUnits) ||
+		(!replay && exceedsChildCap(balance.FundedUnits, in.AmountUnits, in.InitialAmountUnits)) {
+		return refuse(RefusedBudgetCap, "%s has %d units, and %d more go above twice its initial %d units: escalate to the factory orchestrator",
+			in.IssueKey, balance.FundedUnits, in.AmountUnits, in.InitialAmountUnits)
+	}
+	_, err = a.Meter.Transfer(ctx, &meshv1.TransferRequest{
+		RequestId: "topup-" + in.RequestKey, FromPath: feature, ToPath: child,
+		AmountUnits: in.AmountUnits, Reason: CutText("Top up "+in.IssueKey+": "+cmp.Or(in.Reason, "more work"), 512),
+	})
+	return budgetError(err)
+}
+
+// exceedsChildCap reports whether amount brings a child above twice its initial
+// envelope. The amounts come from a model, so the sum must not overflow.
+func exceedsChildCap(funded, amount, initial uint64) bool {
+	limit := 2 * initial
+	return limit < initial || funded > limit || amount > limit-funded
+}
+
+// GetFeatureBudgetBalance reads the envelope of a feature.
+func (a *AuthorApplyActivities) GetFeatureBudgetBalance(ctx context.Context, featureKey string) (BudgetBalance, error) {
+	path, err := featurePath(featureKey)
+	if err != nil {
+		return BudgetBalance{}, err
+	}
+	return a.balance(ctx, path)
+}
+
+// GetWorkItemBudgetBalance reads the envelope of a work item. An envelope that
+// does not exist has no units.
+func (a *AuthorApplyActivities) GetWorkItemBudgetBalance(ctx context.Context, in WorkItemBudget) (BudgetBalance, error) {
+	_, child, err := a.budgetPaths(in)
+	if err != nil {
+		return BudgetBalance{}, err
+	}
+	balance, err := a.balance(ctx, child)
+	if grpcstatus.Code(err) == codes.NotFound {
+		return BudgetBalance{}, nil
+	}
+	return balance, err
+}
+
+func (a *AuthorApplyActivities) balance(ctx context.Context, path string) (BudgetBalance, error) {
+	if a.Meter == nil {
+		return BudgetBalance{}, errors.New("a budget balance requires a meter")
+	}
+	res, err := a.Meter.GetBalance(ctx, &meshv1.GetBalanceRequest{Path: path})
+	if err != nil {
+		return BudgetBalance{}, err
+	}
+	b := res.GetBalance()
+	if b.GetPath() != path {
+		return BudgetBalance{}, errors.New("meter returned the wrong account")
+	}
+	return BudgetBalance{FundedUnits: b.Funded, UsedUnits: b.Used, AllocatedUnits: b.Allocated, AvailableUnits: b.Available}, nil
+}
+
+// budgetError marks an empty parent envelope as a refusal. A retry cannot help
+// until another envelope gives units back.
+func budgetError(err error) error {
+	if grpcstatus.Code(err) == codes.ResourceExhausted {
+		return refuse(RefusedBudgetEmpty, "the parent envelope does not have enough free units")
 	}
 	return err
 }

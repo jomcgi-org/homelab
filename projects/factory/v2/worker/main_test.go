@@ -164,7 +164,7 @@ func TestBuildAuthorApplyActivitiesWiring(t *testing.T) {
 }
 
 func TestRegisterRoleHandlersAllSixRoles(t *testing.T) {
-	t.Run("author-runner registers WorkItemWorkflow, ScheduledPassWorkflow, PilotTurnWorkflow, runner and orphan sweep", func(t *testing.T) {
+	t.Run("author-runner registers WorkItemWorkflow, FeatureWorkflow, ScheduledPassWorkflow, PilotTurnWorkflow, runner and orphan sweep", func(t *testing.T) {
 		rw := &recordingWorker{}
 		cfg := roles.Config{
 			Role:            roles.RoleAuthorRunner,
@@ -174,8 +174,8 @@ func TestRegisterRoleHandlersAllSixRoles(t *testing.T) {
 		if err := registerRoleHandlers(rw, cfg, nil); err != nil {
 			t.Fatalf("registerRoleHandlers: %v", err)
 		}
-		if len(rw.workflows) != 3 {
-			t.Fatalf("workflows registered = %d, want 3", len(rw.workflows))
+		if len(rw.workflows) != 4 {
+			t.Fatalf("workflows registered = %d, want 4", len(rw.workflows))
 		}
 		if len(rw.activities) != 2 {
 			t.Fatalf("activities registered = %d, want 2", len(rw.activities))

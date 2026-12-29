@@ -270,7 +270,12 @@ func (r reviewWire) text() string {
 // tracker issue. Each line is a quote, so none is a line of the prompt, and no
 // @ calls a member of the tracker.
 func quoted(text string) string {
-	text = strings.Map(func(r rune) rune {
+	return "> " + strings.ReplaceAll(plainText(text), "\n", "\n> ")
+}
+
+// plainText removes control characters and mentions from untrusted text.
+func plainText(text string) string {
+	return strings.Map(func(r rune) rune {
 		switch {
 		case r == '\n' || r == '\t':
 			return r
@@ -283,7 +288,6 @@ func quoted(text string) string {
 		}
 		return r
 	}, strings.ReplaceAll(strings.TrimSpace(text), "\r\n", "\n"))
-	return "> " + strings.ReplaceAll(text, "\n", "\n> ")
 }
 
 func joinNonEmpty(sep string, parts ...string) string {

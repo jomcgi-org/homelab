@@ -42,6 +42,11 @@ func WorkItemWorkflowID(binding, project, issueKey string) string {
 	return fmt.Sprintf("wi/%s/%s/%s", binding, project, issueKey)
 }
 
+// FeatureWorkflowID formats feature/{binding}/{project}/{issue_key}.
+func FeatureWorkflowID(binding, project, issueKey string) string {
+	return fmt.Sprintf("feature/%s/%s/%s", binding, project, issueKey)
+}
+
 // ScheduledPassWorkflowID formats pass/{name}/{bucket}.
 func ScheduledPassWorkflowID(name, bucket string) string {
 	return fmt.Sprintf("pass/%s/%s", name, bucket)
@@ -87,6 +92,8 @@ func DrainHandlersAndSignals(ctx workflow.Context, activeUpdates *int, drainFns 
 // PRReviewWorkflow and its types live in pr_review.go.
 
 // WorkItemWorkflow and its types live in work_item.go.
+
+// FeatureWorkflow and its types live in feature.go.
 
 // ScheduledPassWorkflow and its types live in scheduled_pass.go.
 

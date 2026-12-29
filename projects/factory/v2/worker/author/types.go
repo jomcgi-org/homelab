@@ -163,6 +163,7 @@ type StageAuthorInputsInput struct {
 	TurnID               string   `json:"turn_id"`
 	IssueID              int64    `json:"issue_id,omitempty"`
 	IssueKey             string   `json:"issue_key"`
+	FeatureKey           string   `json:"feature_key,omitempty"`
 	Repository           string   `json:"repository"`
 	BaseRef              string   `json:"base_ref"`
 	BaseSHA              string   `json:"base_sha"`

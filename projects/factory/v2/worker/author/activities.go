@@ -41,6 +41,7 @@ type AuthorApplyActivities struct {
 	GitHub       AuthorGitHubClient
 	PushGuard    GuardedPusher
 	Tracker      KeyedTrackerClient
+	WorkItems    WorkItemRunner
 	Tokens       TokenSource
 	BaseRepoDir  string
 	SystemPrompt string
@@ -104,6 +105,41 @@ func (a *AuthorApplyActivities) CheckBlockerAdmission(ctx context.Context, in Ch
 	return EvaluateBlockerAdmission(blockers, openPulls), nil
 }
 
+// stageBaseBundle stages base.bundle whenever a local mirror or GitHub token
+// source is available, so that turn-agent hydrates the exact base commit (and
+// InspectAuthorTurn/Publish can verify patch.bundle without a local mirror).
+//
+// factory-artifacts refuses other bytes under a name that it has. A second
+// bundle has other bytes, because main moves and git packs it again. So the
+// blob comes first, and a retry stages the blob of the attempt before it.
+func (a *AuthorApplyActivities) stageBaseBundle(ctx context.Context, turnID, repository, baseRef, baseSHA string) (*activities.InputRef, string, error) {
+	if strings.TrimSpace(a.BaseRepoDir) == "" && a.Tokens == nil {
+		return nil, "", nil
+	}
+	baseBundle, _, err := a.blob(ctx, turnID, "base.bundle")
+	if err != nil {
+		return nil, "", err
+	}
+	var resolved string
+	if len(baseBundle) > 0 {
+		if resolved, err = baseBundleHead(baseBundle); err != nil {
+			return nil, "", fmt.Errorf("stage base.bundle: %w", err)
+		}
+	} else {
+		if baseBundle, resolved, err = BuildBaseBundle(ctx, a.BaseRepoDir, repository, baseRef, baseSHA, a.Tokens); err != nil {
+			return nil, "", fmt.Errorf("stage base.bundle: %w", err)
+		}
+		if _, err := a.Artifacts.PutBlob(ctx, turnID, "base.bundle", baseBundle, "application/octet-stream"); err != nil {
+			return nil, "", fmt.Errorf("persist base.bundle blob: %w", err)
+		}
+	}
+	ref, err := a.Artifacts.PutInput(ctx, turnID, "base.bundle", baseBundle, "application/octet-stream")
+	if err != nil {
+		return nil, "", fmt.Errorf("upload base.bundle input: %w", err)
+	}
+	return &ref, resolved, nil
+}
+
 // StageAuthorInputs writes the implementation turn instructions (including live
 // itsaplan issue title/description/comments), stages base.bundle (plus prior
 // patch.bundle/wip.patch/untracked.tar.gz on Turn 2+), and copies any archived
@@ -131,41 +167,15 @@ func (a *AuthorApplyActivities) StageAuthorInputs(ctx context.Context, in StageA
 		ResolvedBase: strings.TrimSpace(in.BaseSHA),
 	}
 
-	// Stage base.bundle whenever a local mirror or GitHub token source is available
-	// so turn-agent hydrates the exact base commit (and InspectAuthorTurn/Publish
-	// can verify patch.bundle without a local mirror).
-	//
-	// factory-artifacts refuses other bytes under a name that it has. A second
-	// bundle has other bytes, because main moves and git packs it again. So the
-	// blob comes first, and a retry stages the blob of the attempt before it.
-	if strings.TrimSpace(a.BaseRepoDir) != "" || a.Tokens != nil {
-		baseBundle, _, err := a.blob(ctx, in.TurnID, "base.bundle")
-		if err != nil {
-			return StageAuthorInputsResult{}, err
-		}
-		if len(baseBundle) > 0 {
-			res.ResolvedBase, err = baseBundleHead(baseBundle)
-			if err != nil {
-				return StageAuthorInputsResult{}, fmt.Errorf("stage base.bundle: %w", err)
-			}
-		} else {
-			var resolvedSHA string
-			baseBundle, resolvedSHA, err = BuildBaseBundle(ctx, a.BaseRepoDir, in.Repository, in.BaseRef, in.BaseSHA, a.Tokens)
-			if err != nil {
-				return StageAuthorInputsResult{}, fmt.Errorf("stage base.bundle: %w", err)
-			}
-			if resolvedSHA != "" {
-				res.ResolvedBase = resolvedSHA
-			}
-			if _, err := a.Artifacts.PutBlob(ctx, in.TurnID, "base.bundle", baseBundle, "application/octet-stream"); err != nil {
-				return StageAuthorInputsResult{}, fmt.Errorf("persist base.bundle blob: %w", err)
-			}
-		}
-		bRef, err := a.Artifacts.PutInput(ctx, in.TurnID, "base.bundle", baseBundle, "application/octet-stream")
-		if err != nil {
-			return StageAuthorInputsResult{}, fmt.Errorf("upload base.bundle input: %w", err)
-		}
-		res.StagedInputs = append(res.StagedInputs, bRef)
+	baseRef, resolvedBase, err := a.stageBaseBundle(ctx, in.TurnID, in.Repository, in.BaseRef, in.BaseSHA)
+	if err != nil {
+		return StageAuthorInputsResult{}, err
+	}
+	if baseRef != nil {
+		res.StagedInputs = append(res.StagedInputs, *baseRef)
+	}
+	if resolvedBase != "" {
+		res.ResolvedBase = resolvedBase
 	}
 
 	var b strings.Builder
@@ -182,6 +192,9 @@ func (a *AuthorApplyActivities) StageAuthorInputs(ctx context.Context, in StageA
 	var topics []review.MeshTopic
 	if issueKey := strings.TrimSpace(in.IssueKey); issueKey != "" {
 		topics = append(topics, review.MeshTopic{Kind: "task", Key: issueKey})
+	}
+	if in.FeatureKey != "" {
+		topics = append(topics, review.MeshTopic{Kind: "feature", Key: in.FeatureKey})
 	}
 	if in.PRNumber > 0 {
 		topics = append(topics, review.MeshTopic{Kind: "pr", Key: fmt.Sprintf("%s#%d", in.Repository, in.PRNumber)})

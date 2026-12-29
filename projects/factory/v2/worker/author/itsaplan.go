@@ -151,6 +151,7 @@ var (
 	_ KeyedTrackerClient = (*ItsaplanClient)(nil)
 	_ IssueReader        = (*ItsaplanClient)(nil)
 	_ IssueCompleter     = (*ItsaplanClient)(nil)
+	_ FeatureTracker     = (*ItsaplanClient)(nil)
 )
 
 // GetIssueDetail adds comments to the issue only for the author turn.
@@ -317,14 +318,8 @@ func (c *ItsaplanClient) CompleteIssue(ctx context.Context, projectKey string, i
 	if strings.TrimSpace(projectKey) == "" || issueID <= 0 {
 		return errors.New("itsaplan: projectKey and issueID are required")
 	}
-	var proj struct {
-		Columns []struct {
-			ID        int64  `json:"id"`
-			Name      string `json:"name"`
-			StateType string `json:"stateType"`
-		} `json:"columns"`
-	}
-	if err := c.doJSON(ctx, http.MethodGet, "/projects/"+url.PathEscape(strings.TrimSpace(projectKey)), nil, &proj); err != nil {
+	proj, err := c.GetProject(ctx, projectKey)
+	if err != nil {
 		return err
 	}
 	var doneColID int64
@@ -343,6 +338,131 @@ func (c *ItsaplanClient) CompleteIssue(ctx context.Context, projectKey string, i
 		"delegateUserId": nil,
 	}
 	return c.doJSON(ctx, http.MethodPatch, fmt.Sprintf("/issues/%d", issueID), body, nil)
+}
+
+// FeatureTracker is the part of the tracker that the orchestrator intents use.
+type FeatureTracker interface {
+	KeyedTrackerClient
+	IssueReader
+	IssueCompleter
+	GetProject(ctx context.Context, projectKey string) (*TrackerProject, error)
+	GetTrackerIssue(ctx context.Context, issueID int64) (*TrackerIssue, error)
+	PatchIssue(ctx context.Context, issueID int64, fields map[string]any) error
+	BlockIssue(ctx context.Context, blockerID, issueID int64) error
+	CreateLabel(ctx context.Context, projectKey, name string) (int64, error)
+}
+
+// TrackerProject has the columns, labels and members of a project.
+type TrackerProject struct {
+	Columns []struct {
+		ID        int64  `json:"id"`
+		Name      string `json:"name"`
+		StateType string `json:"stateType"`
+	} `json:"columns"`
+	Labels []struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	} `json:"labels"`
+	Assignees []struct {
+		UserID   string `json:"userId"`
+		Username string `json:"username"`
+		Kind     string `json:"kind"`
+	} `json:"assignees"`
+}
+
+// TrackerIssueRef names a parent, a sub-issue or a linked issue.
+type TrackerIssueRef struct {
+	ID         int64  `json:"id"`
+	Identifier string `json:"identifier"`
+	Title      string `json:"title"`
+	ColumnID   int64  `json:"columnId"`
+	Archived   bool   `json:"archived"`
+}
+
+// TrackerIssue is GET /issues/{id} with its owner, parent and sub-issues.
+type TrackerIssue struct {
+	TrackerIssueRef
+	Description    string            `json:"description"`
+	AssigneeUserID *string           `json:"assigneeUserId"`
+	ArchivedAt     *string           `json:"archivedAt"`
+	LabelIDs       []int64           `json:"labelIds"`
+	ParentID       *int64            `json:"parentId"`
+	Parent         *TrackerIssueRef  `json:"parent"`
+	Subtasks       []TrackerIssueRef `json:"subtasks"`
+	Labels         []struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	} `json:"labels"`
+	Checklists []struct {
+		Title string `json:"title"`
+		Items []struct {
+			Content string `json:"content"`
+		} `json:"items"`
+	} `json:"checklists"`
+	Links []struct {
+		Kind      string           `json:"kind"`
+		Direction string           `json:"direction"`
+		Issue     *TrackerIssueRef `json:"issue"`
+	} `json:"links"`
+}
+
+func (c *ItsaplanClient) GetProject(ctx context.Context, projectKey string) (*TrackerProject, error) {
+	if strings.TrimSpace(projectKey) == "" {
+		return nil, errors.New("itsaplan: projectKey is required")
+	}
+	var out TrackerProject
+	if err := c.doJSON(ctx, http.MethodGet, "/projects/"+url.PathEscape(strings.TrimSpace(projectKey)), nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *ItsaplanClient) GetTrackerIssue(ctx context.Context, issueID int64) (*TrackerIssue, error) {
+	if issueID <= 0 {
+		return nil, errors.New("itsaplan: issueID is required")
+	}
+	var out TrackerIssue
+	if err := c.doJSON(ctx, http.MethodGet, fmt.Sprintf("/issues/%d", issueID), nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *ItsaplanClient) PatchIssue(ctx context.Context, issueID int64, fields map[string]any) error {
+	if issueID <= 0 || len(fields) == 0 {
+		return errors.New("itsaplan: issueID and fields are required")
+	}
+	return c.doJSON(ctx, http.MethodPatch, fmt.Sprintf("/issues/%d", issueID), fields, nil)
+}
+
+// BlockIssue links blockerID as a blocker of issueID. itsaplan answers 409 for
+// a link that exists.
+func (c *ItsaplanClient) BlockIssue(ctx context.Context, blockerID, issueID int64) error {
+	if blockerID <= 0 || issueID <= 0 {
+		return errors.New("itsaplan: both issues of a link are required")
+	}
+	err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("/issues/%d/links", blockerID),
+		map[string]any{"targetIssueId": issueID, "kind": "blocks"}, nil)
+	if conflict.IsConflict(err) {
+		return nil
+	}
+	return err
+}
+
+func (c *ItsaplanClient) CreateLabel(ctx context.Context, projectKey, name string) (int64, error) {
+	if strings.TrimSpace(projectKey) == "" || strings.TrimSpace(name) == "" {
+		return 0, errors.New("itsaplan: projectKey and label name are required")
+	}
+	var out struct {
+		ID int64 `json:"id"`
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/projects/"+url.PathEscape(projectKey)+"/labels", map[string]string{"name": name}, &out); err != nil {
+		return 0, err
+	}
+	if out.ID <= 0 {
+		return 0, fmt.Errorf("itsaplan: label %q has no ID", name)
+	}
+	return out.ID, nil
 }
 
 func (c *ItsaplanClient) PutHumanGate(ctx context.Context, projectKey, gateKey string, req HumanGateRequest) (HumanGateResponse, error) {
