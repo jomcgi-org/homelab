@@ -152,7 +152,16 @@ defmodule Mesh.IngressCorpus do
     assert Map.take(mesh, Map.keys(identity)) == identity
     assert mesh["x-mesh-charge-handle"] =~ ~r/\A[a-zA-Z0-9_-]{32}\z/
     assert mesh["traceparent"] =~ ~r/\A00-[0-9a-f]{32}-[0-9a-f]{16}-01\z/
-    for {name, value} <- headers, do: refute(value =~ "evil", "#{name} has a caller value")
+
+    # A random 32-char base64url charge handle can contain the substring "evil"
+    # (~1 in 580k); check its exact value against caller-supplied values instead.
+    caller_handles =
+      for {:reserved, name, value} <- items, lower(name) == "x-mesh-charge-handle", do: String.trim(value)
+
+    refute mesh["x-mesh-charge-handle"] in caller_handles
+
+    for {name, value} <- headers, name != "x-mesh-charge-handle",
+        do: refute(value =~ "evil", "#{name} has a caller value")
 
     kept = for {:app, text} <- cookies(items), do: String.trim(text)
     seen = for {"cookie", value} <- app, part <- String.split(value, ";"), do: String.trim(part)
