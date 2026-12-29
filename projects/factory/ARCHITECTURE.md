@@ -459,8 +459,9 @@ broker](chart/templates/review-broker.yaml)).
   stops the calls of the reviewer and INTSEC atespaces first, so that chat
   turns keep running. One of their calls passes every 30 minutes as a probe.
   `/claude/quota` says when (`shed_until`). With `v2.review.quotaPauseEnabled`, a
-  PR review waits until then before it starts a turn. The waiting reviews send the
-  probe, so they can clear the warning without another caller (HOME-2778). A
+  PR review goes to Codex until then, or waits when Codex cannot take it
+  ([choice of the reviewer](v2-architecture.md#prreviewworkflow-and-candidate_review_v1)). The next review sends
+  the probe, so reviews can clear the warning without another caller (HOME-2778). A
   worker from before that key cannot replay a run that waited.
 - **Unused parts of v1.** The brokers still write a `github-git` token into
   two namespaces every 30 minutes. External Secrets mints two Dependabot
@@ -874,8 +875,9 @@ workflows and passes.
   `factory review`. Its item is `k8s-homelab/factory-review-gh-app`. Joe
   granted Issues and Pull requests write for PR comments (HOME-73) and
   Contents write on 2026-11-29 (HOME-952).
-- **Models.** `v2.review.model` sets the reviewer to `claude-sonnet-5-5`, so
-  that it is from another family than the coder's Codex model.
+- **Models.** `claude-opus-5-6` reviews code, and `v2.review.model`
+  (`claude-sonnet-5-5`) reviews Renovate PRs. Both are from another family than
+  the coder's Codex model. Codex reviews only while Claude has no quota (HOME-2786).
   `v2.review.modelVerifierImage` pins the TLA+ sidecar (HOME-1384).
 - **Later in 1Password.** `BETTER_AUTH_SECRET` and `APP_ENCRYPTION_KEY` of
   itsaplan, and the password of its break-glass admin. The cluster generates

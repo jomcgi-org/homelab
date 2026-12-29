@@ -99,8 +99,13 @@ type ReviewApplyActivities struct {
 	ReviewerPool      string
 	ReviewerModel     string
 	ReviewerCLI       string
-	RulesFiles        []string
-	SystemPrompt      string
+	// CodeReviewerModel replaces ReviewerModel for a Claude review of a PR that
+	// Renovate did not write. Empty: ReviewerModel reviews each PR.
+	CodeReviewerModel string
+	// CodexFallback reviews while Claude has no quota. Nil: the review waits.
+	CodexFallback *CodexFallback
+	RulesFiles    []string
+	SystemPrompt  string
 	// FullCheckout gives the reviewer the whole repository, from BaseRepoDir (a
 	// local mirror) or with Tokens (GitHub). Else it gets the changed files only.
 	FullCheckout bool
@@ -138,6 +143,7 @@ func (a *ReviewApplyActivities) rulesFilePaths() []string {
 func (a *ReviewApplyActivities) basisHash(in BasisInput, pr *PullRequest, files []PullRequestFile, trusted []BasisComment) string {
 	in.ReviewerRole = firstNonEmpty(in.ReviewerRole, "reviewer")
 	in.Model = firstNonEmpty(in.Model, a.ReviewerModel, "default")
+	in.ReviewerCLI = firstNonEmpty(in.ReviewerCLI, a.ReviewerCLI)
 	in.SystemPrompt, in.PromptRevision, in.ModelCheckConfig = a.SystemPrompt, ReviewPromptVersion, BasisModelCheckConfig
 	in.Title, in.Body, in.TrustedComments = pr.Title, pr.Body, trusted
 	for _, f := range files {
@@ -242,10 +248,7 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 	}
 
 	resolvedAtespace := firstNonEmpty(in.ReviewerAtespace, a.ReviewerAtespace)
-	resolvedTemplate := firstNonEmpty(in.ReviewerTemplate, a.ReviewerTemplate)
 	resolvedPool := firstNonEmpty(in.PoolKey, a.ReviewerPool)
-	resolvedModel := firstNonEmpty(in.ReviewerModel, a.ReviewerModel)
-	resolvedCLI := firstNonEmpty(in.ReviewerCLI, a.ReviewerCLI)
 
 	repoKey := in.Owner + "/" + in.Repo
 	pr, err := a.GitHubReader.GetPullRequest(ctx, in.Owner, in.Repo, in.PRNumber)
@@ -253,6 +256,7 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 		return PrepareReviewResult{}, fmt.Errorf("reread PR %s#%d: %w", repoKey, in.PRNumber, err)
 	}
 
+	primary := a.configuredReviewer(in, pr.Author)
 	res := PrepareReviewResult{
 		Owner:            in.Owner,
 		Repo:             in.Repo,
@@ -268,11 +272,12 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 		Closed:           pr.Closed(),
 		UpdatedAt:        pr.UpdatedAt,
 		ReviewerAtespace: resolvedAtespace,
-		ReviewerTemplate: resolvedTemplate,
 		ReviewerPool:     resolvedPool,
-		ReviewerModel:    resolvedModel,
-		ReviewerCLI:      resolvedCLI,
 	}
+	use := func(r reviewer, basis string) {
+		res.ReviewerTemplate, res.ReviewerModel, res.ReviewerCLI, res.BasisHash = r.template, r.model, r.cli, basis
+	}
+	use(primary, "")
 
 	if pr.Closed() {
 		res.Action = ActionSkipClosed
@@ -395,17 +400,22 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 	trusted := filterTrustedComments(a.Policy, comments)
 	prior := readReviewState(comments).prior(pr.HeadSHA)
 
-	// Build canonical candidate_review_v1 basis_hash.
-	res.BasisHash = a.basisHash(BasisInput{
-		Binding:                  in.Binding,
-		Repository:               repoKey,
-		ReviewerRole:             in.ReviewerRole,
-		Model:                    resolvedModel,
-		RulesDigest:              res.RulesDigest,
-		MergeBaseInvariantDigest: res.InvariantBaseDigest,
-		PriorFindings:            basisPriorFindings(prior.Open),
-		VerifiedAuthor:           verifiedAuthor(pr, authorWaiver),
-	}, pr, files, trusted)
+	// Build canonical candidate_review_v1 basis_hash. Each reviewer has its own.
+	basis := func(r reviewer) string {
+		return a.basisHash(BasisInput{
+			Binding:                  in.Binding,
+			Repository:               repoKey,
+			ReviewerRole:             in.ReviewerRole,
+			Model:                    r.model,
+			ReviewerCLI:              r.cli,
+			RulesDigest:              res.RulesDigest,
+			MergeBaseInvariantDigest: res.InvariantBaseDigest,
+			PriorFindings:            basisPriorFindings(prior.Open),
+			VerifiedAuthor:           verifiedAuthor(pr, authorWaiver),
+		}, pr, files, trusted)
+	}
+	primaryBasis := basis(primary)
+	use(primary, primaryBasis)
 
 	res.TargetFiles = compactTargetFiles(files)
 	if len(strings.Join(res.TargetFiles, `","`)) > maxTargetFilesBytes {
@@ -418,39 +428,60 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 	}
 
 	// Check candidate_review_v1 cache and independently validate all reuse preconditions.
-	if a.Artifacts != nil && res.BasisHash != "" {
-		cand, found, err := a.Artifacts.FetchCandidate(ctx, res.BasisHash)
-		if err != nil {
-			return PrepareReviewResult{}, fmt.Errorf("fetch candidate: %w", err)
+	reuse := func(basisHash string) (bool, error) {
+		if a.Artifacts == nil || basisHash == "" {
+			return false, nil
 		}
-		if found && cand.CandidateID != in.RejectedReviewID {
-			authorApp := pr.AuthorApp
-			if authorApp == "" {
-				authorApp = pr.Author
-			}
-			ok, rejectReason := ValidateCandidateReuse(cand, ReuseExpectation{
-				BasisHash:       res.BasisHash,
-				Repository:      repoKey,
-				AuthorApp:       authorApp,
-				Branch:          pr.HeadRef,
-				CommitSHA:       pr.HeadSHA,
-				TreeSHA:         treeSHA,
-				MergeBase:       mergeBase,
-				RulesDigest:     res.RulesDigest,
-				InvariantDigest: res.InvariantBaseDigest,
-			})
-			if ok {
-				res.CandidateReused = true
-				res.ReusedCandidateID = cand.CandidateID
-				res.Action = ActionReuse
-				return res, nil
-			}
+		cand, found, err := a.Artifacts.FetchCandidate(ctx, basisHash)
+		if err != nil {
+			return false, fmt.Errorf("fetch candidate: %w", err)
+		}
+		if !found || cand.CandidateID == in.RejectedReviewID {
+			return false, nil
+		}
+		authorApp := pr.AuthorApp
+		if authorApp == "" {
+			authorApp = pr.Author
+		}
+		ok, rejectReason := ValidateCandidateReuse(cand, ReuseExpectation{
+			BasisHash:       basisHash,
+			Repository:      repoKey,
+			AuthorApp:       authorApp,
+			Branch:          pr.HeadRef,
+			CommitSHA:       pr.HeadSHA,
+			TreeSHA:         treeSHA,
+			MergeBase:       mergeBase,
+			RulesDigest:     res.RulesDigest,
+			InvariantDigest: res.InvariantBaseDigest,
+		})
+		if !ok {
 			res.CandidateRejectReason = rejectReason
+			return false, nil
+		}
+		res.CandidateReused, res.ReusedCandidateID, res.Action = true, cand.CandidateID, ActionReuse
+		return true, nil
+	}
+	if ok, err := reuse(primaryBasis); ok || err != nil {
+		return res, err
+	}
+	// A head that the fallback reviewed needs no second review when Claude has
+	// quota again.
+	fallback, hasFallback := a.fallbackReviewer(in, primary, files)
+	fallbackBasis := ""
+	if hasFallback {
+		fallbackBasis = basis(fallback)
+		if ok, err := reuse(fallbackBasis); ok || err != nil {
+			use(fallback, fallbackBasis)
+			return res, err
 		}
 	}
 
 	res.Action = ActionReview
-	res.QuotaRetryAt = a.quotaRetryAt(ctx, resolvedCLI, resolvedAtespace)
+	res.QuotaRetryAt = a.quotaRetryAt(ctx, primary.cli, resolvedAtespace)
+	if hasFallback && a.codexTakesOver(ctx, in.TurnBasisHash, primaryBasis, fallbackBasis, res.QuotaRetryAt) {
+		use(fallback, fallbackBasis)
+		res.QuotaRetryAt = time.Time{}
+	}
 	if !in.ShadowMode && !a.DefaultShadowMode {
 		res.Passes = a.passes(checks, pr.HeadSHA)
 		for _, group := range mergeGroups(in.MergeGroupHead, in.EarlierGroups) {
@@ -574,7 +605,9 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 		author = verifiedAuthor(pr, authorWaiver)
 	}
 
+	cli := firstNonEmpty(in.ReviewerCLI, a.ReviewerCLI)
 	promptText := BuildReviewPrompt(PromptInput{
+		ReviewerCLI:     cli,
 		Repository:      repoKey,
 		BaseRef:         pr.BaseRef,
 		HeadSHA:         pr.HeadSHA,
@@ -588,7 +621,7 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 		PriorFindings:   prior.Open,
 		VerifiedAuthor:  author,
 	})
-	stagedInputs, err := a.stageWorkspace(ctx, in.TurnID, in.Owner, in.Repo, pr, mergeBase, files)
+	stagedInputs, err := a.stageWorkspace(ctx, in.TurnID, cli, in.Owner, in.Repo, pr, mergeBase, files)
 	if err != nil {
 		return StageReviewInputsResult{}, err
 	}
@@ -607,13 +640,14 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 			Repository:               repoKey,
 			ReviewerRole:             in.ReviewerRole,
 			Model:                    in.ReviewerModel,
+			ReviewerCLI:              cli,
 			RulesDigest:              rulesDigest,
 			MergeBaseInvariantDigest: in.InvariantBaseDigest,
 			PriorFindings:            basisPriorFindings(prior.Open),
 			VerifiedAuthor:           author,
 		}, pr, files, trusted),
 		RulesDigest:     rulesDigest,
-		QuotaRetryAt:    a.quotaRetryAt(ctx, firstNonEmpty(in.ReviewerCLI, a.ReviewerCLI), firstNonEmpty(in.ReviewerAtespace, a.ReviewerAtespace)),
+		QuotaRetryAt:    a.quotaRetryAt(ctx, cli, firstNonEmpty(in.ReviewerAtespace, a.ReviewerAtespace)),
 		StagedInputs:    stagedInputs,
 		PromptInputName: "prompt.md",
 	}, nil
@@ -863,6 +897,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 			Repository:               repoKey,
 			ReviewerRole:             in.ReviewerRole,
 			Model:                    in.ReviewerModel,
+			ReviewerCLI:              in.ReviewerCLI,
 			RulesDigest:              rulesDigest,
 			MergeBaseInvariantDigest: invariantDigest,
 			PriorFindings:            basisPriorFindings(prior.Open),

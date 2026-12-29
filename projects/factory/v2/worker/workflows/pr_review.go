@@ -28,10 +28,10 @@ const (
 	defaultReviewMaxTurnDuration = 15 * time.Minute
 	defaultReviewStarveSeconds   = 600
 
-	// defaultReviewMaxConcurrency is the room of the pool reviewer-v2: one
-	// worker with one active child. A review above it finds no worker and fails
+	// defaultReviewMaxConcurrency is the room of the pool reviewer-v2: two
+	// workers with one active child each (reviewer-v2-pool.yaml). A review above it finds no worker and fails
 	// after SystrapPlacementWindow, and a review in the queue waits.
-	defaultReviewMaxConcurrency = 1
+	defaultReviewMaxConcurrency = 2
 
 	// reviewLeaseMargin is the time that a turn holds its slot besides the time
 	// of the model.
@@ -529,6 +529,11 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 			turnID = PRReviewTurnID(state.Owner, state.Repo, state.PRNumber, runID, roundNum)
 		}
 
+		turnBasis := ""
+		if state.Turn != nil {
+			turnBasis = state.Turn.BasisHash
+		}
+
 		// 1. Authoritative GitHub reread + policy/gate check + candidate lookup.
 		var prep review.PrepareReviewResult
 		if err := workflow.ExecuteActivity(applyCtx, reviewActs.PrepareReview, review.PrepareReviewInput{
@@ -551,6 +556,7 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 			MergeGroupHead:       state.MergeGroupHead,
 			EarlierGroups:        state.EarlierGroups,
 			RejectedReviewID:     state.RejectedReviewID,
+			TurnBasisHash:        turnBasis,
 		}).Get(ctx, &prep); err != nil {
 			return roundDone, err
 		}
@@ -587,6 +593,7 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 			AuthorApproved:       prep.Action == review.ActionAuthorApproved,
 			AuthorApprovedReason: prep.AuthorApprovedReason,
 			ReviewerModel:        firstNonEmpty(state.ReviewerModel, prep.ReviewerModel),
+			ReviewerCLI:          firstNonEmpty(state.ReviewerCLI, prep.ReviewerCLI),
 			ReviewerRole:         "reviewer",
 			LastReviewedHeadSHA:  state.LastReviewedHeadSHA,
 			FirstReviewedHeadSHA: state.FirstReviewedHeadSHA,
@@ -808,7 +815,7 @@ func executeReviewTurn(
 	atespace := firstNonEmpty(state.Atespace, prep.ReviewerAtespace, "factory-r-homelab-review")
 	actorTemplate := firstNonEmpty(state.ActorTemplate, prep.ReviewerTemplate, "reviewer-v2-claude-r13")
 	reviewerModel := firstNonEmpty(state.ReviewerModel, prep.ReviewerModel)
-	cli := firstNonEmpty(state.ReviewerCLI, prep.ReviewerCLI, "codex")
+	cli := firstNonEmpty(state.ReviewerCLI, prep.ReviewerCLI, "claude")
 	maxConc := state.MaxConcurrency
 	if maxConc <= 0 {
 		maxConc = defaultReviewMaxConcurrency

@@ -3,7 +3,9 @@
 # (v2-architecture.md, "Worker pool split: KVM forks vs scale-to-zero Systrap").
 # Dedicated namespace keeps each trust class on its own worker process and seed.
 #
-# Sized for 2 warm seeds (Codex + Claude) + 1 active review child against limits
+# Two workers, so two reviews run at the same time (defaultReviewMaxConcurrency in
+# projects/factory/v2/worker/workflows/pr_review.go). Each worker is sized for 2
+# warm seeds (Codex + Claude) + 1 active review child against limits
 # of 4 CPU and 6Gi, with conservative scheduling requests (100m CPU, 640Mi
 # memory).
 apiVersion: v1
@@ -63,7 +65,7 @@ metadata:
   labels:
     workload: reviewer-v2
 spec:
-  replicas: 1
+  replicas: 2
   # The fork build of ateworker-gvisor, published by
   # .github/workflows/substrate-fork-images.yml at fork commit d2077e5332da.
   workerImage: ghcr.io/jomcgi-org/homelab/substrate-fork/ateworker-gvisor:fork-d2077e5332da@sha256:416914606bc0c54c530bc842b58167cb161ced7f79a082f5f4e04b5afbb7e6d1

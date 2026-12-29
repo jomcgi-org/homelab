@@ -43,6 +43,7 @@ type BasisInput struct {
 	Repository               string
 	ReviewerRole             string
 	Model                    string
+	ReviewerCLI              string // empty is Claude Code
 	Effort                   string
 	ImageDigest              string
 	SystemPrompt             string
@@ -68,6 +69,7 @@ type canonicalBasisPayload struct {
 	Repository               string              `json:"repository"`
 	ReviewerRole             string              `json:"reviewer_role"`
 	Model                    string              `json:"model"`
+	ReviewerCLI              string              `json:"reviewer_cli,omitempty"`
 	Effort                   string              `json:"effort"`
 	ImageDigest              string              `json:"image_digest"`
 	SystemPrompt             string              `json:"system_prompt"`
@@ -158,12 +160,17 @@ func ComputeBasisHash(in BasisInput) string {
 		return scope[i].Status < scope[j].Status
 	})
 
+	cli := strings.ToLower(strings.TrimSpace(in.ReviewerCLI))
+	if cli == cliClaude {
+		cli = ""
+	}
 	payload := canonicalBasisPayload{
 		Schema:                   "candidate_review_v1",
 		Binding:                  firstNonEmpty(in.Binding, path.Base(in.Repository)),
 		Repository:               strings.ToLower(strings.TrimSpace(in.Repository)),
 		ReviewerRole:             strings.TrimSpace(in.ReviewerRole),
 		Model:                    strings.TrimSpace(in.Model),
+		ReviewerCLI:              cli,
 		Effort:                   strings.TrimSpace(in.Effort),
 		ImageDigest:              strings.TrimSpace(in.ImageDigest),
 		SystemPrompt:             normalizeLineEndings(in.SystemPrompt),

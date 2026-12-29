@@ -702,7 +702,7 @@ def test_code_runner_pool_is_sized_for_both_seeds_and_seven_children() -> None:
         (
             "reviewer-v2",
             "substrate-reviewer-v2",
-            1,
+            2,
             {"cpu": "100m", "memory": "640Mi"},
             {"cpu": "4", "memory": "6Gi"},
         ),

@@ -84,7 +84,7 @@ Both classes use the same turn protocol.
 
 | Pool class | Pools | Workers | Used for |
 | --- | --- | --- | --- |
-| KVM seed and fork | `coder-v2` (atespace `factory-r-homelab`), `reviewer-v2` (atespace `factory-r-homelab-review`) | One, always on, with two warm seeds (Codex and Claude Code) and one active child | Frequent turns: a child forks from the seed |
+| KVM seed and fork | `coder-v2` (atespace `factory-r-homelab`), `reviewer-v2` (atespace `factory-r-homelab-review`) | One for `coder-v2` and two for `reviewer-v2`, always on, each with two warm seeds (Codex and Claude Code) and one active child | Frequent turns: a child forks from the seed |
 | Systrap | `planner-v2`, `fable-v2`, `arbiter-v2`, `memory-audit-v2`, `storyboard-agent-v2`, `intsec-v2`, `pilot-systrap`, `t3-operator` and five Bosun pools | 0 to 3, set by an HPA | Scheduled and chat turns |
 
 - A KVM worker keeps one atespace for its life and must run to hold its seed ([docs/forks.md](../../docs/forks.md)).
@@ -238,7 +238,7 @@ stateDiagram-v2
   Prepare --> Publish: author approves, a stored review fits, or 3 turns gave no report
   Prepare --> Idle: review needed, and a required check fails or runs
   Prepare --> Admission: review needed
-  Admission --> Turn: the one slot
+  Admission --> Turn: one of two slots
   Turn --> Prepare: newer head, or no report
   Turn --> Publish: committed bundle
   Publish --> Prepare: the PR changed
@@ -251,7 +251,7 @@ stateDiagram-v2
 - **Checks first:** no turn starts while a required check of the head fails or runs. The run publishes nothing then, so the comment of the last review stays. The end of the check wakes the run, and so does each reconcile pass.
 - **Later heads ([rules](../../REVIEW.md)):** the review comment keeps the blocking findings in a hidden block, and only a comment of the reviewer App counts. The next head gets them in its prompt and its `basis_hash`. A finding stays open at its severity until the report says that it is fixed or justified. A new medium finding in lines that the head did not change becomes low and deferred (`v2/worker/review/rounds.go`). When GitHub cannot compare the two heads, it stays medium.
 - **Line comments:** `review-apply` posts at most 25 findings on lines of the diff as review threads, the worst ones first. `factory-review-broker` holds the write token. The review comment links these threads. It has each other finding in full: one outside the diff, one that GitHub refuses, or all of them when the broker fails. It also counts the open findings and those fixed since the last reviewed head. A second publish on one head adds no thread. If the head moved, the run publishes nothing for the old one (`v2/worker/review/inline.go`).
-- **Shared admission:** reviews before and after the push take the one slot of `reviewer-v2` from one table, so coders cannot starve other PRs. A waiting PR goes first after 600 seconds. A review that does not ask for five minutes loses its place, so a dead one blocks nobody.
+- **Shared admission:** reviews before and after the push take the two slots of `reviewer-v2` from one table, so coders cannot starve other PRs. A waiting PR goes first after 600 seconds. A review that does not ask for five minutes loses its place, so a dead one blocks nobody.
 - **Fresh at each publish:** the rules and the invariants on the base branch, required checks, human gates, approval of the exact head (`FACT-11`), merge-group checks and the model runs that the review names. When the PR, its rules or its invariants changed after the review read them, there is no check, and the run reads the PR again.
 - **Hold:** the merge queue does not wait for a turn. So a check that passes fails before the next turn, or during it, when the PR needs a person.
 - **Failures:** after an outage the same round starts again in 1 to 10 minutes, or at the next signal. After 3 turns in a row without a complete report, the check says "No review report", and the next turn comes after a longer wait.
@@ -259,8 +259,18 @@ stateDiagram-v2
 - **Rules (`FACT-9`):** the root `AGENTS.md` and `REVIEW.md`, and the `REVIEW.md` of each directory above a changed path, also above the old path of a rename. An `Includes:` line adds more files, 10 for each file and five levels deep. All are from the base branch. A failed read stops the review, and so does a changed path with `..` or a control character.
 - **Files of the reviewer:** `/workspace` has the changed files, and `.factory-review/pr.patch` has the diff. With `v2.review.fullCheckout`, `/workspace` is a checkout of the whole repository at the head. Then `review-apply` fetches the commits from `github.com` and stages them as `base.bundle` (the merge base) and `patch.bundle`. When the PR contains a merge, or its merge base is too far away, `base.bundle` is the head itself, and there is no `patch.bundle`. A PR that has its own `.factory-review` gets no `pr.patch`.
 - **Rollout of the checkout:** The chart sets `v2.review.fullCheckout` to `false` by default. `deploy/values.yaml` enables it with `reviewer-v2-claude-r13`, which pins the isolated `seeds/claude` image. The review before the push always has the checkout.
-- **Limits of the reviewer:** a checkout can have hooks, MCP servers and skills. So Claude Code loads only the settings of the image (`--setting-sources user`, with hooks off) and the MCP servers of the turn (`--strict-mcp-config`), and it has no Bash, Edit, Write or NotebookEdit (`v2/turn-agent/runner.go`). The Codex reviewer has none of these limits.
-- **`basis_hash`:** covers each input that can change a review: repository, role, model, effort, image, prompts, title, body, verified maintainer, trusted comments, base rules, invariants at the merge base, prior findings and scope (`v2/worker/review/basis.go`). No caller fills in the effort or the image yet. The commit, tree, branch, merge base and author App must match too, and the coverage must be complete. Any difference starts a new review.
+- **Limits of the reviewer:** a checkout can have hooks, MCP servers and skills. So Claude Code loads only the settings of the image (`--setting-sources user`, with hooks off) and the MCP servers of the turn (`--strict-mcp-config`), and it has no Bash, Edit, Write or NotebookEdit (`v2/turn-agent/runner.go`). The Codex reviewer has none of these limits, so its workspace has nothing that can control it: only the changed files, also with `v2.review.fullCheckout`, and none of `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.codex`, `.agents` and `.claude`.
+- **Choice of the reviewer (HOME-2786):** `PrepareReview` picks it (`v2/worker/review/reviewers.go`), and each choice has its own `basis_hash`. So no review counts for another model.
+
+  | PR | Claude has quota | Claude has none |
+  | --- | --- | --- |
+  | Code | `claude-opus-5-6` | Codex: `gpt-6.3-astra` on the seed `reviewer-v2-r12` |
+  | Renovate | `v2.review.model` (`claude-sonnet-5-5`) | The same Codex reviewer |
+  | Changes a file that can control Codex | As above | Waits for Claude |
+
+  The fallback needs `v2.review.quotaPauseEnabled`. When the Codex window is 90% used, the review also waits for Claude. A finished turn keeps its reviewer, and a head with a Codex review gets no second one when Claude has quota again. The coder also uses Codex, so a fallback review is not from another model family.
+- **Coverage of a Codex reviewer:** `turn-agent` counts the `Read` calls of Claude Code, and Codex has no such tool. So `review-apply` reads the commands in the transcript, whose hash is in the manifest. It counts `cat`, `nl` and `sed -n '1,Np'` with absolute paths, joined by `&&` alone, when the exit code is 0. Any other command opens no file, and an unopened file fails the review (`FACT-10`).
+- **`basis_hash`:** covers each input that can change a review: repository, role, model, CLI, effort, image, prompts, title, body, verified maintainer, trusted comments, base rules, invariants at the merge base, prior findings and scope (`v2/worker/review/basis.go`). No caller fills in the effort or the image yet. The commit, tree, branch, merge base and author App must match too, and the coverage must be complete. Any difference starts a new review.
 
 ### `WorkItemWorkflow`
 

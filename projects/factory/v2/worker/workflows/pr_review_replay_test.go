@@ -512,6 +512,64 @@ func TestPRReviewWaitsForQuota(t *testing.T) {
 	}
 }
 
+// While Claude has no quota, the warm Codex seed reviews the head at once. Its
+// review stays when Claude has quota again (HOME-2786).
+func TestPRReviewFallsBackToCodex(t *testing.T) {
+	const claudeSeed, codexSeed = "reviewer-v2-claude-r13", "reviewer-v2-r12"
+	warns := func(w *reviewWorld) { w.warns(100 * time.Hour) }
+	claudeIsBack := func(w *reviewWorld) { w.warned = false }
+	for _, tr := range []struct {
+		name  string
+		setup func(*reviewWorld)
+		steps reviewSteps
+		seeds []string // of the turns
+	}{
+		{name: "Claude has quota", seeds: []string{claudeSeed}},
+		{name: "Claude has none", setup: warns, seeds: []string{codexSeed}},
+		{name: "the warning starts while the turn waits for its slot", steps: reviewSteps{
+			"AcquireReviewSlot 1": warns,
+		}, seeds: []string{claudeSeed, codexSeed}},
+		{name: "the warning starts during the turn", setup: func(w *reviewWorld) {
+			w.model = func(turn int) string {
+				if turn == 1 {
+					w.after(time.Minute, func() { warns(w) })
+					return "shed"
+				}
+				return "clean"
+			}
+		}, seeds: []string{claudeSeed, codexSeed}},
+		{name: "Claude has quota again before the publish", setup: func(w *reviewWorld) {
+			warns(w)
+			w.down("VerifyAndPublishReview", 1, 10)
+		}, steps: reviewSteps{"VerifyAndPublishReview 1": claudeIsBack}, seeds: []string{codexSeed}},
+		{name: "Claude has quota again after the review", setup: warns, steps: reviewSteps{
+			"rest 1": inTurn(claudeIsBack, (*reviewWorld).closes),
+			"end 1":  (*reviewWorld).reopens,
+		}, seeds: []string{codexSeed}},
+		{name: "a new head after Claude has quota again", setup: warns, steps: reviewSteps{
+			"rest 1": inTurn(claudeIsBack, pushesHead),
+		}, seeds: []string{codexSeed, claudeSeed}},
+		{name: "the Codex turn gives no report", setup: func(w *reviewWorld) {
+			warns(w)
+			w.model = gives("partial")
+		}, seeds: []string{codexSeed, codexSeed}},
+	} {
+		t.Run(tr.name, func(t *testing.T) {
+			w := newReviewWorld(t)
+			w.passesAtOnce()
+			w.spare = true
+			if tr.setup != nil {
+				tr.setup(w)
+			}
+			tr.steps.play(w)
+			if got := w.shows(); got != review.VerdictApproved || !slices.Equal(w.seeds, tr.seeds) {
+				w.broken("the check says %q after turns on %v, want %q after %v", got, w.seeds, review.VerdictApproved, tr.seeds)
+			}
+			w.check(t)
+		})
+	}
+}
+
 // A turn that failed for another reason counts, also when a quota warning starts
 // before the run reads the quota. The third one shows in the check, and the next
 // turn waits (HOME-2778).
@@ -591,6 +649,7 @@ func playReviewSeed(t *testing.T, seed int64) *reviewWorld {
 	}
 	if seed%7 == 3 { // it takes nothing from rng, so the other seeds keep their traces
 		w.warns(time.Duration(seed%50) * 5 * time.Minute)
+		w.spare = seed%2 == 0
 	}
 	if oneIn(2) {
 		w.passesAtOnce()
