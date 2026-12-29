@@ -776,6 +776,12 @@ func TestExecuteTurnCommandAbort(t *testing.T) {
 			t.Errorf("%s: %+v", name, res)
 		}
 	}
+	// A descendant holding stderr past drainGrace triggers exec.ErrWaitDelay,
+	// which must preserve the CLI's real exit code (0) instead of failing the turn.
+	res = run(Assignment{Command: []string{"sh", "-c", "sleep 5 >/dev/null & exit 0"}})
+	if res.Aborted || res.TimedOut || res.ExitCode != 0 {
+		t.Errorf("orphan holding stderr after exit 0: %+v", res)
+	}
 }
 
 func TestResidentSurvivesMeshFailures(t *testing.T) {

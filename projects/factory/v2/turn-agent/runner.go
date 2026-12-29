@@ -409,9 +409,12 @@ func ExecuteTurnCommand(
 	exitCode := 0
 	if waitErr != nil {
 		var exitErr *exec.ExitError
-		if errors.As(waitErr, &exitErr) {
+		switch {
+		case errors.As(waitErr, &exitErr):
 			exitCode = exitErr.ExitCode()
-		} else {
+		case errors.Is(waitErr, exec.ErrWaitDelay) && cmd.ProcessState != nil:
+			exitCode = cmd.ProcessState.ExitCode()
+		default:
 			exitCode = 1
 		}
 	}
