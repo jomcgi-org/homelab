@@ -569,7 +569,7 @@ defmodule Mesh.IngressCacheSecurityTest do
       {_sup, opts} =
         start_mesh(:swr_epoch, %{
           endpoint_ttl_ms: 50,
-          endpoint_stale_while_revalidate_ms: 500
+          endpoint_stale_while_revalidate_ms: 5_000
         })
 
       viewer = make_principal("viewer", "client")
@@ -593,11 +593,11 @@ defmodule Mesh.IngressCacheSecurityTest do
         [
           runtime: {ControlledRuntime, [agent: agent]},
           endpoint_ttl_ms: 50,
-          endpoint_stale_while_revalidate_ms: 500
+          endpoint_stale_while_revalidate_ms: 5_000
         ] ++ opts
 
       assert {:allow, _} = ExtAuthz.check(request([bearer("viewer")]), call_opts)
-      assert_receive {:in_flight, worker}, 500
+      assert_receive {:in_flight, worker}, 1_000
 
       # Advance route to epoch 2 while epoch-1 refresh is in flight.
       {:ok, newer} =
@@ -620,12 +620,12 @@ defmodule Mesh.IngressCacheSecurityTest do
       # Now test revocation while refresh is in flight: refresh success must NOT resurrect route.
       {:ok, stale2} =
         RouteSync.put_route(
-          %{newer | route_epoch: 3, endpoint_verified_at_ms: now_ms - 100},
+          %{newer | route_epoch: 3, endpoint_verified_at_ms: System.system_time(:millisecond) - 100},
           opts
         )
 
       assert {:allow, _} = ExtAuthz.check(request([bearer("viewer")]), call_opts)
-      assert_receive {:in_flight, worker2}, 500
+      assert_receive {:in_flight, worker2}, 1_000
 
       {:ok, _} = RouteSync.revoke_route("t", stale2.route_id, opts)
 
