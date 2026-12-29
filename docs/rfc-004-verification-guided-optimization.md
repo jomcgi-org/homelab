@@ -127,6 +127,15 @@ execution:
 - **No self-grading (`OPT-3`, `OPT-4`):** The evaluator stages `base.bundle` at `best_sha`, applies the verified diff, runs `correctness_gate` first, and runs `benchmark_gate` only when every Gate 1 check exits 0 with complete `coverage.json`.
 - **Statistical hygiene:** Gate 2 runs on a dedicated pinned agent-node evaluator pool with one active benchmark per node to eliminate noisy-neighbor variance. Any candidate that beats `best_metric` by at least `min_delta_pct` on its initial run triggers `confirm_runs` paired A/B checks (alternating baseline and candidate on the same runner) before `ExperimentWorkflow` advances `best_sha`. A candidate that violates any `guard_metrics` bound is discarded.
 
+### Evaluator rules
+
+- **Always immutable:** `INVARIANTS.yaml` files, `specs/` directories, `.tla` files, the evaluator code and the contract file, also when the contract does not list them.
+- **Timeouts:** `correctness_gate.timeout_s` bounds all checks together. `benchmark_gate.timeout_s` bounds each run. All pairs of `confirm_runs` run in one actor of at most 55 minutes.
+- **Metric output:** The benchmark prints each metric one time to stdout, at the end of a line, as `METRIC name=value`. A missing or repeated metric is an error.
+- **Optional fields:** `benchmark_gate.target_value`, and `direction` for a guard metric (default `min`).
+- **Confirmation:** The median change of the pairs decides. Each guard must also hold in the median.
+- **Errors:** A crash, a timeout or a bad digest of an evaluator turn gives no decision, so it never advances `best_sha` (`FACT-10`).
+
 ## 5. Dual-plane coordination and eager cancellation
 
 Parallel explorers waste budget if they chase the same dead end or keep working on a stale baseline after a peer lands a breakthrough or discovers a blocking invariant.

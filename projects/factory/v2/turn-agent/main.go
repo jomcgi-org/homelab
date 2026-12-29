@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/evaluation"
 )
 
 // Config holds the runtime configuration for turn-agent.
@@ -89,6 +92,10 @@ func main() {
 		if err := runInboxHook(os.Args[2], os.Stdout); err != nil {
 			log.Printf("turn-agent: %s: %v", inboxHookCommand, err)
 		}
+		return
+	}
+	if len(os.Args) == 3 && os.Args[1] == evaluation.Subcommand {
+		evaluateMain(os.Args[2])
 		return
 	}
 	cfg, err := loadConfigFromEnvAndFlags(os.Args[1:])
@@ -447,6 +454,13 @@ func captureTurn(ctx context.Context, cfg Config, assignment *Assignment, config
 			return nil, err
 		}
 		blobs["coverage.json"] = covBytes
+	}
+	if assignment.Role == evaluation.Role {
+		reports, err := evaluatorBlobs(cfg.WorkDir)
+		if err != nil {
+			return nil, fmt.Errorf("read the evaluation report: %w", err)
+		}
+		maps.Copy(blobs, reports)
 	}
 
 	status := "completed"

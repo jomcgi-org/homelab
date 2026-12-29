@@ -54,6 +54,7 @@ var authorRunnerEditorAtespaces = map[string]struct{}{
 	"factory-r-homelab-planner":              {},
 	"factory-r-homelab-orchestrator":         {},
 	"factory-r-homelab-factory-orchestrator": {},
+	"factory-r-homelab-evaluator":            {},
 	"factory-fable":                          {},
 	"factory-arbiter":                        {},
 	"factory-memory-audit":                   {},

@@ -23,6 +23,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/evaluation"
 )
 
 // TestMain stops the background maintenance of Git. It still writes packs when a
@@ -40,6 +42,11 @@ func TestMain(m *testing.M) {
 		if err := runT3MCPClient(os.Args[2], os.Stdout); err != nil {
 			panic(err)
 		}
+		os.Exit(0)
+	}
+	// The evaluator turn of TestEvaluatorTurn runs this binary as its command.
+	if len(os.Args) == 3 && os.Args[1] == evaluation.Subcommand {
+		evaluateMain(os.Args[2])
 		os.Exit(0)
 	}
 	for name, value := range map[string]string{

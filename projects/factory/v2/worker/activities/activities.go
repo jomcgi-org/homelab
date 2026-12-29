@@ -1,3 +1,5 @@
+// invariant: HOME-2806-3
+
 // Package activities implements the Temporal Activity handlers for Factory v2
 // runner and apply workers (factory-artifacts grant lifecycle and direct
 // Agent Substrate ateapi actor lifecycle).
@@ -50,6 +52,10 @@ func DeterministicActorName(turnID string, generation int) string {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%d", strings.TrimSpace(turnID), generation)))
 	return fmt.Sprintf("turn-%s-g%d", hex.EncodeToString(sum[:8]), generation)
 }
+
+// EvaluatorAtespace holds the evaluator actors of RFC 4. They get a token only
+// for factory-artifacts (OPT-1).
+const EvaluatorAtespace = "factory-r-homelab-evaluator"
 
 // InputRef names one staged input artifact readable by the actor via /v1/inputs/{name}.
 type InputRef struct {
@@ -229,7 +235,7 @@ func (a *RunnerActivities) sessionMeshEnabledFor(atespace string) bool {
 		return false
 	}
 	sp := strings.TrimSpace(atespace)
-	if sp == "" || len(a.SessionMeshAtespaces) == 0 {
+	if sp == "" || sp == EvaluatorAtespace || len(a.SessionMeshAtespaces) == 0 {
 		return false
 	}
 	if sp == "factory-intsec" && !a.AllowIntsecSessionMesh {
@@ -293,7 +299,7 @@ func (a *RunnerActivities) ReserveGrant(ctx context.Context, in ReserveGrantInpu
 	if poolNamespace == "" {
 		// Pending demand must match the shared pool's HPA namespace.
 		switch poolName {
-		case "orchestrator-v2", "coder-v2-systrap", "reviewer-v2-systrap":
+		case "orchestrator-v2", "coder-v2-systrap", "reviewer-v2-systrap", "evaluator-v2":
 			poolNamespace = "substrate-" + poolName
 		default:
 			poolNamespace = in.Atespace
@@ -511,7 +517,9 @@ func (a *RunnerActivities) CreateActorEgressPolicy(ctx context.Context, in Creat
 		},
 	}
 
-	if brokerHost := strings.TrimSpace(a.BrokerActorHost); brokerHost != "" {
+	// An evaluator runs the code of a candidate and calls no model, so it gets no
+	// broker token (OPT-1).
+	if brokerHost := strings.TrimSpace(a.BrokerActorHost); brokerHost != "" && in.Atespace != EvaluatorAtespace {
 		rules = append(rules, &ateapi.EgressRule{
 			Http: &ateapi.HttpRule{
 				Hostnames: []string{brokerHost},

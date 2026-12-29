@@ -98,6 +98,7 @@ invariants:
   - projects/factory/v2/worker/intsec/apply.go
   - projects/factory/v2/worker/intsec/verify.go
   - projects/factory/v2/worker/author/activities.go
+  - projects/factory/v2/worker/experiment/patch.go
   state: unproven
 - id: FACT-19
   statement: A work item run delivers only the pull request of its own branch in the bound repository.
@@ -487,6 +488,25 @@ invariants:
   - projects/factory/v2/artifacts/store/review.go
   - projects/factory/reviewer/specs/BUILD
   test: //projects/factory/v2/artifacts/store:store_test
+  state: live
+- id: HOME-2806-1
+  statement: A candidate patch that touches a path outside the editable paths of its experiment contract, an immutable path, a specification, an invariant file or the evaluator starts no evaluator actor.
+  mechanism:
+  - projects/factory/v2/worker/experiment/patch.go
+  - projects/factory/v2/worker/experiment/paths.go
+  test: //projects/factory/v2/worker/experiment:experiment_test
+  state: live
+- id: HOME-2806-2
+  statement: No benchmark of a candidate starts before each correctness check of its contract passed, and only paired runs that confirm the gain and each guard advance the best commit.
+  mechanism:
+  - projects/factory/v2/worker/experiment/evaluate.go
+  test: //projects/factory/v2/worker/experiment:experiment_test
+  state: live
+- id: HOME-2806-3
+  statement: The egress policy of an evaluator actor gives a token for factory-artifacts only.
+  mechanism:
+  - projects/factory/v2/worker/activities/activities.go
+  test: //projects/factory/v2/worker/activities:activities_test
   state: live
 - id: KAGENT-PG-1
   statement: kagent-pg disables superuser access and provisions application roles through CNPG.

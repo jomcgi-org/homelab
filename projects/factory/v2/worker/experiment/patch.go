@@ -1,0 +1,329 @@
+// invariant: FACT-10
+// invariant: HOME-2806-1
+
+package experiment
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"go.temporal.io/sdk/temporal"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/evaluation"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
+)
+
+// The dedicated evaluator zone. Its actors hold no credential (OPT-1).
+const (
+	EvaluatorAtespace      = activities.EvaluatorAtespace
+	EvaluatorPool          = "evaluator-v2"
+	EvaluatorPoolNamespace = "substrate-evaluator-v2"
+)
+
+// Types of the non-retryable errors of EvaluateCandidatePatch, besides
+// RejectedImmutableEdit. None of them is a decision about the candidate.
+const (
+	InvalidEvaluation   = "InvalidEvaluation"
+	InvalidPatchBundle  = "InvalidPatchBundle"
+	EvaluatorTurnFailed = "EvaluatorTurnFailed"
+)
+
+// explorerRef satisfies VerifyBundle. An explorer bundle advertises HEAD.
+const explorerRef = "refs/heads/factory/experiment-candidate"
+
+// EvaluatorTurn is one evaluator actor to run.
+type EvaluatorTurn struct {
+	TurnID         string
+	ActorTemplate  string
+	BaseSHA        string
+	Command        []string
+	MaxTurnSeconds int
+	// Stage uploads the inputs. A turn that has started takes no more inputs, so
+	// the runner calls Stage only before it starts the turn.
+	Stage func(ctx context.Context) ([]activities.InputRef, error)
+}
+
+// EvaluatorRunner runs one turn in the evaluator zone and returns the SHA-256 of
+// its committed manifest. A second call with the same turn ID returns the result
+// of the first turn, so a retry of the activity does not run the turn again. A
+// turn that failed stays failed: a workflow must use a new evaluation ID.
+type EvaluatorRunner interface {
+	RunEvaluatorTurn(ctx context.Context, turn EvaluatorTurn) (manifestSHA256 string, err error)
+}
+
+// Activities are the experiment activities of author-apply.
+type Activities struct {
+	Artifacts author.AuthorArtifactsStore
+	Runner    EvaluatorRunner
+}
+
+// EvaluateCandidatePatchInput names a committed explorer turn and the contract
+// that judges it.
+type EvaluateCandidatePatchInput struct {
+	// EvaluationID is unique for each trial, and it prefixes the evaluator turns.
+	EvaluationID string `json:"evaluation_id"`
+	// ContractPath and ContractYAML are the contract as it is on main.
+	ContractPath  string `json:"contract_path"`
+	ContractYAML  string `json:"contract_yaml"`
+	ActorTemplate string `json:"actor_template"`
+
+	ExplorerTurnID         string `json:"explorer_turn_id"`
+	ExplorerManifestSHA256 string `json:"explorer_manifest_sha256"`
+
+	Trial        int                `json:"trial"`
+	Explorer     string             `json:"explorer"`
+	Hypothesis   string             `json:"hypothesis"`
+	Microdollars int64              `json:"microdollars"`
+	BestSHA      string             `json:"best_sha"`
+	BestMetrics  map[string]float64 `json:"best_metrics"`
+}
+
+var evaluationIDRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,79}$`)
+
+// EvaluateCandidatePatch checks a candidate in a bare repository without hooks,
+// and only then starts an evaluator actor for each stage (OPT-2, OPT-3).
+func (a *Activities) EvaluateCandidatePatch(ctx context.Context, in EvaluateCandidatePatchInput) (Result, error) {
+	if a.Artifacts == nil || a.Runner == nil {
+		return Result{}, errors.New("evaluate candidate patch: artifacts store or evaluator runner is not configured")
+	}
+	contract, err := in.contract()
+	if err != nil {
+		return Result{}, fault(InvalidEvaluation, err)
+	}
+	trial := Trial{
+		Number: in.Trial, Explorer: in.Explorer, BaseSHA: in.BestSHA, Hypothesis: in.Hypothesis,
+		Microdollars: in.Microdollars, BestMetrics: in.BestMetrics,
+	}
+
+	manifest, blobs, err := verifyTurn(ctx, a.Artifacts, in.ExplorerTurnID, in.ExplorerManifestSHA256, InvalidPatchBundle)
+	if err != nil {
+		return Result{}, err
+	}
+	base, _, err := a.Artifacts.GetBlob(ctx, in.ExplorerTurnID, "base.bundle")
+	if errors.Is(err, conflict.ErrNotFound) {
+		return Result{}, fault(InvalidPatchBundle, errors.New("the explorer turn has no base.bundle"))
+	}
+	if err != nil {
+		return Result{}, fmt.Errorf("fetch base.bundle of turn %s: %w", in.ExplorerTurnID, err)
+	}
+	patch := blobs["patch.bundle"]
+	verified, err := author.VerifyBundle(ctx, author.BundleVerifyRequest{
+		BaseBundle: base, PatchBundle: patch, Manifest: manifest, ExpectedBaseSHA: in.BestSHA, ExpectedRef: explorerRef,
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return Result{}, err
+		}
+		return Result{}, fault(InvalidPatchBundle, err)
+	}
+	if err := ValidatePatchPaths(contract, touchedPaths(verified)); err != nil {
+		return Result{}, err
+	}
+	trial.CandidateSHA = verified.HeadSHA
+	if err := trial.validate(contract.BenchmarkGate); err != nil {
+		return Result{}, fault(InvalidEvaluation, err)
+	}
+	return EvaluateCandidate(ctx, contract, trial, &actorEvaluator{
+		artifacts: a.Artifacts, runner: a.Runner, contract: contract, trial: trial, in: in, base: base, patch: patch,
+	})
+}
+
+func (in EvaluateCandidatePatchInput) contract() (Contract, error) {
+	switch {
+	case !evaluationIDRE.MatchString(in.EvaluationID):
+		return Contract{}, fmt.Errorf("evaluation_id %q is not valid", in.EvaluationID)
+	case strings.TrimSpace(in.ActorTemplate) == "":
+		return Contract{}, errors.New("actor_template is required")
+	case strings.TrimSpace(in.ExplorerTurnID) == "" || in.ExplorerManifestSHA256 == "":
+		return Contract{}, errors.New("explorer_turn_id and explorer_manifest_sha256 are required")
+	case in.Trial < 1 || in.Microdollars < 0:
+		return Contract{}, errors.New("trial must be positive and microdollars must not be negative")
+	}
+	if err := checkRelativePath(in.ContractPath); err != nil {
+		return Contract{}, fmt.Errorf("contract_path: %w", err)
+	}
+	c, err := ParseContract([]byte(in.ContractYAML))
+	if err != nil {
+		return Contract{}, err
+	}
+	// A candidate cannot change the contract that judges it.
+	c.ImmutablePaths = append(c.ImmutablePaths, in.ContractPath)
+	return c, nil
+}
+
+// touchedPaths lists each path that the patch adds, changes, deletes or renames.
+// VerifiedBundle.ChangedFilePaths omits deleted files and old names.
+func touchedPaths(v *author.VerifiedBundle) []string {
+	var paths []string
+	for _, f := range v.ChangedFiles {
+		paths = append(paths, f.Path)
+		if f.PreviousPath != "" {
+			paths = append(paths, f.PreviousPath)
+		}
+	}
+	return paths
+}
+
+func fault(kind string, err error) error {
+	return temporal.NewNonRetryableApplicationError(author.CutText(err.Error(), 1000), kind, nil)
+}
+
+// verifyTurn reads the committed manifest of a turn and each artifact in it. It
+// accepts only a turn that ended cleanly and whose digests all match (FACT-10).
+// A read that fails can be tried again; other faults have the type kind.
+func verifyTurn(ctx context.Context, store author.AuthorArtifactsStore, turnID, manifestSHA256, kind string) (review.TurnManifest, map[string][]byte, error) {
+	var m review.TurnManifest
+	refuse := func(format string, args ...any) (review.TurnManifest, map[string][]byte, error) {
+		return review.TurnManifest{}, nil, fault(kind, fmt.Errorf("turn %s: "+format, append([]any{turnID}, args...)...))
+	}
+	get := func(name string) ([]byte, error) {
+		data, _, err := store.GetBlob(ctx, turnID, name)
+		if errors.Is(err, conflict.ErrNotFound) {
+			return nil, fault(kind, fmt.Errorf("turn %s: %s is missing", turnID, name))
+		}
+		if err != nil {
+			return nil, fmt.Errorf("fetch %s of turn %s: %w", name, turnID, err)
+		}
+		return data, nil
+	}
+
+	raw, err := get("manifest.json")
+	if err != nil {
+		return m, nil, err
+	}
+	if !strings.EqualFold(digest(raw), manifestSHA256) {
+		return refuse("the manifest does not match its committed digest")
+	}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return refuse("parse the manifest: %w", err)
+	}
+	switch {
+	case m.TurnID != turnID:
+		return refuse("the manifest is of turn %q", m.TurnID)
+	case m.TimedOut:
+		return refuse("the turn timed out")
+	case m.ExitCode != 0:
+		return refuse("the turn ended with code %d", m.ExitCode)
+	}
+	blobs := make(map[string][]byte, len(m.Artifacts))
+	for _, entry := range m.Artifacts {
+		if _, twice := blobs[entry.Name]; twice || entry.Name == "" {
+			return refuse("the manifest has a bad artifact name %q", entry.Name)
+		}
+		data, err := get(entry.Name)
+		if err != nil {
+			return review.TurnManifest{}, nil, err
+		}
+		if !strings.EqualFold(digest(data), entry.SHA256) || int64(len(data)) != entry.Size {
+			return refuse("%s does not match its digest", entry.Name)
+		}
+		blobs[entry.Name] = data
+	}
+	return m, blobs, nil
+}
+
+func digest(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// actorEvaluator runs each stage in its own actor of the evaluator zone.
+type actorEvaluator struct {
+	artifacts author.AuthorArtifactsStore
+	runner    EvaluatorRunner
+	contract  Contract
+	trial     Trial
+	in        EvaluateCandidatePatchInput
+	base      []byte
+	patch     []byte
+}
+
+func (e *actorEvaluator) Gate1(ctx context.Context) (Gate1Report, error) {
+	gate := e.contract.CorrectnessGate
+	var report Gate1Report
+	err := e.run(ctx, "gate1", evaluation.Plan{
+		Stage: evaluation.StageGate1, TimeoutS: gate.TimeoutS, Checks: gate.Checks,
+	}, gate.TimeoutS, evaluation.Gate1Blob, &report)
+	return report, err
+}
+
+func (e *actorEvaluator) Measure(ctx context.Context, order []evaluation.Arm) (MetricReport, error) {
+	gate := e.contract.BenchmarkGate
+	stage := "gate2"
+	if len(order) > 1 {
+		stage = "confirm"
+	}
+	var report MetricReport
+	err := e.run(ctx, stage, evaluation.Plan{
+		Stage: evaluation.StageGate2, TimeoutS: gate.TimeoutS, Order: order, Cmd: gate.Cmd, Metrics: gate.metricNames(),
+	}, gate.TimeoutS*len(order), evaluation.MetricBlob, &report)
+	return report, err
+}
+
+func (e *actorEvaluator) run(ctx context.Context, stage string, plan evaluation.Plan, workSeconds int, blob string, out any) error {
+	plan.Schema, plan.BaseSHA, plan.CandidateSHA = evaluation.PlanSchema, e.trial.BaseSHA, e.trial.CandidateSHA
+	if err := plan.Validate(); err != nil {
+		return fault(InvalidEvaluation, err)
+	}
+	raw, err := json.Marshal(plan)
+	if err != nil {
+		return err
+	}
+	turn := EvaluatorTurn{
+		TurnID: e.in.EvaluationID + "-" + stage, ActorTemplate: e.in.ActorTemplate, BaseSHA: e.trial.BaseSHA,
+		Command:        []string{"turn-agent", evaluation.Subcommand, string(raw)},
+		MaxTurnSeconds: workSeconds + turnOverheadSeconds,
+	}
+	turn.Stage = func(ctx context.Context) ([]activities.InputRef, error) {
+		var refs []activities.InputRef
+		for _, input := range []struct {
+			name string
+			data []byte
+		}{{"base.bundle", e.base}, {"patch.bundle", e.patch}} {
+			ref, err := e.artifacts.PutInput(ctx, turn.TurnID, input.name, input.data, "application/octet-stream")
+			if err != nil {
+				return nil, fmt.Errorf("stage %s: %w", input.name, err)
+			}
+			refs = append(refs, ref)
+		}
+		return refs, nil
+	}
+	manifestSHA, err := e.runner.RunEvaluatorTurn(ctx, turn)
+	if err != nil {
+		return err
+	}
+	manifest, blobs, err := verifyTurn(ctx, e.artifacts, turn.TurnID, manifestSHA, EvaluatorTurnFailed)
+	if err != nil {
+		return err
+	}
+	if manifest.Role != evaluation.Role || manifest.BaseSHA != e.trial.BaseSHA || manifest.HeadSHA != e.trial.CandidateSHA {
+		return fault(EvaluatorTurnFailed, fmt.Errorf("turn %s: the manifest is about another candidate", turn.TurnID))
+	}
+	data, ok := blobs[blob]
+	if !ok || len(bytes.TrimSpace(data)) == 0 {
+		return fault(EvaluatorTurnFailed, fmt.Errorf("turn %s: no %s", turn.TurnID, blob))
+	}
+	if err := evaluation.DecodeStrict(data, out); err != nil {
+		return fault(EvaluatorTurnFailed, fmt.Errorf("turn %s: parse %s: %w", turn.TurnID, blob, err))
+	}
+	return nil
+}
+
+// MaxEvaluationTime bounds the evaluator turns of one candidate. A workflow uses
+// it for the timeout of EvaluateCandidatePatch.
+func (c Contract) MaxEvaluationTime() time.Duration {
+	gate := c.BenchmarkGate
+	seconds := c.CorrectnessGate.TimeoutS + gate.TimeoutS*(1+2*gate.ConfirmRuns) + 3*turnOverheadSeconds
+	return time.Duration(seconds) * time.Second
+}

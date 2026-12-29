@@ -9,6 +9,7 @@ go_library(
     name = "turn-agent_lib",
     srcs = [
         "client.go",
+        "evaluate.go",
         "inbox.go",
         "main.go",
         "mesh.go",
@@ -23,6 +24,7 @@ go_library(
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/v2/turn-agent",
     visibility = ["//visibility:private"],
+    deps = ["//projects/factory/v2/evaluation"],
 )
 
 go_binary(
@@ -36,6 +38,7 @@ go_test(
     name = "turn-agent_test",
     srcs = [
         "client_test.go",
+        "evaluate_test.go",
         "mesh_test.go",
         "resident_test.go",
         "review_workspace_test.go",
@@ -44,6 +47,7 @@ go_test(
         "validator_test.go",
     ],
     embed = [":turn-agent_lib"],
+    deps = ["//projects/factory/v2/evaluation"],
 )
 
 tar(

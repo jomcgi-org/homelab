@@ -136,6 +136,27 @@ _BAZEL_RBE_NODES = {
     }
 }
 
+# Benchmarks of the evaluator stay away from the Bazel actions (HOME-2806).
+_EVALUATOR_NODES = {
+    "requiredDuringSchedulingIgnoredDuringExecution": {
+        "nodeSelectorTerms": [
+            {
+                "matchExpressions": [
+                    {
+                        "key": "factory.jomcgi.dev/agents",
+                        "operator": "In",
+                        "values": ["true"],
+                    },
+                    {
+                        "key": "factory.jomcgi.dev/bazel-rbe",
+                        "operator": "DoesNotExist",
+                    },
+                ]
+            }
+        ]
+    }
+}
+
 
 def test_every_worker_pool_runs_only_on_agent_nodes() -> None:
     docs = _docs()
@@ -148,13 +169,11 @@ def test_every_worker_pool_runs_only_on_agent_nodes() -> None:
         "reviewer-v2",
         "bazel-rbe",
         "pilot-systrap",
+        "evaluator-v2",
     }
+    special = {"bazel-rbe": _BAZEL_RBE_NODES, "evaluator-v2": _EVALUATOR_NODES}
     for pool in pools:
-        want = (
-            _BAZEL_RBE_NODES
-            if pool["metadata"]["name"] == "bazel-rbe"
-            else _AGENT_NODES
-        )
+        want = special.get(pool["metadata"]["name"], _AGENT_NODES)
         assert pool["spec"]["template"]["nodeAffinity"] == want
     # The control plane of Substrate stays on any node. So does the atelet:
     # Substrate terminates an actor through the atelet on the node that last
@@ -983,6 +1002,7 @@ _V2_SYSTRAP_POOLS = (
     ("substrate-coder-v2-systrap", "coder-v2-systrap"),
     ("substrate-reviewer-v2-systrap", "reviewer-v2-systrap"),
     ("substrate-orchestrator-v2", "orchestrator-v2"),
+    ("substrate-evaluator-v2", "evaluator-v2"),
 )
 _CODE_RUNNER_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/"
@@ -1045,7 +1065,7 @@ _FORK_OBJECTS = {
     ("Job", "ate-system", "code-runner-provision-13"),
     ("CiliumNetworkPolicy", "ate-system", "factory-v2-fork-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-factory-v2-fork-provision"),
-    ("Job", "ate-system", "factory-v2-fork-provision-33"),
+    ("Job", "ate-system", "factory-v2-fork-provision-34"),
 }
 _GVISOR_DEFAULT = "sandboxconfig.ate.dev/is-class-default"
 
@@ -1514,7 +1534,7 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
         ("gvisor-fork-conformance-9", _CONFORMANCE_CLI_TAG),
         ("code-runner-provision-12", _FORK_TAG),
         ("code-runner-provision-13", _FORK_TAG),
-        ("factory-v2-fork-provision-33", _FORK_TAG),
+        ("factory-v2-fork-provision-34", _FORK_TAG),
     ):
         job = _one(docs, "Job", job_name)
         (cli,) = [

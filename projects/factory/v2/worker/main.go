@@ -31,6 +31,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/census"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/experiment"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/intsec"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/payloadguard"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
@@ -366,6 +367,7 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 			authorActs.Quota = &liveBrokerQuotaClient{BaseURL: base, TokenFile: cfg.BrokerTokenFile}
 		}
 		w.RegisterActivity(authorActs)
+		w.RegisterActivity(&experiment.Activities{Artifacts: authorActs.Artifacts, Runner: &liveEvaluatorRunner{Temporal: temporalClient}})
 		w.RegisterActivity(buildAuthorApplyPassActivities(cfg, temporalClient, meter))
 		w.RegisterActivity(runnerActs.ExecuteScheduledPass)
 	case roles.RoleReviewApply:

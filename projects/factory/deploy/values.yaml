@@ -172,6 +172,8 @@ v2:
     ownedPools:
       - poolNamespace: substrate-orchestrator-v2
         pool: orchestrator-v2
+      - poolNamespace: substrate-evaluator-v2
+        pool: evaluator-v2
       - poolNamespace: substrate-coder-v2-systrap
         pool: coder-v2-systrap
       - poolNamespace: substrate-reviewer-v2-systrap
@@ -252,6 +254,12 @@ v2:
         - atespace: factory-r-homelab-factory-orchestrator
           poolNamespace: substrate-orchestrator-v2
           pool: orchestrator-v2
+          spare: 0
+        # No entry in broker.allowedAtespaces or sessionMesh.allowedAtespaces:
+        # an evaluator holds no credential (RFC 4, OPT-1).
+        - atespace: factory-r-homelab-evaluator
+          poolNamespace: substrate-evaluator-v2
+          pool: evaluator-v2
           spare: 0
         - atespace: pilot-systrap
           poolNamespace: substrate-pilot-systrap
