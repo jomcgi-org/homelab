@@ -16,6 +16,7 @@ import (
 	"time"
 
 	meshv1 "github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
+	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/pgtest"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -266,6 +267,9 @@ func TestPostgresBudgetValidation(t *testing.T) {
 		"below a work item": allocate("x", fastItem, fastItem+"/wi=2", 1),
 		"nested feature":    allocate("x", featureA, featureA+"/feature=B", 1),
 		"unknown kind":      allocate("x", testPool, testPool+"/team=x", 1),
+		"exp in a feature":  allocate("x", featureA, featureA+"/exp=1", 1),
+		"item in an exp":    allocate("x", testPool+"/exp=1", testPool+"/exp=1/wi=1", 1),
+		"explorer alone":    allocate("x", testPool, testPool+"/explorer=e1", 1),
 		"empty name":        allocate("x", testPool, testPool+"/wi=", 1),
 		"line end":          allocate("x", testPool, fastItem+"\n", 1),
 		"from the tenant":   allocate("x", "tenant=t1", testPool, 1),
@@ -758,10 +762,21 @@ func TestPostgresEnvelopeRaces(t *testing.T) {
 func TestTurnEnvelope(t *testing.T) {
 	const turn = "feature-HOME-HOME-2793-12345678-t1"
 	for id, want := range map[string]struct {
-		feature, item string
-		denied        bool
+		feature, item, exp, explorer string
+		denied                       bool
 	}{
 		turn:                                       {},
+		turn + ".exp.HOME-2900":                    {exp: "HOME-2900"},
+		turn + ".exp.HOME-2900.explorer.e2":        {exp: "HOME-2900", explorer: "e2"},
+		turn + ".exp.":                             {denied: true},
+		turn + ".exp.HOME-0":                       {denied: true},
+		turn + ".exp.HOME-1.explorer.":             {denied: true},
+		turn + ".exp.HOME-1.explorer.e0":           {denied: true},
+		turn + ".exp.HOME-1.explorer.e1.x":         {denied: true},
+		turn + ".exp.HOME-1.wi.HOME-2":             {denied: true},
+		turn + ".exp.HOME-1.feature.HOME-2":        {denied: true},
+		turn + ".feature.HOME-1.exp.HOME-2":        {denied: true},
+		turn + ".wi.HOME-1.exp.HOME-2":             {denied: true},
 		turn + ".wi.HOME-2795":                     {item: "HOME-2795"},
 		turn + ".feature.HOME-2793":                {feature: "HOME-2793"},
 		turn + ".feature.HOME-2793.wi.HOME-2794":   {feature: "HOME-2793", item: "HOME-2794"},
@@ -784,9 +799,9 @@ func TestTurnEnvelope(t *testing.T) {
 		turn + ".feature.HOME-1.x.wi.HOME-2":       {denied: true},
 		turn + ".feature.HOME-1.wi.HOME-2.trailer": {denied: true},
 	} {
-		feature, item, err := turnEnvelope(id)
-		if feature != want.feature || item != want.item || (err != nil) != want.denied {
-			t.Errorf("turnEnvelope(%q) = %q, %q, %v, want %+v", id, feature, item, err, want)
+		got, err := turnEnvelope(id)
+		if got != (envelopeKeys{want.feature, want.item, want.exp, want.explorer}) || (err != nil) != want.denied {
+			t.Errorf("turnEnvelope(%q) = %+v, %v, want %+v", id, got, err, want)
 		}
 	}
 }
@@ -794,11 +809,11 @@ func TestTurnEnvelope(t *testing.T) {
 func TestGrantEnvelopeMatchesSignedSubjects(t *testing.T) {
 	token := testClaims()
 	token.Subjects = append(token.Subjects, chargeSubject{Kind: "feature", ID: "HOME-2793"}, chargeSubject{Kind: "wi", ID: "HOME-2794"})
-	if feature, item, err := grantEnvelope("t.feature.HOME-2793.wi.HOME-2794", &token); err != nil || feature != "" || item != "" {
-		t.Fatalf("same envelope: %q, %q, %v", feature, item, err)
+	if keys, err := grantEnvelope("t.feature.HOME-2793.wi.HOME-2794", &token); err != nil || keys != (envelopeKeys{}) {
+		t.Fatalf("same envelope: %+v, %v", keys, err)
 	}
-	for _, id := range []string{"t.wi.HOME-2794", "t.feature.HOME-2793", "t.feature.HOME-2795.wi.HOME-2794"} {
-		_, _, err := grantEnvelope(id, &token)
+	for _, id := range []string{"t.wi.HOME-2794", "t.feature.HOME-2793", "t.feature.HOME-2795.wi.HOME-2794", "t.exp.HOME-2794"} {
+		_, err := grantEnvelope(id, &token)
 		code(t, err, codes.PermissionDenied)
 	}
 }
@@ -808,12 +823,15 @@ func TestPostgresGrantChargesEnvelope(t *testing.T) {
 		feature = testPool + "/feature=HOME-2793"
 		child   = feature + "/wi=HOME-2794"
 		item    = testPool + "/wi=HOME-2795"
+		exp     = testPool + "/exp=HOME-2900"
 	)
 	for turn, tc := range map[string]struct{ parent, path string }{
 		"wi-HOME-HOME-2795-12345678-t1.wi.HOME-2795":                   {testPool, item},
 		"prepush-HOME-HOME-2795-12345678-t1-r1.wi.HOME-2795":           {testPool, item},
 		"feature-HOME-HOME-2793-12345678-t1.feature.HOME-2793":         {testPool, feature},
 		"wi-HOME-HOME-2794-12345678-t1.feature.HOME-2793.wi.HOME-2794": {feature, child},
+		"exp-HOME-HOME-2900-12345678-t1.exp.HOME-2900":                 {testPool, exp},
+		"exp-HOME-HOME-2900-12345678-e2-t1.exp.HOME-2900.explorer.e2":  {exp, exp + "/explorer=e2"},
 	} {
 		t.Run(turn, func(t *testing.T) {
 			f := newEnvelopeFixture(t)
@@ -1018,5 +1036,48 @@ func TestRefusedAccount(t *testing.T) {
 	}
 	if got := refusedGrant("a reason of a later migration"); got != refusedOther {
 		t.Errorf("unknown reason is %q", got)
+	}
+}
+
+// The units of an experiment move between its explorers and return to the pool.
+func TestPostgresExperimentEnvelopes(t *testing.T) {
+	const (
+		exp = testPool + "/exp=HOME-2900"
+		e1  = exp + "/explorer=e1"
+		e2  = exp + "/explorer=e2"
+	)
+	f := newEnvelopeFixture(t)
+	b, ctx := f.replica(), t.Context()
+	for _, q := range []*meshv1.AllocateRequest{
+		allocate("exp", testPool, exp, 100), allocate("e1", exp, e1, 40), allocate("e2", exp, e2, 40),
+	} {
+		_, err := b.Allocate(ctx, q)
+		code(t, err, codes.OK)
+	}
+	_, err := b.Allocate(ctx, allocate("e3", exp, exp+"/explorer=e3", 40))
+	code(t, err, codes.ResourceExhausted)
+	_, err = b.Transfer(ctx, transfer("top-up", exp, e2, 20))
+	code(t, err, codes.OK)
+	f.want(t, map[string]envelope{testPool: {1000, 0, 100}, exp: {100, 0, 100}, e1: {40, 0, 0}, e2: {60, 0, 0}})
+	for _, path := range []string{e1, e2, exp} {
+		_, err := b.Reclaim(ctx, reclaim("end"+path[len(path)-2:], path))
+		code(t, err, codes.OK)
+	}
+	f.want(t, map[string]envelope{testPool: {1000, 0, 0}, exp: {}, e1: {}, e2: {}})
+}
+
+// The migrations and schema.sql must define the same function.
+func TestPostgresBudgetFunctionMatchesSchema(t *testing.T) {
+	db, err := sql.Open("postgres", pgtest.NewDB(t)) // has only the migrations
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var body string
+	if err := db.QueryRow(`SELECT prosrc FROM pg_proc WHERE proname='mesh_meter_move_budget'`).Scan(&body); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(schema, "AS $$"+body+"$$;") {
+		t.Fatal("the last migration of mesh_meter_move_budget is not the text of schema.sql")
 	}
 }
