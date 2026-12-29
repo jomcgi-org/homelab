@@ -10,7 +10,11 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
-exports_files(["mix.exs"])
+exports_files([
+    "mix.exs",
+    # The Rust side of the warm path runs the same requests.
+    "test/support/fast_path_conformance.json",
+])
 
 # Compile the Hex dependencies once. Keep lib/, config/ and test/ out of the
 # inputs, so that a code change reuses the result.
@@ -60,6 +64,8 @@ _SERIAL_TESTS = [
 ]
 
 # A new test file goes to the "async" shard. mix_exunit_test checks the split.
+# envoy_module_e2e_test uses modules of stream_proxy_test and meter_service_test,
+# so keep the three in one shard.
 _SHARDS = {
     "async": glob(
         ["test/**/*_test.exs"],
@@ -79,6 +85,7 @@ _SHARDS = {
             "//projects/session-mesh/adapters/kubernetes:kubernetes-adapter",
             "//projects/session-mesh/adapters/meter:meter-adapter",
             "//projects/session-mesh/adapters/substrate:substrate-adapter",
+            "//projects/session-mesh/envoy-module:libmesh_envoy",
             "//projects/session-mesh/proto/mesh/v1:elixir_srcs",
             "@elixir_1_18_4//:bin/elixir",
             "@elixir_1_18_4//:elixir",
@@ -94,6 +101,7 @@ _SHARDS = {
               "case $$f in */bin/initdb) export POSTGRES_BIN_DIR=\"$$PWD/$${f%/initdb}\"; break;; esac; done; " +
               "test -x \"$$POSTGRES_BIN_DIR/postgres\"; " +
               "ENVOY_BIN=\"$$PWD/$(location @envoy_proxy_test_bin//:binary)\" " +
+              "ENVOY_MODULE_DIR=\"$$PWD/$$(dirname $(location //projects/session-mesh/envoy-module:libmesh_envoy))\" " +
               "SUBSTRATE_ADAPTER_BIN=\"$$PWD/$(location //projects/session-mesh/adapters/substrate:substrate-adapter)\" " +
               "KUBERNETES_ADAPTER_BIN=\"$$PWD/$(location //projects/session-mesh/adapters/kubernetes:kubernetes-adapter)\" " +
               "METER_ADAPTER_BIN=\"$$PWD/$(location //projects/session-mesh/adapters/meter:meter-adapter)\" " +

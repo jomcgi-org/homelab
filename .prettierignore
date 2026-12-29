@@ -56,3 +56,7 @@ projects/shared/design-system/tokens/**
 # the script never changes, so a formatter must not change these.
 projects/factory/discord/libs/house/house-3.*
 projects/factory/discord/artifacts/house-3/**
+
+# Each line is one request, one route or one principal of the conformance test.
+# Prettier would give each header its own lines.
+projects/session-mesh/control/test/support/fast_path_conformance.json

@@ -139,6 +139,32 @@ wedges:
         limits:
           cpu: 500m
           memory: 256Mi
+      # Envoy carries the streams itself, with libmesh_envoy.so. Mesh.StreamProxy
+      # then gets none.
+      dynamicModule:
+        enabled: false
+        # The module decides warm requests itself and asks the control plane about
+        # the others. A warm request does not count against the rate limit of its
+        # address. With false, Envoy asks the control plane about each request, and
+        # a changed policy cuts every open stream.
+        fastPath: true
+        # Envoy and the module for its ABI. This replaces the image above.
+        image:
+          repository: ghcr.io/jomcgi-org/ate-mesh-envoy
+          tag: "0.1.0"
+          # The published chart gets its repository and digest from the image build.
+          digest: ""
+          pullPolicy: IfNotPresent
+        # The two containers share its directory.
+        controlSocket: "/run/mesh-envoy/control.sock"
+        # One upstream router for all sandboxes. Without it, Envoy connects to the
+        # address in the URL of each sandbox.
+        upstreamClusterAddress: ""
+        # null: 443 with upstreamTls.enabled, and 80 without it.
+        upstreamClusterPort: null
+        # How long Envoy keeps the socket of a cut HTTP/1.1 client. Zero would
+        # leave a client that stopped reading connected.
+        delayedCloseTimeout: "0.1s"
 extensions:
   rateLease: { enabled: false, refreshMs: 5000, ttlMs: 20000 }
   # Each frontend keeps local ETS state. Extra replicas do not share it.

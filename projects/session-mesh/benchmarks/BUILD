@@ -40,6 +40,35 @@ go_test(
     embed = [":bench_lib"],
 )
 
+go_test(
+    name = "loopback_test",
+    size = "medium",
+    srcs = ["loopback_test.go"],
+    # The measured numbers are in the log of a passing run too.
+    args = ["-test.v"],
+    data = [
+        "//projects/session-mesh/control:release_tar",
+        "//projects/session-mesh/deploy/bench/chart:baseline.yaml",
+        "//projects/session-mesh/envoy-module:libmesh_envoy",
+        "@envoy_proxy_test_bin//:binary",
+        "@otp_ubuntu2204_amd64//:Install",
+        "@otp_ubuntu2204_amd64//:otp",
+    ],
+    embed = [":bench_lib"],
+    env = {
+        "BASELINE": "$(rootpath //projects/session-mesh/deploy/bench/chart:baseline.yaml)",
+        "ENVOY_BINARY": "$(rootpath @envoy_proxy_test_bin//:binary)",
+        "MESH_MODULE": "$(rootpath //projects/session-mesh/envoy-module:libmesh_envoy)",
+        "OTP_INSTALL": "$(rootpath @otp_ubuntu2204_amd64//:Install)",
+        "RELEASE_TAR": "$(rootpath //projects/session-mesh/control:release_tar)",
+    },
+    rundir = ".",
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
 sh_test(
     name = "release_test",
     size = "medium",

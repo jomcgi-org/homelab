@@ -409,5 +409,24 @@
     ],
     "spec": "projects/session-mesh/specs/spend_conservation/spend_conservation.tla",
     "simulation": "projects/session-mesh/control/test/mesh/meter_budget_race_test.exs"
+  },
+  {
+    "name": "Session mesh stream admission and cuts",
+    "owner_paths": [
+      "projects/session-mesh/control/lib/mesh/stream_proxy.ex",
+      "projects/session-mesh/envoy-module/src/state.rs"
+    ],
+    "spec": "projects/session-mesh/specs/stream_cut/stream_cut.tla",
+    "simulation": "projects/session-mesh/envoy-module/src/state_test.rs"
+  },
+  {
+    "name": "Session mesh warm path and policy reload",
+    "owner_paths": [
+      "projects/session-mesh/control/lib/mesh/ingress/envoy_control.ex",
+      "projects/session-mesh/envoy-module/src/fast_path.rs",
+      "projects/session-mesh/envoy-module/src/state.rs"
+    ],
+    "spec": "projects/session-mesh/specs/stream_cut/warm_fast_path.tla",
+    "simulation": "projects/session-mesh/envoy-module/src/state_loom_test.rs"
   }
 ]

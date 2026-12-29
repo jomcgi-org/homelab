@@ -1,7 +1,7 @@
 defmodule Mesh.Router do
   use Plug.Router
   alias Mesh.{Audit, MCP, Metrics, Policy, Principal, Runtime, RouteSync, Session, SessionSup, StreamProxy}
-  alias Mesh.Ingress.{Browser, ExtAuthz, Headers, Hostname, Launcher, LaunchPage, Login, WakeGate}
+  alias Mesh.Ingress.{Browser, EnvoyControl, ExtAuthz, Headers, Hostname, Launcher, LaunchPage, Login, WakeGate}
   alias Mesh.Meter.{Mint, Service}
 
   # The body of a named route. An upstream URL is not a field: the endpoint is a
@@ -26,9 +26,22 @@ defmodule Mesh.Router do
   end
 
   get "/readyz" do
-    if draining?(conn.private.mesh),
-      do: json(conn, {503, %{status: "draining"}}),
-      else: json(conn, {200, %{status: "ok"}})
+    opts = conn.private.mesh
+
+    cond do
+      draining?(opts) -> json(conn, {503, %{status: "draining"}})
+      not envoy_ready?(opts) -> json(conn, {503, %{status: "lease_unavailable"}})
+      true -> json(conn, {200, %{status: "ok"}})
+    end
+  end
+
+  # Without a lease, the Envoy of this pod answers 503 to every request. Never
+  # check it in /healthz: a restart does not bring the lease back.
+  defp envoy_ready?(opts) do
+    not EnvoyControl.enabled?(opts) or
+      EnvoyControl.lease_valid?(opts[:envoy_control] || EnvoyControl)
+  catch
+    :exit, _ -> false
   end
 
   defp draining?(opts) do
@@ -545,22 +558,17 @@ defmodule Mesh.Router do
 
     case ExtAuthz.check(request, opts) do
       {:allow, decision} ->
-        case StreamProxy.grant(request, decision, opts) do
-          :ok ->
-            conn
-            |> merge_resp_headers(decision.set_headers ++ decision.response_headers)
-            |> send_resp(200, "")
-
-          :expired ->
-            send_resp(conn, 503, "lease expired")
+        case grant(request, decision, opts) do
+          {:ok, headers} -> conn |> merge_resp_headers(headers) |> send_resp(200, "")
+          refused -> refuse_grant(conn, refused)
         end
 
       # HTTP ext_authz treats a 200 challenge as an allow and discards
       # its body. Forward a single-use response, never an upstream grant.
       {:deny, %{status: 200} = denial} ->
-        case StreamProxy.challenge(request, denial, opts) do
-          {:ok, handle} -> conn |> put_resp_header("x-mesh-charge-handle", handle) |> deny(denial)
-          :expired -> send_resp(conn, 503, "lease expired")
+        case challenge(conn, request, denial, opts) do
+          %Plug.Conn{} = conn -> conn
+          refused -> refuse_grant(conn, refused)
         end
 
       {:deny, denial} ->
@@ -625,6 +633,45 @@ defmodule Mesh.Router do
       _ -> send_resp(conn, 404, "")
     end
   end
+
+  # The response headers that make Envoy let the request through. With the
+  # opt-in module, a signed grant replaces the one that StreamProxy keeps.
+  defp grant(request, decision, opts) do
+    if EnvoyControl.enabled?(opts) do
+      with {:ok, grant} <- EnvoyControl.mint_grant(request, decision, opts) do
+        # The module sets the response headers itself. No proxy after Envoy
+        # removes the credentials of the caller, so Envoy must.
+        set = List.keydelete(decision.set_headers, "cookie", 0)
+        {:ok, [{"x-mesh-envoy-grant", grant} | remove(decision)] ++ set}
+      end
+    else
+      with :ok <- StreamProxy.grant(request, decision, opts),
+           do: {:ok, decision.set_headers ++ decision.response_headers}
+    end
+  end
+
+  # Envoy removes these after it sets the others. The module strips the mesh
+  # cookies, because ext_authz can join several Cookie fields into one text.
+  defp remove(%{remove_headers: names, set_headers: set}) do
+    case Enum.reject(names, &(&1 == "cookie" or List.keymember?(set, &1, 0))) do
+      [] -> []
+      names -> [{"x-envoy-auth-headers-to-remove", Enum.join(names, ",")}]
+    end
+  end
+
+  defp challenge(conn, request, denial, opts) do
+    if EnvoyControl.enabled?(opts) do
+      with {:ok, grant} <- EnvoyControl.mint_challenge(request, denial, opts),
+           do: conn |> put_resp_header("x-mesh-envoy-grant", grant) |> send_resp(200, "")
+    else
+      with {:ok, handle} <- StreamProxy.challenge(request, denial, opts),
+           do: conn |> put_resp_header("x-mesh-charge-handle", handle) |> deny(denial)
+    end
+  end
+
+  defp refuse_grant(conn, :expired), do: send_resp(conn, 503, "lease expired")
+  defp refuse_grant(conn, :revoked), do: send_resp(conn, 404, "not found")
+  defp refuse_grant(conn, :invalid), do: send_resp(conn, 400, "bad request")
 
   defp route_handoff(conn, handoff, opts) do
     lookup = Keyword.merge(opts, tenant_id: handoff.tenant_id, shard: handoff.shard)

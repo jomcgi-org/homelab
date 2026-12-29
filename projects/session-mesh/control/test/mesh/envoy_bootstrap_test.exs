@@ -100,4 +100,172 @@ defmodule Mesh.Ingress.EnvoyBootstrapTest do
     assert proxy["route"]["timeout"] == "0s"
     assert proxy["route"]["upgrade_configs"] == [%{"upgrade_type" => "websocket"}]
   end
+
+  describe "with the Envoy module" do
+    defp module(change \\ []) do
+      [envoy_module: [control_socket: "/run/mesh/control.sock"] ++ change, port: 8080]
+    end
+
+    defp read(opts) do
+      {:ok, bootstrap} = YamlElixir.read_from_string(EnvoyBootstrap.yaml(opts))
+      [%{"filter_chains" => [%{"filters" => [%{"typed_config" => manager}]}]}] =
+        bootstrap["static_resources"]["listeners"]
+
+      [%{"routes" => routes}] = manager["route_config"]["virtual_hosts"]
+      [%{"name" => "mesh_control"} | clusters] = bootstrap["static_resources"]["clusters"]
+      {bootstrap, manager, Enum.split(routes, 3), clusters}
+    end
+
+    defp http(cluster) do
+      cluster["typed_extension_protocol_options"]["envoy.extensions.upstreams.http.v3.HttpProtocolOptions"]
+    end
+
+    test "the module is the only filter before the router" do
+      {_, manager, {own, routes}, clusters} = read(module(upstream_target_header: "ate-target"))
+      assert ["mesh_stream_proxy", "envoy.filters.http.router"] == Enum.map(manager["http_filters"], & &1["name"])
+      filter = hd(manager["http_filters"])["typed_config"]
+
+      assert Jason.decode!(filter["filter_config"]["value"]) ==
+               %{"fast_path" => true, "control_cluster" => "mesh_control", "upstream_target_header" => "ate-target"}
+
+      # The module asks this cluster, and Envoy refuses a setting of a filter that
+      # does not exist.
+      refute EnvoyBootstrap.yaml(module()) =~ "ext_authz.v3"
+
+      for route <- own do
+        assert "/.mesh/" <> _ = route["match"]["prefix"]
+        assert %{"mesh_stream_proxy" => %{"disabled" => true}} = route["typed_per_filter_config"]
+        assert map_size(route["typed_per_filter_config"]) == 1
+      end
+
+      # Nothing else depends on the warm path.
+      {_, thin, {_, thin_routes}, thin_clusters} =
+        read(module(fast_path: false, upstream_target_header: "ate-target"))
+
+      assert {routes, clusters} == {thin_routes, thin_clusters}
+      assert Map.drop(manager, ["http_filters", "route_config"]) == Map.drop(thin, ["http_filters", "route_config"])
+    end
+
+    test "without the warm path, the filter runs between ext_authz and the router" do
+      {bootstrap, manager, {own, routes}, clusters} =
+        read(module(fast_path: false, control_uid: 1000, upstream_target_header: "ate-target"))
+
+      library = %{"name" => "mesh_envoy", "do_not_close" => true}
+
+      assert [%{"name" => "envoy.bootstrap.dynamic_modules", "typed_config" => extension}] =
+               bootstrap["bootstrap_extensions"]
+
+      assert extension["dynamic_module_config"] == library
+      assert extension["extension_name"] == "mesh_control"
+
+      assert extension["extension_config"]["value"] ==
+               %{"control_socket" => "/run/mesh/control.sock", "control_uid" => 1000}
+
+      assert manager["delayed_close_timeout"] == "0.1s"
+
+      assert ["envoy.filters.http.ext_authz", "mesh_stream_proxy", "envoy.filters.http.router"] ==
+               Enum.map(manager["http_filters"], & &1["name"])
+
+      filter = Enum.at(manager["http_filters"], 1)["typed_config"]
+      assert filter["dynamic_module_config"] == library
+      assert Jason.decode!(filter["filter_config"]["value"]) == %{"upstream_target_header" => "ate-target"}
+
+      response = hd(manager["http_filters"])["typed_config"]["http_service"]["authorization_response"]
+      assert %{"exact" => "x-mesh-envoy-grant"} in response["allowed_upstream_headers"]["patterns"]
+      refute %{"exact" => "cookie"} in response["allowed_upstream_headers"]["patterns"]
+
+      for route <- own do
+        assert "/.mesh/" <> _ = route["match"]["prefix"]
+        assert route["typed_per_filter_config"]["mesh_stream_proxy"]["disabled"] == true
+        assert route["typed_per_filter_config"]["envoy.filters.http.ext_authz"]["disabled"] == true
+      end
+
+      # A plaintext sandbox gets HTTP/2 only for gRPC.
+      assert [
+               %{"match" => %{"prefix" => "/", "grpc" => %{}}, "route" => %{"cluster" => "mesh_original_dst_h2"}},
+               %{"match" => %{"prefix" => "/"} = every, "route" => %{"cluster" => "mesh_original_dst", "timeout" => "0s"}}
+             ] = routes
+
+      assert map_size(every) == 1
+      refute Enum.any?(routes, & &1["typed_per_filter_config"])
+      assert ["mesh_original_dst", "mesh_original_dst_h2"] == Enum.map(clusters, & &1["name"])
+
+      for cluster <- clusters do
+        assert cluster["type"] == "ORIGINAL_DST" and cluster["lb_policy"] == "CLUSTER_PROVIDED"
+        assert cluster["original_dst_lb_config"] == %{"use_http_header" => true}
+        assert http(cluster)["common_http_protocol_options"] == %{"max_requests_per_connection" => 1}
+        refute cluster["transport_socket"]
+      end
+
+      assert EnvoyBootstrap.secrets(module()) == []
+      assert EnvoyBootstrap.secrets([]) == []
+      {_, manager, _, _} = read(module(delayed_close_timeout: "0.2s"))
+      assert manager["delayed_close_timeout"] == "0.2s"
+    end
+
+    test "a shared router gets verified TLS, HTTP/2 and rotated files" do
+      tls = %{ca_file: "/ca/ca.crt", cert_file: "/cert/bundle.pem", key_file: nil, server_name: nil}
+      opts = module(upstream_cluster_address: "router.example", upstream_tls: tls)
+      {_, _, {_, routes}, [either, h1]} = read(opts)
+
+      assert [%{"route" => %{"cluster" => "mesh_upstream_cluster_h1"}, "match" => websocket}, %{"route" => %{"cluster" => "mesh_upstream_cluster"}}] = routes
+      assert [%{"name" => "upgrade"}] = websocket["headers"]
+      assert %{"http2_protocol_options" => _} = http(either)["auto_config"]
+      assert http(h1)["explicit_http_config"] == %{"http_protocol_options" => %{}}
+
+      for cluster <- [either, h1] do
+        assert cluster["type"] == "LOGICAL_DNS"
+        assert [%{"lb_endpoints" => [lb]}] = cluster["load_assignment"]["endpoints"]
+        assert lb["endpoint"]["address"]["socket_address"] == %{"address" => "router.example", "port_value" => 443}
+        context = cluster["transport_socket"]["typed_config"]
+        assert context["sni"] == "router.example"
+        common = context["common_tls_context"]
+        assert common["validation_context_sds_secret_config"]["name"] == "mesh_upstream_ca"
+        assert [%{"name" => "mesh_upstream_cert"}] = common["tls_certificate_sds_secret_configs"]
+      end
+
+      secrets = Map.new(EnvoyBootstrap.secrets(opts), fn {path, yaml} -> {path, Jason.decode!(yaml)["resources"]} end)
+      assert %{"/etc/envoy/mesh_upstream_ca.yaml" => [ca], "/etc/envoy/mesh_upstream_cert.yaml" => [cert]} = secrets
+
+      assert ca["validation_context"] == %{
+               "trusted_ca" => %{"filename" => "/ca/ca.crt"},
+               "watched_directory" => %{"path" => "/ca"},
+               "match_typed_subject_alt_names" => [
+                 %{"san_type" => "DNS", "matcher" => %{"exact" => "router.example"}}
+               ]
+             }
+
+      assert cert["tls_certificate"] == %{
+               "certificate_chain" => %{"filename" => "/cert/bundle.pem"},
+               "private_key" => %{"filename" => "/cert/bundle.pem"},
+               "watched_directory" => %{"path" => "/cert"}
+             }
+
+      # Without a client certificate, and with an address.
+      opts =
+        module(
+          upstream_cluster_address: "192.0.2.1",
+          upstream_cluster_port: 8443,
+          upstream_tls: %{ca_file: "/ca/ca.crt"}
+        )
+
+      {_, _, _, [cluster, _]} = read(opts)
+      assert cluster["type"] == "STATIC"
+      refute cluster["transport_socket"]["typed_config"]["sni"]
+      assert [{_, ca}] = EnvoyBootstrap.secrets(opts)
+      assert ca =~ "IP_ADDRESS"
+    end
+
+    test "an incomplete module fails before Envoy starts" do
+      tls = %{ca_file: "/ca", cert_file: nil, key_file: nil, server_name: nil}
+
+      for {options, message} <- [
+            {[envoy_module: []], "control_socket"},
+            {module(upstream_tls: tls), "server_name"},
+            {module(upstream_tls: %{cert_file: "/crt"}, upstream_cluster_address: "a"), "ca_file"}
+          ] do
+        assert_raise ArgumentError, ~r/#{message}/, fn -> EnvoyBootstrap.yaml(options) end
+      end
+    end
+  end
 end

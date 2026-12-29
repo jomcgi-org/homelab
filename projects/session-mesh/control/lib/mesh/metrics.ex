@@ -6,6 +6,7 @@ defmodule Mesh.Metrics do
   """
   use GenServer
   alias Mesh.{Policy, RouteSync, SessionSup, StreamProxy}
+  alias Mesh.Ingress.EnvoyControl
 
   @metrics %{
     session_mesh_sessions_active: {:gauge, [], "Sessions on this node."},
@@ -18,6 +19,8 @@ defmodule Mesh.Metrics do
     session_mesh_stream_proxy_active_streams: {:gauge, [], "Open proxy streams."},
     session_mesh_stream_proxy_revocations_total:
       {:counter, [:reason], "Proxy streams cut by revocation or lease expiry."},
+    session_mesh_envoy_lease_valid:
+      {:gauge, [], "One when Envoy has a lease. Absent without the Envoy module."},
     session_mesh_revocation_cut_ms: {:histogram, [], "Time to cut revoked streams in milliseconds."},
     session_mesh_idp_propagation_lag_ms:
       {:gauge, [], "Last identity provider propagation lag in milliseconds."},
@@ -199,11 +202,15 @@ defmodule Mesh.Metrics do
 
   @spec render(keyword()) :: String.t()
   def render(opts \\ []) do
-    rows = snapshot(table(opts))
+    # First: this also collects the cuts that Envoy did not report yet.
     gauges = if live = opts[:live], do: live_gauges(live), else: %{}
+    rows = snapshot(table(opts))
 
     @metrics
     |> Enum.sort()
+    |> Enum.filter(fn {metric, _} ->
+      metric != :session_mesh_envoy_lease_valid or is_map_key(gauges, metric)
+    end)
     |> Enum.map_join(fn {metric, {type, keys, help}} ->
       header = "# HELP #{metric} #{help}\n# TYPE #{metric} #{type}\n"
 
@@ -225,13 +232,29 @@ defmodule Mesh.Metrics do
   end
 
   defp live_gauges(opts) do
-    %{
+    Map.merge(stream_gauges(EnvoyControl.enabled?(opts), opts), %{
       session_mesh_policy_version: read(fn -> Policy.version(opts) end),
       session_mesh_sessions_active: read(fn -> length(SessionSup.local_sessions(opts)) end),
-      session_mesh_stream_proxy_active_streams:
-        read(fn -> StreamProxy.active_stream_count(opts[:stream_proxy] || StreamProxy) end),
       session_mesh_idp_propagation_lag_ms:
         read(fn -> RouteSync.idp_lag_ms(route_table: opts[:route_table] || :mesh_route_sync) end)
+    })
+  end
+
+  defp stream_gauges(true, opts) do
+    control = opts[:envoy_control] || EnvoyControl
+
+    %{
+      session_mesh_stream_proxy_active_streams:
+        read(fn -> EnvoyControl.active_stream_count(control) end),
+      session_mesh_envoy_lease_valid:
+        read(fn -> if EnvoyControl.lease_valid?(control), do: 1, else: 0 end)
+    }
+  end
+
+  defp stream_gauges(false, opts) do
+    %{
+      session_mesh_stream_proxy_active_streams:
+        read(fn -> StreamProxy.active_stream_count(opts[:stream_proxy] || StreamProxy) end)
     }
   end
 

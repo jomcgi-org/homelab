@@ -42,6 +42,14 @@ render_crates.from_cargo(
 )
 use_repo(render_crates, "discord_render_crates")
 
+mesh_envoy_crates = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+mesh_envoy_crates.from_cargo(
+    name = "mesh_envoy_crates",
+    cargo_lockfile = "//projects/session-mesh/envoy-module:Cargo.lock",
+    manifests = ["//projects/session-mesh/envoy-module:Cargo.toml"],
+)
+use_repo(mesh_envoy_crates, "mesh_envoy_crates")
+
 bazel_dep(name = "rules_shell", version = "0.6.1")
 bazel_dep(name = "rules_oci", version = "2.2.6")
 bazel_dep(name = "rules_apko", version = "1.5.52")
@@ -628,6 +636,17 @@ oci.pull(
 )
 use_repo(oci, "pgvector_pg16", "pgvector_pg16_linux_amd64")
 
+# Base of the ate-mesh-envoy image. Keep it equal to the SDK of the module
+# (envoy_dynamic_modules_sdk) and to the sidecar image of the session-mesh chart.
+oci.pull(
+    name = "envoy_distroless",
+    digest = "sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded",
+    image = "docker.io/envoyproxy/envoy",
+    platforms = ["linux/amd64"],
+    tag = "distroless-v1.40.2",
+)
+use_repo(oci, "envoy_distroless", "envoy_distroless_linux_amd64")
+
 # Private Semgrep mandoline CLI: the one layer of ghcr.io/jomcgi/mandoline:0.27.1,
 # pinned by image digest. The package stays private; CI authenticates with its
 # GHCR login. Only //bazel/tools/mandoline can see the layer.
@@ -787,6 +806,30 @@ multiarch_http_file(
     amd64_sha256 = "1d64506e25c1844f146162ddb2ece7010fa4e784faddb40a079021491f1f03cc",
     amd64_url = "https://github.com/envoyproxy/envoy/releases/download/v1.40.2/envoy-1.40.2-linux-x86_64",
     binary_name = "envoy",
+)
+
+# Rust SDK for Envoy dynamic modules (projects/session-mesh/envoy-module). Keep
+# this version equal to envoy_proxy_test_bin: the ABI has no stability promise
+# across Envoy versions.
+http_archive(
+    name = "envoy_dynamic_modules_sdk",
+    build_file = "//projects/session-mesh/envoy-module:envoy_sdk.BUILD",
+    # The upstream BUILD files load macros of the Envoy workspace.
+    patch_cmds = ["find . -name BUILD -delete"],
+    sha256 = "5238e7c8accea26de78c89169945fd47478555852e4e1ae043ab7d13575ffa81",
+    strip_prefix = "envoy-1.40.2/source/extensions/dynamic_modules",
+    urls = ["https://github.com/envoyproxy/envoy/archive/refs/tags/v1.40.2.tar.gz"],
+)
+
+# libclang for the bindgen step of that SDK, from the PyPI wheel. It has no
+# clang program and no headers.
+http_archive(
+    name = "libclang_linux_amd64",
+    build_file_content = 'exports_files(["libclang.so"])',
+    sha256 = "c533091d8a3bbf7460a00cb6c1a71da93bffe148f172c7d03b1c31fbf8aa2a0b",
+    strip_prefix = "libclang-18.1.1.data/platlib/clang/native",
+    type = "zip",
+    urls = ["https://files.pythonhosted.org/packages/1d/fc/716c1e62e512ef1c160e7984a73a5fc7df45166f2ff3f254e71c58076f7c/libclang-18.1.1-py2.py3-none-manylinux2010_x86_64.whl"],
 )
 
 bazel_dep(name = "rules_pkg", version = "1.1.0")

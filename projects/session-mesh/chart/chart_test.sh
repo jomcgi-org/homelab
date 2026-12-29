@@ -540,6 +540,93 @@ plain_sidecar=$("$helm" template test "$chart" --show-only templates/statefulset
 [[ $(grep -c 'initContainers:' <<<"$plain_sidecar") == 1 ]]
 [[ $plain_sidecar == *'name: envoy-config'* && $plain_sidecar != *'name: distribution'$'\n'* ]]
 
+# The Envoy module is off by default, and nothing of it renders.
+[[ $sidecar != *envoy_module* && $sidecar != *fast_path* && $sidecar != *envoy-control* && $sidecar != *DYNAMIC_MODULES* && $sidecar != *ate-mesh-envoy* ]]
+module=wedges.ingress.envoySidecar.dynamicModule
+module_on=(--set wedges.ingress.enabled=true --set wedges.ingress.envoySidecar.enabled=true --set "$module.enabled=true")
+expect_failure 'dynamicModule.enabled requires wedges.ingress.envoySidecar.enabled' \
+	--set wedges.ingress.enabled=true --set "$module.enabled=true"
+expect_failure 'dynamicModule.enabled must be a boolean' "${module_on[@]}" --set-string "$module.enabled=false"
+expect_failure 'dynamicModule.fastPath must be a boolean' "${module_on[@]}" --set-string "$module.fastPath=false"
+expect_failure 'controlSocket must be an absolute path' "${module_on[@]}" --set "$module.controlSocket=/control.sock"
+expect_failure 'controlSocket must be an absolute path' "${module_on[@]}" --set-string "$module.controlSocket="
+# Mesh.Config accepts a socket path of 103 bytes and refuses 104.
+socket=$(printf '/run/mesh/%093d' 0)
+[[ ${#socket} == 103 ]]
+"$helm" template test "$chart" "${module_on[@]}" --set-string "$module.controlSocket=$socket" >/dev/null
+expect_failure 'controlSocket must have at most 103 bytes' "${module_on[@]}" --set-string "$module.controlSocket=${socket}0"
+for port in 0 65536 -1 http; do
+	expect_failure 'upstreamClusterPort must be from 1 to 65535' "${module_on[@]}" \
+		--set "$module.upstreamClusterAddress=router.example" --set "$module.upstreamClusterPort=$port"
+done
+expect_failure 'upstreamClusterPort must be from 1 to 65535' "${module_on[@]}" --set "$module.upstreamClusterPort=0"
+expect_failure 'needs upstreamTls.serverName or upstreamClusterAddress' "${module_on[@]}" \
+	--set wedges.ingress.upstreamTls.enabled=true --set wedges.ingress.upstreamTls.caSecretName=router-ca
+
+direct_module=$("$helm" template test "$chart" "${module_on[@]}")
+check_manifest "$direct_module"
+# The control plane and Envoy must agree on the warm path.
+[[ $(grep -Ec '^ +fast_path: true,?$' <<<"$direct_module") == 2 ]]
+thin_module=$("$helm" template test "$chart" "${module_on[@]}" --set "$module.fastPath=false")
+[[ $(grep -Ec '^ +fast_path: false,?$' <<<"$thin_module") == 2 && $thin_module != *'fast_path: true'* ]]
+for line in 'envoy_module:' 'control_socket: "/run/mesh-envoy/control.sock"' 'envoy_module: envoy_module,' \
+	'delayed_close_timeout: "0.1s"' 'EnvoyBootstrap.secrets(envoy_module: envoy_module)' \
+	'image: "ghcr.io/jomcgi-org/ate-mesh-envoy:0.1.0"'; do
+	[[ $direct_module == *"$line"* ]]
+done
+for line in upstream_cluster upstream_tls upstream_target_header upstream-ca upstream-cert docker.io/envoyproxy \
+	'proxy_port: 4001,'; do
+	[[ $direct_module != *"$line"* ]]
+done
+router_module=$("$helm" template test "$chart" "${module_on[@]}" --set-string "$module.image.digest=$digest" \
+	--set "$module.controlSocket=/run/other/mesh.sock" --set "$module.upstreamClusterAddress=router.example" \
+	--set "$module.upstreamClusterPort=8443" --set "$module.delayedCloseTimeout=0.2s" \
+	--set wedges.ingress.upstreamTargetHeader=X-Target-Actor --set wedges.ingress.upstreamTls.enabled=true \
+	--set wedges.ingress.upstreamTls.caSecretName=router-ca --set wedges.ingress.upstreamTls.clientSecretName=router-client)
+check_manifest "$router_module"
+# The control plane and Envoy get the same upstream.
+for line in 'control_socket: "/run/other/mesh.sock"' 'upstream_cluster_address: "router.example"' 'upstream_cluster_port: 8443'; do
+	[[ $(grep -Fc "$line" <<<"$router_module") == 2 ]]
+done
+# Without a port, the upstream TLS selects it. An explicit port wins.
+router_tls=(--set wedges.ingress.upstreamTls.enabled=true --set wedges.ingress.upstreamTls.caSecretName=router-ca)
+expect_port() {
+	local port=$1 manifest
+	shift
+	manifest=$("$helm" template test "$chart" "${module_on[@]}" --set "$module.upstreamClusterAddress=router.example" "$@")
+	[[ $(grep -c 'upstream_cluster_port:' <<<"$manifest") == 2 ]]
+	[[ $(grep -Ec "upstream_cluster_port: $port,?\$" <<<"$manifest") == 2 ]]
+}
+expect_port 80
+expect_port 443 "${router_tls[@]}"
+expect_port 80 --set-string "$module.upstreamClusterPort="
+expect_port 443 "${router_tls[@]}" --set-string "$module.upstreamClusterPort="
+expect_port 8443 --set "$module.upstreamClusterPort=8443"
+expect_port 8443 "${router_tls[@]}" --set "$module.upstreamClusterPort=8443"
+for line in 'upstream_target_header: "x-target-actor",' 'ca_file: "/var/run/mesh-upstream-ca/ca.crt",' \
+	'cert_file: "/var/run/mesh-upstream-cert/tls.crt",' 'key_file: "/var/run/mesh-upstream-cert/tls.key",' \
+	'delayed_close_timeout: "0.2s"' "image: \"ghcr.io/jomcgi-org/ate-mesh-envoy@$digest\""; do
+	[[ $router_module == *"$line"* ]]
+done
+if [[ -n ${YQ_BIN:-} ]]; then
+	envoy_mounts='select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "envoy") |
+		([.volumeMounts[] | .name + ":" + .mountPath] | join(" ")) == strenv(MOUNTS)'
+	MOUNTS="envoy-config:/etc/envoy envoy-control:/run/mesh-envoy" \
+		"$YQ_BIN" -e "$envoy_mounts" <<<"$direct_module" >/dev/null
+	MOUNTS="envoy-config:/etc/envoy envoy-control:/run/other upstream-ca:/var/run/mesh-upstream-ca upstream-cert:/var/run/mesh-upstream-cert" \
+		"$YQ_BIN" -e "$envoy_mounts" <<<"$router_module" >/dev/null
+	for manifest in "$direct_module" "$router_module"; do
+		"$YQ_BIN" -e 'select(.kind == "StatefulSet") | .spec.template.spec | (
+			(.containers[0].volumeMounts[] | select(.name == "envoy-control") | has("readOnly") | not) and
+			(.containers[1].volumeMounts | all_c(.readOnly == true)) and
+			(.containers[1].env | length) == 1 and
+			.containers[1].env[0].name == "ENVOY_DYNAMIC_MODULES_SEARCH_PATH" and
+			.containers[1].env[0].value == "/usr/lib/envoy" and
+			(.volumes[] | select(.name == "envoy-control") | has("emptyDir"))
+		)' <<<"$manifest" >/dev/null
+	done
+fi
+
 local_dev=$("$helm" template test "$chart" --set cluster.distributionTls.enabled=false \
 	--set-string replyKeys.secretName= --set extensions.meter.enabled=true --set extensions.meter.outbox.persistent=false)
 [[ $local_dev == *'name: outbox'* && $local_dev != *volumeClaimTemplates:* && $local_dev != *inet_tls* ]]
