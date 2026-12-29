@@ -53,6 +53,9 @@ type Places struct {
 type placeGuild struct {
 	server   Server
 	channels map[string]placeChannel
+	// deleted holds channel and thread IDs whose deletion was confirmed by
+	// CHANNEL_DELETE, THREAD_DELETE or Discord REST 404 Unknown Channel.
+	deleted map[string]struct{}
 	// everyone is the permissions of @everyone, the role of each member.
 	everyone string
 	// sent is whether the current gateway session has sent the server with
@@ -209,8 +212,10 @@ func (p *Places) Apply(event string, data json.RawMessage) {
 		}
 		if event == "CHANNEL_DELETE" || event == "THREAD_DELETE" {
 			delete(pg.channels, c.ID)
+			pg.markDeleted(c.ID)
 			return
 		}
+		delete(pg.deleted, c.ID)
 		pg.put(c)
 	}
 }
@@ -292,6 +297,7 @@ func (pg *placeGuild) put(c placeChannel) {
 	if _, ok := pg.channels[c.ID]; !ok && threadTypes[c.Type] && len(pg.channels) >= maxPlaceChannels {
 		return
 	}
+	delete(pg.deleted, c.ID)
 	pg.channels[c.ID] = placeChannel{
 		Channel:    Channel{ID: c.ID, Name: c.Name, Type: c.Type, ParentID: c.ParentID, LastMessageID: c.LastMessageID},
 		NSFW:       c.NSFW,
@@ -438,18 +444,46 @@ func (p *Places) turnScope(guildID, channelID string) (place turnplace.Place, sc
 	return place, scope, unknown
 }
 
+func (pg *placeGuild) markDeleted(channelID string) {
+	if channelID == "" {
+		return
+	}
+	if pg.deleted == nil {
+		pg.deleted = map[string]struct{}{}
+	}
+	if _, exists := pg.deleted[channelID]; !exists && len(pg.deleted) >= maxPlaceChannels {
+		return
+	}
+	pg.deleted[channelID] = struct{}{}
+}
+
+// markChannelDeleted records a REST-confirmed deletion of channelID in guildID.
+func (p *Places) markChannelDeleted(guildID, channelID string) {
+	if p == nil || guildID == "" || channelID == "" {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if pg, ok := p.guilds[guildID]; ok {
+		delete(pg.channels, channelID)
+		pg.markDeleted(channelID)
+	}
+}
+
 type channelState int
 
 const (
 	channelStateUnknown channelState = iota
-	channelStateMissing
+	channelStateUncached
+	channelStateDeleted
 	channelStateOpen
 	channelStatePrivate
 )
 
-// channelStateOf reports whether channelID is absent, open, private or
-// unresolved in guildID from the live gateway snapshot. Missing permission data
-// for an existing channel returns channelStateUnknown so callers fail closed.
+// channelStateOf reports whether channelID is confirmed deleted, open, private,
+// uncached in a live snapshot (for example an archived thread omitted by
+// GUILD_CREATE), or unresolved. Uncached channels and channels with missing
+// permission data never count as deleted without confirmation.
 // invariant: HOME-2798-2
 func (p *Places) channelStateOf(guildID, channelID string) channelState {
 	if p == nil {
@@ -464,9 +498,12 @@ func (p *Places) channelStateOf(guildID, channelID string) channelState {
 	if guildID == "" || !ok || !pg.sent {
 		return channelStateUnknown
 	}
+	if _, gone := pg.deleted[channelID]; gone {
+		return channelStateDeleted
+	}
 	c, ok := pg.channels[channelID]
 	if !ok {
-		return channelStateMissing
+		return channelStateUncached
 	}
 	switch pg.readers(guildID, c) {
 	case allMembers:
