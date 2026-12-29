@@ -70,7 +70,13 @@ spec:
             - name: NETWORK
               value: "Cilium, pod DNS, cluster-internal TCP"
             - name: ENVOY_IMAGE
+              {{- if $v.wedges.ingress.envoySidecar.dynamicModule.enabled }}
+              {{- with $v.wedges.ingress.envoySidecar.dynamicModule.image }}
+              value: {{ .digest | empty | ternary (printf "%s:%s" .repository .tag) (printf "%s@%s" .repository .digest) | quote }}
+              {{- end }}
+              {{- else }}
               value: "{{ $v.wedges.ingress.envoySidecar.image.repository }}:{{ $v.wedges.ingress.envoySidecar.image.tag }}"
+              {{- end }}
             - {name: STREAMS, value: "2000"}
             - name: CHANGES_PER_S
               value: {{ $.Values.changesPerSecond | quote }}

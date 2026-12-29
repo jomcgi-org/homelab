@@ -27,9 +27,15 @@ wedges:
     authHost: auth.bench.invalid
     sandboxDomain: apps.localhost
     interstitialEnabled: false
+    callerCacheTtlMs: 5000
     envoySidecar:
       enabled: true
       xffNumTrustedHops: 0
+      dynamicModule:
+        enabled: true
+        fastPath: true
+        upstreamClusterAddress: fixture.session-mesh-bench.svc
+        upstreamClusterPort: 8081
       # Both Envoys get the same share. The CPU requests also set the weight of
       # each container on a busy node, where a small one adds run-queue delay.
       resources:
