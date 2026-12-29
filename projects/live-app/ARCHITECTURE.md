@@ -63,7 +63,7 @@ flowchart LR
 
 ## Bosun apps
 
-Bosun can make a live app for the members of a Discord server ([HOME-2798](https://factory-plan.jomcgi.dev/factory/issue/HOME-2798)). It is the same image in a sandbox with fewer rights. The platform parts exist, but `session-mesh` does not permit the zone yet, so no app starts.
+Bosun can make a live app for the members of a Discord server ([HOME-2798](https://factory-plan.jomcgi.dev/factory/issue/HOME-2798)). It is the same image in a sandbox with fewer rights. The [app tools](../bosun/ARCHITECTURE.md#trust-boundaries-and-security-controls) of `discord-bridge` start, change and delete it.
 
 ```mermaid
 sequenceDiagram

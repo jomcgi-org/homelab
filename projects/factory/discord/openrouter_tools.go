@@ -26,6 +26,7 @@ import (
 //	web_search                 one search of the web (web_search.go)
 //	research_start             a report that comes later (research.go)
 //	peers_list, peer_ask/post  linked servers (peers.go)
+//	app_create/update/...      live apps of the server (apps.go)
 //
 // The server, the channel, the author and the scope come from the turn, never
 // from an argument.
@@ -104,6 +105,8 @@ type turnTool struct {
 type turnTools struct {
 	log  *slog.Logger
 	list []turnTool
+	// budget bounds a whole turn with these tools; zero for openRouterToolTimeout.
+	budget time.Duration
 }
 
 // call runs a tool of the turn. A tool that the turn does not have is refused,
@@ -159,6 +162,7 @@ func (t *turnTools) addWithin(limit time.Duration, name, description string, sch
 
 // turnTools makes the tools of the turn of ctx.
 // invariant: HOME-2681-1
+// invariant: HOME-2798-1
 // invariant: HOME-2799-4
 func (b *Bridge) turnTools(ctx context.Context) turnTools {
 	turn, _ := ctx.Value(toolTurnKey{}).(toolTurn)
@@ -174,6 +178,7 @@ func (b *Bridge) turnTools(ctx context.Context) turnTools {
 		b.addResearchTool(&t, turn)
 	}
 	b.addPeerTools(ctx, &t)
+	b.addAppTools(ctx, &t, turn)
 	return t
 }
 

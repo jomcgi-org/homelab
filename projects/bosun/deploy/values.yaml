@@ -43,6 +43,11 @@ bridge:
   peers:
     enabled: true
     pools: []
+  # Live apps on *.jomcgi.app (HOME-2798) for each server with `apps: true`. The
+  # Discord group of such a server must be bound to session-mesh in Authentik.
+  # invariant: HOME-2798-1
+  apps:
+    enabled: true
   # Direct OpenRouter turns for default chat (HOME-2799).
   openrouter:
     enabled: true
@@ -52,18 +57,22 @@ bridge:
         history: true
         ingest: true
         ingestSince: "2026-11-27"
+        apps: true
       "1290668195249917964":
         history: true
         ingest: true
         ingestSince: "2026-11-27"
+        apps: true
       "1501965852042330302":
         history: true
         ingest: true
         ingestSince: "2026-11-27"
+        apps: true
       "1512814732392927463":
         history: true
         ingest: true
         ingestSince: "2026-11-27"
+        apps: true
       "1579434484175208529":
         ingest: true
         ingestSince: "2026-12-08"

@@ -58,6 +58,18 @@ spec:
         - ports:
             - port: "4000"
               protocol: TCP
+    # discord-bridge starts Bosun apps on the control port, and writes their
+    # pages through the Envoy sidecar's listener (HOME-2798).
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory-discord
+            app.kubernetes.io/name: factory-discord-bridge
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
+            - port: "8080"
+              protocol: TCP
     # Browser traffic enters only through the Envoy sidecar's listener.
     - fromEndpoints:
         - matchLabels:

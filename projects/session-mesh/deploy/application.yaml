@@ -84,6 +84,11 @@ spec:
               namedRoutes:
                 enabled: true
                 claimZones: ["coder"]
+              # discord-bridge starts the live apps of Discord servers (HOME-2798).
+              appRoutes:
+                enabled: true
+                managedZones:
+                  bosun_bridge: ["bosun_app"]
               proxyPort: 4001
               callerCacheTtlMs: 5000
               endpointStaleWhileRevalidateMs: 23000
@@ -245,6 +250,16 @@ spec:
                   - from_zone: t3_operator
                     to_zone: discord_guild
                     capabilities: [discover, ask, notify]
+                  # Bosun apps (HOME-2798). discord_member gets no other edge.
+                  - from_zone: discord_member
+                    to_zone: bosun_app
+                    capabilities: [discover, route]
+                  - from_zone: human_operator
+                    to_zone: bosun_app
+                    capabilities: [discover, ask, notify, route]
+                  - from_zone: bosun_bridge
+                    to_zone: bosun_app
+                    capabilities: [discover, route]
                   # RFC 1.1 §6 accepts these audited, one-way write-downs.
                   - from_zone: intsec
                     to_zone: factory_orchestrator

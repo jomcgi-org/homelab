@@ -27,15 +27,21 @@ func TestTheArchiveToolsWaitForTheDatabase(t *testing.T) {
 	)
 	ctx := t.Context()
 	for name, call := range map[string]func() error{
-		"search":   func() error { _, err := s.Search(ctx, archive.SearchArgs{}); return err },
-		"around":   func() error { _, err := s.Around(ctx, archive.AroundArgs{}); return err },
-		"day":      func() error { _, err := s.Day(ctx, archive.DayArgs{}); return err },
-		"activity": func() error { _, err := s.ServerActivity(ctx, archive.ActivityArgs{}); return err },
-		"usage":    func() error { _, err := s.BosunUsage(ctx, archive.UsageStatsArgs{}); return err },
-		"create":   func() error { _, err := s.CreateReminder(ctx, archive.Reminder{}, 1); return err },
-		"list":     func() error { _, err := s.ListReminders(ctx, "1", "2", []string{"3"}, 1); return err },
-		"cancel":   func() error { _, err := s.CancelReminder(ctx, 1, "1", "2", []string{"3"}, time.Now()); return err },
-		"claim":    func() error { _, err := s.ClaimDueReminders(ctx, time.Now(), 1); return err },
+		"search":     func() error { _, err := s.Search(ctx, archive.SearchArgs{}); return err },
+		"around":     func() error { _, err := s.Around(ctx, archive.AroundArgs{}); return err },
+		"day":        func() error { _, err := s.Day(ctx, archive.DayArgs{}); return err },
+		"activity":   func() error { _, err := s.ServerActivity(ctx, archive.ActivityArgs{}); return err },
+		"usage":      func() error { _, err := s.BosunUsage(ctx, archive.UsageStatsArgs{}); return err },
+		"create":     func() error { _, err := s.CreateReminder(ctx, archive.Reminder{}, 1); return err },
+		"list":       func() error { _, err := s.ListReminders(ctx, "1", "2", []string{"3"}, 1); return err },
+		"cancel":     func() error { _, err := s.CancelReminder(ctx, 1, "1", "2", []string{"3"}, time.Now()); return err },
+		"claim":      func() error { _, err := s.ClaimDueReminders(ctx, time.Now(), 1); return err },
+		"count apps": func() error { _, err := s.CountActiveApps(ctx, "1"); return err },
+		"create app": func() error { _, err := s.CreateApp(ctx, archive.AppRecord{}, 1); return err },
+		"get app":    func() error { _, err := s.GetActiveApp(ctx, "1", "a"); return err },
+		"list apps":  func() error { _, err := s.ListActiveApps(ctx, "1", []string{"3"}); return err },
+		"touch app":  func() error { _, err := s.TouchApp(ctx, "1", "a", ""); return err },
+		"delete app": func() error { return s.MarkAppDeleted(ctx, "1", "a") },
 	} {
 		if err := call(); !errors.Is(err, errArchiveNotReady) {
 			t.Errorf("%s: %v", name, err)

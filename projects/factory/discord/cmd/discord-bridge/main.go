@@ -10,7 +10,8 @@
 // PEER_MCP_AUDIENCE, it serves the peer tools at POST /peers/mcp (HOME-2791).
 // With `openrouter.peers` in the policy, OpenRouter turns call the same tools
 // inside the bridge. The bridge also runs the memory, history and reminder tools of
-// those turns, and posts each reminder when it is due.
+// those turns, and posts each reminder when it is due. With SESSION_MESH_CONTROL_URL,
+// it makes live apps for the servers whose policy sets `apps` (HOME-2798).
 package main
 
 import (
@@ -303,6 +304,9 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 		// The history and reminder tools of OpenRouter turns.
 		bridge.HistoryReader, bridge.Reminders = archiveStore, archiveStore
 		bridge.Stats = archiveStore // server_activity and bosun_usage (HOME-2808).
+	}
+	if err := wireApps(log, bridge, archiveStore); err != nil {
+		return err
 	}
 	// The archive's database also keeps what each turn cost, so the cost limits
 	// hold across restarts (HOME-2799).
