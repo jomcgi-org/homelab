@@ -107,6 +107,7 @@ py_test(
     data = [
         "//:.github/workflows/pr-checks.yml",
         "//projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh:bazel-warm.sh",
+        "//projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh:prune_external.py",
     ],
     deps = [
         "@pip//pytest",

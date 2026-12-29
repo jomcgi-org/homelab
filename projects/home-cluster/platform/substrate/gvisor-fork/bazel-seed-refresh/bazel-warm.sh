@@ -85,6 +85,9 @@ current_head="$(git rev-parse HEAD 2>/dev/null || true)"
 if [[ "${current_head}" != "${target_rev}" ]]; then
 	git checkout -q -f "${target_rev}"
 fi
+# Each fetch adds a pack. In the foreground, so that no gc is in the snapshot.
+git -C "${ws}" -c gc.autoDetach=false gc --auto --quiet ||
+	echo "bazel-warm: WARNING: git gc --auto failed" >&2
 
 # ---- 2. Build pure-Go /usr/bin/homelab-gazelle once per lineage ----------
 gazelle_out="${out_root}/.gazelle-build"
@@ -182,6 +185,23 @@ bazel_cmd=(
 	"--output_user_root=${out_root}"
 )
 
+# ---- 4a.1. Replace a bloated Skyframe JVM --------------------------------
+# Each snapshot keeps the server of the one before, so its RSS only grows. A
+# restart loads the graph again from /bazel-out and fetches no repository.
+max_jvm_rss_kb="${BAZEL_WARM_MAX_JVM_RSS_KB:-3670016}"
+for pid_file in "${out_root}"/*/server/server.pid.txt; do
+	[[ -r "${pid_file}" ]] || continue
+	jvm_pid="$(<"${pid_file}")"
+	jvm_rss_kb="$(awk '$1 == "VmRSS:" { print $2 }' "/proc/${jvm_pid}/status" 2>/dev/null || true)"
+	echo "bazel-warm: Bazel server ${jvm_pid} RSS ${jvm_rss_kb:-unknown} KiB (limit ${max_jvm_rss_kb})"
+	if [[ "${jvm_rss_kb}" =~ ^[0-9]+$ ]] && ((jvm_rss_kb > max_jvm_rss_kb)); then
+		echo "bazel-warm: RSS is over the limit; restarting the Bazel server"
+		timeout 120 "${bazel_cmd[@]}" shutdown ||
+			echo "bazel-warm: WARNING: bazel shutdown failed" >&2
+		break
+	fi
+done
+
 # ---- 4b. Pre-warm PR parity-gate binaries into trusted AC + snapshot -----
 # `bazel test --build_tests_only` skips non-test binaries invoked via `bazel run`
 # by pr-checks-bazel-fork-shadow.yml. Building them here with
@@ -216,6 +236,30 @@ if ! parity_tools_build; then
 	sleep 5
 	parity_tools_build
 fi
+
+# ---- 4b.1. Prune external repositories of removed dependencies -----------
+# A version bump of an npm, pip or apk package leaves its old repository in
+# external/. `mod show_repo` lists each repository of the module graph, and
+# prune_external.py deletes only what is not in that list. Pass the repository
+# flags of the test command, or Bazel fetches repositories again. This runs
+# before the test command, which then links the execroot without them.
+prune_external_repos() {
+	local active_repos="${warm_tmp}/active-repos.jsonl" output_base
+	"${bazel_cmd[@]}" mod show_repo \
+		--all_repos \
+		--output=streamed_jsonproto \
+		--config=nativelink \
+		"--remote_cache=${endpoint}" \
+		"${downloader_flags[@]}" \
+		--lockfile_mode=update \
+		--repository_cache= \
+		--repo_contents_cache= \
+		>"${active_repos}" || return
+	output_base="$("${bazel_cmd[@]}" info output_base | tail -n 1 | tr -d '[:space:]')" || return
+	python3 "${ws}/projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh/prune_external.py" \
+		"${output_base}" "${active_repos}"
+}
+prune_external_repos || echo "bazel-warm: WARNING: external prune failed" >&2
 
 # ---- 4c. Warm configured test graph + populate trusted NativeLink AC -----
 # Keep this the last build or test command: the snapshot must hold the graph of
@@ -286,7 +330,9 @@ fi
 
 # ---- 5. Record warm Skyframe JVM metadata for PR runner verification -----
 server_pid="$("${bazel_cmd[@]}" info server_pid | tail -n 1 | tr -d '[:space:]')"
-rm -rf "${warm_tmp}" "${warm_home}" "${out_root}"/*/sandbox
+# The server keeps the test results, so no later command needs the test logs.
+rm -rf "${warm_tmp}" "${warm_home}" "${out_root}"/*/sandbox \
+	"${out_root}"/*/execroot/_main/bazel-out/*/testlogs
 printf '%s\n' "${server_pid}" >"${out_root}/.seed-server-pid"
 printf '%s\n' "${target_rev}" >"${out_root}/.seed-commit"
 du -h --max-depth=3 "${out_root}" 2>/dev/null | sort -h | tail -n 25 || true
