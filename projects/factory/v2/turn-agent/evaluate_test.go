@@ -58,7 +58,7 @@ func (r evaluationRepo) plan(change func(*evaluation.Plan)) string {
 
 func (r evaluationRepo) evaluate(t *testing.T, plan string) (map[string][]byte, error) {
 	t.Helper()
-	runErr := runEvaluation(t.Context(), plan, r.workspace, r.work, "", io.Discard)
+	runErr := runEvaluation(t.Context(), plan, r.workspace, r.work, "", false, io.Discard)
 	blobs, err := evaluatorBlobs(r.work)
 	if err != nil {
 		t.Fatal(err)
@@ -220,7 +220,7 @@ func TestEvaluateStopsStraysAfterLastCommand(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(pidDir, "stat"), []byte("7 (d) Z 1"), 0o600)
 	}()
 	var logBuf bytes.Buffer
-	if err := runEvaluation(t.Context(), plan, r.workspace, r.work, proc, &logBuf); err != nil {
+	if err := runEvaluation(t.Context(), plan, r.workspace, r.work, proc, false, &logBuf); err != nil {
 		t.Fatalf("runEvaluation: %v", err)
 	}
 	select {
@@ -241,6 +241,7 @@ func TestEvaluateStopsStraysAfterLastCommand(t *testing.T) {
 
 // An evaluator turn uploads the report of its stage in the committed manifest.
 func TestEvaluatorTurn(t *testing.T) {
+	needsNamespaces(t)
 	r := newEvaluationRepo(t)
 	bundle := func(name string, revs ...string) []byte {
 		file := filepath.Join(t.TempDir(), name)
@@ -259,7 +260,7 @@ func TestEvaluatorTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{WorkspaceDir: filepath.Join(t.TempDir(), "workspace"), WorkDir: filepath.Join(t.TempDir(), "work"), HeartbeatInterval: 50 * time.Millisecond}
+	cfg := Config{WorkspaceDir: filepath.Join(t.TempDir(), "workspace"), WorkDir: filepath.Join(openDir(t), "work"), HeartbeatInterval: 50 * time.Millisecond}
 	mock, srv := newMockArtifactsServer(Assignment{
 		TurnID: "e1-gate1", Role: evaluation.Role, CLI: "command", BaseSHA: r.base, MaxLifetimeSeconds: 180,
 		Inputs: []string{"base.bundle", "patch.bundle"},

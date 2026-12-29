@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -48,6 +49,16 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == evaluation.Subcommand {
 		evaluateMain(os.Args[2])
 		os.Exit(0)
+	}
+	if len(os.Args) == 2 && os.Args[1] == namespaceProbe {
+		if err := syscall.Mount("", "/", "", syscall.MS_REC|syscall.MS_PRIVATE, ""); err != nil {
+			panic(err)
+		}
+		os.Exit(0)
+	}
+	if len(os.Args) == 5 && os.Args[1] == isolatedSubcommand {
+		procOptional = true
+		os.Exit(isolatedMain(os.Args[2], os.Args[3], os.Args[4]))
 	}
 	for name, value := range map[string]string{
 		"GIT_CONFIG_COUNT": "2",

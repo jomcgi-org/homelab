@@ -574,6 +574,10 @@ func isWithinRoot(absRoot, candidate string) bool {
 }
 
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
+	return runGitEnv(ctx, dir, nil, args...)
+}
+
+func runGitEnv(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	cmdArgs := append([]string{"-c", "core.hooksPath=/dev/null", "-c", "safe.directory=*"}, args...)
 	cmd := exec.CommandContext(ctx, "git", cmdArgs...)
 	cmd.Dir = dir
@@ -582,6 +586,7 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_CONFIG_NOSYSTEM=1",
 	)
+	cmd.Env = append(cmd.Env, env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

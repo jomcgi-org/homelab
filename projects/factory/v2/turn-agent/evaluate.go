@@ -1,3 +1,5 @@
+// invariant: HOME-2806-7
+
 package main
 
 import (
@@ -25,22 +27,23 @@ const (
 	maxBenchmarkOutput = 16 << 20
 )
 
-// evaluator runs one stage of a plan in worktrees of the hydrated workspace. It
-// writes its report last, so a crash leaves no report.
+// evaluator runs one stage of a plan in trees that it exports from the hydrated
+// workspace. It writes its report last, so a crash leaves no report.
 type evaluator struct {
 	plan      evaluation.Plan
 	workspace string
-	dir       string // holds the worktrees and the report
+	dir       string // holds the tree and the report
 	procRoot  string // not empty only when turn-agent is PID 1 of the actor
+	isolate   bool   // only a unit test of the gates turns it off
 	log       io.Writer
 }
 
-func runEvaluation(ctx context.Context, rawPlan, workspace, workDir, procRoot string, logTo io.Writer) error {
+func runEvaluation(ctx context.Context, rawPlan, workspace, workDir, procRoot string, isolate bool, logTo io.Writer) error {
 	plan, err := evaluation.ParsePlan(rawPlan)
 	if err != nil {
 		return err
 	}
-	e := &evaluator{plan: plan, workspace: workspace, dir: filepath.Join(workDir, evaluationDir), procRoot: procRoot, log: logTo}
+	e := &evaluator{plan: plan, workspace: workspace, dir: filepath.Join(workDir, evaluationDir), procRoot: procRoot, isolate: isolate, log: logTo}
 	if err := os.RemoveAll(e.dir); err != nil {
 		return err
 	}
@@ -136,25 +139,40 @@ func (e *evaluator) gate2(ctx context.Context) (evaluation.MetricReport, error) 
 	return report, nil
 }
 
-// cleanTree gives the worktree of an arm, at its commit and without any file of
-// an earlier command. No process of an earlier command runs on.
+// cleanTree exports the commit of an arm, without any file of an earlier command.
+// No process of an earlier command runs on. The tree has no .git, so a command
+// cannot leave a Git configuration that the runner then reads. Both arms have the
+// same path, so the path does not change a build.
 func (e *evaluator) cleanTree(ctx context.Context, arm evaluation.Arm) (string, error) {
 	if err := stopStrays(e.procRoot); err != nil {
 		return "", err
 	}
-	tree, sha := filepath.Join(e.dir, string(arm)), e.plan.SHA(arm)
-	if _, err := os.Stat(tree); errors.Is(err, os.ErrNotExist) {
-		if _, err := runGit(ctx, e.workspace, "worktree", "add", "--quiet", "--force", "--detach", tree, sha); err != nil {
+	tree, index := filepath.Join(e.dir, "tree"), filepath.Join(e.dir, "index")
+	for _, old := range []string{tree, index} {
+		if err := os.RemoveAll(old); err != nil {
 			return "", err
 		}
-	} else if err != nil {
+	}
+	if err := os.Mkdir(tree, 0o755); err != nil {
 		return "", err
 	}
-	if _, err := runGit(ctx, tree, "reset", "--quiet", "--hard", sha); err != nil {
-		return "", err
+	// The index of the workspace stays as it is.
+	env := []string{"GIT_INDEX_FILE=" + index}
+	for _, args := range [][]string{
+		{"read-tree", e.plan.SHA(arm)},
+		{"checkout-index", "--all", "--prefix=" + tree + "/"},
+	} {
+		if _, err := runGitEnv(ctx, e.workspace, env, args...); err != nil {
+			return "", err
+		}
 	}
-	if _, err := runGit(ctx, tree, "clean", "--quiet", "-ffdx"); err != nil {
-		return "", err
+	if e.isolate && os.Geteuid() == 0 {
+		return tree, filepath.WalkDir(tree, func(path string, _ os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			return os.Lchown(path, candidateID, candidateID)
+		})
 	}
 	return tree, nil
 }
@@ -175,24 +193,42 @@ func (e *evaluator) run(ctx context.Context, dir, command string, limit time.Dur
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
 	cmd.Dir, cmd.Env = dir, commandEnv(os.Environ())
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	started, isolated := func() {}, func() error { return nil }
+	if e.isolate {
+		root := filepath.Join(e.dir, "root")
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			return commandRun{}, err
+		}
+		var err error
+		if started, isolated, err = isolatedCommand(cmd, dir, root, command); err != nil {
+			return commandRun{}, err
+		}
+		cmd.Env = append(cmd.Env, "HOME=/tmp", "TMPDIR=/tmp") // the last value of a name counts
+	}
 	cmd.Stdout, cmd.Stderr = e.log, e.log
 	if capture != nil {
 		cmd.Stdout = io.MultiWriter(e.log, capture)
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	// A child that holds the output open must not hold the evaluation.
 	cmd.WaitDelay = 5 * time.Second
 
 	start := time.Now()
-	if err := cmd.Start(); err != nil {
-		return commandRun{}, err
+	err := cmd.Start()
+	started()
+	if err != nil {
+		return commandRun{}, errors.Join(err, isolated())
 	}
-	err := cmd.Wait()
+	err = cmd.Wait()
 	res := commandRun{exitCode: cmd.ProcessState.ExitCode(), took: time.Since(start), timedOut: errors.Is(ctx.Err(), context.DeadlineExceeded)}
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) && !errors.Is(err, exec.ErrWaitDelay) && !res.timedOut {
+		return res, err
+	}
+	// Without a complete sandbox, the exit code says nothing about the candidate.
+	if err := isolated(); err != nil && !res.timedOut {
 		return res, err
 	}
 	if errors.Is(err, exec.ErrWaitDelay) {
@@ -208,8 +244,8 @@ var commandEnvNames = []string{
 }
 
 // commandEnv drops the address and the token of factory-artifacts, session-mesh
-// and each other service (OPT-2): the candidate is untrusted code. It does not
-// hide /proc or the network of the actor.
+// and each other service (OPT-2): the candidate is untrusted code. isolate.go
+// hides /proc and the network of the actor.
 func commandEnv(environ []string) []string {
 	out := []string{}
 	for _, entry := range environ {
@@ -282,7 +318,7 @@ func evaluateMain(rawPlan string) {
 	if os.Getppid() == 1 {
 		procRoot = defaultProcRoot
 	}
-	err := runEvaluation(context.Background(), rawPlan, envOr("TURN_AGENT_WORKSPACE", "/workspace"), envOr("TURN_AGENT_WORK", "/work"), procRoot, os.Stdout)
+	err := runEvaluation(context.Background(), rawPlan, envOr("TURN_AGENT_WORKSPACE", "/workspace"), envOr("TURN_AGENT_WORK", "/work"), procRoot, true, os.Stdout)
 	if err != nil {
 		log.Fatalf("turn-agent: %s: %v", evaluation.Subcommand, err)
 	}

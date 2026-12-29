@@ -11,6 +11,7 @@ go_library(
         "client.go",
         "evaluate.go",
         "inbox.go",
+        "isolate.go",
         "main.go",
         "mesh.go",
         "resident.go",
@@ -39,6 +40,7 @@ go_test(
     srcs = [
         "client_test.go",
         "evaluate_test.go",
+        "isolate_test.go",
         "mesh_test.go",
         "resident_test.go",
         "review_workspace_test.go",

@@ -98,6 +98,9 @@ func main() {
 		evaluateMain(os.Args[2])
 		return
 	}
+	if len(os.Args) == 5 && os.Args[1] == isolatedSubcommand {
+		os.Exit(isolatedMain(os.Args[2], os.Args[3], os.Args[4]))
+	}
 	cfg, err := loadConfigFromEnvAndFlags(os.Args[1:])
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
