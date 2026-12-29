@@ -533,6 +533,7 @@ def test_public_turns_call_openrouter() -> None:
             "model": "qwen/qwen4-35b-a3b",
             "maxTokens": 8192,
             "reasoning": True,
+            "peers": True,
             "provider": {"only": ["primeintellect/flex"], "allowFallbacks": False},
             # Bosun has one system prompt, whatever runs the turn.
             "systemPrompt": prompt,
@@ -573,7 +574,11 @@ def test_openrouter_has_one_switch() -> None:
     """Off, the bridge has no key and no way out, and the pool runs the turns."""
     assert _openrouter_wiring(_render()) == _NO_OPENROUTER
     # The policy still names the model.
-    docs = _render("bridge.openrouter.enabled=false", use_deploy_values=True)
+    docs = _render(
+        "bridge.openrouter.enabled=false",
+        "bridge.peers.enabled=false",
+        use_deploy_values=True,
+    )
     assert _openrouter_wiring(docs) == _NO_OPENROUTER
     assert _policy_pools(docs)["agent"]["model"] == "claude-opus-5-5"
 
@@ -1434,10 +1439,10 @@ def test_the_bridge_serves_the_peer_tools_when_they_are_on() -> None:
 # invariant: HOME-2791-1
 def test_openrouter_turns_get_the_peer_tools_without_the_mcp_path() -> None:
     """The bridge runs the tools itself, so no actor needs a way to them."""
-    off = _render(use_deploy_values=True)
+    off = _render("bridge.peers.enabled=false", use_deploy_values=True)
     assert "peers" not in _policy(off)["openrouter"]
 
-    on = _render("bridge.peers.enabled=true", use_deploy_values=True)
+    on = _render(use_deploy_values=True)
     policy = _policy(on)
     assert policy["openrouter"].pop("peers") is True
     assert policy == _policy(off)
@@ -1463,7 +1468,11 @@ def test_openrouter_turns_get_the_peer_tools_without_the_mcp_path() -> None:
         "networkPolicy.cilium=false",
         use_deploy_values=True,
     )
-    own = _render("bridge.policy.openrouter.peers=true", use_deploy_values=True)
+    own = _render(
+        "bridge.peers.enabled=false",
+        "bridge.policy.openrouter.peers=true",
+        use_deploy_values=True,
+    )
     assert "peers" not in _policy(own)["openrouter"]
 
     # A pool adds the MCP path for direct-ATE turns.
