@@ -1,15 +1,9 @@
 @calculator:local_anaesthetic
 Feature: Weight-based volumes after earlier doses
-  The patient had one or more doses of local anaesthetic in the last 4 hours.
-  The effects of different local anaesthetics on the body add up. The
-  calculator works out which share of its own maximum each dose used, adds the
-  shares, and applies the share that is left to every drug.
-
-  For example, half of the maximum dose of Lidocaine leaves half of the maximum
-  dose of Levobupivacaine.
+  Previous doses contribute additive fractions of their respective limits.
 
   Scenario: Half of the Lidocaine maximum leaves half of every drug
-    10.5 ml of 1% Lidocaine is 105 mg. The maximum for 70 kg is 210 mg.
+    105 mg of a 210 mg maximum.
     Given the patient weighs 70 kg
     And 10.5 ml of 1% Lidocaine was given in the last 4 hours
     When the calculator works out the volumes
@@ -28,8 +22,7 @@ Feature: Weight-based volumes after earlier doses
     And the maximum dose has not been reached
 
   Scenario: Lidocaine 1% and then Levobupivacaine 0.25%
-    100 mg of Lidocaine is 10/21 of the maximum and 35 mg of Levobupivacaine is
-    1/4 of the maximum. Together they are 61/84, which is about 72.62%.
+    100/210 + 35/140 = 61/84.
     Given the patient weighs 70 kg
     And 10 ml of 1% Lidocaine was given in the last 4 hours
     And 14 ml of 0.25% Levobupivacaine was given in the last 4 hours
@@ -49,7 +42,7 @@ Feature: Weight-based volumes after earlier doses
       | Ropivacaine               | 0.2%     | 28.75 ml |
 
   Scenario: Lidocaine with Adrenaline and then Ropivacaine 0.2%
-    Each of the two doses is one third of its own maximum, so one third is left.
+    140/420 + 60/180 = 2/3.
     Given the patient weighs 60 kg
     And 14 ml of 1% Lidocaine with Adrenaline was given in the last 4 hours
     And 30 ml of 0.2% Ropivacaine was given in the last 4 hours
@@ -82,8 +75,7 @@ Feature: Weight-based volumes after earlier doses
     And the remaining weight-based volume of 0.2% Ropivacaine is 41.25 ml
 
   Scenario: Plain Lidocaine and Lidocaine with Adrenaline in a child
-    The two forms of Lidocaine have different maximum doses, so each dose counts
-    against its own maximum.
+    20/60 + 40/140 = 13/21.
     Given the patient weighs 20 kg
     And 2 ml of 1% Lidocaine was given in the last 4 hours
     And 4 ml of 1% Lidocaine with Adrenaline was given in the last 4 hours
@@ -94,8 +86,7 @@ Feature: Weight-based volumes after earlier doses
 
   @boundary
   Scenario: Two halves make exactly the maximum
-    Half of the Lidocaine maximum and half of the Levobupivacaine maximum are
-    together exactly 100%. Nothing is left of any drug.
+    105/210 + 70/140 = 1.
     Given the patient weighs 70 kg
     And 10.5 ml of 1% Lidocaine was given in the last 4 hours
     And 28 ml of 0.25% Levobupivacaine was given in the last 4 hours

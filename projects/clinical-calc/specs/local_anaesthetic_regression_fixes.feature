@@ -1,15 +1,9 @@
 @calculator:local_anaesthetic @regression
-Feature: Faults of the earlier calculators that must not return
-  Two earlier versions had faults. The first is the live web page, made with
-  AppGyver. The second is a draft with the name mesop-la-calc. Each scenario
-  describes one fault and shows the correct answer.
+Feature: Regression cases
+  Regression cases for formulary limits, invalid inputs and negative volumes.
 
   @live-site
   Scenario: Levobupivacaine never shows a negative volume
-    The live page showed negative volumes for 0.25% and 0.5% Levobupivacaine
-    when the maximum dose was passed. For this patient, the sum without a stop
-    at zero gives -24.00 ml of 0.25% and -12.00 ml of 0.5%. Every drug at every
-    strength must show zero.
     Given the patient weighs 70 kg
     And 30 ml of 1% Lidocaine was given in the last 4 hours
     When the calculator works out the volumes
@@ -30,8 +24,6 @@ Feature: Faults of the earlier calculators that must not return
 
   @draft
   Scenario: Plain Lidocaine uses 3 mg/kg
-    The draft used 4.5 mg/kg, which gives 31.50 ml for this patient. That is one
-    and a half times the correct maximum.
     Given the patient weighs 70 kg
     And no local anaesthetic was given in the last 4 hours
     When the calculator works out the volumes
@@ -39,7 +31,6 @@ Feature: Faults of the earlier calculators that must not return
 
   @draft
   Scenario Outline: The drugs that the draft did not have (<drug>)
-    The draft had no Lidocaine with Adrenaline and no Levobupivacaine.
     Given the patient weighs 70 kg
     And no local anaesthetic was given in the last 4 hours
     When the calculator works out the volumes
@@ -52,8 +43,6 @@ Feature: Faults of the earlier calculators that must not return
 
   @draft
   Scenario Outline: A weight box without a usable number (<entry>)
-    The draft stopped with a program error for text, and it calculated with a
-    negative weight.
     Given the weight box contains <entry>
     And no local anaesthetic was given in the last 4 hours
     When the calculator works out the volumes
@@ -82,8 +71,6 @@ Feature: Faults of the earlier calculators that must not return
 
   @draft
   Scenario: A large earlier dose never leaves a negative volume
-    The draft multiplied by a negative share when the earlier doses were above
-    the maximum.
     Given the patient weighs 20 kg
     And 10 ml of 1% Lidocaine was given in the last 4 hours
     And 10 ml of 0.5% Levobupivacaine was given in the last 4 hours

@@ -329,7 +329,7 @@ export const allProjects: Project[] = [
   {
     name: "clinical-calc",
     what: "Calculators for clinicians, on an exact Rust engine that runs in the browser. The first gives weight-based doses of local anaesthetic.",
-    status: "not-deployed",
+    status: "live",
     path: "projects/clinical-calc",
   },
   {

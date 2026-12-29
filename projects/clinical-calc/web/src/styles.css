@@ -239,15 +239,15 @@ legend {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 24px;
-  padding: 8px 0;
+  padding: 4px 0;
   border-bottom: 1px solid var(--edge);
 }
 .brand {
   font-family: "Source Serif 4", Georgia, serif;
+  font-size: 19px;
   font-weight: 600;
 }
 .masthead ul,
-.contents ul,
 .selector ul {
   display: flex;
   flex-wrap: wrap;
@@ -256,16 +256,58 @@ legend {
   flex: 1;
 }
 .masthead nav a,
-.contents a,
+.contents :is(a, span),
+.colophon a,
 .links a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
 }
 .masthead ul,
-.contents ul,
 .links {
   column-gap: 20px;
+}
+.links,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.actions {
+  gap: 8px 12px;
+}
+.contents {
+  color: var(--ink2);
+  font-size: 16px;
+}
+.contents ul {
+  display: inline;
+}
+.contents li {
+  display: inline-block;
+}
+.contents span {
+  margin-right: 6px;
+}
+.contents li:not(:last-child)::after {
+  content: "·";
+  margin: 0 6px;
+}
+.colophon {
+  display: grid;
+  gap: 4px;
+  margin-top: 24px;
+  padding-top: 8px;
+  border-top: 1px solid var(--edge);
+  color: var(--ink2);
+  font-size: 16px;
+}
+.colophon h2 {
+  margin-top: 8px;
+  font-size: 19px;
+}
+.colophon li a {
+  display: inline;
 }
 .masthead nav a {
   text-decoration: none;
@@ -287,7 +329,7 @@ legend {
   z-index: 1;
 }
 .selector {
-  padding-top: 16px;
+  padding-top: 12px;
 }
 .selector ul {
   gap: 8px;
@@ -301,23 +343,17 @@ legend {
 }
 .intro {
   display: grid;
-  gap: 12px;
-  padding: 24px 0;
-}
-.intro p {
-  max-width: 76ch;
-}
-.lede {
-  font-size: 19px;
-  color: var(--ink2);
-}
-.links,
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-}
-.actions {
   gap: 8px;
+  padding: 16px 0 0;
+}
+.title {
+  padding-top: 16px;
+}
+.summary {
+  font-variant-numeric: tabular-nums;
+}
+.summary .status {
+  vertical-align: top;
 }
 .note {
   color: var(--ink2);
@@ -337,24 +373,40 @@ ul.prose {
   margin-bottom: 6px;
 }
 main > section,
-main > section > section {
+main > section > section,
+.part-body {
   display: grid;
   gap: 16px;
   grid-template-columns: minmax(0, 1fr);
   justify-items: start;
 }
 main > section {
-  margin-top: 40px;
-  padding-top: 24px;
+  margin-top: 24px;
+  padding-top: 16px;
   border-top: 1px solid var(--edge);
 }
 main > section > section {
   width: 100%;
   margin-top: 16px;
 }
-main > section > :is(table, ul.rows, ol.steps, figure, .search, pre),
+:is(main > section, .part-body)
+  > :is(table, ul, ol.steps, figure, .search, pre),
 main > section > section > ul.rows {
   width: 100%;
+}
+.part {
+  margin-top: 16px;
+  border-top: 1px solid var(--edge);
+}
+.part > summary {
+  padding: 11px 0;
+}
+.part h2,
+.scenario h4 {
+  display: inline;
+}
+.part h2 {
+  font-size: 22px;
 }
 .section-head {
   display: flex;
@@ -392,26 +444,30 @@ main > section > section > ul.rows {
 
 /* Calculator */
 .banner {
-  display: grid;
-  gap: 8px;
-  margin-bottom: 24px;
-  padding: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin-top: 16px;
+  padding: 8px 12px;
   border: 1px solid var(--line);
   border-left-width: 4px;
   background: var(--band);
 }
 .workspace {
   display: grid;
-  gap: 32px;
+  gap: 24px;
   grid-template-columns: minmax(0, 1fr);
+  margin-top: 16px;
 }
 .entry,
 .answer {
   display: grid;
-  gap: 20px;
+  gap: 14px;
   align-content: start;
   grid-template-columns: minmax(0, 1fr);
-  padding-top: 16px;
+  padding-top: 12px;
   border-top: 2px solid var(--ink);
 }
 #weight {
@@ -427,10 +483,13 @@ main > section > section > ul.rows {
 }
 .add-dose {
   display: grid;
-  gap: 14px;
-  padding: 16px;
-  border: 1px solid var(--edge);
-  background: var(--surface);
+  gap: 12px;
+}
+.pair {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
 }
 .add-dose .primary {
   justify-content: center;
@@ -451,63 +510,54 @@ main > section > section > ul.rows {
 }
 .refusal {
   display: grid;
-  gap: 8px;
-  padding: 20px 16px;
-  border: 1px solid var(--edge);
-  background: var(--surface);
+  gap: 4px;
   font-size: 19px;
 }
 .notice {
-  display: grid;
-  gap: 8px;
-  justify-items: start;
-  padding: 16px;
-  border: 3px solid var(--warn);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px;
+  border: 1px solid var(--warn);
+  border-left-width: 4px;
   background: var(--surface);
 }
 .notice-bad {
-  margin-bottom: 24px;
   border-color: var(--bad);
 }
-.notice .status {
-  font-size: 19px;
-}
-.exceeded {
-  display: grid;
-  gap: 8px;
-  padding: 16px;
-  border: 4px solid var(--bad);
-  background: var(--surface);
-}
-.exceeded-title {
-  font-size: 26px;
-  line-height: 1.2;
-}
-.exceeded-title .status,
 .stop {
-  font-weight: 800;
-}
-.exceeded-title .status svg {
-  margin-top: 0.1em;
-  stroke-width: 2;
-}
-.stop {
-  display: block;
   color: var(--bad);
-  white-space: normal;
   font:
-    800 14px/1.2 "Source Sans 3",
+    700 14px/1.2 "Source Sans 3",
     system-ui,
     sans-serif;
 }
-.budget {
+.scope {
+  font-weight: 600;
+}
+.combined {
   display: grid;
-  gap: 8px;
+  gap: 6px;
+}
+.combined-words {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 16px;
+}
+.combined-reached .combined-words {
+  color: var(--bad);
+  font-size: 19px;
+  font-weight: 600;
+}
+.combined-reached .bar-used {
+  fill: var(--bad);
 }
 .bar {
   display: block;
   width: 100%;
-  height: 20px;
+  height: 8px;
   border: 1px solid var(--line);
 }
 .bar-all {
@@ -515,38 +565,6 @@ main > section > section > ul.rows {
 }
 .bar-used {
   fill: var(--ink);
-}
-.budget-reached .bar-used {
-  fill: var(--bad);
-}
-.budget-words {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0 16px;
-  font-size: 19px;
-  font-weight: 600;
-}
-.drugs {
-  display: grid;
-  gap: 32px 24px;
-  grid-template-columns: minmax(0, 1fr);
-}
-.drug {
-  display: grid;
-  gap: 8px;
-  align-content: start;
-  padding-top: 12px;
-  border-top: 1px solid var(--edge);
-}
-.masses {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 20px;
-}
-.masses dt {
-  color: var(--ink2);
-  font-size: 15px;
 }
 .remaining {
   font-size: 18px;
@@ -575,19 +593,45 @@ thead th {
   font-size: 15px;
   font-weight: 600;
 }
-.drug td,
-.drug th:not(:first-child) {
-  text-align: right;
+.volumes :is(th, td) {
+  padding: 5px 8px 5px 0;
   vertical-align: baseline;
 }
-.drug tbody th {
-  vertical-align: baseline;
-}
-.drug :is(th, td) {
-  padding-right: 8px;
-}
-.drug :is(th, td):last-child {
+.volumes :is(th, td):last-child {
   padding-right: 0;
+}
+:is(.volumes, .calculation) :is(td, th:not(:first-child)) {
+  text-align: right;
+}
+:is(.volumes, .calculation) th[scope="rowgroup"] {
+  padding-top: 10px;
+  border-top-color: var(--edge);
+  text-align: left;
+}
+:is(.volumes, .calculation) th.number {
+  font-weight: 400;
+}
+/* An exact fraction can have many digits, so it may break. */
+.exact {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.94em;
+  overflow-wrap: anywhere;
+}
+.calculation :is(th, td) {
+  padding: 5px 8px 5px 0;
+}
+.calculation :is(th, td):last-child {
+  padding-right: 0;
+}
+.formulary {
+  max-width: 640px;
+}
+.strengths {
+  font-variant-numeric: tabular-nums;
+}
+.equations {
+  display: grid;
+  gap: 8px;
 }
 .members {
   table-layout: fixed;
@@ -600,28 +644,6 @@ thead th {
 }
 
 /* Verification */
-.totals {
-  display: grid;
-  gap: 16px 32px;
-  margin-bottom: 16px;
-  padding: 16px 0;
-  border-top: 1px solid var(--edge);
-  border-bottom: 1px solid var(--edge);
-}
-.totals dt {
-  color: var(--ink2);
-  font-size: 15px;
-}
-.totals dd {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 14px;
-  font-size: 19px;
-  font-variant-numeric: tabular-nums;
-}
-.contents {
-  margin-top: 16px;
-}
 .steps {
   display: grid;
   gap: 20px 32px;
@@ -642,26 +664,35 @@ thead th {
     Georgia,
     serif;
 }
+.search > button {
+  justify-self: start;
+}
 .search {
   display: grid;
   gap: 12px;
   align-items: end;
+}
+.scenario .example {
+  display: block;
+  color: var(--ink2);
+  font-size: 16px;
+  font-weight: 400;
+}
+.scenario:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
 }
 .rows > li {
   display: grid;
   gap: 8px;
   grid-template-columns: minmax(0, 1fr);
   justify-items: start;
-  padding: 16px 0;
+  padding: 12px 0;
   border-top: 1px solid var(--hairline);
   scroll-margin-top: 16px;
 }
 .rows > li > :is(details, .section-head) {
   width: 100%;
-}
-.scenario:focus {
-  outline: 2px solid var(--focus);
-  outline-offset: 4px;
 }
 summary {
   display: list-item;
@@ -770,22 +801,22 @@ pre code {
 }
 
 @media (min-width: 700px) {
-  .drugs,
-  .steps,
-  .totals {
+  .rows > .scenario {
+    align-items: start;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 6px 0;
+  }
+  .steps {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .search {
     grid-template-columns: minmax(0, 420px) minmax(0, 420px);
   }
-  .search > button {
-    justify-self: start;
-  }
 }
 @media (min-width: 1000px) {
   .workspace {
     grid-template-columns: 360px minmax(0, 1fr);
-    gap: 48px;
+    gap: 32px;
   }
 }
 /* On a phone, the columns of a text table are one below the other. */
@@ -811,10 +842,6 @@ pre code {
   .stack :is(th, td) {
     padding: 2px 0;
     border: 0;
-  }
-  .stack td[data-label]::before {
-    content: attr(data-label) ": ";
-    color: var(--ink2);
   }
   /* The name and the theme are the first row, and the views the second. */
   .masthead {

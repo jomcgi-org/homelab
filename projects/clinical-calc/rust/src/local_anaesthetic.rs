@@ -22,12 +22,9 @@ pub const MAX_WEIGHT_KG: Rational = Rational::from_int(120);
 /// The answer to every weight that the calculator does not accept.
 pub const WEIGHT_MESSAGE: &str = "Please enter a weight between 5 and 120 kg";
 
-/// The limits that the calculator does not apply. The page shows it beside every volume.
+/// The scope of the limits. The page shows it above the volumes.
 pub const FIXED_LIMIT_WARNING: &str =
-    "These figures reflect weight-based mg/kg limits only. They do not enforce fixed adult \
-     single-dose product limits, for example levobupivacaine 150 mg, lidocaine with adrenaline \
-     500 mg and plain lidocaine 200 mg. Check local guidelines, the BNF and the product \
-     information (SmPC) before you give a dose.";
+    "Weight-based limits only. Fixed adult product limits are not applied.";
 
 /// The most earlier doses in one request.
 pub const MAX_PRIOR_DOSES: usize = 100;
@@ -601,26 +598,18 @@ fn read_dose(index: usize, dose: &Value) -> Result<PriorDose, CalcError> {
 
 const METADATA: CalculatorMetadata = CalculatorMetadata {
     id: "local_anaesthetic",
-    name: "Local Anaesthetic Dosing Calculator",
+    name: "Local anaesthetic calculator",
     short_name: "Local anaesthetic",
     category: "Anaesthesia",
     version: "1.0.0",
-    summary: "Shows the largest volume of each local anaesthetic that its mg/kg limit allows, and \
-              how much of it is left when the patient had other doses in the last 4 hours.",
-    clinical_basis: "Each drug has a maximum dose in mg for each kg of patient weight: lidocaine \
-                     3 mg/kg, lidocaine with adrenaline 7 mg/kg, levobupivacaine 2 mg/kg and \
-                     ropivacaine 3 mg/kg. A strength of 1% is 10 mg in each ml. The toxicity of \
-                     different local anaesthetics is treated as additive: a dose that is half of \
-                     the maximum for one drug leaves half of the maximum for every other drug. \
-                     Volumes are cut to two decimal places and are never rounded up.",
+    summary: "Remaining weight-based volumes after previous doses.",
+    clinical_basis: "Previous doses contribute additive fractions of their respective weight-based \
+                     limits.",
     warnings: &[
-        "For patients who weigh 5 to 120 kg. The calculator refuses every other weight.",
-        "Record every local anaesthetic dose of the last 4 hours, by any route.",
-        FIXED_LIMIT_WARNING,
-        "The calculator does not adjust for age, frailty, pregnancy, liver, kidney or heart \
-         disease, other medicines or the site of injection. A lower dose can be necessary.",
-        "Toxicity can occur below the maximum dose. Follow local guidelines for monitoring and \
-         for the treatment of local anaesthetic toxicity.",
+        "Weight range: 5–120 kg.",
+        "Previous doses: all routes, last 4 hours.",
+        "No fixed adult product limits.",
+        "No adjustment for patient factors or injection site.",
     ],
     references: &[
         Reference {
@@ -639,9 +628,7 @@ const METADATA: CalculatorMetadata = CalculatorMetadata {
             url: "https://www.salg.ac.uk/salg-publications/patient-safety-update/patient-safety-update-october-2023-march-2024/local-anaesthetic-toxicity/",
         },
     ],
-    disclaimer: "This calculator supports the judgement of a qualified clinician and does not \
-                 replace it. The prescriber is responsible for each dose. Check every result \
-                 against the current BNF, the product information and local guidelines.",
+    disclaimer: "For clinical review. Results reflect the stated calculation model.",
     feedback_email: "annawilkinson@doctors.org.uk",
 };
 

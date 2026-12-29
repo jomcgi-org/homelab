@@ -7,7 +7,8 @@ usage row was reviewed against commit fbcf7fbe8a on 2026-12-26, with the change
 that adds it (HOME-2750). The NativeLink row was reviewed against commit e3e789fc41 on
 2026-12-29, with the change that shares one worker pool and Action Cache (HOME-2495).
 The Bosun app row and the OpenRouter row were reviewed against commit 45038fb4c2 on
-2026-12-29, with the change that adds the app tools (HOME-2798)._
+2026-12-29, with the change that adds the app tools (HOME-2798). The clinical-calc
+row was reviewed against commit b54631631a on 2026-12-29._
 
 This page holds the structure of the threat model for the factory home
 cluster: what is worth protecting, who attacks it, and where untrusted input
@@ -31,6 +32,7 @@ project's `STPA.md`.
 | Agent memory and tracker text | Hindsight and itsaplan. Private: they must not reach the public repository or site |
 | Cluster state and backups | etcd, five Postgres clusters (four CNPG: `authentik-pg`, `factory-db`, `grimoire`, `temporal-db`, plus Substrate Postgres in `ate-system`), two single-node RF=1 Garage clusters on `storage-1` (`garage` and `garage-snapshots`) |
 | Public-site integrity: jomcgi.dev says what Joe published | The jomcgi-site Worker |
+| Calculator integrity: `lacalc.jomcgi.app` serves the engine that the build verified | The clinical-calc Worker |
 
 ## Attacker positions
 
@@ -61,6 +63,8 @@ flowchart LR
   APPS -- "queries" --> DATA["Postgres, Garage, Hindsight"]
   DATA -- "recalled memory (Bosun)" --> SBX
   APPS -- "static output" --> WRK["jomcgi-site Worker"]
+  MAIN -- "Argo CD deploy Job" --> CALC["clinical-calc Worker<br/>static files"]
+  CALC -- "page and WebAssembly" --> NET
   WS["workstation, also a node (7)"] -- "holds copies of" --> DATA
 ```
 
@@ -87,6 +91,7 @@ permanent ID.
 | Workstation to the client endpoint of NativeLink | Bazel actions, cache reads and CAS uploads; an operator session | Only the node session may forward a port, and only to the pod `nativelink-session-forward-0` (PF `kube-access/resources/sessions.yaml`). The pod listens on its loopback, relays to one fixed upstream and holds no credential (PF `nativelink/resources/session-forward.yaml`). Its policy has no ingress rule and allows egress to NativeLink `:50051` and DNS only (PF `nativelink/resources/network-policy.yaml`). That port has a read-only Action Cache, a CAS that verifies each upload, and the scheduler of the worker pool that CI shares (PF `nativelink/resources/server.json5`). The writable Action Cache port `:50052` admits the worker pods only (PF `nativelink/resources/network-policy.yaml`). Fork pull requests start no job on this pool (`.github/workflows/pr-checks.yml`) | None yet |
 | Workstation to the Bazel session server | Commands, commits and changed files; an operator session | Only the node session may forward a port, and only to the pod `bazel-remote-session-forward-0` (PF `kube-access/resources/sessions.yaml`). The pod listens on its loopback, relays to one fixed upstream and holds no credential; its policy has no ingress rule and allows egress to `bazel-remote` `:8080` and DNS only (PF `substrate/scaleset-bridge/deploy/remote-forward/session-forward.yaml`). The server accepts requests without credentials, so its policy admits that pod only. A command runs in a gVisor actor with the egress of an untrusted PR runner (PF `substrate/scaleset-bridge/deploy/remote-values.yaml`) | None yet |
 | jomcgi-site Worker as the public output path | Data that the factory publishes | The `data/sources.json` list of published objects ([jomcgi-site README](../projects/jomcgi-site/README.md)); `public_content.py` in the CI Format stage | None yet |
+| clinical-calc Worker (`lacalc.jomcgi.app`) as a public calculator | Requests from anyone on the internet; the release that the deploy Job publishes | The Worker serves static files and runs no script (`projects/clinical-calc/wrangler.jsonc`), and the calculation runs in the browser. Two Jobs have one egress host each: the deploy Job reaches only `api.cloudflare.com`, and the PostSync check Job holds no credential and reaches only `lacalc.jomcgi.app` (`projects/clinical-calc/chart/values.yaml`, `chart/templates/workloads.yaml`). Admission lets namespace `clinical-calc` read the Cloudflare token item `jomcgi-app-cloudflare` and the image pull item, and no other (PF `onepassword/admission.yaml`). The check compares the asset names of each page, the policy header and the bytes of the WebAssembly file with the build, and a difference fails the sync (`projects/clinical-calc/check.mjs`) | None yet |
 
 The factory has no STPA security lens yet.
 

@@ -22,10 +22,10 @@ const FORMS: Record<string, typeof CalculatorView> = {
   local_anaesthetic: CalculatorView,
 };
 
+/** The views of the top bar. The Rust API belongs to the second one. */
 const VIEWS: readonly [view: View, name: string][] = [
   ["calculator", "Calculator"],
-  ["verification", "Docs & Verification"],
-  ["api", "Rust API"],
+  ["verification", "Scenarios & formulas"],
 ];
 
 export function App({ engine }: { engine: ClinicalCalcEngine }) {
@@ -39,7 +39,7 @@ export function App({ engine }: { engine: ClinicalCalcEngine }) {
 
   const tryScenario = (feature: Feature, scenario: Scenario) => {
     setChosen(feature.calculator_id);
-    dispatch({ type: "load", feature, scenario });
+    dispatch({ type: "load", scenario });
     navigate(PATHS.calculator);
   };
 
@@ -57,14 +57,22 @@ export function App({ engine }: { engine: ClinicalCalcEngine }) {
         Skip to the content
       </a>
       <header className="masthead">
-        <p className="brand">Clinical calculators</p>
+        <p className="brand">
+          {calculators.length > 1 ? "Clinical calculators" : calculator?.name}
+        </p>
         <nav aria-label="Views">
           <ul>
             {VIEWS.map(([view, name]) => (
               <li key={view}>
                 <a
                   href={PATHS[view]}
-                  aria-current={route.view === view ? "page" : undefined}
+                  aria-current={
+                    route.view === view
+                      ? "page"
+                      : route.view === "api" && view === "verification"
+                        ? "true"
+                        : undefined
+                  }
                 >
                   {name}
                 </a>
@@ -72,8 +80,12 @@ export function App({ engine }: { engine: ClinicalCalcEngine }) {
             ))}
           </ul>
         </nav>
-        <button type="button" onClick={changeTheme}>
-          {theme === "dark" ? "Light theme" : "Dark theme"}
+        <button
+          type="button"
+          aria-label={theme === "dark" ? "Light theme" : "Dark theme"}
+          onClick={changeTheme}
+        >
+          {theme === "dark" ? "Light" : "Dark"}
         </button>
       </header>
       <main id="main" tabIndex={-1}>
@@ -89,21 +101,23 @@ export function App({ engine }: { engine: ClinicalCalcEngine }) {
               <ReferenceView engine={engine} route={route} />
             ) : (
               <>
-                <nav aria-label="Calculators" className="selector">
-                  <ul>
-                    {calculators.map(({ id, short_name }) => (
-                      <li key={id}>
-                        <button
-                          type="button"
-                          aria-current={id === chosen ? "true" : undefined}
-                          onClick={() => setChosen(id)}
-                        >
-                          {short_name}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </nav>
+                {calculators.length > 1 && (
+                  <nav aria-label="Calculators" className="selector">
+                    <ul>
+                      {calculators.map(({ id, short_name }) => (
+                        <li key={id}>
+                          <button
+                            type="button"
+                            aria-current={id === chosen ? "true" : undefined}
+                            onClick={() => setChosen(id)}
+                          >
+                            {short_name}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </nav>
+                )}
                 {Form ? (
                   <Form
                     engine={engine}
