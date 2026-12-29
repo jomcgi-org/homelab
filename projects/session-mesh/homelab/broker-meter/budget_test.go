@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand/v2"
@@ -847,5 +848,167 @@ func TestPostgresGrantChargesEnvelope(t *testing.T) {
 			_, err = b.Reserve(otherCtx, other)
 			code(t, err, codes.PermissionDenied)
 		})
+	}
+}
+
+func wantRefusal(t *testing.T, err error, want refusal) {
+	t.Helper()
+	code(t, err, codes.ResourceExhausted)
+	if got := refusal(""); !errors.As(err, &got) || got != want {
+		t.Fatalf("refused by %q, want %q", got, want)
+	}
+}
+
+// A charge for work that is done reaches the budgets while the only slot of the
+// turn is busy, and after the turn has ended.
+func TestPostgresIncurredCharge(t *testing.T) {
+	const (
+		turn = "wi-HOME-HOME-2795-12345678-t1.wi.HOME-2795"
+		item = testPool + "/wi=HOME-2795"
+	)
+	f := newEnvelopeFixture(t)
+	update := func(set string) {
+		t.Helper()
+		if _, err := f.db.Exec(`UPDATE factory_v2.turn_grant SET ` + set); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update(`turn_id='` + turn + `',max_concurrency=1,max_spend_micros=45`)
+	b := f.replica()
+	reserve := func(id string, units uint64, incurred bool) (func(uint64), error) {
+		t.Helper()
+		ctx, q := appCall{id: id, units: units, subjects: testClaims().Subjects}.request(t, f.key)
+		q.Incurred = incurred
+		g, err := b.Reserve(ctx, q)
+		if again, errAgain := b.Reserve(ctx, q); status.Code(errAgain) != status.Code(err) || !proto.Equal(g, again) {
+			t.Fatalf("replay = %v, %v, want %v, %v", again, errAgain, g, err)
+		}
+		return func(spent uint64) {
+			t.Helper()
+			register, final := settlement(g, q.Subjects, id, spent)
+			for _, s := range []*meshv1.SettleRequest{register, final} {
+				_, err := f.replica().Settle(ctx, s)
+				code(t, err, codes.OK)
+			}
+		}, err
+	}
+	grant := func(active, held, spent int64) {
+		t.Helper()
+		var got [3]int64
+		if err := f.db.QueryRow(`SELECT active_calls,reserved_spend_micros,settled_spend_micros FROM factory_v2.turn_grant`).
+			Scan(&got[0], &got[1], &got[2]); err != nil || got != [3]int64{active, held, spent} {
+			t.Fatalf("grant = %v, %v, want %d active, %d held, %d spent", got, err, active, held, spent)
+		}
+	}
+
+	_, err := b.Allocate(t.Context(), allocate("open", testPool, item, 40))
+	code(t, err, codes.OK)
+	settleCall, err := reserve("call", 40, false)
+	code(t, err, codes.OK)
+	grant(1, 40, 0)
+	_, err = reserve("sibling", 1, false)
+	wantRefusal(t, err, "concurrency_exceeded")
+
+	// The item has no free unit, so its parent pays. The charge also passes the
+	// spend limit of the turn.
+	settleFirst, err := reserve("late", 10, true)
+	code(t, err, codes.OK)
+	grant(1, 50, 0)
+	f.want(t, map[string]envelope{testPool: {1000, 10, 40}, item: {40, 40, 0}})
+	settleFirst(8)
+	grant(1, 40, 8) // The call still holds its slot.
+	f.want(t, map[string]envelope{testPool: {1000, 8, 40}, item: {40, 40, 0}})
+
+	settleCall(30)
+	grant(0, 0, 38)
+	_, err = reserve("above", 8, false)
+	wantRefusal(t, err, "budget_exceeded")
+
+	// An open envelope with free units pays before the pool.
+	settleSecond, err := reserve("second", 4, true)
+	code(t, err, codes.OK)
+	settleSecond(4)
+	f.want(t, map[string]envelope{testPool: {1000, 8, 40}, item: {40, 34, 0}})
+
+	update(`state='revoked',revoked_at=now(),expires_at=now()-interval '1 hour',model_allowlist='{other}'`)
+	_, err = b.Reclaim(t.Context(), reclaim("close", item))
+	code(t, err, codes.OK)
+	_, err = reserve("new", 1, false)
+	wantRefusal(t, err, "grant_revoked")
+	settleLast, err := reserve("last", 5, true)
+	code(t, err, codes.OK)
+	settleLast(5)
+	grant(0, 0, 47)
+	f.want(t, map[string]envelope{testPool: {1000, 13, 34}, item: {34, 34, 0}})
+
+	// The budgets still apply.
+	_, err = reserve("pool", 954, true)
+	wantRefusal(t, err, refusedEnvelope)
+	if _, err := f.db.Exec(`UPDATE factory_v2.mesh_meter_accounts SET funded=used WHERE path='tenant=t1/zone=coder'`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = reserve("account", 1, true)
+	wantRefusal(t, err, refusedBudget)
+	update(`actor_uid='uid2'`)
+	_, err = reserve("stranger", 1, true)
+	wantRefusal(t, err, "grant_not_found")
+}
+
+// The envelope of an item passes a charge to its feature before the pool. A
+// charge without an outcome keeps its units and leaves the slot of the call.
+func TestPostgresIncurredChargeOfFeature(t *testing.T) {
+	const (
+		turn    = "wi-HOME-HOME-2794-12345678-t1.feature.HOME-2793.wi.HOME-2794"
+		feature = testPool + "/feature=HOME-2793"
+		item    = feature + "/wi=HOME-2794"
+	)
+	f := newEnvelopeFixture(t)
+	if _, err := f.db.Exec(`UPDATE factory_v2.turn_grant SET max_concurrency=1,turn_id=$1`, turn); err != nil {
+		t.Fatal(err)
+	}
+	b := f.replica()
+	_, err := b.Allocate(t.Context(), allocate("feature", testPool, feature, 50))
+	code(t, err, codes.OK)
+	_, err = b.Allocate(t.Context(), allocate("item", feature, item, 40))
+	code(t, err, codes.OK)
+
+	ctx, q := appCall{id: "call", units: 40, subjects: testClaims().Subjects}.request(t, f.key)
+	_, err = b.Reserve(ctx, q)
+	code(t, err, codes.OK)
+	ctx, q = appCall{id: "late", units: 10, subjects: testClaims().Subjects}.request(t, f.key)
+	q.Incurred = true
+	g, err := b.Reserve(ctx, q)
+	code(t, err, codes.OK)
+	want := map[string]envelope{testPool: {1000, 0, 50}, feature: {50, 10, 40}, item: {40, 40, 0}}
+	f.want(t, want)
+
+	register, _ := settlement(g, q.Subjects, "late", 0)
+	_, err = b.Settle(ctx, register)
+	code(t, err, codes.OK)
+	register.SettleSeq, register.Final = 2, true
+	_, err = b.Settle(ctx, register)
+	code(t, err, codes.OK)
+	f.want(t, want)
+	var active, held int
+	if err := f.db.QueryRow(`SELECT active_calls,reserved_spend_micros FROM factory_v2.turn_grant`).Scan(&active, &held); err != nil || active != 1 || held != 50 {
+		t.Fatalf("grant has %d active and %d held, %v, want 1 and 50", active, held, err)
+	}
+}
+
+func TestRefusedAccount(t *testing.T) {
+	for path, want := range map[string]refusal{
+		"tenant=t1":                            refusedBudget,
+		"tenant=t1/atespace=apps":              refusedBudget,
+		"tenant=t1/atespace=apps/user=ada":     refusedUserAccount,
+		testPool:                               refusedEnvelope,
+		featureA:                               refusedEnvelope,
+		"tenant=t1/atespace=factory-pool-test": refusedBudget,
+	} {
+		if got := refusedAccount(path); got != want {
+			t.Errorf("%s is %q, want %q", path, got, want)
+		}
+	}
+	if got := refusedGrant("a reason of a later migration"); got != refusedOther {
+		t.Errorf("unknown reason is %q", got)
 	}
 }

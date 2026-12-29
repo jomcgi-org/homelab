@@ -27,7 +27,6 @@ import (
 var (
 	invalidReserve = status.Error(codes.InvalidArgument, "invalid reservation")
 	conflict       = status.Error(codes.AlreadyExists, "conflicting request or token claim")
-	exhausted      = status.Error(codes.ResourceExhausted, "grant unavailable")
 	unavailable    = status.Error(codes.Unavailable, "grant store unavailable")
 	fenced         = status.Error(codes.FailedPrecondition, "invalid fencing epoch")
 	badCounters    = status.Error(codes.FailedPrecondition, "invalid settlement counters")
@@ -67,6 +66,8 @@ type claim struct {
 	// The grant can bind an envelope when the signed token names only the actor.
 	Feature  string `json:",omitempty"`
 	WorkItem string `json:",omitempty"`
+	// Envelope is the path that pays for incurred work. See payer.
+	Envelope string `json:",omitempty"`
 }
 
 type reservation struct {
@@ -334,16 +335,42 @@ func keysPath(tenant, feature, item string) string {
 	return path
 }
 
+// payer returns the envelope for incurred work: the lowest one with enough free
+// units, else the pool. The envelope of an item is empty after its last turn,
+// because a reclaim returned its units, and a late charge must not wait for
+// units that never come back. New work has no such fallback.
+func payer(tx ledgerTx, tenant, feature, item string, units uint64) (string, error) {
+	if feature == "" && item == "" {
+		return "", nil
+	}
+	path := keysPath(tenant, feature, item)
+	for path != envelopePath(tenant) {
+		// Read first. A debit above the free units aborts the transaction.
+		a, ok, err := tx.balance(path)
+		if err != nil {
+			return "", err
+		}
+		if ok && a.Funded-a.Used-a.Allocated >= int64(units) {
+			break
+		}
+		path = path[:strings.LastIndexByte(path, '/')]
+	}
+	return path, nil
+}
+
 // Include outstanding holds in Used. A late debit first consumes its own
 // existing hold. It cannot borrow another reservation's held units.
 func (c *claim) change(tx ledgerTx, release, debit uint64) error {
 	if release > c.Used || c.Used-release > c.Cap || debit > c.Cap-(c.Used-release) {
-		return exhausted
+		return refusedTokenCap
 	}
 	delta := int64(debit) - int64(release)
 	if delta != 0 {
 		paths := prefixes(c.Token)
-		if c.Feature != "" || c.WorkItem != "" {
+		switch {
+		case c.Envelope != "":
+			paths = append(paths, c.Envelope)
+		case c.Feature != "" || c.WorkItem != "":
 			paths = append(paths, keysPath(c.Token.TenantID, c.Feature, c.WorkItem))
 		}
 		for _, path := range paths {
@@ -460,12 +487,14 @@ func (b *bridge) Reserve(ctx context.Context, req *meshv1.ReserveRequest) (*mesh
 			if ok, err := tx.ensureUserAccount(token.TenantID, actor.Atespace, user); err != nil {
 				return err
 			} else if !ok {
-				return exhausted
+				// The atespace has no account or no default budget, so each of
+				// its users gets this answer.
+				return refusedBudget
 			}
 		}
 		rid := rand.Text()
 		if user == "" {
-			turnID, err := tx.reserve(rid, actor, provider, req.CostBasis.Model, int64(grant))
+			turnID, err := tx.reserve(rid, actor, provider, req.CostBasis.Model, int64(grant), req.Incurred)
 			if err != nil {
 				return err
 			}
@@ -475,10 +504,17 @@ func (b *bridge) Reserve(ctx context.Context, req *meshv1.ReserveRequest) (*mesh
 			if err != nil {
 				return err
 			}
-			if found && (c.Feature != feature || c.WorkItem != item) {
-				return conflict
+			switch {
+			case !req.Incurred:
+				if found && (c.Feature != feature || c.WorkItem != item) {
+					return conflict
+				}
+				c.Feature, c.WorkItem = feature, item
+			case !found:
+				if c.Envelope, err = payer(tx, token.TenantID, feature, item, grant); err != nil {
+					return err
+				}
 			}
-			c.Feature, c.WorkItem = feature, item
 		}
 		if err := c.change(tx, 0, grant); err != nil {
 			return err
@@ -495,6 +531,10 @@ func (b *bridge) Reserve(ctx context.Context, req *meshv1.ReserveRequest) (*mesh
 		}
 		return tx.write("request", req.RequestId, replay{token.JTI, hash, result}, r.retain(), nil)
 	})
+	if refused := refusal(""); errors.As(err, &refused) {
+		slog.WarnContext(ctx, "meter refused a reservation", "reason", string(refused), "incurred", req.Incurred,
+			"atespace", actor.Atespace, "actor_uid", actor.ActorUID, "units", req.MinUnits)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -751,7 +791,7 @@ func (r *reservation) apply(tx ledgerTx, q *meshv1.SettleRequest, c *claim, now 
 	}
 	delta := q.SpentUnits - r.Spent
 	if c.Spent > c.Cap || delta > c.Cap-c.Spent {
-		return exhausted
+		return refusedTokenCap
 	}
 	c.Spent += delta
 	r.Seq, r.Spent, r.Authorized, r.Unresolved = q.SettleSeq, q.SpentUnits, q.AuthorizedThroughUnits, open

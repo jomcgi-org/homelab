@@ -31,6 +31,10 @@ EOF_SAMPLE
 check_wire ReserveRequest '\x0a\x01r' <<'EOF_SAMPLE'
 request_id: "r"
 EOF_SAMPLE
+check_wire ReserveRequest '\x0a\x01r\x68\x01' <<'EOF_SAMPLE'
+request_id: "r"
+incurred: true
+EOF_SAMPLE
 
 # A final settlement can still hold unresolved attempts.
 check_wire SettleRequest '\x10\x01\x18\x02\x20\x03\x28\x04\x3a\x01a\x40\x01' <<'EOF_SAMPLE'

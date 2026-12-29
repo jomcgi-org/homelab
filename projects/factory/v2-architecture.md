@@ -315,6 +315,7 @@ Each turn has one row in `factory_v2.turn_grant` with its atespace, actor name, 
 The broker finds the row by atespace, UID and name (`FACT-12`).
 It reserves the estimated cost before it calls the provider and settles the real cost after the call.
 A call that the provider refuses frees both. A call without a usage report frees its slot, and its estimate stays reserved.
+A cost above the estimate is work that the provider already did. `broker_reserve_incurred` records it without a slot, and also for a grant that has ended.
 
 | Broker answer | Cause |
 | --- | --- |

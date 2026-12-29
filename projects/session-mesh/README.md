@@ -279,7 +279,7 @@ sequenceDiagram
 | Settlement | Charge |
 | --- | --- |
 | `actual_units` up to the estimate | The cost. The rest goes back to the budget |
-| `actual_units` above the estimate | The estimate, then the rest as a second reservation. The journal of the owner keeps the rest until the meter confirms it |
+| `actual_units` above the estimate | The estimate, then the rest as a second reservation. The journal of the owner keeps the rest until the meter confirms it. This reservation has `incurred` set, so a ledger can skip the limits that only stop new work |
 | `uncertain: true` | The estimate stays held as an uncertain cost |
 | Neither | Nothing. Use this when the call never reached the provider |
 

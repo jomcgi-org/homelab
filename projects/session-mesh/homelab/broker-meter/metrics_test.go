@@ -95,7 +95,7 @@ func TestRPCAndTokenCounters(t *testing.T) {
 	call("Settle", settle)
 	// A replay is acknowledged and must not count its tokens again.
 	call("Settle", settle)
-	call("Reserve", func(context.Context, any) (any, error) { return nil, exhausted })
+	call("Reserve", func(context.Context, any) (any, error) { return nil, refusedBudget })
 
 	body := scrape(t, f.metrics.handler(f.store))
 	wantLines(t, body,
@@ -104,6 +104,8 @@ func TestRPCAndTokenCounters(t *testing.T) {
 		// The first refusal of any kind must be an increase from zero.
 		`broker_meter_rpc_requests_total{code="Unavailable",method="Reserve"} 0`,
 		`broker_meter_rpc_requests_total{code="OK",method="EmitUsage"} 0`,
+		`broker_meter_refusals_total{reason="budget_account"} 1`,
+		`broker_meter_refusals_total{reason="concurrency_exceeded"} 0`,
 		`broker_meter_usage_tokens_total{kind="input",model="model-1"} 32`,
 		`broker_meter_usage_tokens_total{kind="cached",model="model-1"} 20`,
 		`broker_meter_usage_tokens_total{kind="output",model="model-1"} 12`,

@@ -155,6 +155,7 @@ configMapGenerator:
       - runbooks/SessionMeshMeterBudgetExhausted.json
       - runbooks/SessionMeshMeterBudgetLow.json
       - runbooks/SessionMeshMeterLedgerOutage.json
+      - runbooks/SessionMeshMeterOveragePending.json
       - runbooks/SessionMeshMeterUsageBacklog.json
       - runbooks/SessionMeshOverloadHigh.json
       - runbooks/SessionMeshRevocationCutSlow.json

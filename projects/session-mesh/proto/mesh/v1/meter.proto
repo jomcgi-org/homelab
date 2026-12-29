@@ -53,6 +53,9 @@ message ReserveRequest {
   uint32 ttl_seconds = 11;
   // Broker configuration (1..25). If absent, use the ledger default.
   optional uint32 bucket_pct = 12;
+  // The provider already did the work that these units pay for. A ledger can
+  // then skip the limits that only stop new work. It still debits every budget.
+  bool incurred = 13;
 }
 
 message ReserveResponse {

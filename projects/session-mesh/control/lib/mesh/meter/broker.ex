@@ -632,8 +632,8 @@ defmodule Mesh.Meter.Broker do
     if charge do
       now = System.monotonic_time(:millisecond)
       state = put_in(state.charges[charge], %{charge(now) | running: true}) |> gauge()
-      # The next call of the same caller must not meet a slot that this charge
-      # holds. So the first try runs before the reply.
+      # The first try runs before the reply. A ledger that ignores `incurred`
+      # can give this charge the slot that the next call of the caller needs.
       if state.draining do
         GenServer.reply(from, {:ok, receipt})
         put_in(state.charges[charge].running, false)

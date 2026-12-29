@@ -38,10 +38,15 @@ tests:
         values: "0x10"
       - series: 'broker_meter_account_funded_microdollars{path="tenant=homelab/zone=unfunded"}'
         values: "0x10"
-      - series: 'broker_meter_rpc_requests_total{method="Reserve",code="ResourceExhausted"}'
+      - series: 'broker_meter_refusals_total{reason="budget_account"}'
         values: "3x10"
-      - series: 'broker_meter_rpc_requests_total{method="Reserve",code="OK"}'
+      # The limits of one turn, user or work item are no alert.
+      - series: 'broker_meter_refusals_total{reason="concurrency_exceeded"}'
         values: "0+10x10"
+      - series: 'broker_meter_refusals_total{reason="envelope"}'
+        values: "0+10x10"
+      - series: 'session_mesh_meter_overage_pending{instance="mesh-0"}'
+        values: "0x10"
       - series: "broker_meter_pending_usage_events"
         values: "50x10"
     alert_rule_test:
@@ -68,6 +73,9 @@ tests:
         exp_alerts: []
       - eval_time: 10m
         alertname: SessionMeshMeterBudgetExhausted
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SessionMeshMeterOveragePending
         exp_alerts: []
       - eval_time: 10m
         alertname: SessionMeshMeterUsageBacklog
@@ -107,9 +115,15 @@ tests:
         values: "60000000x10"
       - series: 'broker_meter_account_funded_microdollars{path="tenant=homelab"}'
         values: "100000000x10"
-      # The first refusal. The meter exports each code from its start.
-      - series: 'broker_meter_rpc_requests_total{method="Reserve",code="ResourceExhausted"}'
+      # The first refusal. The meter exports each reason from its start.
+      - series: 'broker_meter_refusals_total{reason="budget_account",instance="meter-0"}'
         values: "0x8 4x2"
+      - series: 'broker_meter_refusals_total{reason="budget_account",instance="meter-1"}'
+        values: "0x10"
+      - series: 'session_mesh_meter_overage_pending{instance="mesh-0"}'
+        values: "0x40"
+      - series: 'session_mesh_meter_overage_pending{instance="mesh-1"}'
+        values: "0x5 2x35"
       - series: "broker_meter_pending_usage_events"
         values: "75x10"
     alert_rule_test:
@@ -219,14 +233,27 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
-              method: Reserve
-              code: ResourceExhausted
             exp_annotations:
-              summary: "broker-meter refused 4 reservations with ResourceExhausted in the last 5 minutes, above the threshold of 0"
-              action: "Compare the remaining budget of each account prefix with the limits of the turn grant and the charge token."
+              summary: "broker-meter refused 4 calls in the last 5 minutes because a tenant or atespace account is empty or missing, above the threshold of 0"
+              action: "Check the remaining budget of each account prefix, and look for an atespace without an account."
               threshold: "0"
-              graph: 'sum(increase(broker_meter_rpc_requests_total{method="Reserve",code="ResourceExhausted"}[5m]))'
+              graph: 'sum(increase(broker_meter_refusals_total{reason="budget_account"}[5m]))'
               runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshMeterBudgetExhausted"
+      # A charge that lands within 30 minutes is no alert.
+      - eval_time: 34m
+        alertname: SessionMeshMeterOveragePending
+        exp_alerts: []
+      - eval_time: 37m
+        alertname: SessionMeshMeterOveragePending
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "2 charges on one session-mesh replica for a cost above its estimate have waited for the meter for 30 minutes, above the threshold of 0"
+              action: "Read the reason of the last refused reservation in the broker-meter log. The mesh tries each charge again, at least once per hour."
+              threshold: "0"
+              graph: "max(session_mesh_meter_overage_pending)"
+              runbook: "https://factory-runbooks.jomcgi.dev/SessionMeshMeterOveragePending"
       - eval_time: 4m
         alertname: SessionMeshMeterUsageBacklog
         exp_alerts: []

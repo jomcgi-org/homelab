@@ -113,7 +113,7 @@ sequenceDiagram
 | A budget, the grant or its concurrency has no room | 429 with reason `budget_exceeded` |
 | The mesh does not answer in 5 seconds, or its meter is away | 503, and no provider call. The broker releases in the background what the mesh may hold |
 | A settle gets no answer or a 5xx | The broker tries again in the background for up to one hour, and in the drain after SIGTERM |
-| The cost is above the estimate | The session mesh charges the rest as a second reservation and keeps it in its journal until the meter confirms it |
+| The cost is above the estimate | The session mesh charges the rest as a second reservation and keeps it in its journal until the meter confirms it. The meter takes it without a slot, also after the turn has ended. The budgets of the tenant and the atespace still apply. If the envelope of the item has too little left, its parent pays |
 | The broker stops without a drain | The meter ends the lease after one hour and counts the estimate as spent |
 
 Before you turn it on:

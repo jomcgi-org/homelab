@@ -115,14 +115,14 @@ func TestAccountOnlyCallDebitsTheUser(t *testing.T) {
 	// The user account is empty before the atespace account, and the reverse for
 	// a third user. A refusal debits nothing.
 	_, _, _, err = reserve(appCall{id: "2", atespace: "apps", user: "ada", units: 76})
-	code(t, err, codes.ResourceExhausted)
+	wantRefusal(t, err, refusedUserAccount)
 	want(975, 225, 75)
 	for _, user := range []string{"bob", "cyd"} {
 		_, _, _, err = reserve(appCall{id: user, atespace: "apps", user: user, units: 100})
 		code(t, err, codes.OK)
 	}
 	_, _, _, err = reserve(appCall{id: "3", atespace: "apps", user: "dee", units: 26})
-	code(t, err, codes.ResourceExhausted)
+	wantRefusal(t, err, refusedBudget)
 	want(775, 25, 75)
 	if _, ok := f.store.available[appScope+"/user=dee"]; ok {
 		t.Fatal("a refused call opened an account")
@@ -197,7 +197,7 @@ func TestAccountOnlyNeedsOneUserBelowTheAtespace(t *testing.T) {
 	f.store.available[appScope+"/user=ada"] = 1000
 	f.store.defaultUserDailyBudget = nil
 	_, _, _, err := reserve(appCall{id: "1", atespace: "apps", user: "ada", units: 10})
-	code(t, err, codes.ResourceExhausted)
+	wantRefusal(t, err, refusedBudget)
 }
 
 func TestAtespaceList(t *testing.T) {
