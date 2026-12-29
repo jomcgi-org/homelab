@@ -63,16 +63,15 @@ CI runs a failed test a second time (`--flaky_test_attempts=2` in
 
 ## Reproduce locally
 
-`ci test` runs the affected subset on one hosted Linux runner with the runner
-image and test flags of PR CI. Use the explicit target escape hatch to reproduce
-the full merge-queue test:
+`ci test` runs the affected subset with the PR test tag filters. Use the
+explicit target escape hatch to run a wider suite:
 
 ```bash
 ci test -- //...
 ```
 
-Both runs use the hosted Linux runner and PR test flags, so their test actions
-share the remote cache.
+Note that `pr-checks.yml` runs the configured `//projects/...` and `//bazel/...`
+suite with package exclusions and `-no-remote-exec,-manual,-no-nativelink`.
 
 ## Failures with a known shape
 
@@ -98,8 +97,9 @@ share the remote cache.
   package and the deploy files match the version on main. The `Chart-Content`
   line of a write-back commit holds that digest (`bazel/helm/release-digest.py`).
 - **Generated files drifting.** `ci regen` runs the committed generators
-  (push-all image list, guest environment docs, posts manifest). If CI auto-commits a regen you did not run, that is the format
-  bot, not a failure.
+  (posts manifest, vendored Helm dependencies) and checks migration ordering.
+  CI does not auto-commit formatting or generated file fixes; run `ci lint` and
+  `ci regen` locally and push the commit.
 
 ## Build graph questions without a local Bazel
 
@@ -116,7 +116,7 @@ The targets CI builds and publishes (none of them run locally):
 | ------ | ----------- |
 | `//projects/<service>/...:image` | A container image (`go_image`, `py3_image` or `apko_image`) |
 | `//projects/<service>/...:image.push` | Push that image to GHCR, main only |
-| `//bazel/images:push_all` | Every image and chart push; PR CI builds it and runs nothing |
+| `//bazel/images:push_all` | Every image and chart push; built on `main` by `push-changed.sh` |
 | `//bazel/tools/format:format` | Formatters, generators and gazelle |
 
 apko configs, locks and the `apko_image` macro are covered by

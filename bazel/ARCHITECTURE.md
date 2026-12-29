@@ -125,7 +125,7 @@ flowchart TD
   guard -->|yes| receipt{"verified chart write-back?"}
   receipt -->|yes| done["exit 0"]
   receipt -->|no| login["registry logins and sync-all.sh"]
-  login --> tests["release chart tests"]
+  login --> tests["release chart and seed tests"]
   tests --> images["push-changed.sh: images, then charts"]
   images --> back["write-back-versions.sh"]
   back --> mirrors["chart and Cilium mirrors"]
@@ -133,7 +133,7 @@ flowchart TD
 
 The guard requires `GIT_BRANCH` to equal `GIT_REPO_DEFAULT_BRANCH` and `GIT_PR_NUMBER` to be zero. A pull request from a fork branch named `main` has a PR number, so the guard refuses it. The guard is not a credential boundary: BuildBuddy runs the YAML of the pushed branch and gives its secrets to each trusted event.
 
-The merge queue ran the test suite and the guards on the same tree, so the main run does not repeat them. It runs only `release_package_test` and `release_collector_optin_test`, which `pr-checks.yml` defers because they build images. They run before the publish, so a failure there ships nothing. The mirrors run last, so a registry or upstream outage cannot hold back the publish. The action has a two-hour ceiling for a wide cold image rebuild. A push whose head is a `style: auto-format` commit publishes like any other.
+The merge queue ran the configured `pr-checks.yml` test suite and guards on the same tree, so the main run does not repeat them. It runs only the four image-backed tests excluded from `pr-checks.yml` (`release_package_test`, `release_collector_optin_test`, and the Claude and Codex `seed_image_test` targets). They run before the publish, so a failure there ships nothing. The mirrors run last, so a registry or upstream outage cannot hold back the publish. The action has a two-hour ceiling for a wide cold image rebuild. A push whose head is a `style: auto-format` commit publishes like any other.
 
 A main run releases a chart when its content changes. The content is the chart package and each tracked file in the `deploy` directories beside the chart. `release-digest.py` makes one digest of it. The digest leaves out BUILD files, the Markdown files in `deploy`, the versions that the Applications pin, and what differs between two builds of the same content: the chart version, the source commit and the timestamp tag of an image that has a digest. The message of a write-back commit is the receipt of the release. It holds the source commit and the digest, and the next run compares with it.
 
