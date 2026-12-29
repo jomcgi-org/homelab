@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -55,9 +56,14 @@ type workflowDescriber interface {
 	SignalWorkflow(ctx context.Context, workflowID, runID, signalName string, arg any) error
 }
 
+type refSHAReader interface {
+	GetRefSHA(ctx context.Context, owner, repo, ref string) (string, error)
+}
+
 // liveWorkItemRunner gives author-apply the runs of the work items.
 type liveWorkItemRunner struct {
 	Temporal workflowStarter
+	GitHub   refSHAReader
 }
 
 var _ author.WorkItemRunner = (*liveWorkItemRunner)(nil)
@@ -92,19 +98,55 @@ func memoText(p *commonpb.Payload, out *string) error {
 func (r *liveWorkItemRunner) StartWorkItem(ctx context.Context, in author.WorkItemStart) (bool, error) {
 	id := workflows.WorkItemWorkflowID(in.Binding, in.Project, in.IssueKey)
 	item := homelabWorkItem(in.Project, in.IssueKey, in.IssueID, in.Title)
-	item.Binding, item.Repository, item.BaseRef = in.Binding, in.Repository, in.BaseRef
+	item.Binding = cmp.Or(strings.TrimSpace(in.Binding), item.Binding)
+	item.Repository = cmp.Or(strings.TrimSpace(in.Repository), item.Repository)
+	item.BaseRef = cmp.Or(strings.TrimSpace(in.BaseRef), item.BaseRef)
 	item.FeatureKey, item.FeatureWorkflowID, item.FactoryWorkflowID = in.FeatureKey, in.FeatureWorkflowID, in.FactoryWorkflowID
 	item.BudgetEnabled, item.BudgetRunID = in.BudgetEnabled, in.BudgetRunID
 	if len(in.AllowedOperators) > 0 {
 		item.AllowedOperators = in.AllowedOperators
 	}
-	return startOnce(ctx, r.Temporal, id, in.BudgetRunID, workflows.WorkItemWorkflow, item)
+	return startOnceWith(ctx, r.Temporal, id, in.BudgetRunID, workflows.WorkItemWorkflow, func() (any, error) {
+		sha, err := r.resolveBaseSHA(ctx, item.Repository, item.BaseRef)
+		if err != nil {
+			return nil, err
+		}
+		item.BaseSHA = sha
+		return item, nil
+	})
+}
+
+func (r *liveWorkItemRunner) resolveBaseSHA(ctx context.Context, repository, baseRef string) (string, error) {
+	if r.GitHub == nil {
+		return "", errors.New("resolve base SHA: GitHub client not configured")
+	}
+	owner, repo, ok := strings.Cut(strings.TrimSpace(repository), "/")
+	if !ok || owner == "" || repo == "" || strings.Contains(repo, "/") {
+		return "", fmt.Errorf("resolve base SHA: invalid repository %q", repository)
+	}
+	branch := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(baseRef), "refs/heads/"), "heads/")
+	if branch == "" {
+		return "", fmt.Errorf("resolve base SHA: empty base ref for %s", repository)
+	}
+	sha, err := r.GitHub.GetRefSHA(ctx, owner, repo, "refs/heads/"+branch)
+	if err != nil {
+		return "", fmt.Errorf("resolve base %s@%s: %w", repository, branch, err)
+	}
+	sha = strings.TrimSpace(sha)
+	if sha == "" {
+		return "", fmt.Errorf("resolve base %s@%s: empty SHA", repository, branch)
+	}
+	return sha, nil
 }
 
 // startOnce starts a workflow for one request. It reports false when a run of
 // another request is open. An empty request only starts a workflow that is not
 // open.
 func startOnce(ctx context.Context, temporal workflowStarter, id, request string, workflow, input any) (bool, error) {
+	return startOnceWith(ctx, temporal, id, request, workflow, func() (any, error) { return input, nil })
+}
+
+func startOnceWith(ctx context.Context, temporal workflowStarter, id, request string, workflow any, buildInput func() (any, error)) (bool, error) {
 	open, started, ok, err := latestRun(ctx, temporal, id)
 	if err != nil {
 		return false, err
@@ -114,6 +156,10 @@ func startOnce(ctx context.Context, temporal workflowStarter, id, request string
 	}
 	if open {
 		return false, nil
+	}
+	input, err := buildInput()
+	if err != nil {
+		return false, err
 	}
 	_, err = temporal.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
 		ID:                                       id,

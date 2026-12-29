@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -150,10 +151,26 @@ func TestQuotaPressure(t *testing.T) {
 	}
 }
 
+type fakeRefSHAReader struct {
+	sha   string
+	err   error
+	calls int
+	owner string
+	repo  string
+	ref   string
+}
+
+func (f *fakeRefSHAReader) GetRefSHA(_ context.Context, owner, repo, ref string) (string, error) {
+	f.calls++
+	f.owner, f.repo, f.ref = owner, repo, ref
+	return f.sha, f.err
+}
+
 func TestLiveWorkItemRunnerStartsOneRunForEachRequest(t *testing.T) {
 	const (
 		open   = enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING
 		closed = enumspb.WORKFLOW_EXECUTION_STATUS_COMPLETED
+		tipSHA = "6215c67455d2164f6efe025cb746e069071bd85b"
 	)
 	in := author.WorkItemStart{
 		Binding: "homelab", Project: "HOME", IssueKey: "HOME-7", IssueID: 7, Title: "T", Repository: "o/r", BaseRef: "main",
@@ -171,15 +188,22 @@ func TestLiveWorkItemRunnerStartsOneRunForEachRequest(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			temporal := &fakeRunReader{info: tc.latest}
-			got, err := (&liveWorkItemRunner{Temporal: temporal}).StartWorkItem(t.Context(), in)
+			refs := &fakeRefSHAReader{sha: tipSHA}
+			got, err := (&liveWorkItemRunner{Temporal: temporal, GitHub: refs}).StartWorkItem(t.Context(), in)
 			if err != nil || got != tc.started || (len(temporal.started) == 1) != tc.execute {
 				t.Fatalf("started = %t, %v, runs = %v", got, err, temporal.started)
 			}
 			if !tc.execute {
+				if refs.calls != 0 {
+					t.Fatalf("GetRefSHA called %d times when no run started", refs.calls)
+				}
 				return
 			}
+			if refs.calls != 1 || refs.owner != "o" || refs.repo != "r" || refs.ref != "refs/heads/main" {
+				t.Fatalf("GetRefSHA = (%d, %q, %q, %q)", refs.calls, refs.owner, refs.repo, refs.ref)
+			}
 			item := temporal.lastIn.(workflows.WorkItemInput)
-			if item.FeatureKey != "HOME-1" || item.BudgetRunID != "mine" || !item.BudgetEnabled || item.Branch != "factory/home-7" || item.AuthorTemplate == "" {
+			if item.FeatureKey != "HOME-1" || item.BudgetRunID != "mine" || !item.BudgetEnabled || item.Branch != "factory/home-7" || item.AuthorTemplate == "" || item.BaseSHA != tipSHA {
 				t.Fatalf("input = %+v", item)
 			}
 			if temporal.started[0] != workflows.WorkItemWorkflowID("homelab", "HOME", "HOME-7") || temporal.lastStartOpts.Memo[memoBudgetRun] != "mine" {
@@ -188,8 +212,27 @@ func TestLiveWorkItemRunnerStartsOneRunForEachRequest(t *testing.T) {
 		})
 	}
 
+	t.Run("missing or failing base SHA does not start workflow", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			gh   refSHAReader
+		}{
+			{"nil github", nil},
+			{"github error", &fakeRefSHAReader{err: errors.New("boom")}},
+			{"empty sha", &fakeRefSHAReader{sha: "   "}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				temporal := &fakeRunReader{}
+				started, err := (&liveWorkItemRunner{Temporal: temporal, GitHub: tc.gh}).StartWorkItem(t.Context(), in)
+				if err == nil || started || len(temporal.started) != 0 {
+					t.Fatalf("started = %t, err = %v, runs = %v", started, err, temporal.started)
+				}
+			})
+		}
+	})
+
 	temporal := &fakeRunReader{}
-	runner := &liveWorkItemRunner{Temporal: temporal}
+	runner := &liveWorkItemRunner{Temporal: temporal, GitHub: &fakeRefSHAReader{sha: tipSHA}}
 	if err := runner.StopWorkItem(t.Context(), "homelab", "HOME", "HOME-7", "jomcgi", "stop"); err != nil {
 		t.Fatal(err)
 	}
