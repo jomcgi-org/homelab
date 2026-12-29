@@ -137,6 +137,11 @@ defmodule Mesh.MetricsTest do
       %{metrics_table: @table, reason: :route, route_id: "private"}
     )
 
+    # The Envoy module sends totals, and the time of a cut after its count.
+    :telemetry.execute([:mesh, :stream_proxy, :revocation], %{count: 0, cut_ms: 0}, %{metrics_table: @table})
+    Metrics.request(:ingress, :fast_path, "429", [metrics_table: @table], 6)
+    Metrics.request(:ingress, :fast_path, 429, metrics_table: @table)
+
     labels = %{action: "private", result: :ok}
     Metrics.inc(:session_mesh_audit_events_total, labels, 2, @opts)
     Metrics.inc(:session_mesh_audit_events_total, labels, 1, @opts)
@@ -147,6 +152,8 @@ defmodule Mesh.MetricsTest do
     assert body =~ ~s(session_mesh_audit_events_total{action="notify",result="ok"} 1\n)
     assert body =~ ~s(session_mesh_audit_events_total{action="other",result="ok"} 3\n)
     assert body =~ ~s(session_mesh_stream_proxy_revocations_total{reason="route"} 3\n)
+    refute body =~ ~s(session_mesh_stream_proxy_revocations_total{reason="other"})
+    assert body =~ ~s(session_mesh_ingress_requests_total{mode="fast_path",status="429"} 7\n)
     assert body =~ "#{@cut}_sum 4.5\n"
     assert body =~ "session_mesh_wake_circuit_open 1\n"
     assert body =~ ~s(session_mesh_rate_lease_decisions_total{result="ok"} 1\n)

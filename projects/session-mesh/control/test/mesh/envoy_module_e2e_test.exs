@@ -142,7 +142,7 @@ defmodule Mesh.EnvoyModuleE2ETest do
         upstream_tls: config.wedges.ingress.upstream_tls,
         upstream_cluster_address: address,
         upstream_cluster_port: address && port(listener)
-      ]
+      ] ++ Map.get(context, :envoy, [])
     ]
 
     for {path, secret} <- EnvoyBootstrap.secrets(bootstrap), do: File.write!(path, secret)
@@ -221,6 +221,14 @@ defmodule Mesh.EnvoyModuleE2ETest do
     }
 
     {:ok, route} = RouteSync.put_route(Map.merge(route, change), ctx.opts)
+    route
+  end
+
+  # The module learns a route soon after `put`. Until then, a request asks the
+  # control plane.
+  defp put_warm(ctx, change \\ %{}) do
+    route = put(ctx, change)
+    barrier(ctx)
     route
   end
 
@@ -351,6 +359,38 @@ defmodule Mesh.EnvoyModuleE2ETest do
       :ok = Login.confirm_interstitial(RouteSync.binding_id(route), "a", ctx.opts)
       assert %{status: 200, body: page} = get(ctx, "/", browser ++ auth(), route: route)
       refute page =~ "untrusted content"
+    end
+  end
+
+  for fast <- [true, false] do
+    @tag fast_path: fast
+    test "a browser gets the wake page of a parked sandbox, and then the sandbox (fast_path: #{fast})", context do
+      ctx = start(context)
+      parked = put(ctx, %{parked: true, owner_actor_uid: "uid-parked"})
+
+      Stub.put_endpoint(ctx.opts[:stub], "t", "uid-parked", %{
+        runtime_binding: %{actor_uid: "uid-parked", activation_id: "first-resumed", runtime_ref: "space/parked"},
+        upstream_uri: ctx.upstream,
+        parked: false
+      })
+
+      browser = [{"accept", "text/html"}, {"sec-fetch-mode", "navigate"} | token(session(ctx, parked))]
+      assert %{status: 202, headers: headers, body: page} = get(ctx, "/", browser, route: parked)
+      assert page == "<p>Waking sandbox…</p>"
+      assert Headers.values(headers, "refresh") == ["2"]
+      assert Headers.values(headers, "content-type") == ["text/html; charset=utf-8"]
+      assert Headers.values(headers, "content-security-policy") == ["frame-ancestors 'none'"]
+      assert Headers.values(headers, "x-robots-tag") == ["noindex"]
+      refute List.keymember?(headers, "x-mesh-envoy-grant", 0)
+
+      # The page loads again until the sandbox answers.
+      eventually(fn ->
+        response = get(ctx, "/", browser, route: parked)
+        assert response.status in [200, 202]
+        response.status == 200 and Jason.decode!(response.body)["headers"][@target] == "space/parked"
+      end)
+
+      assert Stub.wakes(ctx.opts[:stub]) == [{"t", "uid-parked", "first"}]
     end
   end
 
@@ -683,7 +723,7 @@ defmodule Mesh.EnvoyModuleE2ETest do
     # The module also refuses by itself.
     assert get(ctx, "/", [{"cookie", cookie}], method: :post, body: "x").status == 403
     assert get(ctx, "/", [{"cookie", cookie <> "; " <> cookie}]).status == 401
-    assert %{status: 401, headers: headers, body: "unauthorized"} = get(ctx, "/", token(session), route: put(ctx))
+    assert %{status: 401, headers: headers, body: "unauthorized"} = get(ctx, "/", token(session), route: put_warm(ctx))
     assert Headers.values(headers, "x-robots-tag") == ["noindex"]
     {http, ref} = grpc(ctx, ctx.route, {:session, cookie, "evil.example.net"}, "/echo.Service/Call", "")
     assert [{:headers, ^ref, denied}] = for({:headers, _, _} = event <- until_done(http, ref), do: event)
@@ -713,8 +753,8 @@ defmodule Mesh.EnvoyModuleE2ETest do
     end
 
     # One caller has one entry for all routes.
-    assert get(ctx, "/", auth(), route: put(ctx)).status == 200
-    assert get(ctx, "/", auth(), route: put(ctx, %{allow_groups: ["others"]})).status == 403
+    assert get(ctx, "/", auth(), route: put_warm(ctx)).status == 200
+    assert get(ctx, "/", auth(), route: put_warm(ctx, %{allow_groups: ["others"]})).status == 403
     assert asked(ctx) == 1
     assert get(ctx, "/", token("b")).status == 200
     assert asked(ctx) == 2
@@ -826,6 +866,93 @@ defmodule Mesh.EnvoyModuleE2ETest do
     assert get(ctx, "/", token(session), route: other).status == 200
     assert asked(ctx) == before
     assert revocations(ctx, "revoked") == 6
+  end
+
+  # ---- the limit of a line ----
+
+  defp epoch(ctx), do: :sys.get_state(ctx.opts[:envoy_control]).epoch
+
+  defp audience(bytes), do: ["readers" | for(n <- 1..div(bytes, 1_000), do: String.pad_leading("#{n}", 997, "g"))]
+
+  @tag :capture_log
+  test "routes above 8 MiB keep the lease, and one that is too large takes the cold path", context do
+    ctx = start(context)
+    routes = for _ <- 1..45, do: put(ctx, %{allow_groups: audience(200_000)})
+    huge = put(ctx, %{allow_groups: audience(300_000)})
+    # The next lease starts with all of them.
+    :ok = EnvoyControl.expire_lease(ctx.opts[:envoy_control])
+    :ok = EnvoyControl.renew_lease(ctx.opts[:envoy_control])
+    leased(ctx)
+    epoch = epoch(ctx)
+
+    for route <- routes, do: assert(get(ctx, "/", token(session(ctx, route)), route: route).status == 200)
+    assert asked(ctx) == 0
+    assert %{status: 200, body: body} = get(ctx, "/", token(session(ctx, huge)), route: huge)
+    assert Jason.decode!(body)["headers"]["x-mesh-groups"] == "readers"
+    assert asked(ctx) == 1
+    # The module never lost its connection.
+    assert epoch(ctx) == epoch and EnvoyControl.lease_valid?(ctx.opts[:envoy_control])
+  end
+
+  @tag :capture_log
+  test "a policy above 8 MiB turns the warm path off until the next one", context do
+    ctx = start(context)
+    session = token(session(ctx, ctx.route))
+    assert get(ctx, "/", session).status == 200
+    assert asked(ctx) == 0
+    zones = for n <- 1..9, do: String.duplicate("#{n}", 1_000_000)
+    stream = open(ctx, :sse, ctx.route, session(ctx, ctx.route))
+    {:ok, _} = Policy.reload(policy(2, ["reviewer" | zones]), server: ctx.opts[:policy])
+    tag = stream.tag
+    assert_receive {:ended, ^tag, _}, @cut_ms
+    leased(ctx)
+    epoch = epoch(ctx)
+    for _ <- 1..3, do: assert(get(ctx, "/", session).status == 200)
+    assert asked(ctx) == 3
+    assert epoch(ctx) == epoch
+
+    {:ok, _} = Policy.reload(policy(3), server: ctx.opts[:policy])
+    barrier(ctx)
+    leased(ctx)
+    assert get(ctx, "/", session).status == 200
+    assert asked(ctx) == 3
+  end
+
+  @tag envoy: [local_rate_limit: [max_tokens: 5, tokens_per_fill: 1, fill_interval: "3600s"]]
+  test "a flood gets a 429 before the module, and /metrics has it", context do
+    ctx = start(context)
+    session = token(session(ctx, ctx.route))
+    assert for(_ <- 1..8, do: get(ctx, "/", session).status) == List.duplicate(200, 5) ++ [429, 429, 429]
+    # No signature, no credential and no route changes that.
+    assert get(ctx, "/", []).status == 429
+    # The paths of the mesh do not count.
+    assert get(ctx, "/.mesh/login", []).status == 302
+    assert asked(ctx) == 0
+    assert {warm(ctx, 200), warm(ctx, 429)} == {5, 4}
+  end
+
+  defp warm(ctx, status),
+    do: metric(ctx, ~s(session_mesh_ingress_requests_total{mode="fast_path",status="#{status}"}))
+
+  test "/metrics has each request once, and the time of each cut", context do
+    ctx = start(context)
+    session = session(ctx, ctx.route)
+    {:session, cookie, _} = session
+    for _ <- 1..3, do: assert(get(ctx, "/", token(session)).status == 200)
+    assert get(ctx, "/", [{"cookie", cookie}], method: :post, body: "x").status == 403
+    # The control plane counts these two.
+    assert get(ctx).status == 200
+    assert get(ctx, "/", []).status == 401
+    assert {warm(ctx, 200), warm(ctx, 403), warm(ctx, 401), asked(ctx)} == {3, 1, 0, 2}
+
+    for kind <- @kinds, do: open(ctx, kind, ctx.route, session)
+    assert {warm(ctx, 200), warm(ctx, 101)} == {5, 1}
+    count = fn -> metric(ctx, "session_mesh_revocation_cut_ms_count") end
+    assert count.() == 0
+    {:ok, _} = RouteSync.revoke_route("t", ctx.route.route_id, ctx.opts)
+    eventually(fn -> count.() == 3 end)
+    assert metric(ctx, ~s(session_mesh_revocation_cut_ms_bucket{le="1000"})) == 3
+    assert revocations(ctx, "route") == 3
   end
 
   test "a lost HTTP server stops cold requests, and a lost lease stops all", context do

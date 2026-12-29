@@ -28,6 +28,7 @@ use loom::sync::{Mutex, MutexGuard, RwLock};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 #[cfg(not(loom))]
 use std::sync::{Mutex, MutexGuard, RwLock};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock, PoisonError};
 use std::thread::Thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -43,6 +44,8 @@ pub const MAX_CUTS: usize = 1 << 16;
 /// Above it, a new reason counts as `other`.
 pub const MAX_REASONS: usize = 32;
 const MAX_REASON_BYTES: usize = 64;
+/// The cut times of one `Stats`. The control plane reads lines of 64 KiB.
+pub const MAX_CUT_TIMES: usize = 1_000;
 /// The wall clock can move, so look at the credentials at least this often.
 const MAX_TICK: Duration = Duration::from_secs(1);
 
@@ -318,6 +321,8 @@ struct State {
 
     last_id: u64,
     streams: HashMap<u64, Stream>,
+    /// The start of each cut that Envoy did not complete yet, on the wall clock.
+    cutting: HashMap<u64, u64>,
     by_route: HashMap<String, BTreeSet<u64>>,
     by_handle: HashMap<String, u64>,
     by_expiry: BTreeSet<(u64, u64)>,
@@ -342,18 +347,26 @@ impl State {
         Some(stream)
     }
 
-    fn take_all(&mut self) -> Vec<Stream> {
+    /// Takes a stream that its guard still holds. The guard ends the cut.
+    fn cut(&mut self, id: u64, since: u64) -> Option<Stream> {
+        let stream = self.take(id)?;
+        self.cutting.insert(id, since);
+        Some(stream)
+    }
+
+    fn cut_all(&mut self, since: u64) -> Vec<Stream> {
         self.by_route.clear();
         self.by_handle.clear();
         self.by_expiry.clear();
+        self.cutting.extend(self.streams.keys().map(|id| (*id, since)));
         self.streams.drain().map(|(_, stream)| stream).collect()
     }
 
-    fn end_lease(&mut self) -> Vec<Stream> {
+    fn end_lease(&mut self, since: u64) -> Vec<Stream> {
         self.deadline = None;
         self.keys.clear();
         self.policy = None;
-        self.take_all()
+        self.cut_all(since)
     }
 
     fn sweep(&mut self, wall: u64) {
@@ -418,7 +431,28 @@ pub struct Stats {
     /// The streams that a cut ended since the last `take_stats`, by reason. A
     /// stream that its client or its upstream ended does not count.
     pub cuts: BTreeMap<String, u64>,
+    /// The requests that the control plane did not see, by HTTP status.
+    pub warm_requests: BTreeMap<u16, u64>,
+    /// The time of each cut in milliseconds, from its cause to the end of the
+    /// stream in Envoy. At most `MAX_CUT_TIMES`.
+    pub cut_ms: Vec<u64>,
 }
+
+#[derive(Default)]
+struct Counts {
+    cuts: BTreeMap<String, u64>,
+    cut_ms: Vec<u64>,
+}
+
+impl Counts {
+    fn add_times(&mut self, times: &[u64]) {
+        let room = MAX_CUT_TIMES.saturating_sub(self.cut_ms.len());
+        self.cut_ms.extend(times.iter().take(room));
+    }
+}
+
+const FIRST_STATUS: u16 = 100;
+const STATUSES: usize = 500;
 
 pub struct Tick {
     /// This tick ended a lease that nobody renewed.
@@ -433,8 +467,10 @@ pub struct Mesh<C: Clock = SystemClock> {
     state: Mutex<State>,
     /// False after `close`. A cut holds it while it calls into Envoy.
     may_cancel: Mutex<bool>,
-    /// The `cuts` of the next `Stats`. No request uses it.
-    counts: std::sync::Mutex<BTreeMap<String, u64>>,
+    /// The cuts of the next `Stats`. No request uses it, only the end of a cut.
+    counts: std::sync::Mutex<Counts>,
+    /// The `warm_requests` of the next `Stats`, without a lock.
+    requests: [AtomicU64; STATUSES],
     watchdog: OnceLock<Thread>,
 }
 
@@ -465,6 +501,7 @@ impl<C: Clock> Mesh<C> {
             state: Mutex::new(State::default()),
             may_cancel: Mutex::new(true),
             counts: Default::default(),
+            requests: std::array::from_fn(|_| AtomicU64::new(0)),
             watchdog: OnceLock::new(),
         }
     }
@@ -472,7 +509,7 @@ impl<C: Clock> Mesh<C> {
     /// Runs after the change is complete: a handle is dead before its worker acts.
     fn cancel(&self, taken: Vec<Stream>, reason: Reason, label: &str) -> usize {
         if !taken.is_empty() {
-            count(&mut self.counts(), label, taken.len() as u64);
+            count(&mut self.counts().cuts, label, taken.len() as u64);
             let may_cancel = lock(&self.may_cancel);
             if *may_cancel {
                 taken.iter().for_each(|stream| (stream.cancel)(reason));
@@ -486,7 +523,7 @@ impl<C: Clock> Mesh<C> {
         self.cancel(taken, reason, reason.label())
     }
 
-    fn counts(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, u64>> {
+    fn counts(&self) -> std::sync::MutexGuard<'_, Counts> {
         self.counts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -511,19 +548,19 @@ impl<C: Clock> Mesh<C> {
     pub fn lease(&self, epoch: u64, ttl: Duration) -> Result<usize, LeaseError> {
         let (result, taken) = {
             let mut state = lock(&self.state);
-            let now = self.clock.monotonic_ms();
+            let (now, wall) = (self.clock.monotonic_ms(), self.clock.wall_ms());
             let deadline = now.saturating_add(ttl.as_millis().try_into().unwrap_or(u64::MAX));
             if state.closed {
                 (Err(LeaseError::Closed), vec![])
             } else if state.deadline.is_some() && !state.live(now) {
-                (Err(LeaseError::Lapsed), state.end_lease())
+                (Err(LeaseError::Lapsed), state.end_lease(wall))
             } else if state.deadline.is_some() && epoch == state.epoch {
                 state.deadline = state.deadline.max(Some(deadline));
                 (Ok(()), vec![])
             } else if epoch <= state.epoch {
                 (Err(LeaseError::StaleEpoch), vec![])
             } else {
-                let taken = state.take_all();
+                let taken = state.cut_all(wall);
                 state.epoch = epoch;
                 state.deadline = Some(deadline);
                 // These belong to grants of the old epoch.
@@ -541,14 +578,20 @@ impl<C: Clock> Mesh<C> {
 
     /// Ends the lease, forgets the keys and cuts every stream.
     pub fn expire(&self) -> usize {
-        let taken = lock(&self.state).end_lease();
+        let taken = lock(&self.state).end_lease(self.clock.wall_ms());
         self.end(taken, Reason::LeaseExpired)
     }
 
     /// The control plane gives the reason, and it only counts.
     pub fn cut(&self, cut: Cut, reason: &str) -> usize {
+        self.cut_since(cut, reason, None)
+    }
+
+    /// `since` is the time of the revocation, or none for now. It only counts.
+    pub fn cut_since(&self, cut: Cut, reason: &str, since: Option<u64>) -> usize {
         let taken: Vec<Stream> = {
             let mut state = lock(&self.state);
+            let wall = self.clock.wall_ms();
             let ids: Vec<u64> = match &cut {
                 Cut::Stream(id) => vec![*id],
                 Cut::Route { route_id, .. } => state
@@ -563,13 +606,13 @@ impl<C: Clock> Mesh<C> {
             };
             // A stream id exists only after the grant, so it needs no record.
             if !matches!(cut, Cut::Stream(_)) {
-                let until = self.clock.wall_ms().saturating_add(MAX_HANDOFF_MS);
+                let until = wall.saturating_add(MAX_HANDOFF_MS);
                 // Without room for the record, refuse every grant of now.
                 let full = state.cuts.len() >= MAX_CUTS && !state.cuts.contains_key(&cut);
                 let last = state.cuts.entry(if full { Cut::All } else { cut }).or_default();
                 *last = until.max(*last);
             }
-            ids.into_iter().filter_map(|id| state.take(id)).collect()
+            ids.into_iter().filter_map(|id| state.cut(id, since.unwrap_or(wall))).collect()
         };
         self.cancel(taken, Reason::Cut, reason)
     }
@@ -585,20 +628,36 @@ impl<C: Clock> Mesh<C> {
             let ids: Vec<u64> =
                 state.streams.iter().filter(|(_, s)| !policy.permits(&s.identity)).map(|(id, _)| *id).collect();
             state.policy = Some(policy);
-            ids.into_iter().filter_map(|id| state.take(id)).collect()
+            let wall = self.clock.wall_ms();
+            ids.into_iter().filter_map(|id| state.cut(id, wall)).collect()
         };
         self.cancel(taken, Reason::Cut, reason)
     }
 
-    /// Hands out each cut once. If the caller cannot deliver them, it gives them
-    /// back with `restore_cuts`.
-    pub fn take_stats(&self) -> Stats {
-        Stats { active_streams: self.open_streams(), cuts: std::mem::take(&mut *self.counts()) }
+    /// Counts a request that the control plane does not see.
+    pub fn count_request(&self, status: u16) {
+        if let Some(requests) = self.requests.get(usize::from(status.wrapping_sub(FIRST_STATUS))) {
+            requests.fetch_add(1, Relaxed);
+        }
     }
 
-    pub fn restore_cuts(&self, cuts: BTreeMap<String, u64>) {
+    /// Hands out each count once. If the caller cannot deliver them, it gives
+    /// them back with `restore_stats`.
+    pub fn take_stats(&self) -> Stats {
+        let active_streams = self.open_streams();
+        let counts = std::mem::take(&mut *self.counts());
+        let requests = (FIRST_STATUS..).zip(self.requests.iter().map(|requests| requests.swap(0, Relaxed)));
+        let warm_requests = requests.filter(|(_, count)| *count > 0).collect();
+        Stats { active_streams, cuts: counts.cuts, warm_requests, cut_ms: counts.cut_ms }
+    }
+
+    pub fn restore_stats(&self, stats: Stats) {
         let mut counts = self.counts();
-        cuts.iter().for_each(|(reason, streams)| count(&mut counts, reason, *streams));
+        stats.cuts.iter().for_each(|(reason, streams)| count(&mut counts.cuts, reason, *streams));
+        counts.add_times(&stats.cut_ms);
+        for (status, count) in stats.warm_requests {
+            self.requests[usize::from(status - FIRST_STATUS)].fetch_add(count, Relaxed);
+        }
     }
 
     /// The stream of a charge handle, until that stream ends.
@@ -615,10 +674,10 @@ impl<C: Clock> Mesh<C> {
             let mut state = lock(&self.state);
             let (now, wall) = (self.clock.monotonic_ms(), self.clock.wall_ms());
             let lapsed = state.deadline.is_some() && !state.live(now);
-            let dead = if lapsed { state.end_lease() } else { vec![] };
+            let dead = if lapsed { state.end_lease(wall) } else { vec![] };
             let mut expired = vec![];
-            while let Some((_, id)) = state.by_expiry.first().copied().filter(|(at, _)| *at <= wall) {
-                expired.extend(state.take(id));
+            while let Some((at, id)) = state.by_expiry.first().copied().filter(|(at, _)| *at <= wall) {
+                expired.extend(state.cut(id, at));
             }
             state.sweep(wall);
             let lease = state.deadline.map(|deadline| deadline - now);
@@ -637,7 +696,7 @@ impl<C: Clock> Mesh<C> {
         let taken = {
             let mut state = lock(&self.state);
             state.closed = true;
-            state.end_lease()
+            state.end_lease(self.clock.wall_ms())
         };
         let count = self.end(taken, Reason::LeaseExpired);
         *lock(&self.may_cancel) = false;
@@ -766,9 +825,16 @@ impl<C: Clock> StreamGuard<'_, C> {
 
 impl<C: Clock> Drop for StreamGuard<'_, C> {
     fn drop(&mut self) {
-        // A cut can have taken the stream already. Ids are never used again.
-        let stream = lock(&self.mesh.state).take(self.id);
+        let (stream, cut) = {
+            let mut state = lock(&self.mesh.state);
+            // A cut can have taken the stream already. Ids are never used again.
+            (state.take(self.id), state.cutting.remove(&self.id))
+        };
         drop(stream);
+        if let Some(since) = cut {
+            let time = self.mesh.clock.wall_ms().saturating_sub(since);
+            self.mesh.counts().add_times(&[time]);
+        }
     }
 }
 

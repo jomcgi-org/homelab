@@ -23,7 +23,8 @@ pub enum Command {
     GrantKey { kid: String, key: Secret },
     Lease { epoch: u64, ttl_ms: u64 },
     Expire,
-    Cut { cut: Cut, reason: Option<String> },
+    /// `started_ms` is the wall time of the revocation, for the metrics.
+    Cut { cut: Cut, reason: Option<String>, started_ms: Option<u64> },
     LookupHandle { req_id: u64, handle: String },
     Stats,
     FastPathConfig(Box<Config>),
@@ -34,7 +35,7 @@ pub enum Command {
     RouteUpsert(Box<Route>),
     RouteDelete { route_id: String },
     /// A cut that also refuses each later warm request until its expiry.
-    Tombstone { cut: Cut, reason: Option<String>, expires_at_ms: Option<u64> },
+    Tombstone { cut: Cut, reason: Option<String>, started_ms: Option<u64>, expires_at_ms: Option<u64> },
     CallerCachePut { digest: Key, caller: Caller },
     /// A later version of the control plane can add a type. Ignore it.
     Unknown(String),
@@ -70,6 +71,7 @@ struct CutFields {
     actor_uid: Option<String>,
     stream_id: Option<u64>,
     reason: Option<String>,
+    started_ms: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -142,6 +144,7 @@ struct TombstoneFields {
     actor_uid: Option<String>,
     expires_at_ms: Option<u64>,
     reason: Option<String>,
+    started_ms: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -210,7 +213,7 @@ pub fn parse(line: &[u8]) -> Result<Command, String> {
                 "stream" => Cut::Stream(f.stream_id.ok_or("cut: no stream_id")?),
                 scope => subject(scope, f.tenant_id, f.route_id, f.actor_uid)?,
             };
-            Ok(Command::Cut { cut, reason: f.reason })
+            Ok(Command::Cut { cut, reason: f.reason, started_ms: f.started_ms })
         }
         "lookup_handle" => {
             let LookupHandle { req_id, handle } = fields(value, &kind)?;
@@ -262,7 +265,7 @@ pub fn parse(line: &[u8]) -> Result<Command, String> {
         "tombstone" => {
             let f: TombstoneFields = fields(value, &kind)?;
             let cut = subject(&f.kind, f.tenant_id, f.route_id, f.actor_uid)?;
-            Ok(Command::Tombstone { cut, reason: f.reason, expires_at_ms: f.expires_at_ms })
+            Ok(Command::Tombstone { cut, reason: f.reason, started_ms: f.started_ms, expires_at_ms: f.expires_at_ms })
         }
         "caller_cache_put" => {
             let f: CallerFields = fields(value, &kind)?;
@@ -300,6 +303,10 @@ enum Reply<'a> {
     Stats {
         active_streams: usize,
         cuts: &'a BTreeMap<String, u64>,
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        warm_requests: &'a BTreeMap<u16, u64>,
+        #[serde(skip_serializing_if = "<[u64]>::is_empty")]
+        cut_ms: &'a [u64],
     },
     RefreshEndpoint {
         route_id: &'a str,
@@ -349,7 +356,12 @@ pub fn handle_result(req_id: u64, found: Option<&(u64, Identity)>) -> Vec<u8> {
 }
 
 pub fn stats(stats: &Stats) -> Vec<u8> {
-    line(&Reply::Stats { active_streams: stats.active_streams, cuts: &stats.cuts })
+    line(&Reply::Stats {
+        active_streams: stats.active_streams,
+        cuts: &stats.cuts,
+        warm_requests: &stats.warm_requests,
+        cut_ms: &stats.cut_ms,
+    })
 }
 
 pub fn refresh_endpoint(route_id: &str) -> Vec<u8> {
@@ -371,16 +383,16 @@ mod tests {
         let ok = |line: &str| parse(line.as_bytes()).unwrap();
         assert_eq!(ok(r#"{"type":"lease","epoch":18446744073709551615,"ttl_ms":5}"#), Command::Lease { epoch: u64::MAX, ttl_ms: 5 });
         assert_eq!(ok(r#"{"type":"expire"}"#), Command::Expire);
-        assert_eq!(ok(r#"{"type":"cut","scope":"all","route_id":null}"#), Command::Cut { cut: Cut::All, reason: None });
+        assert_eq!(ok(r#"{"type":"cut","scope":"all","route_id":null}"#), Command::Cut { cut: Cut::All, reason: None, started_ms: None });
         assert_eq!(
-            ok(r#"{"type":"cut","scope":"route","tenant_id":"t","route_id":"r","reason":"revoked"}"#),
-            Command::Cut { cut: Cut::Route { tenant_id: Some("t".into()), route_id: "r".into() }, reason: Some("revoked".into()) }
+            ok(r#"{"type":"cut","scope":"route","tenant_id":"t","route_id":"r","reason":"revoked","started_ms":8}"#),
+            Command::Cut { cut: Cut::Route { tenant_id: Some("t".into()), route_id: "r".into() }, reason: Some("revoked".into()), started_ms: Some(8) }
         );
         assert_eq!(
             ok(r#"{"type":"cut","scope":"principal","actor_uid":"a"}"#),
-            Command::Cut { cut: Cut::Principal { tenant_id: None, actor_uid: "a".into() }, reason: None }
+            Command::Cut { cut: Cut::Principal { tenant_id: None, actor_uid: "a".into() }, reason: None, started_ms: None }
         );
-        assert_eq!(ok(r#"{"type":"cut","scope":"stream","stream_id":7}"#), Command::Cut { cut: Cut::Stream(7), reason: None });
+        assert_eq!(ok(r#"{"type":"cut","scope":"stream","stream_id":7}"#), Command::Cut { cut: Cut::Stream(7), reason: None, started_ms: None });
         assert_eq!(
             ok(r#"{"type":"lookup_handle","req_id":3,"handle":"h"}"#),
             Command::LookupHandle { req_id: 3, handle: "h".into() }
@@ -392,12 +404,13 @@ mod tests {
             Command::Tombstone {
                 cut: Cut::Principal { tenant_id: Some("t".into()), actor_uid: "a".into() },
                 reason: None,
+                started_ms: None,
                 expires_at_ms: Some(9)
             }
         );
         assert_eq!(
-            ok(r#"{"type":"tombstone","kind":"tenant","tenant_id":"t","reason":"tenant","expires_at_ms":null}"#),
-            Command::Tombstone { cut: Cut::Tenant("t".into()), reason: Some("tenant".into()), expires_at_ms: None }
+            ok(r#"{"type":"tombstone","kind":"tenant","tenant_id":"t","reason":"tenant","started_ms":7,"expires_at_ms":null}"#),
+            Command::Tombstone { cut: Cut::Tenant("t".into()), reason: Some("tenant".into()), started_ms: Some(7), expires_at_ms: None }
         );
         let Command::Policy(policy) =
             ok(r#"{"type":"policy","version":3,"tenants":{"t":{"edges":[["a","b",["discover","route"]],["b","a",["ask","discover"]]]}}}"#)
@@ -454,8 +467,14 @@ mod tests {
         assert_eq!(hello(), b"{\"type\":\"hello\",\"v\":1}\n");
         assert_eq!(handle_result(4, None), b"{\"type\":\"handle_result\",\"req_id\":4,\"open\":false}\n");
         assert_eq!(refresh_endpoint("r"), b"{\"type\":\"refresh_endpoint\",\"route_id\":\"r\"}\n");
-        let some = Stats { active_streams: 2, cuts: BTreeMap::from([("route".into(), 3)]) };
+        let cuts = BTreeMap::from([("route".into(), 3)]);
+        let mut some = Stats { active_streams: 2, cuts, warm_requests: BTreeMap::new(), cut_ms: vec![] };
         assert_eq!(stats(&some), b"{\"type\":\"stats\",\"active_streams\":2,\"cuts\":{\"route\":3}}\n");
+        (some.warm_requests, some.cut_ms) = (BTreeMap::from([(200, 7), (429, 1)]), vec![0, 12]);
+        assert_eq!(
+            stats(&some),
+            b"{\"type\":\"stats\",\"active_streams\":2,\"cuts\":{\"route\":3},\"warm_requests\":{\"200\":7,\"429\":1},\"cut_ms\":[0,12]}\n"
+        );
         let who = identity("t", "r", "a", "h", 99);
         let reply: Value = serde_json::from_slice(&handle_result(5, Some(&(8, who)))).unwrap();
         assert_eq!(

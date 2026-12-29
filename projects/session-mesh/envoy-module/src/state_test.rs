@@ -162,8 +162,60 @@ fn the_cut_counts_are_bounded_and_can_go_back() {
     assert_eq!((stats.cuts["other"], stats.cuts["1"]), (3, 2));
     assert!(mesh.take_stats().cuts.is_empty());
     cut("1");
-    mesh.restore_cuts(stats.cuts);
+    mesh.restore_stats(stats);
     assert_eq!(mesh.take_stats().cuts["1"], 3);
+}
+
+#[test]
+fn a_cut_time_ends_with_the_stream_in_envoy() {
+    let mesh = mesh_at(NOW);
+    mesh.lease(1, TTL).unwrap();
+    let open = |handle: &str, expires| {
+        let grant = ticket(1, handle, FAR);
+        mesh.open(&grant, identity("t", "r", "a", handle, expires), noop()).unwrap()
+    };
+    let (a, b, c, gone) = (open("a", FAR), open("b", FAR), open("c", NOW + 100), open("d", FAR));
+    // A client that leaves is no cut.
+    drop(gone);
+    mesh.cut_since(Cut::Stream(a.id()), "test", Some(NOW - 40));
+    mesh.cut(Cut::Stream(b.id()), "test");
+    assert!(mesh.take_stats().cut_ms.is_empty());
+    forward(mesh, 7, 7);
+    drop(a);
+    drop(b);
+    // The time of an expiry starts at the expiry and not at its tick.
+    forward(mesh, 103, 103);
+    mesh.tick();
+    drop(c);
+    let stats = mesh.take_stats();
+    assert_eq!(stats.cut_ms, [47, 7, 10]);
+    assert!(lock(&mesh.state).cutting.is_empty() && mesh.take_stats().cut_ms.is_empty());
+
+    // The other node of a revocation can have a clock that is ahead.
+    let ahead = open("e", FAR);
+    mesh.cut_since(Cut::All, "test", Some(FAR));
+    drop(ahead);
+    mesh.restore_stats(stats);
+    assert_eq!(mesh.take_stats().cut_ms, [0, 47, 7, 10]);
+    for _ in 0..MAX_CUT_TIMES + 1 {
+        let ended = open("f", FAR);
+        mesh.cut_since(Cut::Stream(ended.id()), "test", None);
+    }
+    assert_eq!(mesh.take_stats().cut_ms.len(), MAX_CUT_TIMES);
+}
+
+#[test]
+fn each_warm_request_counts_once() {
+    let mesh = mesh_at(NOW);
+    for status in [100, 200, 200, 429, 599, 0, 99, 600, u16::MAX] {
+        mesh.count_request(status);
+    }
+    let stats = mesh.take_stats();
+    assert_eq!(stats.warm_requests, [(100, 1), (200, 2), (429, 1), (599, 1)].into());
+    assert!(mesh.take_stats().warm_requests.is_empty());
+    mesh.count_request(200);
+    mesh.restore_stats(stats);
+    assert_eq!(mesh.take_stats().warm_requests[&200], 3);
 }
 
 #[test]

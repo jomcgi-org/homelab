@@ -120,10 +120,11 @@ defmodule Mesh.Ingress.EnvoyBootstrapTest do
       cluster["typed_extension_protocol_options"]["envoy.extensions.upstreams.http.v3.HttpProtocolOptions"]
     end
 
-    test "the module is the only filter before the router" do
+    test "the module and a rate limit are the only filters before the router" do
       {_, manager, {own, routes}, clusters} = read(module(upstream_target_header: "ate-target"))
-      assert ["mesh_stream_proxy", "envoy.filters.http.router"] == Enum.map(manager["http_filters"], & &1["name"])
-      filter = hd(manager["http_filters"])["typed_config"]
+      limit = "envoy.filters.http.local_ratelimit"
+      assert [%{"name" => ^limit}, %{"name" => "mesh_stream_proxy", "typed_config" => filter}, router] = manager["http_filters"]
+      assert router["name"] == "envoy.filters.http.router"
 
       assert Jason.decode!(filter["filter_config"]["value"]) ==
                %{"fast_path" => true, "control_cluster" => "mesh_control", "upstream_target_header" => "ate-target"}
@@ -134,8 +135,8 @@ defmodule Mesh.Ingress.EnvoyBootstrapTest do
 
       for route <- own do
         assert "/.mesh/" <> _ = route["match"]["prefix"]
-        assert %{"mesh_stream_proxy" => %{"disabled" => true}} = route["typed_per_filter_config"]
-        assert map_size(route["typed_per_filter_config"]) == 1
+        assert %{"mesh_stream_proxy" => %{"disabled" => true}, ^limit => %{"disabled" => true}} = route["typed_per_filter_config"]
+        assert map_size(route["typed_per_filter_config"]) == 2
       end
 
       # Nothing else depends on the warm path.
@@ -144,6 +145,28 @@ defmodule Mesh.Ingress.EnvoyBootstrapTest do
 
       assert {routes, clusters} == {thin_routes, thin_clusters}
       assert Map.drop(manager, ["http_filters", "route_config"]) == Map.drop(thin, ["http_filters", "route_config"])
+    end
+
+    test "a token bucket comes before the check of a signature" do
+      filters = fn change ->
+        {_, manager, {own, _}, _} = read(module(change))
+        names = Enum.map(manager["http_filters"], & &1["name"])
+        overrides = Enum.map(own, &Map.keys(&1["typed_per_filter_config"]))
+        {names, overrides, hd(manager["http_filters"])["typed_config"]}
+      end
+
+      {_, _, limit} = filters.([])
+      always = %{"default_value" => %{"numerator" => 100, "denominator" => "HUNDRED"}}
+      assert %{"filter_enabled" => ^always, "filter_enforced" => ^always, "status" => %{"code" => "TooManyRequests"}} = limit
+      assert limit["token_bucket"] == %{"max_tokens" => 10_000, "tokens_per_fill" => 2_000, "fill_interval" => "1s"}
+      {_, _, limit} = filters.(local_rate_limit: [max_tokens: 5])
+      assert limit["token_bucket"] == %{"max_tokens" => 5, "tokens_per_fill" => 2_000, "fill_interval" => "1s"}
+
+      # Envoy refuses a setting of a filter that does not exist.
+      {names, overrides, _} = filters.(local_rate_limit: nil)
+      assert names == ["mesh_stream_proxy", "envoy.filters.http.router"]
+      assert Enum.uniq(overrides) == [["mesh_stream_proxy"]]
+      for opts <- [[], module(fast_path: false)], do: refute(EnvoyBootstrap.yaml(opts) =~ "ratelimit")
     end
 
     test "without the warm path, the filter runs between ext_authz and the router" do

@@ -55,19 +55,19 @@ The chart then uses the image of [`image/envoy`](../image/envoy/BUILD), mounts
 the control socket in both containers and starts no proxy listener. Set
 `enabled: false` to go back. Each switch restarts the pods and ends their streams.
 
-| `fastPath`       | Filters before the router        | A new policy version cuts       |
-| ---------------- | -------------------------------- | ------------------------------- |
-| `true` (default) | `mesh_stream_proxy`              | The streams that it now refuses |
-| `false`          | `ext_authz`, `mesh_stream_proxy` | Every stream                    |
+| `fastPath`       | Filters before the router                | A new policy version cuts       |
+| ---------------- | ---------------------------------------- | ------------------------------- |
+| `true` (default) | `local_ratelimit`, `mesh_stream_proxy`   | The streams that it now refuses |
+| `false`          | `ext_authz`, `mesh_stream_proxy`         | Every stream                    |
 
 A bearer token is warm only with `callerCacheTtlMs` above zero, and then for that
 time. A session cookie needs no cache.
 
-Two things change with the warm path:
-
-- A warm request does not count against the rate limit of its address.
-- `session_mesh_ingress_requests_total` counts only the requests that reach the
-  control plane.
+A warm request does not count against the rate limit of its address. Instead,
+Envoy has one token bucket for all clients, before the module checks a signature.
+It holds 10,000 requests and gets 2,000 each second. Above that, the client gets a
+429. The `:local_rate_limit` option of `Mesh.Ingress.EnvoyBootstrap` changes it or,
+with `nil`, turns it off. The chart has no value for it.
 
 | `upstreamClusterAddress` | Upstream                                                         |
 | ------------------------ | ---------------------------------------------------------------- |
@@ -89,6 +89,8 @@ lease.
 | --------------------------------------------- | ------------------------------------- |
 | `session_mesh_stream_proxy_active_streams`    | Open streams in Envoy at the scrape   |
 | `session_mesh_stream_proxy_revocations_total` | Cuts of the module, by reason         |
+| `session_mesh_revocation_cut_ms`              | From the revocation to the stream end |
+| `session_mesh_ingress_requests_total`         | Warm requests have `mode="fast_path"` |
 | `session_mesh_envoy_lease_valid`              | 1 with a lease. Absent without module |
 
 ## Configuration
@@ -160,8 +162,19 @@ After each `hello`, the control plane sends the configuration, the keys, the
 policy, the tombstones and the routes before the first `lease`. The module
 forgets them all when the lease ends.
 
+No fact makes a line that the module refuses:
+
+| Fact                                            | Result                                                                        |
+| ----------------------------------------------- | ----------------------------------------------------------------------------- |
+| A route or a caller above 256 KiB               | The module does not get it, so its requests ask the control plane             |
+| Routes above 1 MiB together                     | The first ones are in `route_snapshot`, and each other one is a `route_upsert` |
+| Configuration, keys or policy above 8 MiB       | A log line and a lease without facts, so each request asks the control plane  |
+
+The next policy that fits brings the facts back.
+
 Each cut and tombstone can have a `reason` for the log and for `stats`. The default is
-`revoked`.
+`revoked`. It can also have `started_ms`, the Unix time of the revocation. Without
+it, the time of the cut starts when the module gets the line.
 
 | Module sends                                             | When                                                |
 | -------------------------------------------------------- | --------------------------------------------------- |
@@ -179,6 +192,13 @@ An open result has `tenant_id`, `route_id`, `route_epoch`, `owner_actor_uid`,
 adds `lease_expired` and `expired` (credential) itself. It counts at most 32
 reasons and then uses `other`. The cuts of a lost connection are in the first
 `stats` of the next one. The control plane ignores `stats` that it cannot read.
+
+`stats` can have two more fields, also since the last `stats`:
+
+- `warm_requests`, such as `{"200":7,"429":2}`, counts the requests that did not ask
+  the control plane, by the status that the client got.
+- `cut_ms`, such as `[3,12]`, has the time of each cut until Envoy ended its stream.
+  It has at most 1,000 values. It does not include `delayed_close_timeout`.
 
 The module applies the lines in order. A `handle_result` proves that it applied
 each earlier line.
@@ -212,11 +232,11 @@ The filter sends the method, the path and the headers that the `ext_authz` filte
 sends to `/.mesh/ext_authz`. It holds the body until the answer, up to the buffer
 limit of the listener, and then stops reading from the client.
 
-| Answer                                    | Result for the client               |
-| ----------------------------------------- | ----------------------------------- |
-| 200 with a grant                          | The module redeems it as below      |
-| A refusal or a redirect                   | The same status, headers and body   |
-| 200 without a grant, no answer, 20 s pass | 503, and `grpc-status: 14` for gRPC |
+| Answer                                                         | Result for the client               |
+| -------------------------------------------------------------- | ----------------------------------- |
+| 200 with a grant                                               | The module redeems it as below      |
+| 201 to 599, such as a refusal, a redirect or the 202 wake page | The same status, headers and body   |
+| 200 without a grant, no answer, 20 s pass                      | 503, and `grpc-status: 14` for gRPC |
 
 ## Grants
 
@@ -430,7 +450,8 @@ with `ORIGINAL_DST`. The test does not measure TLS or parallel requests.
 - The module keeps at most 10,000 bearer tokens. The others ask the control plane.
 - A route with a DNS name as its upstream is never warm without
   `upstreamClusterAddress`.
-- `session_mesh_revocation_cut_ms` has no data from the module.
+- All clients of one Envoy share the token bucket of the warm path. One client can
+  use it up, and the others then get a 429 too.
 - A route whose `upstream_url` has a path gets a 502. So does an `https` route
   without `upstreamTls`, and an `http` route with it.
 - A plaintext upstream gets HTTP/1.1, except for a gRPC request.

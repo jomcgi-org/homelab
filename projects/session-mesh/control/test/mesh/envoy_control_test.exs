@@ -390,6 +390,30 @@ defmodule Mesh.Ingress.EnvoyControlTest do
     assert metric(ctx, streams) == "0"
   end
 
+  test "/metrics has the warm requests and the time of each cut", context do
+    ctx = start(context)
+    fake = connect(ctx.path)
+    wait(fn -> metric(ctx, "session_mesh_envoy_lease_valid") == "1" end)
+    requests = &metric(ctx, ~s(session_mesh_ingress_requests_total{mode="fast_path",status="#{&1}"}))
+    report = fn fields -> raw(fake, Jason.encode!(Map.merge(%{type: "stats", active_streams: 0, cuts: %{}}, fields)) <> "\n") end
+
+    report.(%{cuts: %{route: 2}, warm_requests: %{"200" => 7, "429" => 2, "503" => 1}, cut_ms: [0, 40]})
+    # The end of a cut can come after its count.
+    report.(%{warm_requests: %{"200" => 1}, cut_ms: [20_000]})
+    # Numbers that nobody can read change nothing.
+    report.(%{warm_requests: %{"200" => -1, "404" => "many"}, cut_ms: [-1, "slow", nil]})
+    report.(%{warm_requests: [], cut_ms: %{}})
+    assert Enum.map(~w(200 429 503 404), requests) == ["8", "2", "1", nil]
+    body = http(ctx, "/metrics").resp_body
+
+    for {le, count} <- [{"10", 1}, {"50", 2}, {"15000", 2}, {"30000", 3}],
+        do: assert(body =~ ~s(session_mesh_revocation_cut_ms_bucket{le="#{le}"} #{count}\n))
+
+    # The time of a cut does not count the cut again.
+    assert Regex.scan(~r/^session_mesh_stream_proxy_revocations_total\{.*$/m, body) ==
+             [[~s(session_mesh_stream_proxy_revocations_total{reason="route"} 2)]]
+  end
+
   test "bad messages end the connection, and a stale socket file is no obstacle", context do
     ctx = start(context)
 
@@ -580,6 +604,113 @@ defmodule Mesh.Ingress.EnvoyControlTest do
     Process.sleep(1_200)
     {:messages, late} = Process.info(self(), :messages)
     assert for({:control, _, %{"type" => type}} <- late, type not in ["lookup_handle", "lease"], do: type) == []
+  end
+
+  # A route with an audience of about this many bytes.
+  defp large(ctx, bytes, change \\ %{}) do
+    groups = for n <- 1..div(bytes, 1_000), do: String.pad_leading("#{n}", 997, "g")
+    put(ctx, Map.put(change, :allow_groups, groups))
+  end
+
+  defp sizes(%{pid: pid} = fake, sizes \\ []) do
+    receive do
+      {:size, ^pid, type, bytes} -> sizes(fake, [{type, bytes} | sizes])
+    after
+      0 -> Enum.reverse(sizes)
+    end
+  end
+
+  @tag :capture_log
+  test "no line of the facts is too long for the module", context do
+    ctx = start(context, %{envoy_module: @warm})
+    routes = for _ <- 1..45, do: large(ctx, 200_000).route_id
+    huge = large(ctx, 300_000).route_id
+    fake = connect(ctx.path, sizes: true)
+    facts = facts(fake)
+    assert %{"type" => "lookup_handle"} = next(fake)
+    sizes = sizes(fake)
+    assert Enum.sum(for {_, bytes} <- sizes, do: bytes) > 8 * 1024 * 1024
+    for {type, bytes} <- sizes, do: assert(bytes <= 1024 * 1024 + 100, type)
+    # The snapshot is full, and each other route follows alone.
+    assert [%{"routes" => first}] = for(%{"type" => "route_snapshot"} = fact <- facts, do: fact)
+    assert length(first) in 4..6
+    later = for %{"type" => "route_upsert", "route" => route} <- facts, do: route
+    sent = for route <- first ++ later, do: route["route_id"]
+    assert Enum.sort(sent) == Enum.sort([ctx.route.route_id | routes])
+
+    # The cold path has the route that is too large.
+    wait(fn -> EnvoyControl.lease_valid?(ctx.opts[:envoy_control]) end)
+    {:ok, route} = RouteSync.lookup_route(huge, ctx.opts)
+    reader = %{ctx.principal | groups: Enum.take(route.allow_groups, 1)}
+    assert {:ok, _} = mint(%{ctx | principal: reader}, route)
+    assert %{"type" => "lookup_handle"} = next(fake)
+
+    # A route can cross the limit both ways. Its streams end each time.
+    large(ctx, 1_000, %{route_id: huge, route_epoch: 2})
+    assert %{"type" => "route_delete", "route_id" => ^huge} = next(fake)
+    assert %{"type" => "cut", "route_id" => ^huge} = next(fake)
+    assert %{"type" => "route_upsert", "route" => %{"route_id" => ^huge}} = next(fake)
+    large(ctx, 300_000, %{route_id: huge, route_epoch: 3})
+    assert %{"type" => "route_delete", "route_id" => ^huge} = next(fake)
+    assert %{"type" => "cut", "route_id" => ^huge} = next(fake)
+    refute_receive {:control, _, %{"type" => "route_upsert"}}, 50
+
+    # A caller is a fact too.
+    caller = %{ctx.principal | groups: [String.duplicate("g", 300_000)]}
+    :ok = EnvoyControl.put_caller(<<1::256>>, caller, 1_000, ctx.opts)
+    refute_receive {:control, _, %{"type" => "caller_cache_put"}}, 50
+    assert EnvoyControl.lease_valid?(ctx.opts[:envoy_control])
+  end
+
+  # Its edges have more than 8 MiB.
+  defp huge_policy(version) do
+    rules = for n <- 1..9, do: %{from_zone: "client", to_zone: String.duplicate("#{n}", 1_000_000), capabilities: [:route]}
+    policy = TestSupport.policy()
+    put_in(%{policy | version: version}.tenants["t"].rules, policy.tenants["t"].rules ++ rules)
+  end
+
+  @tag :capture_log
+  test "a policy that is too long leaves a lease for the cold path", context do
+    %{fake: fake} = ctx = warm(context)
+    server = ctx.opts[:envoy_control]
+    reload = fn policy -> {:ok, _} = Policy.reload(policy, server: ctx.opts[:policy]) end
+    cold = fn fake ->
+      lease = leased(fake)
+      wait(fn -> EnvoyControl.lease_valid?(server) end)
+      assert {:ok, grant} = mint(ctx)
+      verify!(grant, lease)
+      assert %{"type" => "lookup_handle"} = next(fake)
+    end
+
+    reload.(huge_policy(2))
+    # The module must not keep the policy from before.
+    assert %{"type" => "cut", "scope" => "all", "reason" => "policy_reload"} = next(fake)
+    assert %{"type" => "expire"} = next(fake)
+    cold.(fake)
+
+    # The cuts are those of a mesh without the warm path.
+    route = put(ctx, %{route_id: ctx.route.route_id, route_epoch: 2, activation_id: "second"})
+    id = route.route_id
+    assert %{"type" => "cut", "scope" => "route", "route_id" => ^id} = next(fake)
+    {:ok, _} = RouteSync.revoke_principal("t", "uid-z", ctx.opts)
+    assert %{"type" => "cut", "scope" => "principal", "started_ms" => started} = next(fake)
+    assert_in_delta started, System.system_time(:millisecond), 1_000
+    :ok = EnvoyControl.put_caller(<<1::256>>, ctx.principal, 1_000, ctx.opts)
+    refute_receive {:control, _, _}, 50
+
+    # The next connection gets no longer line either.
+    ctx = %{ctx | route: route}
+    fake = connect(ctx.path)
+    lease = leased(fake)
+    wait(fn -> EnvoyControl.lease_valid?(server) end)
+    assert {:ok, grant} = mint(ctx)
+    verify!(grant, lease)
+    assert %{"type" => "lookup_handle"} = next(fake)
+
+    reload.(%{TestSupport.policy() | version: 3})
+    assert %{"type" => "cut", "scope" => "all"} = next(fake)
+    assert %{"type" => "expire"} = next(fake)
+    assert types(facts(fake)) == ~w(grant_key fast_path_config jwks policy tombstone route_snapshot)
   end
 
   test "a new policy goes to the module and cuts nothing here", context do
