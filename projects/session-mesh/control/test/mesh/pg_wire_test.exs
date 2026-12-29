@@ -75,11 +75,12 @@ defmodule Mesh.PgWireTest do
   end
 
   describe "TLS" do
-    setup do
-      dir = Path.join(System.tmp_dir!(), "mesh-pgwire-#{System.unique_integer([:positive])}-#{System.pid()}")
-      File.mkdir!(dir)
-      on_exit(fn -> File.rm_rf!(dir) end)
+    @describetag :tmp_dir
 
+    setup %{tmp_dir: dir} do
+      # Keep CA files on disk for the VM lifetime so concurrent :ssl.clear_pem_cache/0
+      # calls in async tests do not hit :enoent in :ssl_manager.refresh_trusted_db.
+      dir = Path.expand(dir)
       root = :public_key.pkix_test_root_cert(~c"Mesh Test CA", @curve)
       other = :public_key.pkix_test_root_cert(~c"Other CA", @curve)
       %{root: root, ca: write_ca(dir, "ca+1.pem", root), other_ca: write_ca(dir, "other.pem", other)}

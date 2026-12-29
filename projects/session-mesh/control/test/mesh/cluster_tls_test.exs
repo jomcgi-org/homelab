@@ -15,12 +15,14 @@ defmodule Mesh.ClusterTlsTest do
     dir =
       Path.join(
         System.tmp_dir!(),
-        "mesh-tls-" <> Base.url_encode64(:crypto.strong_rand_bytes(12))
+        "mesh-tls-" <> Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
       )
 
     File.mkdir!(dir)
     File.chmod!(dir, 0o700)
-    on_exit(fn -> File.rm_rf!(dir) end)
+    # Keep CA files on disk until the suite ends so :ssl.clear_pem_cache/0
+    # in other tests of the serial shard does not hit :enoent in :ssl_manager.
+    ExUnit.after_suite(fn _ -> File.rm_rf!(dir) end)
     %{root: root, dir: dir}
   end
 
