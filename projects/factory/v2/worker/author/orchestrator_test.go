@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author/featuretest"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 )
 
 const (
@@ -515,6 +517,48 @@ func TestFeatureChoiceIsKeyedAndGivesTheMarksBack(t *testing.T) {
 	}
 	if issue = f.tracker.Get(featureID); issue.Assignee != "" || len(issue.Labels) != 0 {
 		t.Fatalf("feature = %+v", issue)
+	}
+}
+
+type createLabelErrTracker struct {
+	author.FeatureTracker
+	err error
+}
+
+func (c createLabelErrTracker) CreateLabel(context.Context, string, string) (int64, error) {
+	return 0, c.err
+}
+
+func TestFeatureChoiceFallsBackWhenLabelCreationForbidden(t *testing.T) {
+	f := newFeature(t)
+	ref := f.commit(author.PurposePlan, `{"kind": "request_human_choice", "question": "Retry?", "options": [
+		{"label": "Yes", "detail": "Run again.", "recommended": true}, {"label": "No", "detail": "Stop."}]}`)
+	in := author.RequestFeatureChoiceInput{Turn: &ref, Project: "HOME", FeatureKey: featureKey, FeatureIssueID: featureID, RequestKey: "run-403"}
+
+	orig, ok := f.Tracker.(author.FeatureTracker)
+	if !ok {
+		t.Fatalf("Tracker type %T does not implement FeatureTracker", f.Tracker)
+	}
+	f.Tracker = createLabelErrTracker{
+		FeatureTracker: orig,
+		err:            conflict.WrapHTTPStatus(http.StatusForbidden, "itsaplan", "You do not have permission to create labels"),
+	}
+	marks, err := f.RequestFeatureChoice(t.Context(), in)
+	if err != nil || marks.Labelled || !marks.Assigned {
+		t.Fatalf("403 CreateLabel: marks = %+v, err = %v", marks, err)
+	}
+	issue := f.tracker.Get(featureID)
+	if len(issue.Comments) != 1 || issue.Assignee != featuretest.Joe || len(issue.Labels) != 0 {
+		t.Fatalf("feature after 403 fallback = %+v", issue)
+	}
+
+	// Non-403 failures still propagate so transient tracker outages retry.
+	f.Tracker = createLabelErrTracker{
+		FeatureTracker: orig,
+		err:            conflict.WrapHTTPStatus(http.StatusServiceUnavailable, "itsaplan", "unavailable"),
+	}
+	if _, err := f.RequestFeatureChoice(t.Context(), in); err == nil {
+		t.Fatal("503 CreateLabel: want error, got nil")
 	}
 }
 
