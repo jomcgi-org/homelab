@@ -32,7 +32,11 @@ var (
 	badCounters    = status.Error(codes.FailedPrecondition, "invalid settlement counters")
 	badUsage       = status.Error(codes.InvalidArgument, "invalid usage event")
 	modelName      = regexp.MustCompile("^[a-zA-Z0-9_./:-]{1,256}$")
-	issueKey       = regexp.MustCompile("^HOME-[1-9][0-9]*$")
+	// turnSuffix is the end of a turn ID that names an envelope. See turnEnvelope.
+	turnSuffix = regexp.MustCompile(`^(?:\.feature\.(HOME-[1-9][0-9]*))?(?:\.wi\.(HOME-[1-9][0-9]*))?$|` +
+		`^\.exp\.(HOME-[1-9][0-9]*)(?:\.explorer\.(e[1-9][0-9]{0,2}))?$`)
+	turnSuffixStart = regexp.MustCompile(`\.(?:feature|wi|exp)\.`)
+	envelopeKinds   = []string{"feature", "wi", "exp", "explorer"}
 )
 
 const (
@@ -64,8 +68,7 @@ type claim struct {
 	Cap, Used, Spent uint64
 	ExplicitCap      bool
 	// The grant can bind an envelope when the signed token names only the actor.
-	Feature  string `json:",omitempty"`
-	WorkItem string `json:",omitempty"`
+	envelopeKeys
 	// Envelope is the path that pays for incurred work. See payer.
 	Envelope string `json:",omitempty"`
 }
@@ -253,7 +256,7 @@ func validEvent(e *meshv1.UsageEvent, r *reservation) bool {
 // needs none of its own. FACT-12 still bounds each actor UID. An actor
 // without a scope keeps its own account and fails closed without one.
 //
-// The subjects feature and wi name a budget envelope and no scope. The call
+// The subjects in envelopeKinds name a budget envelope and no scope. The call
 // debits only the lowest envelope, because the allocated units of each ancestor
 // already contain it. An envelope that nobody opened refuses the call.
 func prefixes(token *chargeClaims) []string {
@@ -267,7 +270,7 @@ func prefixes(token *chargeClaims) []string {
 		if i == 0 && s.Kind == "tenant" && s.ID == token.TenantID {
 			continue
 		}
-		if s.Kind == "feature" || s.Kind == "wi" {
+		if slices.Contains(envelopeKinds, s.Kind) {
 			if envelope == "" {
 				envelope = envelopePath(token.TenantID)
 			}
@@ -286,64 +289,74 @@ func prefixes(token *chargeClaims) []string {
 	return paths
 }
 
+// envelopeKeys name one envelope of the budget tree. Its JSON is flat in the
+// stored claim.
+type envelopeKeys struct {
+	Feature    string `json:",omitempty"`
+	WorkItem   string `json:",omitempty"`
+	Experiment string `json:",omitempty"`
+	Explorer   string `json:",omitempty"`
+}
+
+// path is the ledger path of the envelope, or the pool without a key.
+func (k envelopeKeys) path(tenant string) string {
+	path := envelopePath(tenant)
+	for i, id := range []string{k.Feature, k.WorkItem, k.Experiment, k.Explorer} {
+		if id != "" {
+			path += "/" + envelopeKinds[i] + "=" + id
+		}
+	}
+	return path
+}
+
 // turnEnvelope returns the keys that the turn ID of a grant names. The artifact
 // path alphabet excludes '=', so the ID ends in one of these suffixes:
 //
 //	.wi.HOME-N                   a work item directly in the factory pool
 //	.feature.HOME-F.wi.HOME-N    a work item of a feature
 //	.feature.HOME-F              the orchestrator of a feature
+//	.exp.HOME-N                  the orchestrator of an experiment
+//	.exp.HOME-N.explorer.eK      an explorer of an experiment
 //
 // Older grants have no suffix and no envelope.
-func turnEnvelope(turnID string) (feature, item string, err error) {
-	head, item, hasItem := strings.Cut(turnID, ".wi.")
-	_, feature, hasFeature := strings.Cut(head, ".feature.")
-	if hasItem && !issueKey.MatchString(item) || hasFeature && !issueKey.MatchString(feature) {
-		return "", "", denied
+func turnEnvelope(turnID string) (envelopeKeys, error) {
+	at := turnSuffixStart.FindStringIndex(turnID)
+	if at == nil {
+		return envelopeKeys{}, nil
 	}
-	return feature, item, nil
+	m := turnSuffix.FindStringSubmatch(turnID[at[0]:])
+	if m == nil {
+		return envelopeKeys{}, denied
+	}
+	return envelopeKeys{Feature: m[1], WorkItem: m[2], Experiment: m[3], Explorer: m[4]}, nil
 }
 
 // grantEnvelope returns the keys of the envelope that the grant adds to the
 // signed subjects.
-func grantEnvelope(turnID string, token *chargeClaims) (feature, item string, err error) {
-	feature, item, err = turnEnvelope(turnID)
-	if err != nil || feature == "" && item == "" {
-		return "", "", err
+func grantEnvelope(turnID string, token *chargeClaims) (envelopeKeys, error) {
+	keys, err := turnEnvelope(turnID)
+	if err != nil || keys == (envelopeKeys{}) {
+		return envelopeKeys{}, err
 	}
-	for _, subject := range token.Subjects {
-		if subject.Kind == "feature" || subject.Kind == "wi" {
-			// An explicit signed envelope must agree. prefixes already charges it.
-			if paths := prefixes(token); paths[len(paths)-1] != keysPath(token.TenantID, feature, item) {
-				return "", "", denied
-			}
-			return "", "", nil
+	if slices.ContainsFunc(token.Subjects, func(s chargeSubject) bool { return slices.Contains(envelopeKinds, s.Kind) }) {
+		// An explicit signed envelope must agree. prefixes already charges it.
+		if paths := prefixes(token); paths[len(paths)-1] != keys.path(token.TenantID) {
+			return envelopeKeys{}, denied
 		}
+		return envelopeKeys{}, nil
 	}
-	return feature, item, nil
-}
-
-// keysPath is the ledger path of the envelope of a feature, of a work item, or
-// of a work item of a feature.
-func keysPath(tenant, feature, item string) string {
-	path := envelopePath(tenant)
-	if feature != "" {
-		path += "/feature=" + feature
-	}
-	if item != "" {
-		path += "/wi=" + item
-	}
-	return path
+	return keys, nil
 }
 
 // payer returns the envelope for incurred work: the lowest one with enough free
 // units, else the pool. The envelope of an item is empty after its last turn,
 // because a reclaim returned its units, and a late charge must not wait for
 // units that never come back. New work has no such fallback.
-func payer(tx ledgerTx, tenant, feature, item string, units uint64) (string, error) {
-	if feature == "" && item == "" {
+func payer(tx ledgerTx, tenant string, keys envelopeKeys, units uint64) (string, error) {
+	if keys == (envelopeKeys{}) {
 		return "", nil
 	}
-	path := keysPath(tenant, feature, item)
+	path := keys.path(tenant)
 	for path != envelopePath(tenant) {
 		// Read first. A debit above the free units aborts the transaction.
 		a, ok, err := tx.balance(path)
@@ -370,8 +383,8 @@ func (c *claim) change(tx ledgerTx, release, debit uint64) error {
 		switch {
 		case c.Envelope != "":
 			paths = append(paths, c.Envelope)
-		case c.Feature != "" || c.WorkItem != "":
-			paths = append(paths, keysPath(c.Token.TenantID, c.Feature, c.WorkItem))
+		case c.envelopeKeys != (envelopeKeys{}):
+			paths = append(paths, c.path(c.Token.TenantID))
 		}
 		for _, path := range paths {
 			if err := tx.adjust(path, delta); err != nil {
@@ -500,18 +513,18 @@ func (b *bridge) Reserve(ctx context.Context, req *meshv1.ReserveRequest) (*mesh
 			}
 			// Only a verified FACT-12 grant can add this debit. Keep the signed
 			// subjects intact for replay and usage verification.
-			feature, item, err := grantEnvelope(turnID, token)
+			keys, err := grantEnvelope(turnID, token)
 			if err != nil {
 				return err
 			}
 			switch {
 			case !req.Incurred:
-				if found && (c.Feature != feature || c.WorkItem != item) {
+				if found && c.envelopeKeys != keys {
 					return conflict
 				}
-				c.Feature, c.WorkItem = feature, item
+				c.envelopeKeys = keys
 			case !found:
-				if c.Envelope, err = payer(tx, token.TenantID, feature, item, grant); err != nil {
+				if c.Envelope, err = payer(tx, token.TenantID, keys, grant); err != nil {
 					return err
 				}
 			}
