@@ -75,8 +75,8 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
 
     assert values["runners"]["cpu"] == "4"
     assert values["runners"]["memory"] == "10Gi"
-    assert values["runners"]["max"] == 6
-    assert values["runners"]["min"] == 4
+    assert values["runners"]["max"] == 7
+    assert values["runners"]["min"] == 2
     assert values["runners"]["perWorker"] == 1
     assert values["runners"]["warmWorkers"] == 4
     assert values["runners"]["extraEnv"] == {
@@ -127,7 +127,7 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert "rbe" not in values["tagRefresh"]
     assert values["tagRefresh"]["coldQueue"] == {
         "enabled": True,
-        "maxIdleRunners": 4,
+        "maxIdleRunners": 5,
         # The sessions of bazel-remote run in the same atespace.
         "countAllActors": True,
         "maxTagAge": "15m",
@@ -213,7 +213,7 @@ def test_remote_values_give_a_session_the_reach_of_a_pr_runner() -> None:
     assert remote["workerPool"] == scaleset["workerPool"]
     for key in ("cpu", "memory", "perWorker", "workDir"):
         assert remote["runners"][key] == scaleset["runners"][key]
-    assert remote["runners"]["max"] == 2
+    assert remote["runners"]["max"] == 3
 
     # The scaleset release owns the templates, the tags and the pool.
     for component in ("hpa", "seedRefresh", "tagRefresh"):

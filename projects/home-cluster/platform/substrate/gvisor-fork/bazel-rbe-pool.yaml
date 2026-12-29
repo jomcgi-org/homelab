@@ -6,11 +6,11 @@
 #
 # Sized for 1 x 4 CPU / 8Gi Bazel runner actor (+ 4Gi worker/checkpoint
 # headroom so runsc checkpoint never OOMKills the pod) per pod.
-# HorizontalPodAutoscaler keeps 4 warm replicas and bursts up to 6 across
+# HorizontalPodAutoscaler keeps 4 warm replicas and bursts up to 7 across
 # dedicated Bazel worker nodes (176 GiB /var/lib/ate each; requests.memory: "7Gi"
-# and requests.cpu: "2600m" strictly cap each 11-CPU worker at 3 pods so a
-# 45 GiB node with DRAM-less NVMe cannot accumulate 4 concurrent 10 GiB
-# sandboxes; NativeLink workers require agent nodes without the bazel-rbe label).
+# and requests.cpu: "2200m" cap a 46 GiB 11-CPU worker at 4 pods and a 30 GiB
+# worker at 3 pods by memory; NativeLink workers require agent nodes without
+# the bazel-rbe label).
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -91,10 +91,12 @@ spec:
               - key: factory.jomcgi.dev/bazel-rbe
                 operator: In
                 values: ["true"]
-    # Request 2600m CPU and 7Gi memory per pod so every 11-CPU dedicated worker
-    # strictly caps at 3 pods (3 * 2600m = 7800m plus ~800m-1400m base pods
-    # fits within 11000m; 4 * 2600m = 10400m + base > 11000m). This prevents a
-    # 45 GiB worker from taking 4 concurrent 10 GiB sandboxes on one NVMe drive
+    # Request 2200m CPU and 7Gi memory per pod so a 46 GiB 11-CPU dedicated
+    # worker caps at 4 pods (4 * 2200m = 8800m plus ~1400m base pods fits
+    # within 11000m; 5 * 2200m + base > 11000m) and a 30 GiB worker stays
+    # capped at 3 pods by memory (4 * 7Gi + base > 29.2 GiB allocatable).
+    # Read-only bazel-deps image mounts reduced each DurableDir snapshot from
+    # ~15 GiB to ~6 GiB, making 4 pods on the 46 GiB node safe for NVMe I/O
     # while Deployment/bazel-rbe uses maxSurge: 0 for rolling updates
     # (WorkerPool CRD has no podAntiAffinity or topologySpreadConstraints).
     resources:
@@ -102,12 +104,12 @@ spec:
         cpu: "6"
         memory: 12Gi
       requests:
-        cpu: "2600m"
+        cpu: "2200m"
         memory: 7Gi
 ---
-# Scales WorkerPool/bazel-rbe from 4 warm replicas up to 6 (capped at 3 pods
-# per dedicated worker node) on factory_worker_pool_workers_wanted
-# served by Prometheus Adapter.
+# Scales WorkerPool/bazel-rbe from 4 warm replicas up to 7 (4 pods on the
+# 46 GiB worker and 3 pods on the 30 GiB worker) on
+# factory_worker_pool_workers_wanted served by Prometheus Adapter.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
@@ -121,7 +123,7 @@ spec:
     kind: WorkerPool
     name: bazel-rbe
   minReplicas: 4
-  maxReplicas: 6
+  maxReplicas: 7
   metrics:
     - type: External
       external:
@@ -140,7 +142,7 @@ spec:
       stabilizationWindowSeconds: 0
       policies:
         - type: Pods
-          value: 6
+          value: 7
           periodSeconds: 15
     scaleDown:
       tolerance: "0"
