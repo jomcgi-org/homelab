@@ -134,6 +134,12 @@ body,
   min-height: 100%;
 }
 
+/* A scroll stops at the end of the page, with no bounce. */
+html,
+body {
+  overscroll-behavior-y: none;
+}
+
 body {
   margin: 0;
   background: var(--color-background-body);

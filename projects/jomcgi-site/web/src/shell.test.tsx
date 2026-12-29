@@ -65,3 +65,14 @@ it("gives a phone one Menu that holds every link", () => {
     wide,
   );
 });
+
+it("leaves the header out of a page with a nav of its own", () => {
+  const { container } = render(<Shell header={false}>page</Shell>);
+  expect(container.querySelector("header, nav")).toBeNull();
+  expect(container.querySelector(".site > main")?.textContent).toBe("page");
+  // The marks that stop the style elements of Astryx stay.
+  expect(container.querySelector("#astryx-layer-slide-rules")).not.toBeNull();
+  expect(
+    container.querySelector("[data-astryx-highlight-styles]"),
+  ).not.toBeNull();
+});

@@ -120,12 +120,13 @@ const nextFrame = (page, type) =>
                 getComputedStyle(document.body).color,
               ground: style?.color,
               time: style?.transitionDuration,
-              // The moves of the numbers, in the order of the rows.
+              // The moves of the arrows, by the names of their rows.
               ripple: document
                 .getAnimations()
-                .filter(({ effect }) => effect.target.matches(".home-mark"))
+                .filter(({ effect }) => effect.target.matches(".home-arrow"))
                 .map(({ effect }) => [
-                  effect.target.textContent,
+                  effect.target.closest(".home-row").querySelector(".home-name")
+                    .textContent,
                   effect.getTiming().delay,
                   effect.getTiming().duration,
                   effect.getKeyframes()[1].transform,
@@ -187,6 +188,19 @@ async function device(options) {
 const settled = (page) =>
   page.waitForFunction(() => !document.getAnimations().length);
 
+/** The text of the page and of both lists starts on one edge, on each device. */
+async function oneEdge(page) {
+  const edges = await page.evaluate(() =>
+    [
+      ...document.querySelectorAll(
+        ".home-key .home-name, .home-writing :is(h2, .home-mark, .home-name)",
+      ),
+    ].map((part) => part.getBoundingClientRect().left),
+  );
+  assert.ok(edges.length > 8);
+  assert.equal(new Set(edges).size, 1, `one left edge: ${edges}`);
+}
+
 /** The device that can hover: the title block answers a row. */
 async function mouseAndKeys() {
   const page = await device({ viewport: { width: 1360, height: 900 } });
@@ -200,6 +214,7 @@ async function mouseAndKeys() {
     "all in at 350 ms",
   );
   await settled(page);
+  await oneEdge(page);
   const box = () => page.locator(".home-title").boundingBox();
   const contact = await page.locator(".home-contact").innerHTML();
   const before = await box();
@@ -282,10 +297,11 @@ async function mouseAndKeys() {
     return getComputedStyle(document.body).backgroundColor;
   });
   const ripple = [
-    ["01", 90, 90, "translateX(2px)"],
-    ["02", 45, 90, "translateX(2px)"],
-    ["04", 45, 90, "translateX(2px)"],
-    ["05", 90, 90, "translateX(2px)"],
+    ["CV", 45, 90, "translateX(2px)"],
+    ["Hikes", 90, 90, "translateX(2px)"],
+    ["Scotland", 135, 90, "translateX(2px)"],
+    ["Software factory", 90, 90, "translateX(2px)"],
+    ["Stars", 45, 90, "translateX(2px)"],
   ];
   const face = await row(page, "Homelab").locator(".home-face").elementHandle();
   const scale = (value) =>
@@ -344,9 +360,9 @@ async function mouseAndKeys() {
   assert.deepEqual(seen.ripple, ripple);
   await page.keyboard.up("Enter");
   assert.equal(await page.locator("[data-pressed]").count(), 0);
-  await row(page, "Hikes").focus();
+  await row(page, "Scotland").focus();
   await page.keyboard.press("ArrowDown");
-  assert.equal(await focused(), "Hikes", "Down does not leave the list");
+  assert.equal(await focused(), "Scotland", "Down does not leave the list");
   await page.evaluate(() => document.activeElement.blur());
   assert.equal((await shown(page)).name, HOME_NAME, "the focus left");
   await page.context().close();
@@ -360,6 +376,7 @@ async function touch() {
     hasTouch: true,
   });
   await settled(page);
+  await oneEdge(page);
   for (const name of ["Stars", latestPosts(posts)[0].title]) {
     const note = await row(page, name).locator(".home-note").boundingBox();
     const title = await row(page, name).locator(".home-name").boundingBox();
@@ -391,7 +408,7 @@ async function touch() {
   const stars = row(page, "Stars");
   await stars.scrollIntoViewIfNeeded();
   // What happens on the rows, with its time: the events of the pointer, the
-  // press, the moves of the numbers, and each frame that paints ink.
+  // press, the moves of the arrows, and each frame that paints ink.
   await page.evaluate(() => {
     window.log = [];
     const note = (what) => window.log.push([what, performance.now()]);
@@ -405,7 +422,7 @@ async function touch() {
     });
     const { animate } = Element.prototype;
     Element.prototype.animate = function (...move) {
-      if (this.matches(".home-mark")) note("ripple");
+      if (this.matches(".home-arrow")) note("ripple");
       return animate.apply(this, move);
     };
     const faces = [...document.querySelectorAll(".home-face")];
@@ -473,7 +490,7 @@ async function touch() {
   assert.ok(seen.at.press - seen.at.down >= 89, "the row waits");
   assert.ok(seen.at.press < seen.at.up, "the answer is there under the finger");
   assert.ok(seen.count("ink") > 0, "the row is ink under the finger");
-  assert.equal(seen.count("ripple"), 4);
+  assert.equal(seen.count("ripple"), 5);
   assert.equal(seen.count("release"), 1);
 
   // A short tap: ink and ripple at the release, and the ink stays.
@@ -484,7 +501,7 @@ async function touch() {
   }, "up");
   assert.ok(seen.at.press >= seen.at.up, "the answer is at the release");
   assert.ok(seen.count("ink") > 0, "the row is ink after the tap");
-  assert.equal(seen.count("ripple"), 4);
+  assert.equal(seen.count("ripple"), 5);
   assert.ok(seen.at.release - seen.at.up >= 89, "the ink stays");
 
   // A pen that leaves the row before the wait ends.
@@ -510,6 +527,58 @@ async function touch() {
   for (const what of ["press", "ripple", "ink"])
     assert.equal(seen.count(what), 0, `a pen that leaves: no ${what}`);
   assert.equal((await shown(page)).name, HOME_NAME, "the title stays");
+  await page.context().close();
+}
+
+/** A scroll down scatters the print. A scroll up stops at the top of the page,
+ * and the print stands still there. */
+async function scrollToTheTop() {
+  const page = await device({ viewport: { width: 390, height: 844 } });
+  assert.deepEqual(
+    await page.evaluate(() =>
+      [document.documentElement, document.body].map(
+        (part) => getComputedStyle(part).overscrollBehaviorY,
+      ),
+    ),
+    ["none", "none"],
+  );
+  // How far the strips stand from their place, at most, since the last look.
+  await page.evaluate(() => {
+    window.most = 0;
+    // No glitch comes in the time of this test.
+    Math.random = () => 0.999999;
+    const { drawImage } = CanvasRenderingContext2D.prototype;
+    CanvasRenderingContext2D.prototype.drawImage = function (...all) {
+      if (all.length === 9)
+        window.most = Math.max(window.most, Math.abs(all[6]));
+      return drawImage.apply(this, all);
+    };
+  });
+  await page.mouse.move(10, 10);
+  await page.waitForSelector(".home-print.ready");
+  const spread = async (from, to) => {
+    // Two seconds bring the print to rest.
+    await page.waitForTimeout(2_000);
+    return page.evaluate(
+      async ([from, to]) => {
+        window.most = 0;
+        for (let step = 1; step <= 10; step += 1) {
+          scrollTo(0, from + ((to - from) * step) / 10);
+          await new Promise(requestAnimationFrame);
+        }
+        for (let i = 0; i < 20; i += 1)
+          await new Promise(requestAnimationFrame);
+        return [scrollY, window.most];
+      },
+      [from, to],
+    );
+  };
+  const [low, down] = await spread(0, 500);
+  assert.ok(low > 100, "the page scrolls");
+  assert.ok(down > 10, `a scroll down scatters the print: ${down} px`);
+  const [top, up] = await spread(low, 0);
+  assert.equal(top, 0);
+  assert.ok(up < 3, `the print stands still on the way up: ${up} px`);
   await page.context().close();
 }
 
@@ -680,7 +749,7 @@ try {
       }
     }
   }
-  for (const check of [mouseAndKeys, touch, lessMotion]) {
+  for (const check of [mouseAndKeys, touch, scrollToTheTop, lessMotion]) {
     await check();
     console.log(`ok ${check.name}`);
   }

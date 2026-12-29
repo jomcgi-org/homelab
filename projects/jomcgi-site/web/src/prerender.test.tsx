@@ -23,15 +23,19 @@ describe.each(Object.entries(PAGES))("%s", (entry, Page) => {
     const expected = SECTIONS.filter(
       (section) => section.live && section.listed !== false,
     ).map(hrefFor);
+    // The home page has no header. Its nav has a row for each section, and the
+    // blog has its link beside the posts.
+    if (entry === "index.html") {
+      expect(container.querySelector(".site-header")).toBeNull();
+      const rows = HOME_KEYS.map((key) => sectionHref(key.section));
+      expect(hrefs("a")).toEqual(rows);
+      expect([...rows, sectionHref("Blog")].sort()).toEqual(expected.sort());
+      expect(container.querySelector('a[href="/blog"]')).not.toBeNull();
+      return;
+    }
     // The wide row and the phone's one Menu each hold every link.
     expect(hrefs(".site-wide a")).toEqual(expected);
     expect(hrefs(".site-menu-all a")).toEqual(expected);
-    if (entry === "index.html")
-      expect(
-        [...container.querySelectorAll(".home-key a")].map((a) =>
-          a.getAttribute("href"),
-        ),
-      ).toEqual(HOME_KEYS.map((key) => sectionHref(key.section)));
   });
 
   it("hydrates the rendered HTML without a mismatch", async () => {

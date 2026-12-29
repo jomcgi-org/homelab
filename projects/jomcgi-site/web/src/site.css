@@ -24,8 +24,9 @@
  * the charts of a story page. Action, selection and focus are ink; hue is for
  * data.
  * Space: the page gutter is 1rem on a phone and 1.5rem above it. The title
- * is the first thing under the nav. Secondary navigation never pushes the
- * title off a phone screen: it becomes one row.
+ * is the first thing under the nav. The nav of the home page is its list of
+ * sections. Secondary navigation never pushes the title off a phone screen: it
+ * becomes one row.
  */
 .site {
   font-family: var(--font-family-body);

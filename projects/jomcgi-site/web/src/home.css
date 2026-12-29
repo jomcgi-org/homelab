@@ -36,11 +36,10 @@
   font-size: 0.875rem;
   line-height: 1.4;
 }
-.home-place {
+.home-brand {
   margin-right: auto;
+  font-size: 1rem;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .home-clock {
   font-family: var(--font-family-code);
@@ -281,7 +280,7 @@
   align-content: space-between;
   margin-top: var(--spacing-6);
 }
-.home-lists section {
+.home-writing {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
@@ -325,7 +324,7 @@
   position: relative;
   z-index: 0;
   display: grid;
-  grid-template-columns: 2rem minmax(0, 1fr) 1rem;
+  grid-template-columns: minmax(0, 1fr) 1rem;
   column-gap: var(--spacing-2);
   align-items: baseline;
   padding: 0.625rem var(--spacing-3);
@@ -340,6 +339,9 @@
   background: var(--color-background-muted);
   opacity: 0;
 }
+.home-face > :is(.home-mark, .home-name, .home-note) {
+  grid-column: 1;
+}
 .home-mark,
 .home-note {
   font-size: 0.875rem;
@@ -350,15 +352,11 @@
   font-variant-numeric: tabular-nums;
 }
 .home-name {
-  grid-column: 2;
   font-weight: 600;
   line-height: 1.4;
 }
-.home-note {
-  grid-column: 2;
-}
 .home-arrow {
-  grid-area: 1 / 3;
+  grid-area: 1 / 2;
   align-self: start;
   width: 1rem;
   height: 1rem;
@@ -369,15 +367,9 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-/* A post has its date over its title. */
-.home-writing .home-face {
-  grid-template-columns: minmax(0, 1fr) 1rem;
-}
-.home-writing :is(.home-mark, .home-name, .home-note) {
-  grid-column: 1;
-}
-.home-writing .home-arrow {
-  grid-column: 2;
+/* A post has its date over its title, and the arrow stays beside the title. */
+.home-mark ~ .home-arrow {
+  grid-row: 2;
 }
 @media (hover: hover) {
   .home-row:hover .home-face::before {
@@ -448,15 +440,8 @@
   .home-contact a {
     min-height: 2.25rem;
   }
-  .home-rows .home-face {
-    grid-template-columns: 5.5rem minmax(0, 1fr) 1rem;
+  .home-face {
     padding-block: 1rem;
-  }
-  .home-rows .home-name {
-    grid-column: 2;
-  }
-  .home-rows .home-arrow {
-    grid-column: 3;
   }
   .home-note {
     position: absolute;

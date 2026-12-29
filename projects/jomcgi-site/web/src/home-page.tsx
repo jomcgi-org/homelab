@@ -12,19 +12,17 @@ import { Shell } from "./Shell";
 import portraitSrc from "./assets/joe-grey.png";
 import "./home.css";
 
-/** A row of a list: one link. `mark` is its number or its date. */
+/** A row of a list: one link. `mark` is the date of a post. */
 interface Row {
   href: string;
-  mark: string;
-  date?: boolean;
+  mark?: string;
   name: string;
   note: string;
   slop?: boolean;
 }
 
-const KEY: Row[] = HOME_KEYS.map((key, i) => ({
+const KEY: Row[] = HOME_KEYS.map((key) => ({
   href: sectionHref(key.section),
-  mark: String(i + 1).padStart(2, "0"),
   name: key.name,
   note: key.small,
   slop: key.slop,
@@ -32,7 +30,6 @@ const KEY: Row[] = HOME_KEYS.map((key, i) => ({
 const WRITING: Row[] = HOME_POSTS.map((post) => ({
   href: `${sectionHref("Blog")}/${post.slug}`,
   mark: post.date,
-  date: true,
   name: post.title,
   note: post.summary,
 }));
@@ -52,16 +49,16 @@ const RIPPLE_STEP_MS = 45;
 const touches = ({ pointerType }: PointerEvent) =>
   pointerType === "touch" || pointerType === "pen";
 
-/** The mark of each other row of the list moves, the nearest one first. */
+/** The arrow of each other row of the list moves, the nearest one first. */
 function ripple(row: HTMLElement) {
   if (matches(LESS_MOTION)) return;
   const rows = [...row.closest("ol")!.querySelectorAll("a")];
   const from = rows.findIndex((other) => other === row);
   rows.forEach((other, i) => {
-    const mark = other.querySelector(".home-mark");
-    if (i === from || !mark) return;
-    for (const running of mark.getAnimations()) running.cancel();
-    mark.animate(
+    const arrow = other.querySelector(".home-arrow");
+    if (i === from || !arrow) return;
+    for (const running of arrow.getAnimations()) running.cancel();
+    arrow.animate(
       { transform: ["none", "translateX(2px)", "none"] },
       { duration: PRESS_MS, delay: Math.abs(i - from) * RIPPLE_STEP_MS },
     );
@@ -174,14 +171,10 @@ function Rows({
           >
             {/* The face moves on a press, and the link that takes it does not. */}
             <span className="home-face">
-              {row.date ? (
+              {row.mark && (
                 <time className="home-mark" dateTime={row.mark}>
                   {row.mark}
                 </time>
-              ) : (
-                <span className="home-mark" aria-hidden="true">
-                  {row.mark}
-                </span>
               )}
               <span className="home-name">{row.name}</span>{" "}
               <span className="home-note">{row.note}</span>
@@ -292,10 +285,10 @@ export function HomePage() {
 
   const words = reading ? " away" : reading === null ? " back" : "";
   return (
-    <Shell>
+    <Shell header={false}>
       <div className="home">
         <div className="home-margin">
-          <span className="home-place">Scotland</span>
+          <span className="home-brand">jomcgi.dev</span>
           <Clock />
           <HomeScheme />
         </div>
@@ -314,7 +307,7 @@ export function HomePage() {
             {/* A screen reader has the name and the note in the row. */}
             {reading && (
               <div
-                className={`home-readout${reading.date ? " post" : ""}`}
+                className={`home-readout${reading.mark ? " post" : ""}`}
                 aria-hidden="true"
                 key={reading.href}
               >
@@ -372,10 +365,10 @@ export function HomePage() {
           </div>
         </div>
         <div className="home-lists">
-          <section className="home-key" aria-labelledby="key">
-            <h2 id="key">Key</h2>
+          {/* The page has no site header, so this list is its nav. */}
+          <nav className="home-key" aria-label="Site">
             <Rows rows={KEY} onRead={read} />
-          </section>
+          </nav>
           {WRITING.length > 0 && (
             <section className="home-writing" aria-labelledby="writing">
               <h2 id="writing">Writing</h2>
