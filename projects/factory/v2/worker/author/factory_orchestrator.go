@@ -60,11 +60,13 @@ type FeatureStart struct {
 	AllowedOperators  []string
 }
 
-// FeatureRunner starts and reads FeatureWorkflow runs.
+// FeatureRunner starts, stops and reads FeatureWorkflow runs.
 type FeatureRunner interface {
 	// StartFeature reports false when a run that this request did not start has
 	// the feature. A second call with the same RunKey starts nothing.
 	StartFeature(ctx context.Context, in FeatureStart) (started bool, err error)
+	// StopFeature does nothing when the feature has no open run.
+	StopFeature(ctx context.Context, binding, project, issueKey, requestedBy, reason string) error
 	FeatureRunning(ctx context.Context, binding, project, issueKey string) (bool, error)
 }
 
@@ -195,6 +197,8 @@ func parseFactoryIntents(text string) (summary string, intents []any, err error)
 			intent = &portfolioStartIntent{}
 		case IntentTransferBudget:
 			intent = &portfolioTransferIntent{}
+		case IntentCancelWorkItem:
+			intent = &cancelWorkItemIntent{}
 		case IntentRequestHumanChoice:
 			intent = &portfolioChoiceIntent{}
 		default:
@@ -212,9 +216,11 @@ func parseFactoryIntents(text string) (summary string, intents []any, err error)
 			key = in.IssueKey
 		case *portfolioChoiceIntent:
 			key = in.IssueKey
+		case *cancelWorkItemIntent:
+			key = in.IssueKey
 		}
 		if key != "" && used[key] {
-			return "", nil, fmt.Errorf("%s has two intents that start it or ask about it", key)
+			return "", nil, fmt.Errorf("%s has two intents that start it, cancel it or ask about it", key)
 		}
 		used[key] = true
 		intents = append(intents, intent)
@@ -232,6 +238,7 @@ type FactoryIntentSummary struct {
 	ChildKey    string   `json:"child_key,omitempty"`
 	Areas       []string `json:"areas,omitempty"`
 	AmountUnits uint64   `json:"amount_units,omitempty"`
+	Mode        string   `json:"mode,omitempty"`
 	Reason      string   `json:"reason,omitempty"`
 }
 
@@ -256,6 +263,8 @@ func (a *AuthorApplyActivities) ReadFactoryIntents(ctx context.Context, ref Fact
 			s.Kind, s.IssueKey, s.Areas, s.AmountUnits, s.Reason = in.Kind, in.IssueKey, in.Areas, in.AmountUnits, in.Reason
 		case *portfolioTransferIntent:
 			s.Kind, s.IssueKey, s.FromKey, s.ChildKey, s.AmountUnits, s.Reason = in.Kind, in.ToKey, in.FromKey, in.ChildKey, in.AmountUnits, in.Reason
+		case *cancelWorkItemIntent:
+			s.Kind, s.IssueKey, s.Mode, s.Reason = in.Kind, in.IssueKey, in.Mode, in.Reason
 		case *portfolioChoiceIntent:
 			s.Kind, s.IssueKey, s.Reason = in.Kind, in.IssueKey, in.Question
 		}
@@ -715,12 +724,16 @@ const factoryTask = "Decide what the factory starts next. You have no credential
 	"- Take the higher priority first. Name in `areas` the parts of the repository that the work changes, such as `projects/factory`. Do not start two issues whose areas overlap.\n" +
 	"- Size the budget of a feature from the cost per outcome below. The default is right when you have no better evidence.\n" +
 	"- A feature under Escalations waits for budget. Move units with `transfer_budget` from the pool, or from a feature that is less urgent or not started. When nothing can pay for it, ask with `request_human_choice`.\n" +
+	"- Stop an open run whose work is now useless with `cancel_work_item`.\n" +
 	"- An empty list of intents is a valid answer."
 
 const factoryIntentHelp = "- `{\"kind\": \"start_feature\", \"issue_key\": \"HOME-N\", \"areas\": [\"projects/x\"], \"amount_units\": 30000000, \"reason\": \"...\"}`\n" +
 	"- `{\"kind\": \"start_work_item\", \"issue_key\": \"HOME-N\", \"areas\": [\"projects/x\"], \"reason\": \"...\"}`\n" +
 	"- `{\"kind\": \"transfer_budget\", \"from_key\": \"factory-pool\", \"to_key\": \"HOME-N\", \"child_key\": \"HOME-M\", \"amount_units\": 10000000, \"reason\": \"...\"}`\n" +
 	"  `from_key` is `factory-pool` or a feature. Set `child_key` only when the escalation names a sub-issue. One million units are $1.\n" +
+	"- `{\"kind\": \"cancel_work_item\", \"issue_key\": \"HOME-N\", \"mode\": \"hard_stop\", \"reason\": \"...\"}`\n" +
+	"  Only for an issue under Open Runs that no person owns. `hard_stop` ends the run and returns its unspent budget, and then only an operator can start the issue again. " +
+	"`abort_turn` ends only the current turn of the orchestrator of a feature.\n" +
 	"- `{\"kind\": \"request_human_choice\", \"issue_key\": \"HOME-N\", \"question\": \"...\", \"options\": [{\"label\": \"...\", \"detail\": \"...\", \"recommended\": true}, {\"label\": \"...\", \"detail\": \"...\"}]}`\n" +
 	"  2 to 4 options, one of them recommended.\n"
 

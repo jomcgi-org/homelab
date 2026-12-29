@@ -30,6 +30,8 @@ const (
 	// UpdateWorkItemDecide accepts an authenticated operator decision (/decide).
 	UpdateWorkItemDecide = "work-item-decide"
 
+	defaultAuthorAtespace = "factory-r-homelab"
+
 	defaultWorkItemMaxTurnDuration  = 30 * time.Minute
 	defaultWorkItemPrePushDuration  = 15 * time.Minute
 	defaultWorkItemDeliveryPollWait = 30 * time.Second
@@ -1368,7 +1370,7 @@ func executeAuthorTurn(
 		WorkflowID:     workItemKey,
 		TurnSeq:        state.TurnSequence,
 		Generation:     state.TurnSequence,
-		Atespace:       firstNonEmpty(state.AuthorAtespace, "factory-r-homelab"),
+		Atespace:       firstNonEmpty(state.AuthorAtespace, defaultAuthorAtespace),
 		ActorTemplate:  firstNonEmpty(state.AuthorTemplate, "coder-v2-r12"),
 		Pool:           pool,
 		PoolName:       pool,

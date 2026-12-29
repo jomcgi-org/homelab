@@ -32,6 +32,11 @@ func (r *fakeFeatures) StartFeature(_ context.Context, in author.FeatureStart) (
 	return true, nil
 }
 
+func (r *fakeFeatures) StopFeature(_ context.Context, _, _, issueKey, _, _ string) error {
+	r.running[issueKey] = false
+	return nil
+}
+
 func (r *fakeFeatures) FeatureRunning(_ context.Context, _, _, issueKey string) (bool, error) {
 	return r.running[issueKey], nil
 }
@@ -123,6 +128,8 @@ func TestReadFactoryIntents(t *testing.T) {
 		"too much":         strings.Replace(start, "40000000", "60000001", 1),
 		"bad area":         strings.Replace(start, "projects/x", "projects x", 1),
 		"transfer to self": `{"kind": "transfer_budget", "from_key": "HOME-9", "to_key": "HOME-9", "amount_units": 5, "reason": "r"}`,
+		"start and cancel": start + "," + cancelIntent("HOME-7", "hard_stop", "r"),
+		"cancel mode":      cancelIntent("HOME-7", "stop", "r"),
 		"transfer to pool": `{"kind": "transfer_budget", "from_key": "HOME-9", "to_key": "factory-pool", "amount_units": 5, "reason": "r"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -137,6 +144,23 @@ func TestReadFactoryIntents(t *testing.T) {
 	p.artifacts.Zones[ref.TurnID] = author.OrchestratorRole
 	_, err = p.ReadFactoryIntents(t.Context(), ref)
 	refused(t, err, author.RefusedTurn)
+}
+
+func TestFactoryCancelsAFeature(t *testing.T) {
+	p := newPortfolio(t)
+	res, err := p.ReadFactoryIntents(t.Context(), p.commitFactory(cancelIntent(featureKey, "hard_stop", "the goal changed")))
+	if err != nil || len(res.Intents) != 1 || res.Intents[0].Mode != author.CancelHardStop || res.Intents[0].Reason != "the goal changed" {
+		t.Fatalf("intents = %+v, %v", res, err)
+	}
+	p.features.running[featureKey] = true
+	in := author.CancelChildInput{
+		Binding: "homelab", Project: "HOME", IssueKey: featureKey, ChildIssueID: featureID, Feature: true, Mode: author.CancelHardStop, Reason: "r",
+	}
+	for _, want := range []bool{true, false} {
+		if running, err := p.StopChild(t.Context(), in); err != nil || running != want || p.features.running[featureKey] {
+			t.Fatalf("stop = %t, %v, want %t", running, err, want)
+		}
+	}
 }
 
 func TestStartPortfolioIssue(t *testing.T) {

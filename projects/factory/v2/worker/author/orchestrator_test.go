@@ -26,6 +26,7 @@ type fakeRuns struct {
 	started []author.WorkItemStart
 	running map[string]bool
 	taken   bool // another run has each work item
+	stops   []string
 	err     error
 }
 
@@ -38,7 +39,8 @@ func (r *fakeRuns) StartWorkItem(_ context.Context, in author.WorkItemStart) (bo
 	return true, nil
 }
 
-func (r *fakeRuns) StopWorkItem(_ context.Context, _, _, issueKey, _, _ string) error {
+func (r *fakeRuns) StopWorkItem(_ context.Context, _, _, issueKey, by, reason string) error {
+	r.stops = append(r.stops, issueKey+"|"+by+"|"+reason)
 	r.running[issueKey] = false
 	return nil
 }
@@ -303,6 +305,135 @@ func TestStartFeatureWorkItemChecksTheIssueAndTheEnvelope(t *testing.T) {
 	got := f.runs.started[0]
 	if got.FeatureKey != featureKey || !got.BudgetEnabled || got.BudgetRunID != "run-2" || got.FeatureWorkflowID != in.FeatureWorkflowID {
 		t.Fatalf("started = %+v", got)
+	}
+}
+
+func cancelIntent(key, mode, reason string) string {
+	return fmt.Sprintf(`{"kind": "cancel_work_item", "issue_key": %q, "mode": %q, "reason": %q}`, key, mode, reason)
+}
+
+func TestCancelIntentHasOneShape(t *testing.T) {
+	f := newFeature(t)
+	good := cancelIntent("HOME-7", "abort_turn", " a sibling has the answer ")
+	res, err := f.ReadOrchestratorIntents(t.Context(), f.commit(author.PurposeCoordinate, good+","+cancelIntent("HOME-8", "hard_stop", strings.Repeat("x", 500))))
+	if err != nil || len(res.Intents) != 2 || res.Intents[0].Mode != author.CancelAbortTurn || res.Intents[0].IssueKey != "HOME-7" || res.Intents[1].Mode != author.CancelHardStop {
+		t.Fatalf("intents = %+v, %v", res, err)
+	}
+	for name, intents := range map[string]string{
+		"no mode":       `{"kind": "cancel_work_item", "issue_key": "HOME-7", "reason": "r"}`,
+		"other mode":    cancelIntent("HOME-7", "HARD_STOP", "r"),
+		"no reason":     cancelIntent("HOME-7", "hard_stop", " \n "),
+		"long reason":   cancelIntent("HOME-7", "hard_stop", strings.Repeat("x", 501)),
+		"no HOME key":   cancelIntent("INTSEC-7", "hard_stop", "r"),
+		"unknown field": strings.Replace(good, "}", `, "turn_id": "x"}`, 1),
+		"two of one":    good + "," + cancelIntent("HOME-7", "hard_stop", "r"),
+	} {
+		_, err := f.ReadOrchestratorIntents(t.Context(), f.commit(author.PurposeCoordinate, intents))
+		if kind, _ := author.Refusal(err); kind != author.RefusedTurn {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, purpose := range []string{author.PurposePlan, author.PurposeVerify} {
+		_, err := f.ReadOrchestratorIntents(t.Context(), f.commit(purpose, good))
+		refused(t, err, author.RefusedTurn)
+	}
+}
+
+// VAL-7: only the parent cancels a child, and a person keeps their own work.
+func TestCancelChildChecksTheOwner(t *testing.T) {
+	const workflowID = "work-item/x"
+	f := newFeature(t)
+	child := f.tracker.Add(featuretest.Issue{Title: "Child", Parent: featureID})
+	other := f.tracker.Add(featuretest.Issue{Title: "Another feature"})
+	f.runs.running[child.Key()] = true
+	f.artifacts.Turns[workflowID] = author.ChildTurn{TurnID: "turn", AbortGeneration: 4}
+	in := author.CancelChildInput{
+		Binding: "homelab", Project: "HOME", FeatureKey: featureKey, FeatureIssueID: featureID, IssueKey: child.Key(),
+		Reason: "PRIVATE text of a peer", WorkflowID: workflowID, Atespace: "factory-r-homelab",
+	}
+	stop := func(in author.CancelChildInput) (bool, error) {
+		in.Mode = author.CancelHardStop
+		return f.StopChild(t.Context(), in)
+	}
+	find := func(in author.CancelChildInput) (*author.ChildTurn, error) {
+		in.Mode = author.CancelAbortTurn
+		return f.FindChildTurn(t.Context(), in)
+	}
+	abort := func(in author.CancelChildInput, turn author.ChildTurn) (bool, error) {
+		in.Mode, in.Turn = author.CancelAbortTurn, &turn
+		return f.AbortChildTurn(t.Context(), in)
+	}
+
+	for name, tc := range map[string]struct {
+		input func(*author.CancelChildInput)
+		issue func(*featuretest.Issue)
+	}{
+		"human":                      {issue: func(i *featuretest.Issue) { i.Labels = []int64{featuretest.LabelHuman} }},
+		"a person":                   {issue: func(i *featuretest.Issue) { i.Assignee = featuretest.Joe }},
+		"no parent and no record":    {issue: func(i *featuretest.Issue) { i.Parent = 0 }},
+		"another parent":             {issue: func(i *featuretest.Issue) { i.Parent = other.ID }},
+		"another parent on record":   {issue: func(i *featuretest.Issue) { i.Parent = other.ID }, input: func(in *author.CancelChildInput) { in.ChildIssueID = child.ID }},
+		"unknown":                    {input: func(in *author.CancelChildInput) { in.IssueKey = "HOME-9999" }},
+		"another feature":            {input: func(in *author.CancelChildInput) { in.IssueKey = other.Key() }},
+		"the feature itself":         {input: func(in *author.CancelChildInput) { in.IssueKey, in.ChildIssueID = featureKey, featureID }},
+		"the record of another item": {input: func(in *author.CancelChildInput) { in.ChildIssueID = other.ID }},
+		"no reason":                  {input: func(in *author.CancelChildInput) { in.Reason = " " }},
+		"factory without a record":   {input: func(in *author.CancelChildInput) { in.FeatureKey, in.FeatureIssueID = "", 0 }},
+		"factory and a sub-issue":    {input: func(in *author.CancelChildInput) { in.FeatureKey, in.FeatureIssueID, in.ChildIssueID = "", 0, child.ID }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before, in := f.tracker.Get(child.ID), in
+			if tc.issue != nil {
+				f.tracker.Edit(child.ID, tc.issue)
+				defer f.tracker.Edit(child.ID, func(i *featuretest.Issue) { *i = before })
+			}
+			if tc.input != nil {
+				tc.input(&in)
+			}
+			_, err := stop(in)
+			refused(t, err, author.RefusedIntent)
+			_, err = find(in)
+			refused(t, err, author.RefusedIntent)
+			_, err = abort(in, author.ChildTurn{TurnID: "turn", AbortGeneration: 4})
+			refused(t, err, author.RefusedIntent)
+		})
+	}
+	if len(f.runs.stops) != 0 || f.artifacts.Turns[workflowID].AbortGeneration != 4 {
+		t.Fatalf("a refused cancel changed %v, %v", f.runs.stops, f.artifacts.Turns)
+	}
+
+	// An abort ends the turn that the first step read, once.
+	turn, err := find(in)
+	if err != nil || turn == nil || *turn != (author.ChildTurn{TurnID: "turn", AbortGeneration: 4}) {
+		t.Fatalf("turn = %+v, %v", turn, err)
+	}
+	for range 2 {
+		if done, err := abort(in, *turn); err != nil || !done || f.artifacts.Turns[workflowID].AbortGeneration != 5 {
+			t.Fatalf("abort = %t, %v, %v", done, err, f.artifacts.Turns)
+		}
+	}
+	if done, err := abort(in, author.ChildTurn{TurnID: "ended"}); err != nil || done {
+		t.Fatalf("abort of an ended turn = %t, %v", done, err)
+	}
+	f.artifacts.OneShot = true
+	_, err = find(in)
+	refused(t, err, author.RefusedIntent)
+	delete(f.artifacts.Turns, workflowID)
+	if turn, err := find(in); err != nil || turn != nil {
+		t.Fatalf("no turn = %+v, %v", turn, err)
+	}
+
+	// The record of the workflow is enough for a child that has no parent issue.
+	f.tracker.Edit(child.ID, func(i *featuretest.Issue) { i.Parent = 0 })
+	in.ChildIssueID = child.ID
+	if running, err := stop(in); err != nil || !running {
+		t.Fatalf("stop = %t, %v", running, err)
+	}
+	if running, err := stop(in); err != nil || running {
+		t.Fatalf("second stop = %t, %v", running, err)
+	}
+	if len(f.runs.stops) != 1 || !strings.HasPrefix(f.runs.stops[0], child.Key()+"|"+featureKey+"|") || strings.Contains(f.runs.stops[0], "PRIVATE") {
+		t.Fatalf("stops = %q", f.runs.stops)
 	}
 }
 

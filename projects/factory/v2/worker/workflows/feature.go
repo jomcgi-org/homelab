@@ -51,6 +51,7 @@ const (
 	childRetry   = "retry"   // the orchestrator wants another run
 	childDone    = "done"
 
+	defaultFeatureAtespace      = "factory-r-homelab-orchestrator"
 	defaultFeatureMaxParallel   = 2
 	defaultFeatureChildAttempts = 3
 	defaultFeatureTurnSeconds   = 20 * 60
@@ -129,6 +130,7 @@ type FeatureChildState struct {
 	Ended       bool   `json:"ended,omitempty"`     // the run reported its end
 	Ask         bool   `json:"ask,omitempty"`       // the run asked for budget
 	Attention   bool   `json:"attention,omitempty"` // the orchestrator did not see this yet
+	Canceled    bool   `json:"canceled,omitempty"`  // the orchestrator stopped the run, and Reason says why
 }
 
 // FeatureStopSignal requests a monotonic operator stop of a feature.
@@ -425,7 +427,9 @@ func (f *featureRun) drain() {
 		if ev.PRNumber > 0 {
 			c.PRNumber = ev.PRNumber
 		}
-		c.Reason = author.CutText(strings.TrimSpace(ev.Status+" "+ev.Reason), maxFeatureNote)
+		if !c.Canceled {
+			c.Reason = author.CutText(strings.TrimSpace(ev.Status+" "+ev.Reason), maxFeatureNote)
+		}
 		if ev.Kind == FeatureChildBudget {
 			c.Ask, c.Attention = true, true
 		} else {
@@ -979,7 +983,7 @@ func (f *featureRun) runTurn(ref author.OrchestratorTurnRef) (residentTurn, erro
 		WorkflowID:     f.workflowID,
 		TurnSeq:        s.TurnSequence,
 		Generation:     s.TurnSequence,
-		Atespace:       firstNonEmpty(s.OrchestratorAtespace, "factory-r-homelab-orchestrator"),
+		Atespace:       firstNonEmpty(s.OrchestratorAtespace, defaultFeatureAtespace),
 		ActorTemplate:  firstNonEmpty(s.OrchestratorTemplate, "orchestrator-v2-r4"),
 		Pool:           pool,
 		PoolName:       pool,
@@ -1080,6 +1084,11 @@ func (f *featureRun) applyIntents(ref author.OrchestratorTurnRef, intents []auth
 				return err
 			}
 
+		case author.IntentCancelWorkItem:
+			if err := f.cancelChild(c, in); err != nil {
+				return err
+			}
+
 		case author.IntentRequestHumanChoice:
 			return f.ask(&ref, in.Reason)
 
@@ -1097,6 +1106,49 @@ func (f *featureRun) applyIntents(ref author.OrchestratorTurnRef, intents []auth
 		}
 	}
 	return nil
+}
+
+// cancelChild stops the run of a sub-issue, or only its current turn (VAL-7).
+// inspect settles a run that stopped, and returns its units to the feature.
+func (f *featureRun) cancelChild(c *FeatureChildState, in author.OrchestratorIntentSummary) error {
+	s := &f.state
+	cancel := author.CancelChildInput{
+		Binding: s.Binding, Project: s.Project, FeatureKey: s.IssueKey, FeatureIssueID: s.IssueID, IssueKey: in.IssueKey, Mode: in.Mode, Reason: in.Reason,
+	}
+	if c != nil {
+		cancel.ChildIssueID = c.IssueID
+	}
+	if in.Mode == author.CancelAbortTurn {
+		cancel.WorkflowID, cancel.Atespace = WorkItemWorkflowID(s.Binding, s.Project, in.IssueKey), defaultAuthorAtespace
+		done, err := abortChildTurn(f.apply, f.do, cancel)
+		if err == nil && !done {
+			f.note(in.IssueKey + " had no turn to abort.")
+		}
+		return err
+	}
+	running := false
+	if err := f.do(f.apply.StopChild, cancel, &running); err != nil {
+		return err
+	}
+	if !running {
+		f.note(in.IssueKey + " had no open run to stop.")
+		return nil
+	}
+	if c != nil && !c.Ended {
+		c.Canceled, c.Ask, c.Reason = true, false, author.CutText("you cancelled the run: "+in.Reason, maxFeatureNote)
+	}
+	return nil
+}
+
+// abortChildTurn ends the current turn of a child whose actor stays. The history
+// has the turn before the abort, so a retry cannot abort the turn after it.
+func abortChildTurn(apply *author.AuthorApplyActivities, do func(act, in, out any) error, in author.CancelChildInput) (bool, error) {
+	if err := do(apply.FindChildTurn, in, &in.Turn); err != nil || in.Turn == nil {
+		return false, err
+	}
+	done := false
+	err := do(apply.AbortChildTurn, in, &done)
+	return done, err
 }
 
 // topUp moves units from the feature to a sub-issue that runs. author-apply

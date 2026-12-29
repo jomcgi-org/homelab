@@ -323,7 +323,7 @@ func lifetimeSeconds(cfg Config, assignment *Assignment) int {
 
 // postPhase reports a phase of the turn. It is best effort.
 func postPhase(ctx context.Context, client *ArtifactsClient, turnID, phase string) {
-	_ = client.PostProgress(ctx, ProgressReport{
+	_, _ = client.PostProgress(ctx, ProgressReport{
 		TurnID:    turnID,
 		Phase:     phase,
 		Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
@@ -450,7 +450,9 @@ func captureTurn(ctx context.Context, cfg Config, assignment *Assignment, config
 	}
 
 	status := "completed"
-	if execRes.TimedOut {
+	if execRes.Aborted {
+		status = "aborted"
+	} else if execRes.TimedOut {
 		status = "timed_out"
 	} else if execRes.ExitCode != 0 {
 		status = "failed"
@@ -463,6 +465,7 @@ func captureTurn(ctx context.Context, cfg Config, assignment *Assignment, config
 		Status:           status,
 		ExitCode:         execRes.ExitCode,
 		TimedOut:         execRes.TimedOut,
+		Aborted:          execRes.Aborted,
 		FinalText:        execRes.FinalText,
 		Error:            execRes.StderrExcerpt,
 		BaseSHA:          assignment.BaseSHA,
@@ -488,6 +491,7 @@ func captureTurn(ctx context.Context, cfg Config, assignment *Assignment, config
 		TreeSHA:          wsArtifacts.TreeSHA,
 		ExitCode:         execRes.ExitCode,
 		TimedOut:         execRes.TimedOut,
+		Aborted:          execRes.Aborted,
 		SessionArchived:  sessionArchived,
 		HandoffBriefUsed: handoffBriefUsed,
 		FallbackReason:   fallbackReason,

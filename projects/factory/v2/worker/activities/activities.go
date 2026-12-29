@@ -658,6 +658,13 @@ type grantStatusWireResponse struct {
 // residentEnv turns on the resident mode of turn-agent (RFC 2 section 3.4).
 const residentEnv = "TURN_AGENT_RESIDENT"
 
+// ResidentAssignment reports whether the environment of an assignment asks for a
+// resident actor.
+func ResidentAssignment(env map[string]string) bool {
+	on, _ := strconv.ParseBool(env[residentEnv])
+	return on
+}
+
 // TurnBlob is one blob that factory-artifacts recorded for a turn.
 type TurnBlob struct {
 	Name   string `json:"name"`
@@ -680,7 +687,7 @@ func WakePrefix(name string) (string, bool) {
 // latestWake returns the manifest of the last committed wake of a resident turn.
 func (g *grantStatusWireResponse) latestWake() (TurnBlob, bool) {
 	var last TurnBlob
-	if on, _ := strconv.ParseBool(g.Grant.Assignment.Env[residentEnv]); !on {
+	if !ResidentAssignment(g.Grant.Assignment.Env) {
 		return last, false
 	}
 	for _, b := range g.Blobs {

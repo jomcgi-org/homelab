@@ -351,6 +351,7 @@ var purposeTask = map[string]string{
 		"When the description leaves a material trade-off open, ask one question with `request_human_choice` and do not create sub-issues.",
 	PurposeCoordinate: "One or more sub-issues need a decision. Read each reason below. " +
 		"Start a sub-issue again with `start_work_item`, give a running one more budget with `transfer_budget`, change or split the scope with `sync_subtasks`, " +
+		"stop a running one whose work is now useless with `cancel_work_item`, " +
 		"or ask a person with `request_human_choice`.",
 	PurposeVerify: "All sub-issues are done. Check each item of the Done-when list against the merged code in `/workspace` and the outcomes below. " +
 		"When every item passes, use `close_feature` with one report entry for each item. When an item fails, file the missing work with `sync_subtasks`. " +
@@ -360,11 +361,16 @@ var purposeTask = map[string]string{
 const intentFormat = "Your last message must be one JSON object and nothing else. The factory applies it after your turn. You have no credentials for GitHub, the tracker or the budget.\n\n" +
 	"```json\n{\"schema\": \"%s\", \"feature_key\": \"%s\", \"summary\": \"<one sentence>\", \"intents\": [ ... ]}\n```\n\nThe intents that this turn can use:\n\n"
 
+const cancelHelp = `{"kind": "cancel_work_item", "issue_key": "HOME-N", "mode": "hard_stop", "reason": "..."}` +
+	"\n  `hard_stop` ends the run and returns its unspent budget. `abort_turn` ends only the turn that runs now, and the next message or task starts a new one. " +
+	"The factory refuses `abort_turn` for a run whose actor does not stay between turns. It also refuses an issue that a person owns."
+
 var intentHelp = map[string]string{
 	IntentSyncSubtasks: `{"kind": "sync_subtasks", "subtasks": [{"slug": "short-stable-name", "issue_key": "HOME-N", "title": "...", "description": "...", "areas": ["projects/x"], "blocked_by": ["other-slug", "HOME-N"]}]}` +
 		"\n  `slug` keeps its meaning in later turns. Set `issue_key` only to change a sub-issue that exists. End each description with a `Done when` list.",
 	IntentStartWorkItem:      `{"kind": "start_work_item", "issue_key": "HOME-N", "reason": "..."}`,
 	IntentTransferBudget:     `{"kind": "transfer_budget", "issue_key": "HOME-N", "amount_units": 5000000, "reason": "..."}` + "\n  One million units are $1. A sub-issue can get at most twice its initial budget in total.",
+	IntentCancelWorkItem:     cancelHelp,
 	IntentRequestHumanChoice: `{"kind": "request_human_choice", "question": "...", "options": [{"label": "...", "detail": "...", "recommended": true}, {"label": "...", "detail": "..."}]}` + "\n  2 to 4 options, one of them recommended. It must be the only intent.",
 	IntentCloseFeature:       `{"kind": "close_feature", "summary": "...", "done_when_digest": "%s", "report": [{"item": 1, "verdict": "pass", "evidence": "file, test or PR that proves it"}]}` + "\n  It must be the only intent.",
 }
@@ -882,6 +888,171 @@ func (a *AuthorApplyActivities) StopFeatureWorkItem(ctx context.Context, in Stop
 		return false, err
 	}
 	return true, a.WorkItems.StopWorkItem(ctx, in.Binding, in.Project, in.IssueKey, in.RequestedBy, in.Reason)
+}
+
+// --- cancel_work_item (VAL-7). -----------------------------------------------
+
+// CancelChildInput cancels the run of a child of one orchestrator. The parent
+// is a feature, or the factory orchestrator when FeatureKey is empty.
+type CancelChildInput struct {
+	Binding        string `json:"binding"`
+	Project        string `json:"project"`
+	FeatureKey     string `json:"feature_key,omitempty"`
+	FeatureIssueID int64  `json:"feature_issue_id,omitempty"`
+	IssueKey       string `json:"issue_key"`
+	// ChildIssueID is the record of the workflow that it started this child, or 0
+	// without one. It never comes from a turn or from a mesh message.
+	ChildIssueID int64  `json:"child_issue_id,omitempty"`
+	Feature      bool   `json:"feature,omitempty"` // the child is a feature
+	Mode         string `json:"mode"`
+	Reason       string `json:"reason"`
+
+	// The run whose turn ends, only for CancelAbortTurn.
+	WorkflowID string     `json:"workflow_id,omitempty"`
+	Atespace   string     `json:"atespace,omitempty"`
+	Turn       *ChildTurn `json:"turn,omitempty"` // only for AbortChildTurn
+}
+
+// ChildTurn is the active grant of a child. AbortGeneration is its number of
+// aborts when author-apply read it.
+type ChildTurn struct {
+	TurnID          string `json:"turn_id"`
+	AbortGeneration int64  `json:"abort_generation"`
+}
+
+// TurnAborter is an artifacts store that can end a turn of a resident actor.
+type TurnAborter interface {
+	// ActiveTurn returns the active grant of a workflow, or nil, and reports
+	// whether its actor stays between turns.
+	ActiveTurn(ctx context.Context, atespace, workflowID string) (*ChildTurn, bool, error)
+	// AbortTurn raises the abort generation of a grant to generation. A second
+	// call with the same generation changes nothing.
+	AbortTurn(ctx context.Context, turnID string, generation int64) error
+}
+
+// checkCancel refuses a cancel that the parent has no right to (VAL-7). The
+// child must be a sub-issue of the parent, or the workflow must have a record
+// that it started the child, and then no other feature can own it.
+func (a *AuthorApplyActivities) checkCancel(ctx context.Context, in CancelChildInput) error {
+	intent := cancelWorkItemIntent{IssueKey: in.IssueKey, Mode: in.Mode, Reason: in.Reason}
+	if err := intent.validate(); err != nil {
+		return refuse(RefusedIntent, "a cancel %v", err)
+	}
+	var tracker FeatureTracker
+	var project *TrackerProject
+	var err error
+	id, parent := in.ChildIssueID, "the factory orchestrator"
+	if in.FeatureKey != "" {
+		var feature *TrackerIssue
+		parent = in.FeatureKey
+		if tracker, project, feature, err = a.featureIssue(ctx, in.Project, in.FeatureKey, in.FeatureIssueID); err != nil {
+			return err
+		}
+		if at := slices.IndexFunc(feature.Subtasks, func(r TrackerIssueRef) bool { return r.Identifier == in.IssueKey }); id == 0 && at >= 0 {
+			id = feature.Subtasks[at].ID
+		}
+	} else {
+		if tracker, err = a.featureTracker(); err != nil {
+			return err
+		}
+		if project, err = tracker.GetProject(ctx, in.Project); err != nil {
+			return err
+		}
+	}
+	if id == 0 {
+		return refuse(RefusedIntent, "%s is not a child of %s", in.IssueKey, parent)
+	}
+	child, err := tracker.GetTrackerIssue(ctx, id)
+	if err != nil {
+		return err
+	}
+	owned := child.topLevel() && in.ChildIssueID > 0
+	if in.FeatureKey != "" {
+		owned = owned || child.childOf(in.FeatureIssueID)
+	}
+	if child.Identifier != in.IssueKey || child.Identifier == in.FeatureKey || !owned {
+		return refuse(RefusedIntent, "%s is not a child of %s", in.IssueKey, parent)
+	}
+	if owner := project.owner(child); owner != "" {
+		return refuse(RefusedIntent, "%s belongs to a person: %s", in.IssueKey, owner)
+	}
+	return nil
+}
+
+// StopChild applies a hard stop, and reports whether the child had an open run.
+// The run then revokes its grant, deletes its actor and returns its budget.
+func (a *AuthorApplyActivities) StopChild(ctx context.Context, in CancelChildInput) (bool, error) {
+	if in.Mode != CancelHardStop {
+		return false, refuse(RefusedIntent, "the mode %q stops no run", CutText(in.Mode, 64))
+	}
+	if err := a.checkCancel(ctx, in); err != nil {
+		return false, err
+	}
+	// The run puts this text on its public pull request, and the reason of the
+	// orchestrator can have private text.
+	by, reason := "factory orchestrator", "The factory orchestrator cancelled this work."
+	if in.FeatureKey != "" {
+		by, reason = in.FeatureKey, "The orchestrator of "+in.FeatureKey+" cancelled this work."
+	}
+	if !in.Feature {
+		return a.StopFeatureWorkItem(ctx, StopFeatureWorkItemInput{
+			Binding: in.Binding, Project: in.Project, IssueKey: in.IssueKey, RequestedBy: by, Reason: reason,
+		})
+	}
+	if a.Features == nil {
+		return false, errors.New("author-apply: no feature runner")
+	}
+	running, err := a.Features.FeatureRunning(ctx, in.Binding, in.Project, in.IssueKey)
+	if err != nil || !running {
+		return false, err
+	}
+	return true, a.Features.StopFeature(ctx, in.Binding, in.Project, in.IssueKey, by, reason)
+}
+
+// FindChildTurn reads the turn that an abort ends, or nil when the child has
+// none. The workflow records it before AbortChildTurn, so an attempt with a lost
+// reply cannot abort the turn after it.
+func (a *AuthorApplyActivities) FindChildTurn(ctx context.Context, in CancelChildInput) (*ChildTurn, error) {
+	aborter, err := a.checkAbort(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	turn, resident, err := aborter.ActiveTurn(ctx, in.Atespace, in.WorkflowID)
+	if err != nil || turn == nil {
+		return nil, err
+	}
+	if !resident {
+		return nil, refuse(RefusedIntent, "the actor of %s does not stay between turns, so %s has no effect: use %s", in.IssueKey, CancelAbortTurn, CancelHardStop)
+	}
+	return turn, nil
+}
+
+// AbortChildTurn ends the turn that FindChildTurn read. It reports false when
+// that turn ended before.
+func (a *AuthorApplyActivities) AbortChildTurn(ctx context.Context, in CancelChildInput) (bool, error) {
+	aborter, err := a.checkAbort(ctx, in)
+	if err != nil {
+		return false, err
+	}
+	if in.Turn == nil || in.Turn.TurnID == "" {
+		return false, refuse(RefusedIntent, "an abort needs the turn of %s", in.IssueKey)
+	}
+	err = aborter.AbortTurn(ctx, in.Turn.TurnID, in.Turn.AbortGeneration+1)
+	if conflict.IsConflict(err) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (a *AuthorApplyActivities) checkAbort(ctx context.Context, in CancelChildInput) (TurnAborter, error) {
+	aborter, ok := a.Artifacts.(TurnAborter)
+	if !ok {
+		return nil, errors.New("author-apply: the artifacts store cannot abort a turn")
+	}
+	if in.Mode != CancelAbortTurn || in.WorkflowID == "" || in.Atespace == "" {
+		return nil, refuse(RefusedIntent, "an abort needs its mode, a run and an atespace")
+	}
+	return aborter, a.checkCancel(ctx, in)
 }
 
 // --- request_human_choice. ---------------------------------------------------

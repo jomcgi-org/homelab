@@ -321,7 +321,7 @@ stateDiagram-v2
 
 - **Candidates (`VAL-1`):** top-level `Todo` issues without a person, an open blocker or one of the labels `human`, `needs-human`, `hold`, `security` and `deferred`. `Backlog` issues and sub-issues never start here.
 - **Gates (`VAL-4`):** each provider window must be below 90% for `urgent`, 80% for `high` and 65% for each other priority. The factory pool must hold the envelope, and no open run or mesh peer can work on an overlapping area. No answer from `factory-broker` or the meter starts nothing.
-- **Intents (`VAL-2`):** the actor has no credentials. `author-apply` checks each intent again and applies it: `start_feature`, `start_work_item` for one PR, `transfer_budget` and `request_human_choice`.
+- **Intents (`VAL-2`):** the actor has no credentials. `author-apply` checks each intent again and applies it: `start_feature`, `start_work_item` for one PR, `transfer_budget`, `cancel_work_item` and `request_human_choice`.
 - **Escalations (`VAL-3`):** a transfer only moves units inside the pool. When the pool cannot pay, or after two wakes without an answer, Joe gets the question.
 - **Failures:** after three runs without a delivery, Joe gets the issue. The factory does not restart an issue that an operator stopped until a `factory-orchestrator-human-steer` names it.
 - **Outcomes:** each metered run exports `factory_v2_outcomes_total`, its settled microdollars and its review rounds. The snapshot has the last 14 days. A run ID counts once in a worker, so a restart between an attempt and its retry can count it twice.

@@ -405,7 +405,7 @@ func TestPendingDemandByPoolCoversUnplacedActiveGrant(t *testing.T) {
 
 	// 3. Once the actor starts and posts progress, pending demand clears to 0
 	// so census source="actors" owns the demand without double-counting.
-	if err := artifactsStore.RecordProgress(ctx, "turn-scale-zero-1", "running"); err != nil {
+	if _, err := artifactsStore.RecordProgress(ctx, "turn-scale-zero-1", "running"); err != nil {
 		t.Fatalf("RecordProgress: %v", err)
 	}
 	demand, err = artifactsStore.PendingDemandByPool(ctx)
@@ -446,7 +446,7 @@ func TestResidentGrantTakesRequestsAndStaysListed(t *testing.T) {
 	}
 	listed := func() []GrantSummary {
 		t.Helper()
-		grants, err := st.ListGrants(ctx, atespace, "")
+		grants, err := st.ListGrants(ctx, atespace, "", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -458,7 +458,7 @@ func TestResidentGrantTakesRequestsAndStaysListed(t *testing.T) {
 	if _, err := st.ActivateGrantWithActor(ctx, turnID, "uid-1", "turn-parked-g1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.RecordProgress(ctx, turnID, "parking"); err != nil {
+	if _, err := st.RecordProgress(ctx, turnID, "parking"); err != nil {
 		t.Fatal(err)
 	}
 	if n := pending(); n != 0 {
@@ -478,7 +478,7 @@ func TestResidentGrantTakesRequestsAndStaysListed(t *testing.T) {
 	if n := pending(); n != 1 {
 		t.Fatalf("the request is %d pending demand, want 1", n)
 	}
-	if err := st.RecordProgress(ctx, turnID, "running"); err != nil {
+	if _, err := st.RecordProgress(ctx, turnID, "running"); err != nil {
 		t.Fatal(err)
 	}
 	// The retry of a request after a lost answer is no new demand.
@@ -498,4 +498,70 @@ func TestResidentGrantTakesRequestsAndStaysListed(t *testing.T) {
 	if got := listed(); len(got) != 0 {
 		t.Fatalf("grants after the revoke = %+v", got)
 	}
+}
+
+// An abort raises the generation once for each target, on an active grant only,
+// and only with the role that owns the atespace of the grant.
+func TestAbortGrantTurn(t *testing.T) {
+	ctx := context.Background()
+	ownerDB := openTestDB(t)
+	artifacts := &Store{DB: pgtest.OpenAsRole(t, ownerDB, "factory_v2_artifacts")}
+	intsec := &Store{DB: pgtest.OpenAsRole(t, ownerDB, "factory_v2_intsec")}
+	reserve := func(st *Store, turnID, atespace string) {
+		t.Helper()
+		if _, _, err := st.ReserveGrant(ctx, ReserveGrantParams{
+			TurnID: turnID, WorkflowID: "wf-" + turnID, TurnSeq: 1, Atespace: atespace, PoolNamespace: "ns", PoolName: "pool",
+			ActorName: turnID + "-g1", Role: "orchestrator", OutputPrefix: "turns/" + turnID, MaxConcurrency: 1,
+			ExpiresAt: time.Now().UTC().Add(time.Hour),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	activate := func(st *Store, turnID string) {
+		t.Helper()
+		if _, err := st.ActivateGrant(ctx, turnID, "uid-"+turnID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	abort := func(st *Store, turnID string, generation, want int64, wantErr error) {
+		t.Helper()
+		g, err := st.AbortGrantTurn(ctx, turnID, generation)
+		if !errors.Is(err, wantErr) || g.AbortGeneration != want {
+			t.Fatalf("abort %s to %d = %d, %v; want %d, %v", turnID, generation, g.AbortGeneration, err, want, wantErr)
+		}
+	}
+
+	reserve(artifacts, "a", "factory-r-homelab")
+	reserve(artifacts, "b", "factory-r-homelab")
+	abort(artifacts, "a", 1, 0, ErrGrantInactive) // still reserved
+	activate(artifacts, "a")
+	activate(artifacts, "b")
+
+	abort(artifacts, "a", 0, 0, ErrInvalidInput)
+	abort(artifacts, "a", 2, 0, ErrConflict)
+	abort(artifacts, "a", 1, 1, nil)
+	abort(artifacts, "a", 1, 1, nil) // the retry after a lost answer
+	abort(artifacts, "a", 2, 2, nil)
+	abort(artifacts, "a", 1, 0, ErrConflict)
+	abort(artifacts, "missing", 1, 0, ErrNotFound)
+	for turnID, want := range map[string]int64{"a": 2, "b": 0} {
+		if got, err := artifacts.RecordProgress(ctx, turnID, "running"); err != nil || got != want {
+			t.Fatalf("progress of %s = %d, %v; want %d", turnID, got, err, want)
+		}
+	}
+
+	reserve(intsec, "i", "factory-intsec")
+	activate(intsec, "i")
+	abort(artifacts, "i", 1, 0, ErrNotFound)
+	abort(intsec, "a", 3, 0, ErrNotFound)
+	abort(intsec, "i", 1, 1, nil)
+
+	grants, err := artifacts.ListGrants(ctx, "factory-r-homelab", "", "wf-a")
+	if err != nil || len(grants) != 1 || grants[0].TurnID != "a" || grants[0].WorkflowID != "wf-a" {
+		t.Fatalf("grants of the workflow = %+v, %v", grants, err)
+	}
+	if _, err := artifacts.RevokeGrant(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	abort(artifacts, "a", 3, 0, ErrGrantInactive)
 }

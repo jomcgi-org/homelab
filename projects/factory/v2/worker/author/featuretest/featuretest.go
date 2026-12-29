@@ -495,10 +495,14 @@ type Artifacts struct {
 	Inputs map[string][]byte
 	Blobs  map[string][]byte
 	Zones  map[string]string // the role in the grant of each turn
+
+	Turns    map[string]author.ChildTurn // the active turn of each workflow
+	OneShot  bool                        // the actors do not stay between turns
+	LostAcks int                         // aborts that apply and whose answer is lost
 }
 
 func NewArtifacts() *Artifacts {
-	return &Artifacts{Inputs: map[string][]byte{}, Blobs: map[string][]byte{}, Zones: map[string]string{}}
+	return &Artifacts{Inputs: map[string][]byte{}, Blobs: map[string][]byte{}, Zones: map[string]string{}, Turns: map[string]author.ChildTurn{}}
 }
 
 func digest(data []byte) string {
@@ -545,6 +549,34 @@ func (a *Artifacts) TurnGrant(_ context.Context, turnID string) (author.TurnGran
 		}
 	}
 	return grant, nil
+}
+
+func (a *Artifacts) ActiveTurn(_ context.Context, _, workflowID string) (*author.ChildTurn, bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	turn, ok := a.Turns[workflowID]
+	if !ok {
+		return nil, false, nil
+	}
+	return &turn, !a.OneShot, nil
+}
+
+// AbortTurn raises the generation once for each target, as factory-artifacts.
+func (a *Artifacts) AbortTurn(_ context.Context, turnID string, generation int64) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for workflowID, turn := range a.Turns {
+		if turn.TurnID == turnID && (turn.AbortGeneration == generation || turn.AbortGeneration == generation-1) {
+			turn.AbortGeneration = generation
+			a.Turns[workflowID] = turn
+			if a.LostAcks > 0 {
+				a.LostAcks--
+				return conflict.WrapHTTPStatus(http.StatusBadGateway, "factory-artifacts", "lost")
+			}
+			return nil
+		}
+	}
+	return conflict.WrapHTTPStatus(http.StatusConflict, "factory-artifacts", "grant_inactive")
 }
 
 func (*Artifacts) SaveReviewCandidate(context.Context, review.CandidateReview) error { return nil }

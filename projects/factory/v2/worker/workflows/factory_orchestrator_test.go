@@ -35,6 +35,7 @@ type portfolioWorld struct {
 	features map[string]author.FeatureStart // open runs
 	items    map[string]author.WorkItemStart
 	grants   []workflows.FeatureBudgetGrant
+	stopped  []string
 }
 
 type portfolioRunner struct {
@@ -94,8 +95,16 @@ func (p *portfolioWorld) StartWorkItem(_ context.Context, in author.WorkItemStar
 	return true, nil
 }
 
-func (p *portfolioWorld) StopWorkItem(context.Context, string, string, string, string, string) error {
-	return errors.New("the factory orchestrator stops no work item")
+func (p *portfolioWorld) StopWorkItem(_ context.Context, _, _, key, _, _ string) error {
+	p.stopped = append(p.stopped, "item "+key)
+	delete(p.items, key)
+	return nil
+}
+
+func (p *portfolioWorld) StopFeature(_ context.Context, _, _, key, _, _ string) error {
+	p.stopped = append(p.stopped, "feature "+key)
+	delete(p.features, key)
+	return nil
 }
 
 func (p *portfolioWorld) WorkItemRunning(_ context.Context, _, _, key string) (bool, error) {
@@ -220,6 +229,43 @@ func TestFactoryStartsAFeatureAndAFastPathItem(t *testing.T) {
 	// Both runs are open at the heartbeat, so no second turn starts.
 	if p.turns != 1 || p.started["InspectPortfolio"] != 2 {
 		t.Fatalf("%d turns, %d snapshots", p.turns, p.started["InspectPortfolio"])
+	}
+}
+
+// The factory orchestrator cancels only an open run of its portfolio, and an
+// abort goes to the orchestrator of a feature.
+func TestFactoryCancelsItsOpenRuns(t *testing.T) {
+	p := newPortfolioWorld(t)
+	small := p.tracker.Add(featuretest.Issue{Title: "Small"})
+	idle := p.tracker.Add(featuretest.Issue{Title: "Idle"})
+	featureRun := workflows.FeatureWorkflowID("homelab", "HOME", featKey)
+	p.artifacts.Turns[featureRun] = author.ChildTurn{TurnID: "turn"}
+	p.brain = func(turn int, prompt string) string {
+		switch turn {
+		case 1:
+			return startIntent("start_feature", featKey, "projects/a") + "," + startIntent("start_work_item", small.Key(), "projects/b")
+		case 2:
+			return cancel(featKey, "abort_turn") + "," + cancel(small.Key(), "hard_stop") + "," + cancel(idle.Key(), "hard_stop")
+		}
+		if !strings.Contains(prompt, idle.Key()+" is not a child of the factory orchestrator") {
+			p.broken("the next turn does not know the refusal")
+		}
+		return cancel(featKey, "hard_stop")
+	}
+	steer := func(key string) {
+		p.steer(key, workflows.HumanSteerUpdate{Operator: "jomcgi", IdempotencyKey: key, Instructions: "The goal changed."})
+	}
+	p.play(t, 50*time.Minute, func() {
+		p.at(10*time.Minute, func() { steer("one") })
+		p.at(20*time.Minute, func() {
+			if s := p.status(); !strings.HasPrefix(s.LastDecision, "2 of 3 intents applied") {
+				p.broken("status = %+v", s)
+			}
+			steer("two")
+		})
+	})
+	if want := []string{"item " + small.Key(), "feature " + featKey}; !slices.Equal(p.stopped, want) || p.artifacts.Turns[featureRun].AbortGeneration != 1 {
+		t.Fatalf("stopped = %v, want %v, turns = %v", p.stopped, want, p.artifacts.Turns)
 	}
 }
 

@@ -31,6 +31,7 @@ type HTTPArtifactsAdapter struct {
 var (
 	_ AuthorArtifactsStore = (*HTTPArtifactsAdapter)(nil)
 	_ GrantReader          = (*HTTPArtifactsAdapter)(nil)
+	_ TurnAborter          = (*HTTPArtifactsAdapter)(nil)
 )
 
 func (a *HTTPArtifactsAdapter) PutInput(ctx context.Context, turnID, name string, data []byte, contentType string) (activities.InputRef, error) {
@@ -72,6 +73,45 @@ func (a *HTTPArtifactsAdapter) TurnGrant(ctx context.Context, turnID string) (Tu
 	err := a.Store.GetGrant(ctx, turnID, &out)
 	out.Grant.Blobs = out.Blobs
 	return out.Grant, err
+}
+
+// ActiveTurn finds the active grant of a workflow, and reports whether its actor
+// stays between turns.
+func (a *HTTPArtifactsAdapter) ActiveTurn(ctx context.Context, atespace, workflowID string) (*ChildTurn, bool, error) {
+	if a.Store == nil {
+		return nil, false, errors.New("author artifacts store not configured")
+	}
+	grants, err := a.Store.ListWorkflowGrants(ctx, atespace, workflowID)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, g := range grants { // the newest first
+		if g.WorkflowID != workflowID || g.State != "active" {
+			continue // a server from before the filter returns all grants
+		}
+		var out struct {
+			Grant struct {
+				AbortGeneration int64 `json:"abort_generation"`
+				Assignment      struct {
+					Env map[string]string `json:"env"`
+				} `json:"assignment"`
+			} `json:"grant"`
+		}
+		if err := a.Store.GetGrant(ctx, g.TurnID, &out); err != nil {
+			return nil, false, err
+		}
+		resident := activities.ResidentAssignment(out.Grant.Assignment.Env)
+		return &ChildTurn{TurnID: g.TurnID, AbortGeneration: out.Grant.AbortGeneration}, resident, nil
+	}
+	return nil, false, nil
+}
+
+// AbortTurn raises the abort generation of a grant.
+func (a *HTTPArtifactsAdapter) AbortTurn(ctx context.Context, turnID string, generation int64) error {
+	if a.Store == nil {
+		return errors.New("author artifacts store not configured")
+	}
+	return a.Store.AbortGrantTurn(ctx, turnID, generation)
 }
 
 func (a *HTTPArtifactsAdapter) SaveReviewCandidate(ctx context.Context, cand review.CandidateReview) error {

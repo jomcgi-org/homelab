@@ -71,10 +71,15 @@ type Assignment struct {
 	Env                map[string]string      `json:"env,omitempty"`
 	StaticConfigPath   string                 `json:"static_config_path,omitempty"`
 	TargetFiles        []string               `json:"target_files,omitempty"`
-	MCPConfigPath      string                 `json:"-"`
-	T3MCP              bool                   `json:"t3_mcp,omitempty"`
-	T3MCPURL           string                 `json:"-"`
-	TrustHooks         bool                   `json:"-"`
+	// AbortGeneration is the number of aborts of the grant when the turn began.
+	// A higher number in the answer to a heartbeat stops a turn with StopOnAbort,
+	// which only the resident mode sets.
+	AbortGeneration int64  `json:"abort_generation,omitempty"`
+	StopOnAbort     bool   `json:"-"`
+	MCPConfigPath   string `json:"-"`
+	T3MCP           bool   `json:"t3_mcp,omitempty"`
+	T3MCPURL        string `json:"-"`
+	TrustHooks      bool   `json:"-"`
 }
 
 // StreamEvent is posted incrementally to POST /v1/events for live SSE fan-out.
@@ -131,6 +136,7 @@ type TurnResult struct {
 	Status           string `json:"status"`
 	ExitCode         int    `json:"exit_code"`
 	TimedOut         bool   `json:"timed_out,omitempty"`
+	Aborted          bool   `json:"aborted,omitempty"`
 	FinalText        string `json:"final_text,omitempty"`
 	Error            string `json:"error,omitempty"`
 	BaseSHA          string `json:"base_sha,omitempty"`
@@ -159,6 +165,7 @@ type Manifest struct {
 	TreeSHA          string          `json:"tree_sha,omitempty"`
 	ExitCode         int             `json:"exit_code"`
 	TimedOut         bool            `json:"timed_out,omitempty"`
+	Aborted          bool            `json:"aborted,omitempty"`
 	SessionArchived  bool            `json:"session_archived"`
 	HandoffBriefUsed bool            `json:"handoff_brief_used"`
 	FallbackReason   string          `json:"fallback_reason,omitempty"`

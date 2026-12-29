@@ -695,6 +695,8 @@ func (f *factoryRun) applyIntents(ref author.FactoryTurnRef, turn author.ReadFac
 			}
 		case author.IntentTransferBudget:
 			err = f.transfer(in)
+		case author.IntentCancelWorkItem:
+			err = f.cancelRun(in)
 		case author.IntentRequestHumanChoice:
 			err = f.ask(ref, in)
 		}
@@ -777,6 +779,32 @@ func (f *factoryRun) transfer(in author.FactoryIntentSummary) error {
 		f.dropEscalation(in.IssueKey)
 	}
 	return nil
+}
+
+// cancelRun stops an open run of the portfolio, or the current turn of the
+// orchestrator of a feature (VAL-7). The run reports its end, which takes it out
+// of the portfolio. An operator must then name the issue before it starts again.
+func (f *factoryRun) cancelRun(in author.FactoryIntentSummary) error {
+	s := &f.state
+	cancel := author.CancelChildInput{Binding: s.Binding, Project: s.Project, IssueKey: in.IssueKey, Mode: in.Mode, Reason: in.Reason}
+	if at := slices.IndexFunc(s.Active, func(r author.PortfolioRun) bool { return r.IssueKey == in.IssueKey }); at >= 0 {
+		cancel.ChildIssueID, cancel.Feature = s.Active[at].IssueID, s.Active[at].Kind == author.OutcomeFeature
+	}
+	done := false
+	var err error
+	if in.Mode == author.CancelAbortTurn {
+		cancel.WorkflowID, cancel.Atespace = WorkItemWorkflowID(s.Binding, s.Project, in.IssueKey), defaultAuthorAtespace
+		if cancel.Feature {
+			cancel.WorkflowID, cancel.Atespace = FeatureWorkflowID(s.Binding, s.Project, in.IssueKey), defaultFeatureAtespace
+		}
+		done, err = abortChildTurn(f.apply, f.do, cancel)
+	} else {
+		err = f.do(f.apply.StopChild, cancel, &done)
+	}
+	if err == nil && !done {
+		return errors.New("it had nothing to stop")
+	}
+	return err
 }
 
 func (f *factoryRun) ask(ref author.FactoryTurnRef, in author.FactoryIntentSummary) error {
