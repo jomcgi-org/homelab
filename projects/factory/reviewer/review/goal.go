@@ -23,8 +23,8 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
-	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan/criteria"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/criteria"
 )
 
 // The goal check (HOME-58) is a model call apart from the code review. Only

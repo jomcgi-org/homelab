@@ -10,7 +10,7 @@ import (
 	"slices"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
-	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan/criteria"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/criteria"
 )
 
 // triageDelegateLimit bounds delegate actions in one run; free coding slots

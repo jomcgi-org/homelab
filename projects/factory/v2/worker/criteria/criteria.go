@@ -21,12 +21,22 @@ func HasAdmissionItem(description string) bool {
 	return len(parse(description, false, true)) > 0
 }
 
+func isHeading(raw string) bool {
+	heading := strings.ToLower(strings.Trim(strings.TrimSpace(raw), "#* :"))
+	// A line indented four or more is an indented code block, not a heading.
+	return (heading == "done when" || heading == "acceptance criteria") && !strings.HasPrefix(strings.ReplaceAll(raw, "\t", "    "), "    ")
+}
+
+func normalize(description string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(description, "\r\n", "\n"), "\r", "\n")
+}
+
 func parse(description string, ownership, admission bool) []string {
 	var criteria []string
 	includeItem := false
 	items, state, style := 0, 0, "" // state: 0 before the heading, 1 in the list, 2 after it
 	content := 0                    // the column where the last item's text starts
-	text := strings.ReplaceAll(strings.ReplaceAll(description, "\r\n", "\n"), "\r", "\n")
+	text := normalize(description)
 	// Comments, code blocks and HTML can hide or fake list items, anywhere
 	// in a line. Rather than parse them, count nothing when the issue has an
 	// HTML tag start, "```" or "~~~". Such an issue, for example one with a
@@ -37,9 +47,7 @@ func parse(description string, ownership, admission bool) []string {
 	}
 	for raw := range strings.SplitSeq(text, "\n") {
 		line := strings.TrimSpace(raw)
-		heading := strings.ToLower(strings.Trim(line, "#* :"))
-		// A line indented four or more is an indented code block, not a heading.
-		if (heading == "done when" || heading == "acceptance criteria") && !strings.HasPrefix(strings.ReplaceAll(raw, "\t", "    "), "    ") {
+		if isHeading(raw) {
 			if state != 0 {
 				return nil
 			}

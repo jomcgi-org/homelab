@@ -15,7 +15,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/acceptance"
 
-	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan/criteria/criteriatest"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/criteria/criteriatest"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
