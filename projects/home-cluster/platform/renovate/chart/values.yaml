@@ -10,6 +10,8 @@ suspend: false
 startingDeadlineSeconds: 3600
 activeDeadlineSeconds: 7200
 
+nodeSelector: {}
+
 onepassword:
   itemPath: vaults/k8s-homelab/items/renovate-github
   secretName: renovate-github

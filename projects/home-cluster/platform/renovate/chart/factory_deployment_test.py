@@ -101,6 +101,7 @@ def test_factory_renders_scheduled_jobs_and_app_credential():
     assert job["backoffLimit"] == 2
     assert job["ttlSecondsAfterFinished"] == 86400
     pod = job["template"]["spec"]
+    assert pod["nodeSelector"] == {"factory.jomcgi.dev/storage": "true"}
     assert pod["restartPolicy"] == "Never"
     assert pod["automountServiceAccountToken"] is False
     assert pod["securityContext"]["runAsNonRoot"] is True
@@ -252,6 +253,7 @@ def test_factory_weekly_apko_uses_the_app_and_requires_review():
     job = spec["jobTemplate"]["spec"]
     assert 0 < job["activeDeadlineSeconds"] < 3600
     pod = job["template"]["spec"]
+    assert pod["nodeSelector"] == {"factory.jomcgi.dev/storage": "true"}
     assert pod["initContainers"][0]["name"] == "github-app-token"
     container = pod["containers"][0]
     assert {m["name"] for m in container["volumeMounts"]} == {

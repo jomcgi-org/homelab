@@ -7,6 +7,10 @@ schedule: "0 * * * *"
 # Installation tokens last one hour, including init time and Job retries.
 activeDeadlineSeconds: 2700
 
+# Keep image pulls for both jobs off the disks that serve etcd.
+nodeSelector:
+  factory.jomcgi.dev/storage: "true"
+
 onepassword:
   itemPath: vaults/k8s-homelab/items/factory-renovate-gh-app
   secretName: factory-renovate-gh-app
