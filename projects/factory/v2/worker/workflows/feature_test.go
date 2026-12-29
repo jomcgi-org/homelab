@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
@@ -64,11 +65,16 @@ func (r *featureRunner) AwaitTurnCommit(ctx context.Context, in activities.Await
 	if err != nil {
 		return res, err
 	}
-	prompt := string(r.f.artifacts.Inputs[in.TurnID+"/prompt.md"])
+	prompt := string(r.f.artifacts.Inputs[in.TurnID+"/"+activities.RequestDir(in.Request)+"prompt.md"])
 	purpose := turnPurpose.FindStringSubmatch(prompt)[1]
 	r.f.purposes = append(r.f.purposes, purpose)
-	res.ManifestSHA256 = r.f.artifacts.Commit(in.TurnID, author.OrchestratorRole,
-		fmt.Sprintf(`{"schema": %q, "feature_key": %q, "summary": "s", "intents": [%s]}`, author.OrchestratorIntentsSchema, featKey, r.f.brain(purpose, prompt)))
+	text := fmt.Sprintf(`{"schema": %q, "feature_key": %q, "summary": "s", "intents": [%s]}`, author.OrchestratorIntentsSchema, featKey, r.f.brain(purpose, prompt))
+	if res.Resident {
+		// A wake for a mesh message comes between two requests.
+		res.ManifestSHA256 = r.f.artifacts.CommitWake(2*in.Request, in.TurnID, author.OrchestratorRole, text)
+	} else {
+		res.ManifestSHA256 = r.f.artifacts.Commit(in.TurnID, author.OrchestratorRole, text)
+	}
 	return res, nil
 }
 
@@ -78,6 +84,7 @@ func newFeatureWorld(t *testing.T) *featureWorld {
 		open: map[string]author.WorkItemStart{}, starts: map[string]int{},
 		tracker: featuretest.NewTracker(t, featuretest.Issue{ID: featID, Title: "A feature", Description: "Do it.\n\n## Done when\n\n- It works.\n"}),
 	}
+	f.resident = true
 	f.commit = func(string) error { return nil }
 	f.begin = func(in activities.ReserveGrantInput) {
 		if in.Role != author.OrchestratorRole || !in.Assignment.Interactive {
@@ -282,6 +289,134 @@ func TestFeaturePlansDispatchesVerifiesAndCloses(t *testing.T) {
 	}
 	if issue := f.tracker.Get(featID); issue.Column != featuretest.Done || len(issue.Comments) != 1 {
 		t.Fatalf("feature = %+v", issue)
+	}
+}
+
+const (
+	oneActor  = "created 1, deleted 1, reserved 1, revoked 1"
+	twoActors = "created 2, deleted 2, reserved 2, revoked 2"
+)
+
+// flaky makes the first run of the only sub-issue fail, so the feature has the
+// turns plan, coordinate and verify. parked runs while a sub-issue runs.
+func (f *featureWorld) flaky(parked func(run int)) {
+	accepts := f.brain
+	f.brain = func(purpose, prompt string) string {
+		switch purpose {
+		case author.PurposePlan:
+			return planOf("a")
+		case author.PurposeCoordinate:
+			return `{"kind": "start_work_item", "issue_key": "HOME-101"}`
+		}
+		return accepts(purpose, prompt)
+	}
+	f.work = func(c author.WorkItemStart, nth int) {
+		f.after(time.Minute, func() {
+			parked(nth)
+			if nth == 1 {
+				f.endsRun(c, workflows.FeatureChildFailed, "the tests failed")
+			} else {
+				f.merge(c)
+			}
+		})
+	}
+}
+
+func TestFeatureParksOneActorBetweenItsTurns(t *testing.T) {
+	stop := workflows.FeatureStopSignal{StopGeneration: 1, RequestedBy: "jomcgi", Reason: "wrong goal"}
+	for state, turns := range map[string][]string{
+		workflows.FeatureDone:    {"plan", "coordinate", "verify"},
+		workflows.FeatureStopped: {"plan", "coordinate"},
+	} {
+		t.Run(state, func(t *testing.T) {
+			f := newFeatureWorld(t)
+			begin := f.begin
+			f.begin = func(in activities.ReserveGrantInput) {
+				begin(in)
+				if in.ExpiresInSeconds != 7*24*3600 {
+					f.broken("the grant ends after %d seconds", in.ExpiresInSeconds)
+				}
+			}
+			var actor []string
+			f.flaky(func(run int) {
+				actor = f.parked()
+				if len(actor) != 1 || f.started["DeleteActor"]+f.started["RevokeGrant"] != 0 {
+					f.broken("actors = %v while a sub-issue runs, %s", f.actors, f.lifecycle())
+				}
+				if run == 2 && state == workflows.FeatureStopped {
+					f.env.SignalWorkflow(workflows.SignalFeatureStop, stop)
+				}
+			})
+			f.finish(t, featureInput(), state)
+			want := []string{}
+			for i := range turns {
+				want = append(want, fmt.Sprintf("%s#%d", actor[0], i+1))
+			}
+			if !slices.Equal(f.purposes, turns) || !slices.Equal(f.requests, want) {
+				t.Fatalf("turns = %v, requests = %v, want %v", f.purposes, f.requests, want)
+			}
+			if got := f.lifecycle(); got != oneActor || f.started["ResumeActor"] != 1 {
+				t.Fatalf("%s, want %s", got, oneActor)
+			}
+		})
+	}
+}
+
+func TestFeatureReplacesAParkedActorThatIsLost(t *testing.T) {
+	for name, lose := range map[string]func(f *featureWorld, turnID string){
+		"vanished": func(f *featureWorld, _ string) { clear(f.actors) },
+		"crashed": func(f *featureWorld, turnID string) {
+			f.ends[turnID+"/requests/0002/"] = temporal.NewNonRetryableApplicationError("crashed", "ActorCrashed", nil)
+		},
+		"grant revoked": func(f *featureWorld, turnID string) {
+			f.ends[turnID+"/requests/0002/"] = temporal.NewNonRetryableApplicationError("revoked", "GrantTerminated", nil)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFeatureWorld(t)
+			first := ""
+			begin := f.begin
+			f.begin = func(in activities.ReserveGrantInput) {
+				begin(in)
+				if first == "" {
+					first = in.TurnID
+				} else if f.grants[first] != "revoked" {
+					f.broken("the new actor starts next to the lost one")
+				}
+			}
+			f.flaky(func(run int) {
+				if run == 1 {
+					lose(f, first)
+				}
+			})
+			f.finish(t, featureInput(), workflows.FeatureDone)
+			if !slices.Equal(f.purposes, []string{"plan", "coordinate", "verify"}) {
+				t.Fatalf("turns = %v", f.purposes)
+			}
+			// The new actor takes the turn of the lost one, and then parks.
+			if got := f.lifecycle(); got != twoActors || len(f.requests) != 3 ||
+				!strings.HasSuffix(f.requests[1], "#1") || !strings.HasSuffix(f.requests[2], "#2") || f.requests[0] == f.requests[1] {
+				t.Fatalf("%s for the requests %v, want %s", got, f.requests, twoActors)
+			}
+		})
+	}
+}
+
+// Without session-mesh, or in a run from before the change, each turn has its
+// own actor.
+func TestFeatureWithoutAResidentActorEndsItAfterEachTurn(t *testing.T) {
+	for name, set := range map[string]func(*featureWorld){
+		"not resident": func(f *featureWorld) { f.resident = false },
+		"an older run": func(f *featureWorld) { f.older = "resident-orchestrator-actor-v1" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFeatureWorld(t)
+			set(f)
+			f.finish(t, featureInput(), workflows.FeatureDone)
+			if got := f.lifecycle(); got != twoActors || !slices.Equal(f.purposes, []string{"plan", "verify"}) {
+				t.Fatalf("%s for the turns %v, want %s", got, f.purposes, twoActors)
+			}
+		})
 	}
 }
 
@@ -555,6 +690,9 @@ func TestFeatureContinuesAsNewWithItsEnvelope(t *testing.T) {
 	if funded, _, _, _ := f.meter.Balance(featPath); funded != 30*featUnit || len(f.open) != 2 || f.started["ReclaimFeatureBudget"] != 0 {
 		t.Fatalf("funded = %d, open = %v", funded, f.open)
 	}
+	if len(f.parked()) != 1 {
+		t.Fatalf("actors = %v, want the parked orchestrator", f.actors)
+	}
 
 	// The next run knows its sub-issues and its envelope, and ends the feature.
 	var next *workflow.ContinueAsNewError
@@ -574,6 +712,9 @@ func TestFeatureContinuesAsNewWithItsEnvelope(t *testing.T) {
 	f.finish(t, in, workflows.FeatureDone)
 	if f.started["AllocateFeatureBudget"] != 1 || f.starts["HOME-101"] != 1 {
 		t.Fatalf("starts = %v", f.starts)
+	}
+	if got := f.lifecycle(); got != oneActor || len(f.requests) != 2 {
+		t.Fatalf("%s for the requests %v, want %s", got, f.requests, oneActor)
 	}
 }
 

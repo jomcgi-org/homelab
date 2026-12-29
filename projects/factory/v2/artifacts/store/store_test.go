@@ -416,3 +416,86 @@ func TestPendingDemandByPoolCoversUnplacedActiveGrant(t *testing.T) {
 		t.Fatalf("post-progress pending demand = %d, want 0", demand[key])
 	}
 }
+
+// A resident grant takes a new request while it is active. The request is demand
+// for a worker until the actor reports, and the grant stays in the list that the
+// orphan sweep reads.
+func TestResidentGrantTakesRequestsAndStaysListed(t *testing.T) {
+	ctx := context.Background()
+	st := &Store{DB: pgtest.OpenAsRole(t, openTestDB(t), "factory_v2_artifacts")}
+	const atespace, turnID = "factory-r-homelab-orchestrator", "feature-t1"
+	key := PoolKey{PoolNamespace: "substrate-orchestrator-v2", PoolName: "orchestrator-v2"}
+	if _, _, err := st.ReserveGrant(ctx, ReserveGrantParams{
+		TurnID: turnID, WorkflowID: "feature", TurnSeq: 1, Atespace: atespace, PoolNamespace: key.PoolNamespace, PoolName: key.PoolName,
+		ActorName: "turn-parked-g1", Role: "orchestrator", OutputPrefix: "turns/" + turnID, MaxConcurrency: 1,
+		ExpiresAt: time.Now().UTC().Add(7 * 24 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	add := func(name, sum string) error {
+		_, _, err := st.AddInputKey(ctx, turnID, InputRef{Name: name, S3Key: "inputs/" + turnID + "/" + name, SHA256: sum}, func(context.Context) error { return nil })
+		return err
+	}
+	pending := func() int64 {
+		t.Helper()
+		demand, err := st.PendingDemandByPool(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return demand[key]
+	}
+	listed := func() []GrantSummary {
+		t.Helper()
+		grants, err := st.ListGrants(ctx, atespace, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return grants
+	}
+	if err := add("prompt.md", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ActivateGrantWithActor(ctx, turnID, "uid-1", "turn-parked-g1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordProgress(ctx, turnID, "parking"); err != nil {
+		t.Fatal(err)
+	}
+	if n := pending(); n != 0 {
+		t.Fatalf("a parked actor is %d pending demand", n)
+	}
+	if got := listed(); len(got) != 1 || got[0].ActorUID != "uid-1" || got[0].State != "active" {
+		t.Fatalf("grants = %+v", got)
+	}
+
+	// The inputs of the first turn stay as they are.
+	if err := add("base.bundle", "s2"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a late input of the first turn: %v", err)
+	}
+	if err := add("requests/0002/prompt.md", "s3"); err != nil {
+		t.Fatal(err)
+	}
+	if n := pending(); n != 1 {
+		t.Fatalf("the request is %d pending demand, want 1", n)
+	}
+	if err := st.RecordProgress(ctx, turnID, "running"); err != nil {
+		t.Fatal(err)
+	}
+	// The retry of a request after a lost answer is no new demand.
+	if err := add("requests/0002/prompt.md", "s3"); err != nil || pending() != 0 {
+		t.Fatalf("retry: %v, %d pending", err, pending())
+	}
+	if err := add("requests/0002/prompt.md", "s4"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("other bytes: %v", err)
+	}
+
+	if _, err := st.RevokeGrant(ctx, turnID); err != nil {
+		t.Fatal(err)
+	}
+	if err := add("requests/0003/prompt.md", "s5"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a request after the revoke: %v", err)
+	}
+	if got := listed(); len(got) != 0 {
+		t.Fatalf("grants after the revoke = %+v", got)
+	}
+}

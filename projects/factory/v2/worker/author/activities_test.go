@@ -708,6 +708,28 @@ func TestAuthorApplyStageInputsAgain(t *testing.T) {
 	}
 }
 
+// A request to a resident actor gets the current base next to the first one.
+func TestStageBaseBundleOfARequest(t *testing.T) {
+	fx := newBundleFixture(t)
+	art := newMemArtifacts()
+	acts := &AuthorApplyActivities{Artifacts: art, BaseRepoDir: fx.baseRepo}
+	_, first, err := acts.stageBaseBundle(t.Context(), "turn", "", "jomcgi-org/homelab", "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, fx.workDir, "commit", "-q", "--allow-empty", "-m", "main moves")
+	runTestGit(t, fx.workDir, "push", "-q", fx.baseRepo, "main")
+	_, second, err := acts.stageBaseBundle(t.Context(), "turn", "requests/0002/", "jomcgi-org/homelab", "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"turn/base.bundle": first, "turn/requests/0002/base.bundle": second} {
+		if head, err := baseBundleHead(art.inputs[name]); err != nil || head != want || first == second {
+			t.Errorf("%s has %q (%v), want %q", name, head, err, want)
+		}
+	}
+}
+
 type fakeCompletingTracker struct {
 	completed []int64
 	projects  []string

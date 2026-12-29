@@ -216,7 +216,9 @@ func isActorOwned(owned map[string][]ActiveGrant, actorName, actorUID string) bo
 		gUID := strings.TrimSpace(g.ActorUID)
 		// A reserved grant (pre-ActivateGrant) has empty ActorUID and owns the
 		// deterministic actor_name; an active grant owns only the matching UID
-		// so a stale actor from a previous generation is swept.
+		// so a stale actor from a previous generation is swept. The state of the
+		// actor does not count: a parked orchestrator is suspended for days, and
+		// its UID stays the same.
 		if gUID == "" || gUID == actorUID {
 			return true
 		}

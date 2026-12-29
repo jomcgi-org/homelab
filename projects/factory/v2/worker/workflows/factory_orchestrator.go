@@ -134,6 +134,7 @@ type FactoryOrchestratorInput struct {
 	Days         []author.OutcomeDay     `json:"days,omitempty"`
 	LastDecision string                  `json:"last_decision,omitempty"`
 	Metrics      author.PortfolioMetrics `json:"metrics,omitzero"`
+	Resident     *ResidentActor          `json:"resident,omitempty"` // the orchestrator, parked between turns
 }
 
 // FactoryOrchestratorStatus answers the factory-orchestrator-status query.
@@ -164,13 +165,19 @@ type FactoryOrchestratorResult struct {
 //
 // The actor only commits intents, and author-apply checks and applies them
 // (VAL-2). A wake that fails is tried again later, so only a stop or a cancel
-// ends the singleton.
-func FactoryOrchestratorWorkflow(ctx workflow.Context, in FactoryOrchestratorInput) (FactoryOrchestratorResult, error) {
+// ends the singleton. The actor stays parked between turns and through
+// ContinueAsNew, and it ends with the singleton.
+func FactoryOrchestratorWorkflow(ctx workflow.Context, in FactoryOrchestratorInput) (_ FactoryOrchestratorResult, retErr error) {
 	f := &factoryRun{ctx: ctx, state: in}
 	f.defaults()
 	if err := f.handlers(); err != nil {
 		return FactoryOrchestratorResult{}, err
 	}
+	defer func() {
+		if !workflow.IsContinueAsNewError(retErr) {
+			releaseResidentActor(ctx, f.runner, &f.state.Resident, "completed")
+		}
+	}()
 	return f.run()
 }
 
@@ -615,8 +622,12 @@ func (f *factoryRun) turn() error {
 	cli, model := orchestratorCLI(s.OrchestratorCLI, s.OrchestratorModel)
 	pool := cmp.Or(s.OrchestratorPool, "orchestrator-v2")
 	in := f.portfolioInput(ref.TurnID)
+	if s.Failures > 1 {
+		// The session of the actor can be the cause of the failures.
+		releaseResidentActor(f.ctx, f.runner, &s.Resident, "failed")
+	}
 	var staged author.StagePortfolioResult
-	commit, err := stoppableActorTurn(f.ctx, f.runner, activities.ReserveGrantInput{
+	commit, err := orchestratorTurn(f.ctx, f.runner, &s.Resident, activities.ReserveGrantInput{
 		TurnID:         ref.TurnID,
 		WorkflowID:     f.workflowID,
 		TurnSeq:        s.TurnSequence,
@@ -633,7 +644,8 @@ func (f *factoryRun) turn() error {
 			MaxLifetimeSeconds: s.MaxTurnSeconds,
 			Interactive:        true,
 		},
-	}, func(ctx workflow.Context) error {
+	}, func(ctx workflow.Context, turnID string, request int) error {
+		in.TurnID, in.Request = turnID, request
 		return workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, featureApplyOptions), f.apply.StagePortfolio, in).Get(ctx, &staged)
 	}, stopWatch{
 		stopped: func() bool { return f.stopped },
@@ -646,7 +658,7 @@ func (f *factoryRun) turn() error {
 	if err != nil {
 		return err
 	}
-	ref.ManifestSHA256 = commit.ManifestSHA256
+	ref.TurnID, ref.ManifestSHA256 = commit.TurnID, commit.ManifestSHA256
 	var intents author.ReadFactoryIntentsResult
 	if err := f.do(f.apply.ReadFactoryIntents, ref, &intents); err != nil {
 		if kind, text := author.Refusal(err); kind != "" {

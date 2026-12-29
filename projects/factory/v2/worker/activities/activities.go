@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -36,7 +37,11 @@ const (
 	ATEPreviewHeader = "ate-preview-allowed"
 
 	defaultCommitPollInterval = 2 * time.Second
-	maxResponseReadBytes      = 64 * 1024
+	// The record of a resident grant lists the blobs of each wake.
+	maxResponseReadBytes = 4 << 20
+	// wakeCallTimeout bounds one wake of a parked actor. It is shorter than the
+	// heartbeat timeout of AwaitTurnCommit.
+	wakeCallTimeout = 20 * time.Second
 )
 
 // DeterministicActorName derives a stable, RFC 1123-safe Substrate actor name
@@ -160,6 +165,10 @@ type AwaitTurnCommitInput struct {
 	Atespace     string        `json:"atespace,omitempty"`
 	ActorName    string        `json:"actor_name,omitempty"`
 	PollInterval time.Duration `json:"poll_interval,omitempty"`
+	// Request is the number of a request to a resident actor, from 1. The answer
+	// is then the wake that carried this request. While the actor is suspended,
+	// the activity wakes it.
+	Request int `json:"request,omitempty"`
 }
 
 // AwaitTurnCommitResult is the compact committed bundle receipt (<= 16 KiB).
@@ -169,6 +178,8 @@ type AwaitTurnCommitResult struct {
 	ManifestKey    string `json:"manifest_key"`
 	ManifestSHA256 string `json:"manifest_sha256"`
 	Outcome        string `json:"outcome"`
+	// Resident reports that the actor takes a later request on the same grant.
+	Resident bool `json:"resident,omitempty"`
 }
 
 // RevokeGrantInput revokes an active turn grant after commit or failure.
@@ -676,6 +687,42 @@ func (g *grantStatusWireResponse) latestWake() (TurnBlob, bool) {
 	return last, last.Name != ""
 }
 
+// RequestDir is the directory of the inputs of a request, such as
+// requests/0002/. The first request of an actor has the plain names, because
+// they are the inputs of its assignment.
+func RequestDir(request int) string {
+	if request <= 1 {
+		return ""
+	}
+	return fmt.Sprintf("requests/%04d/", request)
+}
+
+// requestWake returns the manifest of the wake that carried a request. The
+// turn-agent uploads the marker wakes/NNNN/request-MMMM before that manifest.
+func (g *grantStatusWireResponse) requestWake(request int) (TurnBlob, bool) {
+	marker := fmt.Sprintf("request-%04d", request)
+	for _, b := range g.Blobs {
+		dir, ok := WakePrefix(b.Name)
+		if ok && b.SHA256 != "" && slices.ContainsFunc(g.Blobs, func(m TurnBlob) bool { return m.Name == dir+marker }) {
+			return b, true
+		}
+	}
+	return TurnBlob{}, false
+}
+
+// answer returns the wake that ends the wait for request, and whether the actor
+// stays for a later one. A turn-agent without markers answers only the first
+// request, with its last wake.
+func (g *grantStatusWireResponse) answer(request int) (wake TurnBlob, resident, ok bool) {
+	if request > 0 {
+		if wake, ok = g.requestWake(request); ok || request > 1 {
+			return wake, ok, ok
+		}
+	}
+	wake, ok = g.latestWake()
+	return wake, false, ok
+}
+
 // AwaitTurnCommit polls GET /internal/v1/grants/{turn_id} on factory-artifacts
 // until the turn's single-winner manifest commits, a resident turn commits a
 // wake, the grant terminates, or the actor crashes without committing.
@@ -709,13 +756,14 @@ func (a *RunnerActivities) AwaitTurnCommit(ctx context.Context, in AwaitTurnComm
 				Outcome:        statusResp.Outcome,
 			}, true, nil
 		}
-		if wake, ok := statusResp.latestWake(); ok {
+		if wake, resident, ok := statusResp.answer(in.Request); ok {
 			// author-apply reads the exit code of the CLI from the manifest.
 			return AwaitTurnCommitResult{
 				TurnID:         in.TurnID,
 				Committed:      true,
 				ManifestKey:    strings.TrimRight(statusResp.Grant.OutputPrefix, "/") + "/" + wake.Name,
 				ManifestSHA256: wake.SHA256,
+				Resident:       resident && statusResp.Grant.State == "active",
 			}, true, nil
 		}
 		if statusResp.Grant.State == "revoked" || statusResp.Grant.State == "expired" {
@@ -744,7 +792,21 @@ func (a *RunnerActivities) AwaitTurnCommit(ctx context.Context, in AwaitTurnComm
 		}
 		if a.ATEClient != nil && strings.TrimSpace(in.Atespace) != "" && strings.TrimSpace(in.ActorName) != "" {
 			outCtx := metadata.AppendToOutgoingContext(ctx, ATEPreviewHeader, "true")
-			if ended := a.actorEnded(outCtx, in.Atespace, in.ActorName, nil); ended != nil {
+			ended, suspended := a.actorState(outCtx, in.Atespace, in.ActorName, nil)
+			if suspended && in.Request > 0 {
+				// The state decides, not the first call: a wake during the grace
+				// window of a park has no effect, and the actor suspends after it.
+				if activity.IsActivity(ctx) {
+					activity.RecordHeartbeat(ctx, in.TurnID)
+				}
+				wakeCtx, cancel := context.WithTimeout(ctx, wakeCallTimeout)
+				_, err := a.ResumeActor(wakeCtx, ResumeActorInput{Atespace: in.Atespace, ActorName: in.ActorName})
+				cancel()
+				if err != nil && ctx.Err() == nil {
+					log.Printf("await turn commit: actor %s/%s did not wake, trying again: %v", in.Atespace, in.ActorName, err)
+				}
+			}
+			if ended != nil {
 				// The commit can come just before the end of the actor, so the grant
 				// has the last word. An outage is no answer: the next poll asks again.
 				res, done, err := checkGrant()
@@ -767,9 +829,15 @@ func (a *RunnerActivities) AwaitTurnCommit(ctx context.Context, in AwaitTurnComm
 	}
 }
 
-// actorEnded says why an actor can no longer commit its turn, or nil. Only the
-// answer of Agent Substrate counts: an outage ends no turn.
+// actorEnded says why an actor can no longer commit its turn, or nil.
 func (a *RunnerActivities) actorEnded(ctx context.Context, atespace, name string, cause error) error {
+	ended, _ := a.actorState(ctx, atespace, name, cause)
+	return ended
+}
+
+// actorState says why an actor can no longer commit its turn, and whether it is
+// suspended. Only the answer of Agent Substrate counts: an outage ends no turn.
+func (a *RunnerActivities) actorState(ctx context.Context, atespace, name string, cause error) (failure error, suspended bool) {
 	ended := func(kind, how string) error {
 		return temporal.NewNonRetryableApplicationError(
 			fmt.Sprintf("actor %s/%s %s before its turn committed", atespace, name, how), kind, cause)
@@ -780,20 +848,20 @@ func (a *RunnerActivities) actorEnded(ctx context.Context, atespace, name string
 	if err != nil {
 		// Substrate deletes an exited fork actor.
 		if status.Code(err) == codes.NotFound {
-			return ended("ActorNotFound", "disappeared")
+			return ended("ActorNotFound", "disappeared"), false
 		}
-		return nil
+		return nil, false
 	}
 	st := actor.GetStatus()
 	switch {
 	case st.GetState() == ateapi.ActorState_ACTOR_STATE_CRASHED:
-		return ended("ActorCrashed", "crashed")
+		return ended("ActorCrashed", "crashed"), false
 	case st.GetState() == ateapi.ActorState_ACTOR_STATE_DELETING:
-		return ended("ActorDeleting", "was deleted")
+		return ended("ActorDeleting", "was deleted"), false
 	case st.GetFork() != nil && st.GetFork().GetExitTime() != nil:
-		return ended("ActorExitedWithoutCommit", fmt.Sprintf("exited (code=%d)", st.GetFork().GetExitCode()))
+		return ended("ActorExitedWithoutCommit", fmt.Sprintf("exited (code=%d)", st.GetFork().GetExitCode())), false
 	}
-	return nil
+	return nil, st.GetState() == ateapi.ActorState_ACTOR_STATE_SUSPENDED
 }
 
 // RevokeGrant revokes a turn grant on factory-artifacts via

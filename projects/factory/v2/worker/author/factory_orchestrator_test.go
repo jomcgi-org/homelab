@@ -353,6 +353,16 @@ func TestStagePortfolio(t *testing.T) {
 	if _, err := p.StagePortfolio(t.Context(), in); err != nil || string(p.artifacts.Inputs["turn/prompt.md"]) != prompt {
 		t.Fatalf("a retry staged other instructions: %v", err)
 	}
+
+	// A later request to the resident actor has its own files on the same grant.
+	in.Request = 2
+	if _, err := p.StagePortfolio(t.Context(), in); err != nil || string(p.artifacts.Inputs["turn/prompt.md"]) != prompt {
+		t.Fatalf("the request changed the first turn: %v", err)
+	}
+	next := string(p.artifacts.Inputs["turn/requests/0002/prompt.md"])
+	if next == "" || next == prompt || len(p.artifacts.Inputs["turn/requests/0002/portfolio.json"]) == 0 {
+		t.Fatalf("the request has the instructions:\n%s", next)
+	}
 }
 
 func TestTransferPortfolioBudget(t *testing.T) {

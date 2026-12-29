@@ -294,10 +294,26 @@ func jsonEqual(a, b json.RawMessage) bool {
 	return reflect.DeepEqual(va, vb)
 }
 
-// AddInputKey uploads a staged input object and appends ref to a reserved
-// grant's input_keys list. Identical retries (same name, s3_key, sha256) return
-// (grant, false, nil) without re-uploading; conflicting digests or non-reserved
-// grants return ErrConflict.
+// RequestInputPrefix starts the name of each input that a workflow adds for a
+// later turn of a resident actor, such as requests/0002/prompt.md.
+const RequestInputPrefix = "requests/"
+
+// takesInput reports whether the grant can get a new input. The inputs of the
+// first turn are fixed when the actor starts. A later request goes to an actor
+// that runs or is parked.
+func (g Grant) takesInput(name string) bool {
+	open := g.State == "reserved" || (g.State == "active" && strings.HasPrefix(name, RequestInputPrefix))
+	return open && g.RevokedAt == nil && g.ExpiresAt.After(time.Now())
+}
+
+// AddInputKey uploads a staged input object and appends ref to the input_keys
+// list of a reserved grant, or of an active grant for a later request. Identical
+// retries (same name, s3_key, sha256) return (grant, false, nil) without
+// re-uploading; conflicting digests and other grants return ErrConflict.
+//
+// A later request clears last_progress_at, so the grant is pending demand again
+// until its actor reports progress. A parked actor has no worker, and its pool
+// can be at zero.
 func (s *Store) AddInputKey(ctx context.Context, turnID string, ref InputRef, upload func(context.Context) error) (Grant, bool, error) {
 	if turnID == "" || ref.Name == "" || ref.S3Key == "" {
 		return Grant{}, false, ErrInvalidInput
@@ -318,7 +334,7 @@ func (s *Store) AddInputKey(ctx context.Context, turnID string, ref InputRef, up
 			return Grant{}, false, ErrConflict
 		}
 	}
-	if g.State != "reserved" || g.RevokedAt != nil || !g.ExpiresAt.After(time.Now()) {
+	if !g.takesInput(ref.Name) {
 		return Grant{}, false, ErrConflict
 	}
 
@@ -351,7 +367,7 @@ func (s *Store) AddInputKey(ctx context.Context, turnID string, ref InputRef, up
 			return Grant{}, false, ErrConflict
 		}
 	}
-	if locked.State != "reserved" || locked.RevokedAt != nil || !locked.ExpiresAt.After(time.Now()) {
+	if !locked.takesInput(ref.Name) {
 		return Grant{}, false, ErrConflict
 	}
 
@@ -362,7 +378,8 @@ func (s *Store) AddInputKey(ctx context.Context, turnID string, ref InputRef, up
 	}
 	updated, err := scanGrant(tx.QueryRowContext(ctx, `
 		UPDATE factory_v2.turn_grant
-		SET input_keys = $2::jsonb
+		SET input_keys = $2::jsonb,
+		    last_progress_at = CASE WHEN state = 'active' THEN NULL ELSE last_progress_at END
 		WHERE turn_id = $1
 		RETURNING `+grantColumns, turnID, string(encoded)))
 	if err != nil {
@@ -858,7 +875,7 @@ func (s *Store) CommitTurn(ctx context.Context, turnID, manifestSHA256 string, m
 
 // PendingDemandByPool returns the count of unexpired, unrevoked grants waiting
 // for placement (reserved, or active before the actor reports its first
-// progress heartbeat) grouped by (pool_namespace, pool_name) for HPA
+// progress heartbeat after the activation or a later request) grouped by (pool_namespace, pool_name) for HPA
 // source="pending" metrics.
 func (s *Store) PendingDemandByPool(ctx context.Context) (map[PoolKey]int64, error) {
 	rows, err := s.DB.QueryContext(ctx, `

@@ -50,14 +50,16 @@ const (
 // Substrate editor permission (excluding Bosun atespaces where it holds
 // read-only viewer permission for HPA actor census).
 var authorRunnerEditorAtespaces = map[string]struct{}{
-	"factory-r-homelab":         {},
-	"factory-r-homelab-planner": {},
-	"factory-fable":             {},
-	"factory-arbiter":           {},
-	"factory-memory-audit":      {},
-	"storyboard-agent":          {},
-	"pilot-systrap":             {},
-	"t3-operator":               {},
+	"factory-r-homelab":                      {},
+	"factory-r-homelab-planner":              {},
+	"factory-r-homelab-orchestrator":         {},
+	"factory-r-homelab-factory-orchestrator": {},
+	"factory-fable":                          {},
+	"factory-arbiter":                        {},
+	"factory-memory-audit":                   {},
+	"storyboard-agent":                       {},
+	"pilot-systrap":                          {},
+	"t3-operator":                            {},
 }
 
 func filterAuthorRunnerSweepAtespaces(atespaces []string) []string {

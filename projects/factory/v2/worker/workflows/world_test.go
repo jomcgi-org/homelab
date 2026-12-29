@@ -79,6 +79,11 @@ type world struct {
 	outcome map[string]string
 	awaits  map[string][]byte // the task token of the activity that waits
 
+	// resident actors stay parked after a turn, and take the next request.
+	// requests has each request that got an answer, as "<actor>#<number>".
+	resident bool
+	requests []string
+
 	// The review admission: each row by its ID, with its state and its lease,
 	// and the functions that start and end one.
 	slots  map[string]string
@@ -459,18 +464,53 @@ func (w worldRunner) DeleteActor(_ context.Context, in activities.DeleteActorInp
 
 func (w worldRunner) AwaitTurnCommit(ctx context.Context, in activities.AwaitTurnCommitInput) (activities.AwaitTurnCommitResult, error) {
 	delete(w.awaits, in.TurnID)
+	turn := in.TurnID
+	if in.Request > 1 {
+		turn += "/" + activities.RequestDir(in.Request)
+	}
 	err := w.call("turn.await", func() error {
-		err, known := w.ends[in.TurnID]
+		if in.Request > 0 && w.actors[in.ActorName] == "" {
+			return temporal.NewNonRetryableApplicationError("the actor is gone", "ActorNotFound", nil)
+		}
+		if in.Request > 1 && (w.actors[in.ActorName] != "parked" || w.grants[in.TurnID] != "active") {
+			w.broken("request %d goes to %s, which is %q with a grant that is %q", in.Request, in.ActorName, w.actors[in.ActorName], w.grants[in.TurnID])
+		}
+		err, known := w.ends[turn]
 		if !known {
-			err = w.commit(in.TurnID)
-			w.ends[in.TurnID] = err
+			err = w.commit(turn)
+			w.ends[turn] = err
+			if err == nil && in.Request > 0 {
+				w.requests = append(w.requests, fmt.Sprintf("%s#%d", in.ActorName, in.Request))
+			}
 		}
 		return err
 	})
 	if errors.Is(err, activity.ErrResultPending) {
 		w.awaits[in.TurnID] = activity.GetInfo(ctx).TaskToken
 	}
-	return w.committed(in.TurnID), err
+	res := w.committed(in.TurnID)
+	if res.Resident = w.resident && in.Request > 0; res.Resident && err == nil {
+		w.actors[in.ActorName] = "parked"
+	}
+	return res, err
+}
+
+// parked returns the names of the actors, when each one is parked.
+func (w *world) parked() []string {
+	var names []string
+	for name, state := range w.actors {
+		if state != "parked" {
+			w.broken("%s is %q between two turns", name, state)
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
+// lifecycle has the number of actors and grants that started and ended.
+func (w *world) lifecycle() string {
+	return fmt.Sprintf("created %d, deleted %d, reserved %d, revoked %d",
+		w.started["CreateActor"], w.started["DeleteActor"], w.started["ReserveGrant"], w.started["RevokeGrant"])
 }
 
 func (w *world) committed(turnID string) activities.AwaitTurnCommitResult {

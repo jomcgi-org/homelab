@@ -172,3 +172,43 @@ func TestSweepOrphanActorsReportsWhatStays(t *testing.T) {
 		t.Errorf("deleted %v with %+v, want only the orphan with an age", ate.deleted, res)
 	}
 }
+
+// An orchestrator stays suspended between its turns for hours or days. Its grant
+// owns it in this time, whatever the state and the age of the actor are.
+func TestSweepKeepsAParkedOrchestratorUntilItsGrantEnds(t *testing.T) {
+	const atespace, name, uid = "factory-r-homelab-orchestrator", "turn-parked-g1", "uid-parked"
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	grant := func(state string) []schedules.ActiveGrant {
+		return []schedules.ActiveGrant{{TurnID: "feature-t1", Atespace: atespace, ActorName: name, ActorUID: uid, Generation: 1, State: state}}
+	}
+	for state, tc := range map[string]struct {
+		grants  []schedules.ActiveGrant
+		kept    int
+		deleted []string
+	}{
+		"active":    {grants: grant("active"), kept: 1},
+		"revoked":   {grants: grant("revoked"), deleted: []string{atespace + "/" + name + "@" + uid}},
+		"expired":   {grants: grant("expired"), deleted: []string{atespace + "/" + name + "@" + uid}},
+		"committed": {grants: grant("committed"), deleted: []string{atespace + "/" + name + "@" + uid}},
+		// factory-artifacts lists no ended grant.
+		"not listed": {deleted: []string{atespace + "/" + name + "@" + uid}},
+	} {
+		t.Run(state, func(t *testing.T) {
+			ate := &fakeATEControlClient{pages: map[string][]*ateapi.ListActorsResponse{atespace: {{Actors: []*ateapi.Actor{{
+				Metadata: &ateapi.ResourceMetadata{Atespace: atespace, Name: name, Uid: uid, CreateTime: timestamppb.New(now.Add(-24 * time.Hour))},
+				Status:   &ateapi.ActorStatus{State: ateapi.ActorState_ACTOR_STATE_SUSPENDED},
+			}}}}}}
+			sweeper := &schedules.OrphanSweeper{
+				ATEClient: ate, Now: func() time.Time { return now },
+				Grants: &fakeGrantLister{grants: func(int, string) ([]schedules.ActiveGrant, error) { return tc.grants, nil }},
+			}
+			res, err := sweeper.Sweep(context.Background(), schedules.OrphanSweepInput{Atespaces: []string{atespace}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.ActiveKept != tc.kept || res.OrphansDeleted != len(tc.deleted) || !slices.Equal(ate.deleted, tc.deleted) {
+				t.Errorf("result = %+v, deleted = %v", res, ate.deleted)
+			}
+		})
+	}
+}

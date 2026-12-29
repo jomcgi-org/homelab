@@ -28,6 +28,16 @@ import (
 //	          ^                                                  |
 //	          +---- attach, read the inbox, hydrate <--- resume -+
 //
+// A wake has work when the inbox has a message, or when the workflow added a
+// request to the inputs of the grant:
+//
+//	requests/NNNN/base.bundle   the current base, optional
+//	requests/NNNN/prompt.md     the task, uploaded last
+//
+// The inputs of the assignment are request 1. The wake that carries request MMMM
+// has the marker wakes/NNNN/request-MMMM. The workflow takes only that wake as
+// the answer, because a wake for a message has its own number.
+//
 // It is opt-in and only for Systrap actors: a KVM fork seed always runs one turn.
 
 const (
@@ -117,6 +127,9 @@ type resident struct {
 	sleep func(context.Context, time.Duration)
 
 	wake      int
+	request   int       // the request of this turn, or 0 for a turn with only messages
+	taken     int       // the last request that got a turn
+	bundle    string    // the input that has the base of the workspace
 	sessionID string    // the CLI session to resume, or ""
 	brief     []byte    // the handoff brief of a session that cannot resume
 	last      *Manifest // the last committed wake
@@ -133,6 +146,7 @@ type resident struct {
 func newResident(cfg Config, client *ArtifactsClient, a *Assignment, opts residentOptions) *resident {
 	return &resident{
 		cfg: cfg, client: client, base: a, opts: opts,
+		request: 1, taken: 1, bundle: "base.bundle",
 		now:        func() time.Time { return time.Now().Round(0) },
 		sleep:      sleepWithContext,
 		deliveries: map[string]int{},
@@ -218,6 +232,11 @@ func (r *resident) turn(ctx context.Context, messages []meshMessage) error {
 	}
 	defer inbox.stop()
 
+	if r.request > 1 {
+		if err := r.loadRequest(ctx); err != nil {
+			return fmt.Errorf("load request %d: %w", r.request, err)
+		}
+	}
 	if r.stripped {
 		if err := r.rehydrate(ctx); err != nil {
 			return fmt.Errorf("hydrate the stripped workspace: %w", err)
@@ -299,6 +318,12 @@ func (r *resident) commit(ctx context.Context, captured *capturedTurn) error {
 	if err != nil {
 		return err
 	}
+	if r.request > 0 {
+		marker := fmt.Sprintf("request-%04d", r.request)
+		if _, err := r.client.PutBlob(ctx, prefix+marker, []byte(marker)); err != nil {
+			return fmt.Errorf("mark %s: %w", prefix, err)
+		}
+	}
 	if _, err := r.client.PutBlob(ctx, prefix+"manifest.json", raw); err != nil {
 		return fmt.Errorf("commit %s: %w", prefix, err)
 	}
@@ -379,8 +404,67 @@ func (r *resident) shrink() error {
 	return nil
 }
 
-// parkUntilWork parks until the inbox has work. Its error is errRefused when the
-// grant ended.
+// newestRequest returns the last request whose prompt is in the inputs. It is 1
+// without a later one.
+func newestRequest(inputs []string) int {
+	newest := 1
+	for _, name := range inputs {
+		number, ok := strings.CutPrefix(name, "requests/")
+		if !ok {
+			continue
+		}
+		if number, ok = strings.CutSuffix(number, "/prompt.md"); !ok {
+			continue
+		}
+		if n, err := strconv.Atoi(number); err == nil {
+			newest = max(newest, n)
+		}
+	}
+	return newest
+}
+
+// loadRequest replaces the task, and the workspace when the request has a base.
+// The factory drops the changes of an orchestrator, so they do not come along.
+// The CLI session stays.
+func (r *resident) loadRequest(ctx context.Context) error {
+	dir := fmt.Sprintf("requests/%04d/", r.request)
+	var prompt bytes.Buffer
+	found, err := r.client.GetInput(ctx, dir+"prompt.md", &prompt)
+	if err == nil && !found {
+		err = errors.New("its prompt.md is gone")
+	}
+	if err != nil {
+		return err
+	}
+	r.base.Prompt = prompt.String()
+	if !slices.Contains(r.base.Inputs, dir+"base.bundle") {
+		return nil
+	}
+
+	if r.stripped {
+		session, err := r.restoreSession(ctx)
+		if err != nil {
+			return err
+		}
+		if err := r.keepSession(session); err != nil {
+			return err
+		}
+	}
+	if err := removeContents(r.cfg.WorkspaceDir); err != nil {
+		return err
+	}
+	r.bundle, r.base.BaseSHA = dir+"base.bundle", ""
+	a := *r.base
+	a.Inputs = StringOrNamedInputList{"base.bundle"}
+	if err := HydrateWorkspace(ctx, r.cfg.WorkspaceDir, r.scratchDir(), &a, wakeInputs{r.client, r.last, r.bundle}); err != nil {
+		return err
+	}
+	r.stripped = false
+	return nil
+}
+
+// parkUntilWork parks until the inbox has a message or the grant has a new
+// request. Its error is errRefused when the grant ended.
 func (r *resident) parkUntilWork(ctx context.Context) ([]meshMessage, error) {
 	if r.failedTurns > 0 {
 		r.pause(ctx, min(defaultRetryPause<<min(r.failedTurns-1, 4), maxRetryPause))
@@ -406,10 +490,17 @@ func (r *resident) parkUntilWork(ctx context.Context) ([]meshMessage, error) {
 			return nil, err
 		}
 		r.client.giveUp = time.Now().Add(startWindow)
-		if _, err := r.client.GetAssignment(ctx); err != nil && (len(messages) > 0 || errors.Is(err, errRefused)) {
+		a, err := r.client.GetAssignment(ctx)
+		if err != nil && (len(messages) > 0 || errors.Is(err, errRefused)) {
 			return nil, err
 		}
-		if len(messages) > 0 {
+		r.request = 0
+		if err == nil {
+			if n := newestRequest(a.Inputs); n > r.taken {
+				r.request, r.taken, r.base.Inputs = n, n, a.Inputs
+			}
+		}
+		if len(messages) > 0 || r.request > 0 {
 			return messages, nil
 		}
 		r.stripIfIdle(ctx)
@@ -562,7 +653,7 @@ func (r *resident) stripIfIdle(ctx context.Context) {
 }
 
 func (r *resident) strip(ctx context.Context) error {
-	if r.last == nil || !slices.Contains(r.base.Inputs, "base.bundle") {
+	if r.last == nil || !slices.Contains(r.base.Inputs, r.bundle) {
 		return errors.New("no base.bundle to restore it from")
 	}
 	keepAlive, err := startInboxPoller(ctx, r, nil)
@@ -639,7 +730,7 @@ func (r *resident) restore(ctx context.Context, dir string) error {
 			a.Inputs = append(a.Inputs, name)
 		}
 	}
-	return HydrateWorkspace(ctx, dir, r.scratchDir(), &a, wakeInputs{r.client, r.last})
+	return HydrateWorkspace(ctx, dir, r.scratchDir(), &a, wakeInputs{r.client, r.last, r.bundle})
 }
 
 func (r *resident) restoreSession(ctx context.Context) ([]byte, error) {
@@ -647,7 +738,7 @@ func (r *resident) restoreSession(ctx context.Context) ([]byte, error) {
 		return nil, nil
 	}
 	var buf bytes.Buffer
-	found, err := wakeInputs{r.client, r.last}.GetInput(ctx, "cli_state.jsonl.gz", &buf)
+	found, err := wakeInputs{r.client, r.last, r.bundle}.GetInput(ctx, "cli_state.jsonl.gz", &buf)
 	if err == nil && !found {
 		err = errors.New("the CLI session is not in the last wake")
 	}
@@ -659,11 +750,12 @@ func (r *resident) restoreSession(ctx context.Context) ([]byte, error) {
 type wakeInputs struct {
 	client   *ArtifactsClient
 	manifest *Manifest
+	bundle   string // the name of the base bundle in the inputs
 }
 
 func (w wakeInputs) GetInput(ctx context.Context, name string, dst io.Writer) (bool, error) {
 	if name == "base.bundle" {
-		return w.client.GetInput(ctx, name, dst)
+		return w.client.GetInput(ctx, w.bundle, dst)
 	}
 	for _, entry := range w.manifest.Artifacts {
 		if path.Base(entry.Name) != name {
