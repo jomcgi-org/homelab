@@ -221,22 +221,27 @@ impl Rational {
     /// such as 1/2^39, also gives `None`. The function never cuts or rounds, so
     /// use [`Rational::to_fraction_string`] when it returns `None`.
     pub fn to_exact_decimal(&self) -> Option<String> {
-        let mut decimals = String::new();
         let whole = (self.num / self.den).unsigned_abs();
-        let mut rest = (self.num % self.den).unsigned_abs();
+        let rest = (self.num % self.den).unsigned_abs();
         let den = self.den.unsigned_abs();
-        while rest != 0 {
+        // The smallest power of ten that the denominator divides.
+        let mut scale: u128 = 1;
+        let mut places = 0;
+        while scale % den != 0 {
             // The limit of 38 decimal places: see the comment of the function.
-            if decimals.len() == 38 {
+            if places == 38 {
                 return None;
             }
-            rest = rest.checked_mul(10)?;
-            decimals.push(char::from(b'0' + (rest / den) as u8));
-            rest %= den;
+            scale *= 10;
+            places += 1;
         }
         let sign = if self.num < 0 { "-" } else { "" };
-        let point = if decimals.is_empty() { "" } else { "." };
-        Some(format!("{sign}{whole}{point}{decimals}"))
+        if places == 0 {
+            return Some(format!("{sign}{whole}"));
+        }
+        // The rest is less than the denominator, so this product is less than the scale.
+        let decimals = rest * (scale / den);
+        Some(format!("{sign}{whole}.{decimals:0places$}"))
     }
 
     fn common_factor(a: i128, b: i128) -> i128 {
@@ -390,6 +395,23 @@ mod tests {
         assert_eq!(r(70, 1).to_exact_decimal().unwrap(), "70");
         assert_eq!(r(1, 3).to_exact_decimal(), None);
         assert_eq!(r(2, 6).to_fraction_string(), "1/3");
+    }
+
+    /// The fuzz test found that some values with a large denominator gave `None`.
+    #[test]
+    fn exact_text_has_up_to_38_decimal_places() {
+        let scale = 10_i128.pow(38);
+        for (value, text) in [
+            (r(1, scale), format!("0.{:0>38}", 1)),
+            (r(scale - 1, scale), format!("0.{}", "9".repeat(38))),
+            (r(1 - scale, scale), format!("-0.{}", "9".repeat(38))),
+            (r(i128::MIN, 1), i128::MIN.to_string()),
+        ] {
+            assert_eq!(value.to_exact_decimal(), Some(text), "{value}");
+        }
+        // 1/2^38 has 38 decimal places, and 1/2^39 has 39.
+        assert!(r(1, 1 << 38).to_exact_decimal().is_some());
+        assert_eq!(r(1, 1 << 39).to_exact_decimal(), None);
     }
 
     #[test]

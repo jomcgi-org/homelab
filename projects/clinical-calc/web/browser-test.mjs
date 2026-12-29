@@ -282,7 +282,7 @@ async function verification(options, label) {
   assert.equal(await page.locator("[data-invariant]").count(), 8);
   assert.equal(
     (await page.locator(".summary").innerText()).replace(/\s+/g, " ").trim(),
-    "65 scenarios passed · 318 steps · 8 safety checks · 202,711 cases",
+    "65 scenarios passed · 318 steps · 8 safety checks · 231,245 cases",
   );
   assert.equal(await page.getByRole("alert").count(), 0, "the engine matches");
   await soundInBoth(page, label);

@@ -12,7 +12,7 @@ use crate::error::{CalcError, ErrorCode};
 use crate::json::Value;
 use crate::local_anaesthetic::{
     calculate, find_drug, Calculation, CalculationInput, Drug, LimitStatus, PriorDose,
-    StrengthVolume, FORMULARY, WEIGHT_MESSAGE,
+    StrengthVolume, FORMULARY, MAX_PRIOR_DOSES, WEIGHT_MESSAGE,
 };
 use crate::rational::{Rational, RationalError};
 
@@ -22,8 +22,10 @@ pub type Engine = fn(&CalculationInput) -> Result<Calculation, CalcError>;
 /// How the cases are chosen, in plain English.
 pub const METHOD: &str = "Every build checks the same cases: a grid of weights and doses, values \
                           on and beside each limit, and pseudo-random dose histories from a fixed \
-                          seed. All arithmetic is exact. This is systematic testing over the \
-                          listed number of cases, and not a mathematical proof for every input.";
+                          seed. A history has up to 100 doses, and a weight or a volume has up to \
+                          six decimal places. All arithmetic is exact. This is systematic testing \
+                          over the listed number of cases, and not a mathematical proof for every \
+                          input.";
 
 /// The result of one invariant.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -223,6 +225,12 @@ impl SplitMix64 {
 const SEED: u64 = 0x416E_6E61_2031_3230;
 const MICRO: i128 = 1_000_000;
 
+/// The number of histories of each length from 10 doses up.
+const LONG_HISTORIES: usize = 24;
+
+/// The largest volume that a request can hold: 999999999.999999 ml, in millionths.
+const MAX_VOLUME_MICRO: i128 = 1_000_000_000 * MICRO - 1;
+
 fn ratio(num: i128, den: i128) -> Rational {
     Rational::new(num, den).expect("a constant ratio of a test case is valid")
 }
@@ -268,6 +276,21 @@ fn dose_of_share(
     })
 }
 
+/// Creates a dose of about `share` of the maximum, cut to `1 / places` ml.
+fn measured_dose(
+    weight: Rational,
+    agent: (&'static Drug, Rational),
+    share: Rational,
+    places: i128,
+) -> PriorDose {
+    let exact = dose_of_share(weight, agent, share).expect("a random case fits in 128 bits");
+    let steps = exact.volume_ml.numerator() * places / exact.volume_ml.denominator();
+    PriorDose {
+        volume_ml: ratio(steps.max(1), places),
+        ..exact
+    }
+}
+
 /// The dose histories that most checks use.
 fn histories() -> Vec<CalculationInput> {
     let mut histories = Vec::new();
@@ -303,24 +326,87 @@ fn histories() -> Vec<CalculationInput> {
         let count = random.between(1, 6);
         let mut prior_doses = Vec::new();
         for _ in 0..count {
-            let (drug, concentration_percent) = agents[random.between(0, 8) as usize];
+            let agent = agents[random.between(0, 8) as usize];
             // On average the doses together use about 70% of the maximum.
             let share = ratio(random.between(1, 1_400), 1_000 * count);
-            let exact = dose_of_share(weight_kg, (drug, concentration_percent), share)
-                .expect("a random case fits in 128 bits");
             let places = [1, 10, 100, 1_000][random.between(0, 3) as usize];
-            let steps = exact.volume_ml.numerator() * places / exact.volume_ml.denominator();
-            prior_doses.push(PriorDose {
-                volume_ml: ratio(steps.max(1), places),
-                ..exact
-            });
+            prior_doses.push(measured_dose(weight_kg, agent, share, places));
         }
         histories.push(CalculationInput {
             weight_kg,
             prior_doses,
         });
     }
+    histories.extend(extreme_volumes(&agents));
+    histories.extend(precise_histories(&agents, &mut random));
     histories
+}
+
+/// The smallest and the largest volumes that a request can hold, alone and together.
+fn extreme_volumes(agents: &[(&'static Drug, Rational)]) -> Vec<CalculationInput> {
+    let mut histories = Vec::new();
+    for weight_micro in [5 * MICRO, 5 * MICRO + 1, 120 * MICRO - 1, 120 * MICRO] {
+        for (index, first) in agents.iter().enumerate() {
+            let second = &agents[(index + 1) % agents.len()];
+            let dose = |agent: &(&'static Drug, Rational), micro| PriorDose {
+                drug: agent.0,
+                concentration_percent: agent.1,
+                volume_ml: ratio(micro, MICRO),
+            };
+            for prior_doses in [
+                vec![dose(first, 1)],
+                vec![dose(first, MAX_VOLUME_MICRO)],
+                vec![dose(first, 1), dose(second, MAX_VOLUME_MICRO)],
+            ] {
+                histories.push(CalculationInput {
+                    weight_kg: ratio(weight_micro, MICRO),
+                    prior_doses,
+                });
+            }
+        }
+    }
+    histories
+}
+
+/// Histories of up to [`MAX_PRIOR_DOSES`] doses, with six decimal places everywhere.
+fn precise_histories(
+    agents: &[(&'static Drug, Rational)],
+    random: &mut SplitMix64,
+) -> Vec<CalculationInput> {
+    let short = (0..500).map(|index| index % 6 + 1);
+    // The long ones are slow. A check that adds a dose takes 99 doses to 100.
+    let long = [10, 25, 50, MAX_PRIOR_DOSES - 1, MAX_PRIOR_DOSES];
+    let long = long.into_iter().flat_map(|count| [count; LONG_HISTORIES]);
+    let mut histories = Vec::new();
+    for (round, count) in short.chain(long).enumerate() {
+        let weight_kg = ratio(random.between(5 * MICRO, 120 * MICRO), MICRO);
+        let prior_doses = (0..count)
+            .map(|index| {
+                // A long history has every drug at every strength.
+                let agent = agents[(round + index) % agents.len()];
+                // One history in eight has volumes of any size up to the digit limit.
+                if round % 8 == 7 {
+                    return PriorDose {
+                        drug: agent.0,
+                        concentration_percent: agent.1,
+                        volume_ml: ratio(random.between(1, MAX_VOLUME_MICRO), MICRO),
+                    };
+                }
+                let share = ratio(random.between(1, 1_400), 1_000 * count as i128);
+                measured_dose(weight_kg, agent, share, MICRO)
+            })
+            .collect();
+        histories.push(CalculationInput {
+            weight_kg,
+            prior_doses,
+        });
+    }
+    histories
+}
+
+/// Reports whether a request can hold one more dose.
+fn has_room(input: &CalculationInput) -> bool {
+    input.prior_doses.len() < MAX_PRIOR_DOSES
 }
 
 fn describe(input: &CalculationInput) -> String {
@@ -384,7 +470,14 @@ fn conservative_floor_safety(
                     concentration_percent: volume.concentration_percent,
                     volume_ml: shown,
                 };
-                engine(&with_dose(input, dose))?.used_fraction <= Rational::ONE
+                let used = match has_room(input) {
+                    true => engine(&with_dose(input, dose))?.used_fraction,
+                    // The engine accepts no further dose, so add the share here.
+                    false => result
+                        .used_fraction
+                        .add(dose.dose_fraction(input.weight_kg)?)?,
+                };
+                used <= Rational::ONE
             } else {
                 true
             };
@@ -488,8 +581,10 @@ fn commutativity(
         let orders = match doses.len() {
             0 | 1 => continue,
             2..=4 => permutations(doses),
-            // 5 or 6 doses have up to 720 orders: every rotation and its reverse.
+            // Longer lists have too many orders: rotations and their reverses. Up to
+            // 9 doses this is every rotation, and then a sample of 5 to 7.
             count => (0..count)
+                .step_by((count / 5).max(1))
                 .flat_map(|start| {
                     let mut order = doses.clone();
                     order.rotate_left(start);
@@ -548,6 +643,9 @@ fn monotonicity(
 
     let agents: Vec<_> = agents().collect();
     for (index, input) in histories.iter().enumerate() {
+        if !has_room(input) {
+            continue;
+        }
         let (drug, concentration_percent) = agents[index % agents.len()];
         let before = engine(input)?;
         // A normal dose, and the smallest dose that the page accepts.
@@ -622,6 +720,9 @@ fn dose_removal(
 ) -> Result<(), Broken> {
     let agents: Vec<_> = agents().collect();
     for (index, input) in histories.iter().enumerate() {
+        if !has_room(input) {
+            continue;
+        }
         let before = engine(input)?;
         let (drug, concentration_percent) = agents[index % agents.len()];
         let mistake = PriorDose {
@@ -629,17 +730,22 @@ fn dose_removal(
             concentration_percent,
             volume_ml: ratio(index as i128 + 1, 7),
         };
-        // The mistake can be at any place in the list.
-        for place in 0..=input.prior_doses.len() {
+        let fraction = mistake.dose_fraction(input.weight_kg)?;
+        // The mistake can be at any place in the list. A long list has a sample of
+        // the places, always with the first and the last one.
+        let last = input.prior_doses.len();
+        let step = (last / 5).max(1);
+        for place in (0..last).step_by(step).chain([last]) {
             let mut edited = input.clone();
             edited.prior_doses.insert(place, mistake);
             let during = engine(&edited)?;
-            let share = during.prior_doses[place].fraction;
+            // A broken engine can lose a dose, so the place may not exist.
+            let share = during.prior_doses.get(place).map(|dose| dose.fraction);
             edited.prior_doses.remove(place);
             let after = engine(&edited)?;
             let holds = after == before
-                && share == mistake.dose_fraction(input.weight_kg)?
-                && during.used_fraction.sub(share)? == before.used_fraction;
+                && share == Some(fraction)
+                && during.used_fraction.sub(fraction)? == before.used_fraction;
             require(cases, holds, || {
                 format!(
                     "{}: {} ml of {}% {} at place {place}",

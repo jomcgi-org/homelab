@@ -487,7 +487,7 @@ describe("verification", () => {
     open();
     await go("/docs/", "Scenarios & formulas");
     expect(document.querySelector(".summary")?.textContent?.trim()).toBe(
-      "65 scenarios passed · 318 steps · 8 safety checks · 202,711 cases",
+      "65 scenarios passed · 318 steps · 8 safety checks · 231,245 cases",
     );
     expect(document.getElementById("safety")).toHaveProperty("open", false);
     expect(
