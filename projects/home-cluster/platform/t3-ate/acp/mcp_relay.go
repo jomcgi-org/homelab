@@ -44,7 +44,7 @@ const (
 )
 
 // mcpMethods are the methods that an actor can call. factory-artifacts has the same list.
-var mcpMethods = []string{mcpToolsList, mcpToolsCall, "resources/list", "resources/read", "prompts/list", "prompts/get", "ping"}
+var mcpMethods = []string{mcpToolsList, mcpToolsCall, "ping"}
 
 // defaultAllowedTools are the T3 Code tools that a sandbox can use. Someone reviewed each name: they
 // find tools or read the state of T3 Code. A new T3 Code tool stays off until it is in this list or

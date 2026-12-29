@@ -420,7 +420,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="t3-operator",
-        name="t3-operator-r4",
+        name="t3-operator-r5",
         workload="t3-operator",
         filename="t3-operator",
         fork=False,

@@ -68,6 +68,8 @@ func TestT3MCPServerAnswersLocally(t *testing.T) {
 		{"initialized", `{"jsonrpc":"2.0","method":"notifications/initialized"}`, 202, ``},
 		{"notification of a tool call", `{"jsonrpc":"2.0","method":"tools/call","params":{"name":"x"}}`, 202, ``},
 		{"unknown method", `{"jsonrpc":"2.0","id":3,"method":"sampling/createMessage"}`, 200, `{"jsonrpc":"2.0","id":3,"error":{"code":-32601,"message":"method not found: sampling/createMessage"}}`},
+		{"unfiltered resource read", `{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"file:///etc/hosts"}}`, 200, `{"jsonrpc":"2.0","id":4,"error":{"code":-32601,"message":"method not found: resources/read"}}`},
+		{"unfiltered prompt get", `{"jsonrpc":"2.0","id":5,"method":"prompts/get","params":{"name":"x"}}`, 200, `{"jsonrpc":"2.0","id":5,"error":{"code":-32601,"message":"method not found: prompts/get"}}`},
 		{"not JSON", `{`, 400, `{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"expected one JSON-RPC 2.0 message"}}`},
 		{"batch", `[{"jsonrpc":"2.0","id":1,"method":"ping"}]`, 400, `{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"expected one JSON-RPC 2.0 message"}}`},
 		{"wrong version", `{"jsonrpc":"1.0","id":1,"method":"ping"}`, 400, `{"jsonrpc":"2.0","id":1,"error":{"code":-32600,"message":"jsonrpc must be 2.0"}}`},
