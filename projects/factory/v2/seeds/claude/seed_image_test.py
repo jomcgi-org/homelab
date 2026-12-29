@@ -96,6 +96,7 @@ def test_seed_config_layer_contains_static_settings_work_dirs_and_path_symlinks(
         raw = layer.extractfile(members["etc/factory-v2/claude/settings.json"]).read()
     settings = json.loads(raw.decode("utf-8"))
     assert settings["autoUpdates"] is False
+    assert settings["disableAllHooks"] is True
     assert settings["enableAllProjectMcpServers"] is False
     assert settings["enabledPlugins"] == {}
     assert settings["extraKnownMarketplaces"] == {}

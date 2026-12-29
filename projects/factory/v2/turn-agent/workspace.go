@@ -74,10 +74,11 @@ func HydrateWorkspace(ctx context.Context, workspaceDir, workDir string, assignm
 		if err != nil {
 			return fmt.Errorf("fetch patch.bundle: %w", err)
 		}
-		if found {
-			if err := applyPatchBundle(ctx, workspaceDir, patchBundlePath); err != nil {
-				return err
-			}
+		if !found {
+			return errors.New("required input patch.bundle not found")
+		}
+		if err := applyPatchBundle(ctx, workspaceDir, patchBundlePath); err != nil {
+			return err
 		}
 	}
 

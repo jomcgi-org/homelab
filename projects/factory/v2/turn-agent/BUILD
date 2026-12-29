@@ -37,6 +37,7 @@ go_test(
         "client_test.go",
         "mesh_test.go",
         "resident_test.go",
+        "review_workspace_test.go",
         "turn_agent_test.go",
         "validator_test.go",
     ],

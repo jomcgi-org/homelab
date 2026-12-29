@@ -105,6 +105,20 @@ func resolveSessionMeshURL(a *Assignment) (string, error) {
 	return raw, nil
 }
 
+// reviewerClaudeArgs keep the change under review from the CLI. Its checkout can
+// have hooks, MCP servers, skills and instructions in /workspace, and Claude Code
+// would run or follow them. The reviewer needs only the tools that read. Without
+// Bash, Claude Code also drops Monitor and offers Glob and Grep.
+var reviewerClaudeArgs = []string{
+	"--setting-sources", "user",
+	"--strict-mcp-config",
+	"--disallowedTools", "Bash,Edit,Write,NotebookEdit",
+}
+
+func isReviewer(a *Assignment) bool {
+	return strings.EqualFold(strings.TrimSpace(a.Role), "reviewer")
+}
+
 // BuildCLICommand constructs the argv for the configured CLI ("claude",
 // "codex", or "command"). An explicit non-empty a.Command slice always runs
 // directly so custom turns and verification probes work cleanly. For "claude"
@@ -137,9 +151,20 @@ func BuildCLICommand(a *Assignment) (string, []string, error) {
 		if mcpPath := strings.TrimSpace(a.MCPConfigPath); mcpPath != "" {
 			args = append(args, "--mcp-config", mcpPath)
 		}
+		if a.TrustHooks {
+			// The seed settings disable all hooks. A resident turn needs the inbox
+			// hook that it writes itself, and this flag wins over the settings file.
+			args = append(args, "--settings", `{"disableAllHooks":false}`)
+		}
+		if isReviewer(a) {
+			args = append(args, reviewerClaudeArgs...)
+		}
 		return "claude", args, nil
 
 	case "codex":
+		// A Codex reviewer has no such limits: this flag also turns off its
+		// read-only sandbox, and no test shows that sandbox inside gVisor. gVisor
+		// and the egress policy hold it. The deployed reviewer is Claude.
 		var args []string
 		if a.Resume && a.SessionID != "" {
 			args = []string{"exec", "resume", "--dangerously-bypass-approvals-and-sandbox", "--json", "--skip-git-repo-check"}
