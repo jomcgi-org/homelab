@@ -326,7 +326,7 @@ if [[ -n ${APPLICATION_YAML:-} ]]; then
 		"$helm" template session-mesh "$chart" --namespace session-mesh -f - --set-string "image.digest=$digest")
 	[[ $rendered_app != *'kind: ServiceMonitor'* ]]
 	[[ $rendered_app != *'kind: Secret'* && $rendered_app != *'cert-manager.io/'* ]]
-	[[ $rendered_app != *caller_cache_ttl_ms* && $rendered_app != *endpoint_stale_while_revalidate_ms* ]]
+	[[ $rendered_app == *'caller_cache_ttl_ms: 5000'* && $rendered_app != *endpoint_stale_while_revalidate_ms* ]]
 	[[ $rendered_app == *'replicas: 3'* && $rendered_app == *'mode: "ext_authz"'* ]]
 	[[ $rendered_app == *'secretName: "mesh-dist-tls"'* && $rendered_app == *'secretName: "mesh-reply-keys"'* ]]
 	grep -A4 'name: RELEASE_COOKIE' <<<"$rendered_app" | grep -F 'name: "mesh-dist-cookie"' >/dev/null
