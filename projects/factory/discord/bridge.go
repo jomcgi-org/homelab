@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -163,6 +164,9 @@ const (
 	// ReplyOperatorAction answers another person's turn whose answer was only
 	// actions that Joe alone can ask for.
 	ReplyOperatorAction = "Only Joe can ask me to do that in Discord."
+	// ReplyChannelOpened takes the place of an answer that can hold private notes,
+	// when the channel is no longer known to be private.
+	ReplyChannelOpened = "This channel's visibility changed while I was reading private notes, so I didn't post that answer."
 )
 
 // Bridge decides which messages start a turn and runs each turn: recall the
@@ -238,6 +242,9 @@ type Bridge struct {
 	// sets (reminders.go). Without one, a turn does not get its tools.
 	HistoryReader HistoryReader
 	Reminders     ReminderStore
+	// Notes keeps the notes of servers and channels (note_tools.go); nil gives a
+	// turn no such tool.
+	Notes NoteStore
 	// Stats answers server_activity and bosun_usage of an OpenRouter turn
 	// (stats.go); nil gives a turn no such tool.
 	Stats StatsReader
@@ -643,6 +650,9 @@ type turnRecord struct {
 	// usage. Only an OpenRouter turn sets them.
 	inputTokens, outputTokens, cacheReadTokens, costMicros int64
 	costEstimated                                          bool
+	// privateNoteRead says that a tool gave the model a private note, or its name
+	// (note_tools.go). Turn then checks the place again before it posts the answer.
+	privateNoteRead atomic.Bool
 }
 
 type turnRecordKey struct{}
@@ -941,6 +951,17 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	shown, memo, files := Visuals(ctx, b.Render, answer)
 	shown, _ = PlacePoll(shown, "", nil)
 	start = time.Now()
+	// The answer, its files and its actions can all hold text of a private note.
+	// invariant: HOME-2799-8
+	if !gloves && record.privateNoteRead.Load() && b.Places != nil {
+		if cur, _, unknown := b.Places.turnScope(m.GuildID, m.ChannelID); unknown != "" || !cur.Private {
+			l.InfoContext(ctx, "answer not posted", "reason", "channel_opened")
+			record.outcome = "withheld"
+			b.reply(ctx, m, ReplyChannelOpened)
+			record.reply = time.Since(start)
+			return // Neither Hindsight nor the ingest buffer keeps it.
+		}
+	}
 	done, posted := b.deliver(ctx, l, actor, m, turnTargets(m, since), acts, shown, files, poll, footer, liveID)
 	if posted.text || posted.poll || done.Any() {
 		record.outcome = "reply"

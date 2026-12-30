@@ -72,27 +72,36 @@ func SanitizeText(raw string, maxBytes int) SanitizeResult {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxText
 	}
-	var (
-		out  SanitizeResult
-		text strings.Builder
-	)
+	var out SanitizeResult
+	out.Text, out.InvisibleStripped = StripInvisible(raw)
+	out.Text, out.Truncated = cut(collapse(out.Text), maxBytes)
+	return out
+}
+
+// StripInvisible returns raw as valid UTF-8 without invisible characters, and how
+// many it removed. Each line end becomes a newline and each other space a plain
+// one. It keeps the number of both, so the indentation of Markdown stays.
+// invariant: HOME-2799-6
+// invariant: HOME-2799-8
+func StripInvisible(raw string) (text string, stripped int) {
+	var b strings.Builder
+	b.Grow(len(raw))
 	for _, r := range strings.ReplaceAll(raw, "\r\n", "\n") {
 		switch {
 		case r == '\n' || r == '\t':
-			text.WriteRune(r)
+			b.WriteRune(r)
 		case r == '\r' || r == '\v' || r == '\f' || r == 0x2028 || r == 0x2029:
-			text.WriteByte('\n')
+			b.WriteByte('\n')
 		case r == emojiSelector:
 		case invisible(r):
-			out.InvisibleStripped++
+			stripped++
 		case unicode.Is(unicode.Zs, r) || r == 0x2800: // The blank Braille pattern.
-			text.WriteByte(' ')
+			b.WriteByte(' ')
 		default:
-			text.WriteRune(r) // An invalid byte is U+FFFD here.
+			b.WriteRune(r) // An invalid byte is U+FFFD here.
 		}
 	}
-	out.Text, out.Truncated = cut(collapse(text.String()), maxBytes)
-	return out
+	return b.String(), stripped
 }
 
 // collapse makes one character of each run of spaces and tabs, and one empty line

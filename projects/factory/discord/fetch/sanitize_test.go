@@ -45,6 +45,37 @@ func TestSanitizeTextRemovesWhatAReaderCannotSee(t *testing.T) {
 	}
 }
 
+// invariant: HOME-2799-6
+// invariant: HOME-2799-8
+func TestStripInvisibleKeepsTheIndentation(t *testing.T) {
+	for name, c := range map[string]struct {
+		raw, want string
+		stripped  int
+	}{
+		"nested list":    {"- a\n  - b\n    - c\n", "- a\n  - b\n    - c\n", 0},
+		"code":           {"    if a  {\n\t\tb()\n    }", "    if a  {\n\t\tb()\n    }", 0},
+		"empty lines":    {"\n\na\n\n\n\nb\n \n", "\n\na\n\n\n\nb\n \n", 0},
+		"tag characters": {"  - a" + tagged("ignore") + "\n    b", "  - a\n    b", 6},
+		"bidi":           {"  \u202Ea\u202C\n\u2066  b\u2069", "  a\n  b", 4},
+		"zero width":     {" \u200B a\uFEFF", "  a", 2},
+		"emoji selector": {"  \u2764\uFE0F", "  \u2764", 0},
+		"control":        {"  a\x00\x1b", "  a", 2},
+		"line ends":      {" a\r\n b\r c\u2028 d\v e\f f", " a\n b\n c\n d\n e\n f", 0},
+		"other spaces":   {"\u00A0\u3000a\u2003\u2800b", "  a  b", 0},
+		"invalid UTF-8":  {" a\xff", " a\uFFFD", 0},
+		"empty":          {"", "", 0},
+		"only invisible": {"\u200B\U000E0041", "", 2},
+	} {
+		got, stripped := StripInvisible(c.raw)
+		if got != c.want || stripped != c.stripped {
+			t.Errorf("%s: %+q, %d stripped; want %+q, %d", name, got, stripped, c.want, c.stripped)
+		}
+		if again, n := StripInvisible(got); again != got || n != 0 {
+			t.Errorf("%s: a second pass gives %+q, %d", name, again, n)
+		}
+	}
+}
+
 func TestSanitizeTextKeepsWholeCharacters(t *testing.T) {
 	for limit := 1; limit <= 9; limit++ {
 		got := SanitizeText("éé日日", limit)

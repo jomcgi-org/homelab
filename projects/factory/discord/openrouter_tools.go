@@ -23,6 +23,7 @@ import (
 //	server_activity            counts of the archive's messages (stats.go)
 //	bosun_usage                turns, tokens and cost of Bosun (stats.go)
 //	remind_create/list/cancel  the author's reminders (reminders.go)
+//	note_set/get/list/delete   notes of the server or the channel (note_tools.go)
 //	web_search                 one search of the web (web_search.go)
 //	web_fetch                  a summary of one named web page or PDF (web_fetch.go)
 //	pdf_read                   a summary of one attached PDF (pdf_tool.go)
@@ -182,6 +183,7 @@ func (t *turnTools) addWithin(limit time.Duration, name, description string, sch
 // invariant: HOME-2799-5
 // invariant: HOME-2799-6
 // invariant: HOME-2799-7
+// invariant: HOME-2799-8
 func (b *Bridge) turnTools(ctx context.Context) turnTools {
 	turn, _ := ctx.Value(toolTurnKey{}).(toolTurn)
 	t := turnTools{log: b.Log.With("guild", turn.guildID, "channel", turn.channelID, "message", turn.messageID)}
@@ -190,6 +192,7 @@ func (b *Bridge) turnTools(ctx context.Context) turnTools {
 		b.addHistoryTools(&t, turn)
 		b.addStatsTools(&t, turn)
 		b.addReminderTools(&t, turn)
+		b.addNoteTools(ctx, &t, turn)
 	}
 	urls := newURLAllowlist(turn.urls)
 	if c := b.Config.OpenRouter; c != nil && c.WebSearch && b.WebSearch != nil {
