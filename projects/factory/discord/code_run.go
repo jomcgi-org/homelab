@@ -140,10 +140,11 @@ func addCodeRunTool(t *turnTools, runner CodeRunner, limit int64) {
 	t.addWithin(codeRunTimeout, "code_run",
 		fmt.Sprintf("Run a short JavaScript or TypeScript script in an isolated sandbox and get the text that it prints with print(...) or console.log(...). "+
 			"Use it for exact math, dates and times, CSV or JSON parsing, sorting, statistics, and to check logic. The sandbox has no network, no files, no packages and no import. "+
-			"It has plain ECMAScript without Intl: its clock is UTC, so work out another time zone from its UTC offset. "+
+			"It runs QuickJS with plain ECMAScript only: no Node.js or Web APIs (no process, Buffer, setTimeout, fetch, performance, Intl or console.error). "+
+			"Its clock is UTC, so work out other time zones from UTC offsets. "+
 			"Put all data that it needs into the script. Each run starts empty and ends after about 20 seconds. At most %d runs.", limit),
 		json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{"script":{"type":"string","minLength":1,"maxLength":%d,`+
-			`"description":"The script. Top-level await works. Only printed text comes back."}},"required":["script"],"additionalProperties":false}`, maxCodeRunScript)),
+			`"description":"The script. Top-level await works. Only print(...) and console.log(...) emit output, and an uncaught error drops prior output."}},"required":["script"],"additionalProperties":false}`, maxCodeRunScript)),
 		func(ctx context.Context, args string) (any, error) {
 			var a struct {
 				Script string `json:"script"`
