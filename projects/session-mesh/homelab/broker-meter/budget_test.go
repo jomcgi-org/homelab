@@ -762,14 +762,26 @@ func TestPostgresEnvelopeRaces(t *testing.T) {
 func TestTurnEnvelope(t *testing.T) {
 	const turn = "feature-HOME-HOME-2793-12345678-t1"
 	for id, want := range map[string]struct {
-		feature, item, exp, explorer string
-		perf, denied                 bool
+		feature, item, exp, explorer, replay string
+		perf, denied                         bool
 	}{
 		turn:                                       {},
 		turn + ".exp.HOME-2900":                    {exp: "HOME-2900"},
 		turn + ".exp.HOME-2900.explorer.e2":        {exp: "HOME-2900", explorer: "e2"},
 		turn + ".perf.exp.HOME-2900":               {perf: true, exp: "HOME-2900"},
 		turn + ".perf.exp.HOME-2900.explorer.e2":   {perf: true, exp: "HOME-2900", explorer: "e2"},
+		turn + ".exp.HOME-2900.replay":             {exp: "HOME-2900", replay: "eval"},
+		turn + ".perf.exp.HOME-2900.replay":        {perf: true, exp: "HOME-2900", replay: "eval"},
+		turn + ".exp.HOME-1.explorer.e1.replay":    {denied: true},
+		turn + ".exp.HOME-1.replay.explorer.e1":    {denied: true},
+		turn + ".exp.HOME-1.replay.extra":          {denied: true},
+		turn + ".exp.HOME-1.replay.x":              {denied: true},
+		turn + ".exp.HOME-1.replay.":               {denied: true},
+		turn + ".exp.HOME-1.replay.replay":         {denied: true},
+		turn + ".exp.HOME-1.replay=eval":           {denied: true},
+		turn + ".exp.HOME-1.replays":               {denied: true},
+		turn + ".perf.replay":                      {denied: true},
+		turn + ".wi.HOME-1.replay":                 {denied: true},
 		turn + ".perf.":                            {denied: true},
 		turn + ".perf.exp.":                        {denied: true},
 		turn + ".perf.wi.HOME-1":                   {denied: true},
@@ -807,7 +819,7 @@ func TestTurnEnvelope(t *testing.T) {
 		turn + ".feature.HOME-1.wi.HOME-2.trailer": {denied: true},
 	} {
 		got, err := turnEnvelope(id)
-		if got != (envelopeKeys{want.perf, want.feature, want.item, want.exp, want.explorer}) || (err != nil) != want.denied {
+		if got != (envelopeKeys{want.perf, want.feature, want.item, want.exp, want.explorer, want.replay}) || (err != nil) != want.denied {
 			t.Errorf("turnEnvelope(%q) = %+v, %v, want %+v", id, got, err, want)
 		}
 	}
@@ -835,13 +847,14 @@ func TestPostgresGrantChargesEnvelope(t *testing.T) {
 		perfExp = perf + "/exp=HOME-2900"
 	)
 	for turn, tc := range map[string]struct{ parent, path string }{
-		"wi-HOME-HOME-2795-12345678-t1.wi.HOME-2795":                   {testPool, item},
-		"prepush-HOME-HOME-2795-12345678-t1-r1.wi.HOME-2795":           {testPool, item},
-		"feature-HOME-HOME-2793-12345678-t1.feature.HOME-2793":         {testPool, feature},
-		"wi-HOME-HOME-2794-12345678-t1.feature.HOME-2793.wi.HOME-2794": {feature, child},
-		"exp-HOME-HOME-2900-12345678-t1.exp.HOME-2900":                 {testPool, exp},
-		"exp-HOME-HOME-2900-12345678-e2-t1.exp.HOME-2900.explorer.e2":  {exp, exp + "/explorer=e2"},
-		"exp-HOME-2900-123456789012-e2-t1.perf.exp.HOME-2900":          {perf, perfExp},
+		"wi-HOME-HOME-2795-12345678-t1.wi.HOME-2795":                    {testPool, item},
+		"prepush-HOME-HOME-2795-12345678-t1-r1.wi.HOME-2795":            {testPool, item},
+		"feature-HOME-HOME-2793-12345678-t1.feature.HOME-2793":          {testPool, feature},
+		"wi-HOME-HOME-2794-12345678-t1.feature.HOME-2793.wi.HOME-2794":  {feature, child},
+		"exp-HOME-HOME-2900-12345678-t1.exp.HOME-2900":                  {testPool, exp},
+		"exp-HOME-HOME-2900-12345678-e2-t1.exp.HOME-2900.explorer.e2":   {exp, exp + "/explorer=e2"},
+		"exp-HOME-2900-123456789012-e2-t1.perf.exp.HOME-2900":           {perf, perfExp},
+		"exp-HOME-2900-123456789012-e2-t1-gate2-1.exp.HOME-2900.replay": {exp, exp + "/replay=eval"},
 	} {
 		t.Run(turn, func(t *testing.T) {
 			f := newEnvelopeFixture(t)
@@ -1114,6 +1127,57 @@ func TestPostgresPerfPool(t *testing.T) {
 	if err := f.db.QueryRow(`SELECT funded,daily_budget FROM factory_v2.mesh_meter_accounts
 		WHERE path='tenant=homelab/factory-pool/perf' AND parent_path='tenant=homelab/factory-pool'`).Scan(&funded, &daily); err != nil || funded != 0 || daily != 0 {
 		t.Fatalf("the seeded perf pool has %d units and a daily budget of %d, %v", funded, daily, err)
+	}
+}
+
+// The replay account caps the reviewer replay of an experiment apart from its
+// explorers.
+func TestPostgresReplayAccount(t *testing.T) {
+	const (
+		perf   = testPool + "/perf"
+		exp    = perf + "/exp=HOME-2829"
+		e1     = exp + "/explorer=e1"
+		replay = exp + "/replay=eval"
+	)
+	f := newEnvelopeFixture(t)
+	if _, err := f.db.Exec(`UPDATE factory_v2.turn_grant SET turn_id=$1`, "exp-HOME-2829-t1-gate2-1.perf.exp.HOME-2829.replay"); err != nil {
+		t.Fatal(err)
+	}
+	b, ctx := f.replica(), t.Context()
+	for _, q := range []*meshv1.AllocateRequest{
+		allocate("perf", testPool, perf, 100), allocate("exp", perf, exp, 90), allocate("e1", exp, e1, 40), allocate("replay", exp, replay, 30),
+	} {
+		_, err := b.Allocate(ctx, q)
+		code(t, err, codes.OK)
+	}
+	for i, path := range []string{
+		perf + "/replay=eval", testPool + "/replay=eval", testPool + "/wi=HOME-1/replay=eval", e1 + "/replay=eval",
+		exp + "/replay=other", exp + "/replay=eval2", replay + "/explorer=e1", replay + "/replay=eval",
+	} {
+		_, err := b.Allocate(ctx, allocate(fmt.Sprint("bad", i), path[:strings.LastIndex(path, "/")], path, 1))
+		code(t, err, codes.InvalidArgument)
+	}
+
+	call := appCall{id: "over", units: 31, subjects: testClaims().Subjects}
+	callCtx, q := call.request(t, f.key)
+	// The experiment has 20 free units, but the replay cannot take them.
+	_, err := b.Reserve(callCtx, q)
+	code(t, err, codes.ResourceExhausted)
+	call = appCall{id: "fits", units: 30, subjects: testClaims().Subjects}
+	callCtx, q = call.request(t, f.key)
+	g, err := b.Reserve(callCtx, q)
+	code(t, err, codes.OK)
+	f.want(t, map[string]envelope{testPool: {1000, 0, 100}, perf: {100, 0, 90}, exp: {90, 0, 70}, e1: {40, 0, 0}, replay: {30, 30, 0}})
+	register, final := settlement(g, q.Subjects, call.id, 12)
+	for _, s := range []*meshv1.SettleRequest{register, final} {
+		_, err := b.Settle(callCtx, s)
+		code(t, err, codes.OK)
+	}
+	f.want(t, map[string]envelope{testPool: {1000, 0, 100}, perf: {100, 0, 90}, exp: {90, 0, 70}, e1: {40, 0, 0}, replay: {30, 12, 0}})
+	back, err := b.Reclaim(ctx, reclaim("close", replay))
+	code(t, err, codes.OK)
+	if back.ReclaimedUnits != 18 {
+		t.Fatalf("reclaimed %d, want 18", back.ReclaimedUnits)
 	}
 }
 

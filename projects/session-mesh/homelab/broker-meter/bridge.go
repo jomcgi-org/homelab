@@ -34,9 +34,9 @@ var (
 	modelName      = regexp.MustCompile("^[a-zA-Z0-9_./:-]{1,256}$")
 	// turnSuffix is the end of a turn ID that names an envelope. See turnEnvelope.
 	turnSuffix = regexp.MustCompile(`^(?:\.feature\.(HOME-[1-9][0-9]*))?(?:\.wi\.(HOME-[1-9][0-9]*))?$|` +
-		`^(\.perf)?\.exp\.(HOME-[1-9][0-9]*)(?:\.explorer\.(e[1-9][0-9]{0,2}))?$`)
+		`^(\.perf)?\.exp\.(HOME-[1-9][0-9]*)(?:\.explorer\.(e[1-9][0-9]{0,2})|\.(replay))?$`)
 	turnSuffixStart = regexp.MustCompile(`\.(?:feature|wi|perf|exp)\.`)
-	envelopeKinds   = []string{"feature", "wi", "exp", "explorer"}
+	envelopeKinds   = []string{"feature", "wi", "exp", "explorer", "replay"}
 )
 
 const (
@@ -297,6 +297,7 @@ type envelopeKeys struct {
 	WorkItem   string `json:",omitempty"`
 	Experiment string `json:",omitempty"`
 	Explorer   string `json:",omitempty"`
+	Replay     string `json:",omitempty"` // "eval": the reviewer replay of the experiment
 }
 
 // path is the ledger path of the envelope, or the pool without a key.
@@ -305,7 +306,7 @@ func (k envelopeKeys) path(tenant string) string {
 	if k.Perf {
 		path += "/perf"
 	}
-	for i, id := range []string{k.Feature, k.WorkItem, k.Experiment, k.Explorer} {
+	for i, id := range []string{k.Feature, k.WorkItem, k.Experiment, k.Explorer, k.Replay} {
 		if id != "" {
 			path += "/" + envelopeKinds[i] + "=" + id
 		}
@@ -321,8 +322,10 @@ func (k envelopeKeys) path(tenant string) string {
 //	.feature.HOME-F              the orchestrator of a feature
 //	.exp.HOME-N                  the orchestrator of an experiment
 //	.exp.HOME-N.explorer.eK      an explorer of an experiment
-//	.perf.exp.HOME-N             the same two in the perf pool
+//	.exp.HOME-N.replay           the reviewer replay of an experiment
+//	.perf.exp.HOME-N             the same three in the perf pool
 //	.perf.exp.HOME-N.explorer.eK
+//	.perf.exp.HOME-N.replay
 //
 // Older grants have no suffix and no envelope.
 func turnEnvelope(turnID string) (envelopeKeys, error) {
@@ -334,7 +337,11 @@ func turnEnvelope(turnID string) (envelopeKeys, error) {
 	if m == nil {
 		return envelopeKeys{}, denied
 	}
-	return envelopeKeys{Feature: m[1], WorkItem: m[2], Perf: m[3] != "", Experiment: m[4], Explorer: m[5]}, nil
+	keys := envelopeKeys{Feature: m[1], WorkItem: m[2], Perf: m[3] != "", Experiment: m[4], Explorer: m[5]}
+	if m[6] != "" {
+		keys.Replay = "eval"
+	}
+	return keys, nil
 }
 
 // grantEnvelope returns the keys of the envelope that the grant adds to the
