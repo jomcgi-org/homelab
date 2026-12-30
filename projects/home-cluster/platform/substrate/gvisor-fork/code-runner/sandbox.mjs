@@ -18,21 +18,25 @@ export async function execute(code, providers, stop) {
   }
   // Format inside QuickJS before vm.dump loses objects with nested BigInts.
   const format = vm.unwrapResult(
-    vm.evalCode(`(value) => {
-      if (typeof value === "string") return value;
-      if (typeof value === "bigint" || value === undefined) return String(value);
-      try {
-        return JSON.stringify(value, (_, item) =>
-          typeof item === "bigint" ? String(item) : item
-        ) ?? String(value);
-      } catch {
+    vm.evalCode(`(() => {
+      const stringify = JSON.stringify;
+      const toString = String;
+      return (value) => {
+        if (typeof value === "string") return value;
+        if (typeof value === "bigint" || value === undefined) return toString(value);
         try {
-          return String(value);
+          return stringify(value, (_, item) =>
+            typeof item === "bigint" ? toString(item) : item
+          ) ?? toString(value);
         } catch {
-          return "[Unprintable]";
+          try {
+            return toString(value);
+          } catch {
+            return "[Unprintable]";
+          }
         }
-      }
-    }`),
+      };
+    })()`),
   );
   function print(...args) {
     const line =
