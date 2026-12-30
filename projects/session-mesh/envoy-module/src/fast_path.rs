@@ -7,10 +7,11 @@
 //!                                  -> FallbackToBeam  ask the control plane
 //! ```
 //!
-//! The only side effect is a memory of good signatures, which changes no answer:
-//! a repeated session cookie needs no second Ed25519 check. The module may only allow or deny when `ExtAuthz`
-//! gives the same answer for the same facts. In each other case it falls back,
-//! also for a request that it cannot read. `conformance_test.rs` and
+//! The only side effect is a memory of good signatures and of pseudonyms, which
+//! changes no answer: a repeated caller needs no second Ed25519 check or MAC. The
+//! module may only allow or deny when `ExtAuthz` gives the same answer for the
+//! same facts. In each other case it falls back, also for a request that it
+//! cannot read. `conformance_test.rs` and
 //! `fast_path_conformance_test.exs` run the same vectors on both sides.
 
 use crate::headers::{identity_headers, private_request_header, request_path, valid_value, visible_ascii};
@@ -25,12 +26,15 @@ use sha2::Sha256;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 /// Above it, the module does not keep a caller, and the control plane decides.
 pub const MAX_CALLERS: usize = 10_000;
 /// Above it, a thread forgets its good signatures and checks each one again.
 const MAX_VERIFIED: usize = 4_096;
+/// Above it, a thread forgets its pseudonyms and computes each one again.
+const MAX_PSEUDONYMS: usize = 4_096;
 
 const SESSION: &str = "__Host-mesh-session";
 const EMBED_SESSION: &str = "__Host-mesh-embed-session";
@@ -138,17 +142,24 @@ pub struct Caller {
 /// A MAC that already has the blocks of its key. A request copies it, so it does
 /// not hash the key again.
 #[derive(Default)]
-struct Keyed(Option<(Hidden, Hmac<Sha256>)>);
+struct Keyed(Option<(Hidden, Hmac<Sha256>, u64)>);
 
 impl Keyed {
     fn new(key: &Hidden) -> Self {
-        Keyed(Some((key.clone(), hmac(&key.0))))
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Keyed(Some((key.clone(), hmac(&key.0), NEXT.fetch_add(1, Ordering::Relaxed))))
+    }
+
+    /// The number of this MAC, which no other one gets. None if it has another
+    /// key than `key`.
+    fn id(&self, key: &Hidden) -> Option<u64> {
+        self.0.as_ref().filter(|(own, ..)| own == key).map(|(.., id)| *id)
     }
 
     /// A MAC with `key`, also if this one has another key.
     fn start(&self, key: &Hidden) -> Hmac<Sha256> {
         match &self.0 {
-            Some((own, mac)) if own == key => mac.clone(),
+            Some((own, mac, _)) if own == key => mac.clone(),
             _ => hmac(&key.0),
         }
     }
@@ -442,9 +453,9 @@ fn decide(request: &RequestMeta, snapshot: &Snapshot, now_ms: u64) -> Result<Fas
     if !usable {
         return Err(FALLBACK);
     }
-    let mac = snapshot.pseudonym_mac.start(&config.pseudonym_key);
+    let caller = [&route.binding_id, &principal.tenant_id, &principal.actor_id].map(String::as_str);
     Ok(FastDecision {
-        user: pseudonym(mac, &route.binding_id, &principal.tenant_id, &principal.actor_id),
+        user: known_pseudonym(&snapshot.pseudonym_mac, &config.pseudonym_key, caller),
         groups,
         traceparent: format!("00-{}-{}-01", hex(&request.nonce[24..40]), hex(&request.nonce[40..])),
         cookie: strip_mesh_cookies(&seen.cookie),
@@ -838,23 +849,75 @@ fn audience(route: &Route, principal: &Principal, groups: &[&str]) -> bool {
         || !groups.is_empty()
 }
 
-/// `Headers.pseudonymous_user/4`. The MAC covers the external term format of
-/// `{binding_id, tenant_id, actor_id}`.
-fn pseudonym(mut mac: Hmac<Sha256>, binding_id: &str, tenant_id: &str, actor_id: &str) -> String {
+/// The external term format of `{binding_id, tenant_id, actor_id}`.
+fn write_term(term: &mut Vec<u8>, values: [&str; 3]) {
+    term.clear();
     // Version 131, a tuple of 3, and then each binary with its size.
-    mac.update(&[131, 104, 3]);
-    for value in [binding_id, tenant_id, actor_id] {
-        mac.update(&[109]);
-        mac.update(&(value.len() as u32).to_be_bytes());
-        mac.update(value.as_bytes());
+    term.extend_from_slice(&[131, 104, 3]);
+    for value in values {
+        term.push(109);
+        term.extend_from_slice(&(value.len() as u32).to_be_bytes());
+        term.extend_from_slice(value.as_bytes());
     }
-    let user = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+}
+
+/// `Headers.pseudonymous_user/4`. The MAC covers the term of `write_term`.
+fn pseudonym(mac: Hmac<Sha256>, term: &[u8]) -> String {
+    let user = URL_SAFE_NO_PAD.encode(mac.chain_update(term).finalize().into_bytes());
     format!("u_{}", &user[..22])
+}
+
+/// The pseudonyms that a thread computed with one MAC of a snapshot.
+#[derive(Default)]
+struct Pseudonyms {
+    /// The number of the MAC. The key itself ends with the lease.
+    mac: Option<u64>,
+    /// By the full input of the MAC, so only an equal input is a hit.
+    users: HashMap<Vec<u8>, String>,
+    /// The input for the current request. It keeps its space for the next one.
+    term: Vec<u8>,
+}
+
+thread_local! {
+    static PSEUDONYMS: RefCell<Pseudonyms> = RefCell::default();
+}
+
+impl Pseudonyms {
+    /// `id` is the number of `mac`, which has `key`.
+    fn user(&mut self, id: u64, mac: &Keyed, key: &Hidden, values: [&str; 3]) -> String {
+        if self.mac != Some(id) {
+            self.users.clear();
+            self.mac = Some(id);
+        }
+        write_term(&mut self.term, values);
+        if let Some(user) = self.users.get(self.term.as_slice()) {
+            return user.clone();
+        }
+        let user = pseudonym(mac.start(key), &self.term);
+        if self.users.len() >= MAX_PSEUDONYMS {
+            self.users.clear();
+        }
+        self.users.insert(self.term.clone(), user.clone());
+        user
+    }
+}
+
+/// The pseudonym of `{binding_id, tenant_id, actor_id}`. A thread computes it once
+/// for each MAC of a snapshot.
+fn known_pseudonym(mac: &Keyed, key: &Hidden, values: [&str; 3]) -> String {
+    match mac.id(key) {
+        Some(id) => PSEUDONYMS.with_borrow_mut(|known| known.user(id, mac, key, values)),
+        None => {
+            let mut term = Vec::new();
+            write_term(&mut term, values);
+            pseudonym(mac.start(key), &term)
+        }
+    }
 }
 
 #[cfg(test)]
 fn pseudonymous_user(key: &[u8], binding_id: &str, tenant_id: &str, actor_id: &str) -> String {
-    pseudonym(hmac(key), binding_id, tenant_id, actor_id)
+    known_pseudonym(&Keyed::default(), &Hidden(key.to_vec()), [binding_id, tenant_id, actor_id])
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -918,6 +981,44 @@ mod repeated_cookie_tests {
             assert!(!verify(&format!("{good}A"), &key, 99_999), "another signature");
             assert!(verify_cookie(&good, &Jwks::new(), "mesh", 99_999).is_none(), "a removed key");
         }
+    }
+}
+
+#[cfg(test)]
+mod known_pseudonym_tests {
+    use super::*;
+
+    #[test]
+    fn a_known_pseudonym_is_the_one_of_its_key_and_values() {
+        let inputs = [["r", "t", "a"], ["rt", "", "a"], ["r", "ta", ""], ["", "rt", "a"], ["r", "a", "t"], ["", "", ""]];
+        let keys = [&b""[..], b"one", b"two"].map(|key| Hidden(key.to_vec()));
+        let macs: Vec<Keyed> = keys.iter().map(Keyed::new).collect();
+        for _ in 0..2 {
+            for mac in &macs {
+                // A MAC of another key must not give its pseudonyms for this one.
+                for key in &keys {
+                    for values in [inputs, inputs].concat() {
+                        let [binding, tenant, actor] = values;
+                        let want = pseudonymous_user(&key.0, binding, tenant, actor);
+                        assert_eq!(known_pseudonym(mac, key, values), want, "{values:?}");
+                    }
+                }
+                PSEUDONYMS.with_borrow(|known| assert_eq!(known.users.len(), inputs.len()));
+            }
+        }
+    }
+
+    #[test]
+    fn the_memory_of_pseudonyms_has_a_limit() {
+        let key = Hidden(b"key".to_vec());
+        let mac = Keyed::new(&key);
+        let first = known_pseudonym(&mac, &key, ["r", "t", "0"]);
+        for n in 1..=MAX_PSEUDONYMS {
+            known_pseudonym(&mac, &key, ["r", "t", &n.to_string()]);
+            PSEUDONYMS.with_borrow(|known| assert!(known.users.len() <= MAX_PSEUDONYMS));
+        }
+        PSEUDONYMS.with_borrow(|known| assert_eq!(known.users.len(), 1));
+        assert_eq!(known_pseudonym(&mac, &key, ["r", "t", "0"]), first);
     }
 }
 
