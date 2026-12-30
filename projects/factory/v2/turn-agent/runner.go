@@ -669,7 +669,11 @@ func (s *streamAccumulator) consumeContentBlock(m map[string]any) []StreamEvent 
 				input = map[string]any{"arguments": argsStr}
 			}
 		}
-		recordToolInputPaths(input)
+		// The tool of an MCP server opens no file of the workspace, so its
+		// arguments never count for the coverage (FACT-10).
+		if !strings.HasPrefix(name, "mcp__") {
+			recordToolInputPaths(input)
+		}
 		return []StreamEvent{{Type: "tool_call", ToolID: id, ToolName: name, Payload: boundedToolInput(input)}}
 	case "tool_result", "function_call_output":
 		id, _ := m["tool_use_id"].(string)

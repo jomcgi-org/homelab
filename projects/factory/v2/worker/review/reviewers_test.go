@@ -269,6 +269,9 @@ func TestCodexCoverage(t *testing.T) {
 	started := ran(both, "completed", 0)
 	started["type"] = "item.started"
 	good := transcriptOf(t, ran(both, "completed", 0))
+	mcp := map[string]any{"type": "item.completed", "item": map[string]any{
+		"id": "m", "type": "mcp_tool_call", "server": "factory_run", "tool": "call", "status": "completed", "exit_code": 0, "command": both,
+	}}
 	for name, tc := range map[string]struct {
 		cli        string
 		transcript []byte
@@ -276,6 +279,8 @@ func TestCodexCoverage(t *testing.T) {
 		passes     bool
 	}{
 		"each file in its own command": {cli: "codex", transcript: transcriptOf(t, ran(bash("cat "+a), "completed", 0), ran(bash("cat "+b), "completed", 0)), passes: true},
+		"an MCP call and the files":    {cli: "codex", transcript: transcriptOf(t, mcp, ran(both, "completed", 0)), passes: true},
+		"only an MCP call":             {cli: "codex", transcript: transcriptOf(t, mcp)},
 		"a failed command":             {cli: "codex", transcript: transcriptOf(t, ran(both, "failed", 1))},
 		"no exit code":                 {cli: "codex", transcript: transcriptOf(t, ran(both, "completed", nil))},
 		"a command that only started":  {cli: "codex", transcript: transcriptOf(t, started)},

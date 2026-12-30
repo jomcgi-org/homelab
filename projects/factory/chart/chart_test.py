@@ -487,12 +487,16 @@ def _endpoint(name: str, tool: str, url: str = "http://mcp.example.svc/mcp") -> 
 
 
 _REVIEW = "factory-r-homelab-review"
-_REVIEWER_ON = ("--set", "factoryRun.callers.reviewers={homelab}")
+_REVIEWER_OFF = (
+    "--set",
+    "factoryRun.callers.reviewers=null",
+    "--set",
+    "v2.factoryRun.allowedAtespaces={factory-r-homelab}",
+)
 
 
-# Without _REVIEWER_ON the flavour itself admits the reviewer atespace, which
-# deploy/values.yaml leaves out of callers.reviewers.
-@pytest.mark.parametrize("args", [(), _REVIEWER_ON])
+# With _REVIEWER_OFF the flavour itself admits the reviewer atespace.
+@pytest.mark.parametrize("args", [(), _REVIEWER_OFF])
 @pytest.mark.parametrize(
     ("endpoint", "message"),
     [
@@ -590,36 +594,74 @@ def test_v2_factory_run_route_is_off_by_chart_default() -> None:
         assert _factory_run_route(config) == {}, role
 
 
-def test_only_coders_get_the_v2_factory_run_route() -> None:
+def test_only_coders_and_reviewers_get_the_v2_factory_run_route() -> None:
     docs = _render("clusterDomain=homelab.local")
     server = _one(docs, "Deployment", "factory-run", "factory")
     env = {
         e["name"]: e.get("value")
         for e in server["spec"]["template"]["spec"]["containers"][0]["env"]
     }
+    callers = ["factory-r-homelab", _REVIEW]
     route = {
         "factoryRunActorHost": "factory-run.factory.svc.homelab.local",
         "factoryRunAudience": env["ACTOR_JWT_AUDIENCE"],
-        "factoryRunAtespaces": ["factory-r-homelab"],
+        "factoryRunAtespaces": callers,
         "factoryObserveActorHost": "factory-observe.factory-discord.svc.homelab.local",
         "factoryObserveAudience": "factory-observe-repository",
-        "factoryObserveAtespaces": ["factory-r-homelab"],
+        "factoryObserveAtespaces": callers,
     }
-    assert "factory-r-homelab" in env["ACTOR_JWT_ATESPACES"].split(",")
+    assert set(callers) <= set(env["ACTOR_JWT_ATESPACES"].split(","))
     for role, config in _v2_worker_configs(docs).items():
         want = route if role in ("author-runner", "reviewer-runner") else {}
         assert _factory_run_route(config) == want, role
+        for key in ("factoryRunAtespaces", "factoryObserveAtespaces"):
+            assert not {"factory-intsec", "factory-r-homelab-evaluator"} & set(
+                config.get(key, [])
+            ), role
 
 
-def test_a_v2_coder_has_an_egress_rule_for_each_factory_run_endpoint() -> None:
+def test_a_v2_reviewer_gets_only_the_repository_reads() -> None:
+    docs = _render("clusterDomain=homelab.local")
+    reads = ["metrics", "alerts", "rollout_status", "k8s_get", "logs"]
+    # The whole entry: no ci_log, memory, factory_sql or factory_schema.
+    assert _factory_run_callers(docs)[_REVIEW] == {
+        "workers_ai": True,
+        "endpoints": [
+            {
+                "name": "observe",
+                "url": "http://factory-observe.factory-discord.svc.homelab.local:8080/repository/mcp",
+                "tools_allowlist": reads,
+                "auth": "forward_bearer",
+                "tools": [{"name": tool} for tool in reads],
+            }
+        ],
+    }
+
+    server = _one(docs, "Deployment", "factory-observe", "factory-discord")
+    env = {
+        e["name"]: e.get("value", "")
+        for e in server["spec"]["template"]["spec"]["containers"][0]["env"]
+    }
+    # factory-observe gives the reviewer the repository reads, and no list with
+    # more tools names it.
+    assert [
+        name
+        for name, value in env.items()
+        if name.endswith("_ATESPACES") and _REVIEW in value.split(",")
+    ] == ["OBSERVE_READ_ATESPACES"]
+    assert env["REPOSITORY_CI_LOG_ATESPACES"] == "factory-r-homelab"
+
+
+@pytest.mark.parametrize(
+    ("atespace", "runner"),
+    [("factory-r-homelab", "author-runner"), (_REVIEW, "reviewer-runner")],
+)
+def test_a_v2_caller_has_an_egress_rule_for_each_factory_run_endpoint(
+    atespace: str, runner: str
+) -> None:
     docs = _render()
-    catalog = yaml.safe_load(
-        _one(docs, "ConfigMap", "factory-run-catalog", "factory")["data"][
-            "catalog.yaml"
-        ]
-    )
-    (endpoint,) = catalog["callers"]["factory-r-homelab"]["endpoints"]
-    config = _v2_worker_configs(docs)["author-runner"]
+    (endpoint,) = _factory_run_callers(docs)[atespace]["endpoints"]
+    config = _v2_worker_configs(docs)[runner]
     host = config["factoryObserveActorHost"]
     assert endpoint["url"] == f"http://{host}:8080/repository/mcp"
 
@@ -628,7 +670,7 @@ def test_a_v2_coder_has_an_egress_rule_for_each_factory_run_endpoint() -> None:
         e["name"]: e.get("value")
         for e in server["spec"]["template"]["spec"]["containers"][0]["env"]
     }
-    assert "factory-r-homelab" in env["OBSERVE_READ_ATESPACES"].split(",")
+    assert atespace in env["OBSERVE_READ_ATESPACES"].split(",")
     policy = _one(docs, "CiliumNetworkPolicy", "factory-observe", "factory-discord")
     (ingress,) = policy["spec"]["ingress"]
     assert {
@@ -640,13 +682,13 @@ def test_a_v2_coder_has_an_egress_rule_for_each_factory_run_endpoint() -> None:
     assert ingress["toPorts"] == [{"ports": [{"port": "8080", "protocol": "TCP"}]}]
 
 
-def test_a_v2_coder_without_repository_reads_gets_only_factory_run() -> None:
+def test_v2_callers_without_repository_reads_get_only_factory_run() -> None:
     docs = _render("observe.enabled=false", "clusterDomain=homelab.local")
     config = _v2_worker_configs(docs)["author-runner"]
     assert _factory_run_route(config) == {
         "factoryRunActorHost": "factory-run.factory.svc.homelab.local",
         "factoryRunAudience": "factory-run",
-        "factoryRunAtespaces": ["factory-r-homelab"],
+        "factoryRunAtespaces": ["factory-r-homelab", _REVIEW],
     }
 
 
@@ -719,10 +761,7 @@ def test_the_egress_gateway_reaches_the_code_mode_servers(
     [
         ("factoryRun.enabled=false", "v2.factoryRun.enabled requires"),
         ("v2.factoryRun.allowedAtespaces=null", "allowedAtespaces is empty"),
-        (
-            "v2.factoryRun.allowedAtespaces={factory-r-homelab,factory-r-homelab-review}",
-            "no entry in the factory-run catalog",
-        ),
+        ("factoryRun.callers.reviewers=null", "no entry in the factory-run catalog"),
         # The catalog has an entry for factory-intsec, and its turns get no route.
         (
             "v2.factoryRun.allowedAtespaces={factory-intsec}",

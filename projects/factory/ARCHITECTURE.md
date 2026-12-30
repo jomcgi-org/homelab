@@ -189,9 +189,9 @@ Each actor reaches `factory-artifacts` for its inputs and results. Each actor
 except an evaluator also reaches `factory-broker` for model calls. The deploy
 values open more hosts for named atespaces: `session-mesh` (`v2.sessionMesh`),
 the Bazel session server `factory-bazel-remote` (`v2.remoteExec`), and
-`factory-run` and `factory-observe` for the coder (`v2.factoryRun`). The gateway
-refuses each other host. The sections below name the services that a turn does
-not reach yet.
+`factory-run` and `factory-observe` for the coder and the reviewer
+(`v2.factoryRun`). The gateway refuses each other host. The sections below name
+the services that a turn does not reach yet.
 
 ### Checks in a turn
 
@@ -215,27 +215,31 @@ format stage, the lint stage and the Bazel tests for a coder's change
 ### Read tools for agents
 
 `factory-observe` and `factory-run` are live and serve MCP tools. The deploy
-values give the turns of the coder atespace `factory-r-homelab` a route to
-`factory-run` and to `/repository/mcp` of `factory-observe` (`v2.factoryRun`).
-Thus `find_tools`, `run` and `call` work with the observe tools. An experiment
-explorer uses the same atespace, so it gets the same routes. The other routes of the factory turns (HOME-2512)
-and of Bosun (HOME-2501) do not exist yet.
+values give the turns of the atespaces `factory-r-homelab` (coder) and
+`factory-r-homelab-review` (reviewer) a route to `factory-run` and to
+`/repository/mcp` of `factory-observe` (`v2.factoryRun`). Thus `find_tools`,
+`run` and `call` work with the observe tools. An experiment explorer uses the
+atespace of the coder, so it gets the same routes. The other routes of the
+factory turns (HOME-2512) and of Bosun (HOME-2501) do not exist yet.
 
 ```mermaid
 flowchart LR
-  cli["Coder CLI: placeholder"] -->|"POST /mcp"| gate["atenet-egress"]
+  cli["Coder or reviewer CLI: placeholder"] -->|"POST /mcp"| gate["atenet-egress"]
   gate -->|"actor JWT, audience factory-run"| run["factory-run"]
   run -->|"one child for each script"| child["code-runner child"]
   child -->|"allowed models"| ai["Workers AI"]
   child -->|"POST /repository/mcp"| gate2["atenet-egress"]
-  gate2 -->|"actor JWT of the coder, audience factory-observe-repository"| obs["factory-observe"]
+  gate2 -->|"actor JWT of the caller, audience factory-observe-repository"| obs["factory-observe"]
 ```
 
-- **Runner.** `author-runner` puts `FACTORY_RUN_URL` in the assignment and adds
-  the rules for `factory-run` and `factory-observe` to the actor's egress policy
-  (`HOME-2512-1`).
+- **Runner.** `author-runner` or `reviewer-runner` puts `FACTORY_RUN_URL` in the
+  assignment and adds the rules for `factory-run` and `factory-observe` to the
+  actor's egress policy (`HOME-2512-1`).
   `turn-agent` then registers the MCP server in Claude Code or Codex. A seed
   with an older `turn-agent` ignores the URL.
+- **Reviewer.** A Claude reviewer loads only the MCP config that `turn-agent`
+  writes, and keeps the limits in [REVIEW.md](REVIEW.md) ("Reviewer isolation").
+  An MCP call never counts as a `Read` for the coverage (`FACT-10`).
 - **Observe tools.** A child inherits only the MCP rules of its caller's egress
   policy. It connects to each endpoint in the catalog of its caller before it
   starts a script, so one endpoint without a rule stops each `run`. The chart
@@ -254,7 +258,7 @@ The chart admits these callers by the atespace in their actor JWT:
 | Coder, reviewer | `factory-observe`, `/repository/mcp` | `metrics`, `alerts`, `rollout_status`, `k8s_get` and `logs`. The coder also gets `ci_log` |
 | Planner | `factory-observe`, `/mcp` | `factory_schema` and `factory_sql`, with the login `factory_reader` |
 | Two Discord atespaces | `factory-observe`, `/mcp` | The tools above and `triage`. `factory_sql` uses the login `bosun_reader` or `bosun_gloves_reader` |
-| Coder, planner, two Discord atespaces and four pass atespaces | `factory-run` | `find_tools`, `run` and `call`. A script gets the MCP rights of its caller, and the last six callers have none |
+| Coder, reviewer, planner, two Discord atespaces and four pass atespaces | `factory-run` | `find_tools`, `run` and `call`. A script gets the MCP rights of its caller, and the last six callers have none |
 
 - **`/eval` of `factory-run`.** Bosun's bridge sends the scripts of `code_run`
   to `POST /eval` with a ServiceAccount token. Each script runs in a
@@ -331,7 +335,7 @@ flowchart LR
 
 Joe decided that every factory agent gets this route
 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666),
-HOME-1458). Only the turns of the coder atespace have it
+HOME-1458). Only the turns of the coder and reviewer atespaces have it
 ([route](#read-tools-for-agents)). HOME-2512 covers the other turns.
 
 ### Memory

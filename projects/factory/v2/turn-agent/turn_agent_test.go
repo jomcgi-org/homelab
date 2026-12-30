@@ -1317,6 +1317,32 @@ func TestStreamAccumulatorParsesCodexArgumentsPaths(t *testing.T) {
 	}
 }
 
+// Only a tool that opens a file of the workspace counts for the coverage. An MCP
+// call can name a changed file in its arguments (FACT-10).
+func TestMCPCallsDoNotCountForCoverage(t *testing.T) {
+	a := &Assignment{Role: "reviewer", CLI: "claude", TargetFiles: []string{"a.go"}}
+	const (
+		call = `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c1","name":"mcp__factory-run__call","input":{"tool":"metrics","path":"/workspace/a.go","file_path":"/workspace/a.go","paths":["/workspace/a.go"]}}]}}`
+		read = `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"r1","name":"Read","input":{"file_path":"/workspace/a.go"}}]}}`
+	)
+	for _, tc := range []struct {
+		name, status string
+		lines        []string
+	}{
+		{"only an MCP call", "blind", []string{call}},
+		{"an MCP call and a Read", "complete", []string{call, read}},
+	} {
+		acc := newStreamAccumulator(a)
+		for _, line := range tc.lines {
+			acc.ConsumeLine([]byte(line))
+		}
+		cov := buildCoverageReport(a, &ExecResult{InspectedFiles: acc.SortedInspectedFiles(), ToolsExecuted: acc.SortedToolsExecuted()}, "/workspace")
+		if cov.Status != tc.status || !slices.Contains(cov.ToolsExecuted, "mcp__factory-run__call") {
+			t.Errorf("%s: coverage = %+v, want status %s", tc.name, cov, tc.status)
+		}
+	}
+}
+
 func TestInitWorkspaceFromShallowBaseBundle(t *testing.T) {
 	ctx := context.Background()
 	originDir := t.TempDir()
