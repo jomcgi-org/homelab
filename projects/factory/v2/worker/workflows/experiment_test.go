@@ -273,6 +273,7 @@ func (x *expWorld) start(in workflows.ExperimentInput) error {
 			x.broken("the replay turn %s does not name its account", turnID)
 		}
 		x.meter.Spend(x.path()+"/replay=eval", units)
+		x.lab.Artifacts.Settle(turnID, units)
 		x.spent += units
 		x.replays += units
 	}
@@ -838,6 +839,54 @@ func TestExperimentReplaysWithALiveModel(t *testing.T) {
 		res := x.finish(t, replay, workflows.ExperimentBudget)
 		if x.replays > 1500 || res.Trials != 0 {
 			t.Fatalf("result = %+v, replays used %d units", res, x.replays)
+		}
+	})
+	t.Run("the account has no answer", func(t *testing.T) {
+		x := newExpWorld(t, experimenttest.ReplayContract()...)
+		reads, told := 0, false
+		x.play = func(explorer string, nth int, prompt string) *move {
+			told = told || strings.Contains(prompt, "cannot read the replay account")
+			x.meter.Read = func(path string) error {
+				if !strings.HasSuffix(path, "/replay=eval") {
+					return nil
+				}
+				reads++
+				return temporal.NewNonRetryableApplicationError("no such reader", "Refused", nil)
+			}
+			return better(explorer, nth, prompt)
+		}
+		res := x.finish(t, replay, workflows.ExperimentEvaluatorFailed)
+		if res.Trials != 0 || x.started["RunTrial"] != 0 || reads != 3 || !told {
+			t.Fatalf("result = %+v, %d trials started, %d reads, the explorer knows: %t", res, x.started["RunTrial"], reads, told)
+		}
+	})
+	t.Run("a stop during the read of the account", func(t *testing.T) {
+		x := newExpWorld(t, experimenttest.ReplayContract()...)
+		reading, delayed := false, false
+		x.play = func(explorer string, nth int, prompt string) *move {
+			x.meter.Read = func(path string) error {
+				reading = strings.HasSuffix(path, "/replay=eval")
+				return nil
+			}
+			return better(explorer, nth, prompt)
+		}
+		around := x.around
+		x.around = func(ctx context.Context, info *activity.Info, body func(context.Context) (any, error)) (any, error) {
+			out, err := around(ctx, info, body)
+			if !reading || delayed || info.ActivityType.Name != "GetExperimentBudgetBalance" {
+				return out, err
+			}
+			delayed = true
+			token := info.TaskToken
+			x.at(time.Minute, func() {
+				x.env.SignalWorkflow(workflows.SignalExperimentStop, workflows.ExperimentStopSignal{RequestedBy: "joe", Reason: "stop"})
+			})
+			x.after(5*time.Minute, func() { _ = x.env.CompleteActivity(token, out, err) })
+			return nil, activity.ErrResultPending
+		}
+		res := x.finish(t, replay, workflows.ExperimentStopped)
+		if !delayed || res.Trials != 0 || x.started["RunTrial"] != 0 {
+			t.Fatalf("result = %+v, %d trials started, delayed: %t", res, x.started["RunTrial"], delayed)
 		}
 	})
 	t.Run("no replay template", func(t *testing.T) {

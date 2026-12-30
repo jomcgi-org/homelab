@@ -565,13 +565,13 @@ invariants:
   test: //projects/factory/v2/turn-agent:turn-agent_isolate_test
   state: live
 - id: HOME-2829-3
-  statement: The cost of a live replay comes only from the balance of its own capped account in broker-meter. A metric that the actor prints cannot set it, and an arm without a charge gives no decision.
+  statement: The cost of a live replay comes only from the settled spend in the grant of its own turn, which broker-meter writes in the transaction that debits the capped replay account. A metric that the actor prints cannot set it. An arm without a charge, or with an open or uncertain call, gives no decision.
   mechanism:
   - projects/factory/v2/worker/experiment/replay.go
   test: //projects/factory/v2/worker/experiment:experiment_test
   state: live
 - id: HOME-2829-4
-  statement: The gate mode of the reviewer eval passes only when the check fails for each known defect and a blocking finding matches the rubric of that defect. It never asks a person, and a missing or incomplete review gives no metric.
+  statement: The gate mode of the reviewer eval passes only when the check fails for each known defect and a blocking finding matches the rubric of that defect. The finding with the match must itself block. It never asks a person, and a missing or incomplete review, or one with two findings of the same ID, gives no metric.
   mechanism:
   - projects/factory/reviewer/eval/score.py
   test: //projects/factory/reviewer/eval:score_test

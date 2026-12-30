@@ -22,7 +22,7 @@ import (
 
 const (
 	evaluatorHeartbeat = 10 * time.Second
-	// meterSettle is the time between two equal reads of the replay account.
+	// meterSettle is the time between two reads of the grant of a replay.
 	meterSettle = 5 * time.Second
 )
 

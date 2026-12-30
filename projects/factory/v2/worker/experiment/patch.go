@@ -86,8 +86,9 @@ type Activities struct {
 	Ledger    Ledger                        // the contract, the log and the best commits
 	Author    *author.AuthorApplyActivities // builds the baseline bundle and publishes
 	Budget    BudgetReader                  // broker-meter, which measures a replay
-	// MeterSettle is the wait between two reads of the meter after a replay. The
-	// broker can settle the last call after the turn ends. Zero reads one time.
+	// MeterSettle is the wait between two reads of the grant after a replay. The
+	// broker can settle the last call after the turn ends. Zero accepts the first
+	// grant without an open call.
 	MeterSettle time.Duration
 }
 

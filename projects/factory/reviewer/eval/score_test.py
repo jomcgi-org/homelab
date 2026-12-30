@@ -542,9 +542,10 @@ def test_committed_rubrics_find_their_defect_and_no_other():
     assert defects.keys() == FINDINGS.keys()
     for key, case in defects.items():
         for named in FINDINGS[key][0]:
-            assert (
-                score.match_finding_rubric(case, [named], rubrics[key]) == named["id"]
-            ), (key, named["id"])
+            assert score.match_finding_rubric(case, [named], rubrics[key]) is named, (
+                key,
+                named["id"],
+            )
         others = FINDINGS[key][1] + [
             f for other in FINDINGS if other != key for f in FINDINGS[other][0]
         ]
@@ -558,7 +559,7 @@ def test_rubric_prefers_a_blocking_finding():
     score, cases, rubrics = committed()
     key = "8280-home-317"
     case = next(c for c in cases if score.case_key(c) == key)
-    first = FINDINGS[key][0][0]
+    first = dict(FINDINGS[key][0][0])
     second = dict(first, id="second")
 
     def match(*blocking):
@@ -566,9 +567,14 @@ def test_rubric_prefers_a_blocking_finding():
             case, [first, second], rubrics[key], list(blocking)
         )
 
-    assert match("second") == "second"
-    assert match() == first["id"]
-    assert match("unrelated") == first["id"]
+    assert match("second") is second
+    assert match() is first
+    assert match("unrelated") is first
+    # The ID blocks, but this finding does not.
+    first["severity"] = "low"
+    assert match(first["id"], "second") is second
+    second["defer"] = True
+    assert match(first["id"], "second") is first
 
 
 def test_check_rubrics_rejects_incomplete_rubrics():
@@ -679,6 +685,54 @@ def test_gate_fails_for_a_defect_that_does_not_block(tmp_path):
         )
         assert result.returncode == 1, name
         assert "METRIC false_accepts=1\n" in result.stdout, name
+
+
+def test_gate_needs_the_matching_finding_itself_to_block(tmp_path):
+    score, cases, _ = committed()
+    head = next(c["head"] for c in cases if c["pr"] == 8280)
+    named = FINDINGS["8280-home-317"][0][0]
+    for name, change in {"low": {"severity": "low"}, "defer": {"defer": True}}.items():
+        row = {"findings": [named | change], "blocking_ids": [named["id"]]}
+        result = run_gate(
+            tmp_path, gate_results(score, cases, lambda r, row=row: r[head].update(row))
+        )
+        assert result.returncode == 1, name
+        assert "METRIC false_accepts=1\n" in result.stdout, name
+
+
+def test_two_findings_with_one_id_give_no_score(tmp_path):
+    """A low finding must not get the credit of a blocking one with its ID."""
+    score, cases, _ = committed()
+    head = next(c["head"] for c in cases if c["pr"] == 8280)
+    named = FINDINGS["8280-home-317"][0][0] | {"severity": "low"}
+    other = finding(named["id"], "README.md", "A typo", "One word is wrong.")
+    long = named["id"] + "x" * 100
+    pairs = {
+        "low first": [named, other],
+        "low last": [other, named],
+        "space": [named, other | {"id": f" {named['id']} "}],
+        "cut to one ID": [named | {"id": long + "a"}, other | {"id": long + "b"}],
+    }
+    for name, findings in pairs.items():
+        row = {"findings": findings, "blocking_ids": [f["id"] for f in findings]}
+        results = gate_results(score, cases, lambda r, row=row: r[head].update(row))
+        result = run_gate(tmp_path, results)
+        assert result.returncode == 1, name
+        assert "incomplete replay: two findings have the ID" in result.stderr, name
+        assert "METRIC" not in result.stdout, name
+    # The rule is the same without the gate, where a person made the match.
+    results = _build_fixture_results(cases, "scored")
+    key = next(k for k in results if k.startswith(head))
+    results[key]["findings"] *= 2
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps(results))
+    result = subprocess.run(
+        [sys.executable, Path(__file__).with_name("score.py"), path],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert "two findings have the ID" in result.stderr
 
 
 def test_gate_ignores_a_saved_match(tmp_path):

@@ -22,16 +22,12 @@ type account struct {
 	reads int
 	want  author.ExperimentBudget
 	err   error
-	late  []uint64 // charges that come between two reads
 }
 
 func (a *account) GetExperimentBudgetBalance(_ context.Context, in author.ExperimentBudget) (author.BudgetBalance, error) {
 	a.reads++
 	if in != a.want {
 		return author.BudgetBalance{}, errors.New("another account")
-	}
-	if len(a.late) > 0 {
-		a.used, a.late = a.used+a.late[0], a.late[1:]
 	}
 	return author.BudgetBalance{UsedUnits: a.used}, a.err
 }
@@ -51,6 +47,7 @@ type replayWorld struct {
 	*loop
 	meter *account
 	zone  *replays
+	reads int // of the grants
 }
 
 func newReplay(t *testing.T) *replayWorld {
@@ -61,7 +58,10 @@ func newReplay(t *testing.T) *replayWorld {
 		meter: &account{want: author.ExperimentBudget{Pool: author.PerfPool, IssueKey: "HOME-100", RunID: "HOME-100-abc", Replay: true}},
 		zone:  &replays{Lab: lab},
 	}
-	lab.Charge = func(_ string, units uint64) { w.meter.used += units }
+	lab.Charge = func(turnID string, units uint64) {
+		w.meter.used += units
+		lab.Artifacts.Settle(turnID, units)
+	}
 	w.acts = lab.Activities(&author.AuthorApplyActivities{PushGuard: w.github, GitHub: w.github})
 	w.acts.Runner, w.acts.Budget = w.zone, w.meter
 	w.ref = experiment.Ref{ExpID: "HOME-100-abc", IssueKey: experimenttest.IssueKey, ContractPath: experimenttest.ContractPath}
@@ -130,14 +130,33 @@ func TestReplayFailsClosed(t *testing.T) {
 		kind string
 		want string
 	}{
-		"no charge": {func(w *replayWorld) { w.Charge = func(string, uint64) {} }, experiment.EvaluatorTurnFailed, "has no charge"},
-		"no meter":  {func(w *replayWorld) { w.acts.Budget = nil }, experiment.InvalidEvaluation, "reader of broker-meter"},
+		"no charge":            {func(w *replayWorld) { w.Charge = func(string, uint64) {} }, experiment.EvaluatorTurnFailed, "has no charge"},
+		"another account pays": {func(w *replayWorld) { w.Charge = w.Artifacts.Settle }, experiment.EvaluatorTurnFailed, "the replay account used 0 units"},
+		"no meter":             {func(w *replayWorld) { w.acts.Budget = nil }, experiment.InvalidEvaluation, "reader of broker-meter"},
+		"no reader of the grant": {func(w *replayWorld) {
+			w.acts.Artifacts = struct{ author.AuthorArtifactsStore }{w.Artifacts}
+		}, experiment.InvalidEvaluation, "reader of its grant"},
 		"an outage of the meter": {
 			func(w *replayWorld) { w.meter.err = errors.New("no route") }, "", "no route",
 		},
-		"a cost that never settles": {func(w *replayWorld) {
-			w.acts.MeterSettle, w.meter.late = time.Millisecond, slices.Repeat([]uint64{1}, 100)
-		}, "", "still changes"},
+		// The balance has the hold, so each read of it is the same.
+		"an open call": {func(w *replayWorld) {
+			w.acts.MeterSettle = time.Millisecond
+			w.Artifacts.ReadGrant = func(_ string, g *author.TurnGrant) { g.ActiveCalls, g.ReservedSpendMicros = 1, 50 }
+		}, experiment.EvaluatorTurnFailed, "1 open calls and 50 held"},
+		"an uncertain call": {func(w *replayWorld) {
+			w.Artifacts.ReadGrant = func(_ string, g *author.TurnGrant) { g.ReservedSpendMicros = 50 }
+		}, experiment.EvaluatorTurnFailed, "0 open calls and 50 held"},
+		"an open call without an estimate": {func(w *replayWorld) {
+			w.Artifacts.ReadGrant = func(_ string, g *author.TurnGrant) { g.ActiveCalls = 1 }
+		}, experiment.EvaluatorTurnFailed, "is not settled"},
+		"a cost that never stops": {func(w *replayWorld) {
+			w.acts.MeterSettle = time.Millisecond
+			w.Artifacts.ReadGrant = func(turnID string, g *author.TurnGrant) {
+				w.reads++
+				g.SettledSpendMicros += int64(w.reads)
+			}
+		}, experiment.EvaluatorTurnFailed, "is not settled"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newReplay(t)
@@ -145,6 +164,11 @@ func TestReplayFailsClosed(t *testing.T) {
 			res, err := w.baseline()
 			if err == nil || !strings.Contains(err.Error(), tc.want) || (tc.kind != "" && errorType(err) != tc.kind) {
 				t.Fatalf("baseline = %+v, %v", res, err)
+			}
+			for name := range w.Objects {
+				if strings.Contains(name, "/meter-") {
+					t.Errorf("the ledger keeps %s", name)
+				}
 			}
 		})
 	}
@@ -154,8 +178,8 @@ func TestReplayFailsClosed(t *testing.T) {
 	}
 }
 
-// The balance before a turn stays in the ledger. The next attempt gets the result
-// of the turn that ran, and must not lose its cost.
+// The next attempt gets the result of the turn that ran, and must not lose its
+// cost. The ledger keeps each confirmed cost.
 func TestReplayKeepsItsCostAcrossAttempts(t *testing.T) {
 	w := newReplay(t)
 	fail := true
@@ -181,16 +205,46 @@ func TestReplayKeepsItsCostAcrossAttempts(t *testing.T) {
 	}
 }
 
-// The broker can settle the last call after the end of the turn.
-func TestReplayWaitsForTheLastCharge(t *testing.T) {
+// The broker can settle the last call after the end of the turn, and can then
+// charge what the call cost above its estimate. Each arm gets its own cost: a hold
+// of one turn never reaches the next one.
+func TestReplayWaitsForTheSettlement(t *testing.T) {
+	const hold, estimate, late = 5000, 60, 8
 	w := newReplay(t)
 	w.acts.MeterSettle = time.Millisecond
-	charge := w.Charge
+	charge, reads := w.Charge, map[string]int{}
 	w.Charge = func(turnID string, units uint64) {
-		charge(turnID, units-8)
-		w.meter.late = []uint64{0, 8}
+		charge(turnID, units)
+		w.meter.used += hold
 	}
-	if res, err := w.baseline(); err != nil || res.Metrics["speed"] != 100 {
+	w.Artifacts.ReadGrant = func(turnID string, g *author.TurnGrant) {
+		if g.SettledSpendMicros == 0 || strings.Contains(turnID, "-gate1.") {
+			return
+		}
+		switch reads[turnID]++; reads[turnID] {
+		case 1, 2: // the call is open
+			g.ActiveCalls, g.ReservedSpendMicros, g.SettledSpendMicros = 1, hold, g.SettledSpendMicros-estimate-late
+		case 3: // the estimate is settled, and the rest is not reserved yet
+			g.SettledSpendMicros -= late
+			w.meter.used -= hold
+		}
+	}
+	res, err := w.baseline()
+	if err != nil || res.Metrics["speed"] != 100 {
 		t.Fatalf("baseline = %+v, %v", res, err)
+	}
+	var stored []string
+	for name, raw := range w.Objects {
+		if strings.Contains(name, "/meter-") {
+			stored = append(stored, string(raw))
+		}
+	}
+	if want := slices.Repeat([]string{`{"settled_spend_micros":400}`}, 2); !slices.Equal(stored, want) {
+		t.Fatalf("the ledger has %v, want %v", stored, want)
+	}
+	for turnID, n := range reads {
+		if n != 5 {
+			t.Errorf("%d reads of the grant of %s, want 5", n, turnID)
+		}
 	}
 }

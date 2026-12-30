@@ -82,7 +82,8 @@ sessionMesh:
 # The Bazel session server for actors (projects/home-cluster/platform/substrate/
 # scaleset-bridge). The egress policy of an actor in allowedAtespaces opens it with
 # an actor JWT for this audience. The bridge itself does not call it.
-# factory-intsec and factory-r-homelab-evaluator are never allowed.
+# factory-intsec, factory-r-homelab-evaluator and factory-r-homelab-replay-evaluator
+# are never allowed.
 remoteExec:
   enabled: false
   host: factory-bazel-remote-ate-ci-runner.ate-system.svc

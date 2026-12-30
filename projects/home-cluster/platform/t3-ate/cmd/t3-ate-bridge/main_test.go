@@ -83,6 +83,7 @@ func TestRemoteExecFlagsFailClosed(t *testing.T) {
 		"highest port":      {[]string{host, audience, atespaces, "--remote-exec-port=65535"}, ""},
 		"intsec":            {[]string{host, audience, "--remote-exec-atespaces=factory-r-homelab, factory-intsec "}, "forbids factory-intsec"},
 		"evaluator":         {[]string{host, audience, "--remote-exec-atespaces=factory-r-homelab-evaluator"}, "forbids factory-r-homelab-evaluator"},
+		"replay evaluator":  {[]string{host, audience, "--remote-exec-atespaces=factory-r-homelab-replay-evaluator"}, "forbids factory-r-homelab-replay-evaluator"},
 		"intsec, no host":   {[]string{"--remote-exec-atespaces=factory-intsec"}, "forbids factory-intsec"},
 		"no host":           {[]string{audience, atespaces}, "requires"},
 		"no audience":       {[]string{host, "--remote-exec-audience= ", atespaces}, "requires"},
