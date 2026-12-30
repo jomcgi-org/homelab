@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	commonpb "go.temporal.io/api/common/v1"
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/converter"
@@ -74,6 +75,7 @@ const (
 // actor is gone ("fails"), or it takes too long ("hangs"). Or the provider is out
 // of quota ("shed"), and that is no turn without a report.
 type worldTurn struct {
+	goal    bool     // a private goal turn on its own grant
 	head    string   // the PR's head at the start of the turn
 	targets []string // the files that the assignment names
 	input   string   // what the prompt says about the head, the body and the comments
@@ -104,7 +106,8 @@ type worldFile struct {
 type worldRead struct {
 	head                   string
 	label, approved, green bool
-	turn                   *worldTurn // the turn whose report it has
+	turn                   *worldTurn // the code review
+	goal                   *worldTurn // the verdicts of the private turn
 }
 
 // reviewWorld is what pr_review.tla models outside a run: one PR on GitHub, its
@@ -145,6 +148,15 @@ type reviewWorld struct {
 	hooks   int
 	unheard bool      // a webhook got lost after the run's last read
 	heard   time.Time // when the run got its last signal
+
+	// The branch of a factory PR names HOME-4000. The tracker has no
+	// webhook. An edit can change a goal while the run waits or works.
+	factoryPR bool
+	issue     *review.GoalIssue
+	goalModel func(turn int) string
+	goals     int
+	lines     []review.LineComment
+	public    []string // all writes, including comments that a later write replaces
 
 	// factory-artifacts: the stored reviews by their basis.
 	saved map[string][]byte
@@ -204,6 +216,7 @@ func newReviewWorld(t testing.TB) *reviewWorld {
 		turns: map[string]*worldTurn{}, truth: map[string]*worldTurn{}, tried: map[string][]time.Time{},
 		knows: map[string]bool{}, takes: worldTurnTime,
 	}
+	w.manifest = map[string]string{}
 	w.world.admit, w.world.freed = w.startTurn, w.stopTurn
 	w.world.begin, w.world.commit = w.assignTurn, w.startModel
 	w.world.schedules = w.schedule
@@ -430,7 +443,7 @@ func (w *reviewWorld) hasQuota() bool {
 
 // waitsForQuota says that the PR needs a turn, and that the broker has a warning.
 func (w *reviewWorld) waitsForQuota() bool {
-	return w.warned && !w.spare && w.state == "open" && w.truth[w.input()] == nil
+	return w.warned && !w.spare && w.state == "open" && (w.truth[w.input()] == nil || w.needsGoal() && w.truth[w.goalInput()] == nil)
 }
 
 func (w *reviewWorld) nextTick() time.Time { return w.now().Truncate(worldTick).Add(worldTick) }
@@ -453,6 +466,11 @@ func (w *reviewWorld) RoundTrip(req *http.Request) (*http.Response, error) {
 	rec := httptest.NewRecorder()
 	if req.Body == nil {
 		req.Body = http.NoBody
+	}
+	if req.Method != http.MethodGet && (req.URL.Host == "github" || req.URL.Host == "broker") {
+		raw, _ := io.ReadAll(req.Body)
+		w.public = append(w.public, string(raw))
+		req.Body = io.NopCloser(bytes.NewReader(raw))
 	}
 	w.mux.ServeHTTP(rec, req)
 	return rec.Result(), nil
@@ -487,6 +505,20 @@ func (w *reviewWorld) routes() *http.ServeMux {
 			_ = json.NewEncoder(rw).Encode(out)
 		})
 	}
+	serve("GET /projects/HOME/issues/4000", "tracker.issue", func(*http.Request) (any, error) {
+		if w.issue == nil {
+			return nil, httpStatus(http.StatusNotFound)
+		}
+		return w.issue, nil
+	})
+	serve("POST /lines", "broker.lines", func(req *http.Request) (any, error) {
+		var in struct{ Comments []review.LineComment }
+		if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
+			return nil, err
+		}
+		w.lines = append(w.lines, in.Comments...)
+		return obj{}, nil
+	})
 	repo := " /repos/" + worldOwner + "/" + worldRepo
 	serve("GET"+repo+"/pulls/{n}", "github.pr", w.getPR)
 	serve("GET"+repo+"/pulls", "github.pulls", func(*http.Request) (any, error) {
@@ -551,17 +583,21 @@ func (w *reviewWorld) verifyModel(req *http.Request) (any, error) {
 func (w *reviewWorld) getPR(*http.Request) (any, error) {
 	if w.read.head == "" {
 		w.read.head, w.read.label = w.head, w.label
-		w.unheard = w.unheard && w.act == "StageReviewInputs"
+		w.unheard = w.unheard && (w.act == "StageReviewInputs" || w.act == "StageGoalInputs")
 	}
 	w.knows[w.head] = true
 	labels := []obj{}
 	if w.label {
 		labels = append(labels, obj{"name": "hold"})
 	}
+	author := "homelab-coder[bot]"
+	if w.factoryPR {
+		author = "jomcgi-factory[bot]"
+	}
 	return obj{
 		"number": worldPRNumber, "title": "feat: replay", "body": fmt.Sprintf("body %d.", w.body),
 		"state": map[bool]string{true: "closed", false: "open"}[w.state == "closed"], "draft": w.state == "draft",
-		"user":   obj{"login": "homelab-coder[bot]", "type": "Bot"},
+		"user":   obj{"login": author, "type": "Bot"},
 		"base":   obj{"ref": "main", "sha": worldSHA("main")},
 		"head":   obj{"ref": worldBranch, "sha": w.head, "repo": obj{"full_name": worldOwner + "/" + worldRepo}},
 		"labels": labels, "updated_at": w.updated,
@@ -698,11 +734,14 @@ func (w *reviewWorld) postCheck(req *http.Request) (any, error) {
 	if t := w.read.turn; t != nil {
 		truth = w.truth[t.input]
 	}
+	if passes && w.needsGoal() && (w.read.goal == nil || w.read.goal.input != w.goalInput() || !w.read.goal.clean() || w.read.goal.blind) {
+		w.broken("PassIsEarned: a pass without a complete goal review of this input")
+	}
 	held := (w.read.label || w.weak[run.HeadSHA] != "") && !w.read.approved
 	switch {
 	case passes && (truth == nil || !truth.clean() || truth.blind || held || !w.read.green):
 		w.broken("PassIsEarned: the check passes, and its reads do not allow it (held: %t, green: %t, review: %+v)", held, w.read.green, truth)
-	case review.CheckVerdict(&run) == review.VerdictChangesRequested && (truth == nil || truth.clean()):
+	case review.CheckVerdict(&run) == review.VerdictChangesRequested && (truth == nil || truth.clean()) && !w.goalBlocks():
 		w.broken("ChangesHaveDefect: the check asks for changes, and the review has no finding")
 	}
 	return obj{"id": run.ID}, nil
@@ -732,15 +771,20 @@ func (w *reviewWorld) getBlob(req *http.Request) (any, error) {
 	if !ok {
 		return nil, httpStatus(http.StatusNotFound)
 	}
-	w.read.turn = w.turns[turn]
+	t := w.turns[turn]
+	if t.goal {
+		w.read.goal = t
+	} else {
+		w.read.turn = t
+	}
 	// The coverage is the last file of a bundle, so the run knows then if the
 	// turn gave a report. The manifest says that the model ended with an error.
 	switch last := name == "coverage.json"; {
-	case w.read.turn.result == "shed":
-	case last && w.read.turn.reviewed():
-		w.accepts(w.read.turn)
-	case last || w.read.turn.result == "exits":
-		w.gaveNoReport(w.read.turn)
+	case t.result == "shed":
+	case last && t.reviewed():
+		w.accepts(t)
+	case last || t.result == "exits":
+		w.gaveNoReport(t)
 	}
 	return data, nil
 }
@@ -777,6 +821,10 @@ func (w *reviewWorld) startTurn(in activities.AcquireReviewSlotInput) {
 
 func (w *reviewWorld) assignTurn(in activities.ReserveGrantInput) {
 	t := w.turns[in.TurnID]
+	t.goal = strings.HasSuffix(in.TurnID, "-goal")
+	if in.Role != "reviewer" || in.Atespace != "factory-r-homelab-review" || in.Assignment.Prompt != "" {
+		w.broken("the reviewer needs a staged prompt and its own role and atespace")
+	}
 	t.targets, t.codex = in.Assignment.TargetFiles, in.Assignment.CLI == "codex"
 	w.seeds = append(w.seeds, in.ActorTemplate)
 	if want := map[bool]string{false: "model", true: "codex-model"}[t.codex]; in.Assignment.Model != want || !slices.Equal(in.ModelAllowlist, []string{want}) {
@@ -817,18 +865,60 @@ func (w *reviewWorld) input() string {
 	return strings.Join(parts, " ")
 }
 
+// The fake tracker has one plain list, no list, or a malformed list.
+const worldPrivate = "HOME-9853271"
+const worldList = "Done when\n- " + worldPrivate + "\n- The tests pass."
+
+func (w *reviewWorld) linkGoal() {
+	w.factoryPR = true
+	w.issue = &review.GoalIssue{Key: "HOME-4000", ID: 4000, Title: "Private " + worldPrivate, Description: worldList}
+}
+
+func (w *reviewWorld) needsGoal() bool {
+	return w.factoryPR && w.issue != nil && strings.HasPrefix(w.issue.Description, worldList)
+}
+
+func (w *reviewWorld) goalInput() string {
+	return fmt.Sprintf("goal %s %d %s", w.head, w.body, w.issue.Description)
+}
+
+func (w *reviewWorld) goalBlocks() bool {
+	if !w.factoryPR {
+		return false
+	}
+	if !w.needsGoal() {
+		return w.issue == nil || strings.Contains(w.issue.Description, "Done when")
+	}
+	t := w.truth[w.goalInput()]
+	return t != nil && !t.clean()
+}
+
 // startModel starts one paid turn.
 func (w *reviewWorld) startModel(id string) error {
 	t := w.turns[id]
-	t.input = strings.Join(worldInputRE.FindAllString(string(w.blob["inputs/"+id+"/prompt.md"]), -1), " ")
+	prompt := string(w.blob["inputs/"+id+"/prompt.md"])
 	t.result = "clean"
-	if w.models++; w.model != nil {
-		t.result = w.model(w.models)
+	if t.goal {
+		if !strings.HasPrefix(prompt, "# Goal check") || !strings.Contains(prompt, worldPrivate) {
+			w.broken("the goal prompt lacks the private issue")
+		}
+		t.input = w.goalInput()
+		if w.goals++; w.goalModel != nil {
+			t.result = w.goalModel(w.goals)
+		}
+	} else {
+		if strings.Contains(prompt, worldPrivate) || strings.Contains(prompt, "HOME-4000:goal:") {
+			w.broken("the code review received goal data")
+		}
+		t.input = strings.Join(worldInputRE.FindAllString(prompt, -1), " ")
+		if w.models++; w.model != nil {
+			t.result = w.model(w.models)
+		}
 	}
 	if !t.codex && !w.hasQuota() {
 		t.result = "shed"
 	}
-	w.note("model: turn %d starts, and it ends with %q", w.models, t.result)
+	w.note("model: %s starts, and it ends with %q", id, t.result)
 	if !w.green[t.head] {
 		w.broken("ChecksFirst: the model reviews %.7s, and CI did not pass it", t.head)
 	}
@@ -862,6 +952,9 @@ func (w *reviewWorld) schedule(ctx workflow.Context, name string) {
 
 // completed runs at the last end of an activity, and when the model starts.
 func (w *reviewWorld) completed(info *activity.Info, _ converter.EncodedValue, err error) {
+	if err != nil && strings.Contains(err.Error(), worldPrivate) {
+		w.t.Error("private text in Temporal activity error")
+	}
 	switch name := info.ActivityType.Name; {
 	case name == "AwaitTurnCommit" && errors.Is(err, activity.ErrResultPending):
 		w.turn = "works"
@@ -874,7 +967,7 @@ func (w *reviewWorld) completed(info *activity.Info, _ converter.EncodedValue, e
 // endTurn writes the bundle of a turn, or says why there is none.
 func (w *reviewWorld) endTurn(id string) error {
 	t := w.turns[id]
-	w.note("model: turn %d ends", w.models)
+	w.note("model: %s ends", id)
 	w.holdShows()
 	switch t.result {
 	case "fails":
@@ -940,6 +1033,18 @@ func (w *reviewWorld) endTurn(id string) error {
 	if t.result == "broken" {
 		text = []byte("No findings.")
 	}
+	if t.goal {
+		switch t.result {
+		case "clean":
+			text = []byte(`{"criteria":[{"criterion":1,"verdict":"met"},{"criterion":2,"verdict":"met"}]}`)
+		case "defects":
+			// A valid but unnamed follow-up is an unmet line. Only the
+			// service can write its public explanation.
+			text = []byte(`{"criteria":[{"criterion":1,"verdict":"not_met"},{"criterion":2,"verdict":"remaining","follow_up":"` + worldPrivate + `"}]}`)
+		default:
+			text = []byte("invalid answer " + worldPrivate)
+		}
+	}
 	manifest := review.TurnManifest{TurnID: id, HeadSHA: t.head, CLI: "claude"}
 	put := func(name string, data []byte) {
 		w.blob[id+"/"+name] = data
@@ -962,6 +1067,7 @@ func (w *reviewWorld) endTurn(id string) error {
 		put(f.name, w.json(f.body))
 	}
 	w.blob[id+"/manifest.json"] = w.json(manifest)
+	w.manifest[id] = fmt.Sprintf("%x", sha256.Sum256(w.blob[id+"/manifest.json"]))
 	return nil
 }
 
@@ -1030,7 +1136,7 @@ func (w *reviewWorld) play() {
 // run executes one run, also across ContinueAsNew.
 func (w *reviewWorld) run(sig workflows.PRHeadSignal) {
 	client := &http.Client{Transport: w}
-	github := &review.HTTPGitHubClient{BaseURL: "http://github", HTTPClient: client}
+	github := &review.HTTPGitHubClient{BaseURL: "http://github", LineCommentURL: "http://broker/lines", HTTPClient: client}
 	in := workflows.PRReviewInput{
 		Owner: worldOwner, Repo: worldRepo, PRNumber: worldPRNumber, HeadSHA: sig.HeadSHA, Closed: sig.Closed,
 		// The test environment gives each run the same ID. This keeps the IDs of
@@ -1041,6 +1147,9 @@ func (w *reviewWorld) run(sig workflows.PRHeadSignal) {
 	w.open, w.worked, w.news, w.knows = true, true, true, map[string]bool{sig.HeadSHA: true}
 	for {
 		env := w.newEnv(w.start)
+		if w.factoryPR {
+			env.SetDataConverter(converter.NewCodecDataConverter(converter.GetDefaultDataConverter(), privatePayloadCheck{w.t}))
+		}
 		env.RegisterWorkflow(workflows.PRReviewWorkflow)
 		// Without spare quota the calls are the ones of a worker without a fallback,
 		// so a seed keeps its trace.
@@ -1050,6 +1159,7 @@ func (w *reviewWorld) run(sig workflows.PRHeadSignal) {
 		}
 		env.RegisterActivity(&review.ReviewApplyActivities{
 			GitHubReader: github, GitHubWriter: github, Now: env.Now,
+			GoalTracker:   &review.HTTPGoalTracker{BaseURL: "http://tracker", HTTPClient: client},
 			Artifacts:     &review.HTTPArtifactsStore{BaseURL: "http://artifacts", HTTPClient: client},
 			ModelVerifier: &review.HTTPModelVerifier{Endpoint: "http://verifier/verify", HTTPClient: client},
 			ClaudeQuota:   w,
@@ -1174,6 +1284,11 @@ func (w *reviewWorld) settled(when string) {
 	if len(w.wire) > 0 || w.unheard || w.waitsForQuota() {
 		return
 	}
+	// CI can start again after a stored code review. The old check stays
+	// while the next goal turn waits for CI.
+	if w.state == "open" && !w.green[w.head] && w.needsGoal() && w.truth[w.goalInput()] == nil {
+		return
+	}
 	switch got, want := w.shows(), w.verdict(); {
 	case w.state == "closed" && w.open:
 		w.broken("IdleIsCurrent: %s, and the PR is closed", when)
@@ -1228,7 +1343,12 @@ func (w *reviewWorld) verdict() string {
 		return review.VerdictNoReport
 	case t == nil:
 		return "the review of " + w.input()
-	case !t.clean():
+	case w.needsGoal() && w.truth[w.goalInput()] == nil:
+		if len(w.tried[w.goalInput()]) >= worldTries {
+			return review.VerdictNoReport
+		}
+		return "a goal review"
+	case !t.clean() || w.goalBlocks():
 		return review.VerdictChangesRequested
 	case w.held():
 		return review.VerdictWaitingHumanGate
@@ -1236,4 +1356,21 @@ func (w *reviewWorld) verdict() string {
 		return review.VerdictWaitingCI
 	}
 	return review.VerdictApproved
+}
+
+// privatePayloadCheck inspects the encoded Temporal payloads, including
+// activity arguments and results, signals and continue-as-new state.
+type privatePayloadCheck struct{ t testing.TB }
+
+func (c privatePayloadCheck) Encode(payloads []*commonpb.Payload) ([]*commonpb.Payload, error) {
+	for _, p := range payloads {
+		if bytes.Contains(p.Data, []byte(worldPrivate)) {
+			c.t.Error("private issue or answer in a Temporal payload")
+		}
+	}
+	return payloads, nil
+}
+
+func (c privatePayloadCheck) Decode(payloads []*commonpb.Payload) ([]*commonpb.Payload, error) {
+	return c.Encode(payloads)
 }

@@ -1,4 +1,5 @@
 // invariant: FACT-10
+// invariant: HOME-2813-1
 package review
 
 import (
@@ -32,6 +33,17 @@ const (
 // gives for a turn without a complete report. The same turn never passes.
 const ErrorTypeTurnRejected = "TurnRejected"
 
+// ErrorTypeGoalRejected discards only the goal turn. A failed bundle can
+// contain private text even in a file name or a coverage error.
+const ErrorTypeGoalRejected = "GoalRejected"
+
+func rejectGoal(err error) error {
+	if IsOutage(err) {
+		return fmt.Errorf("%w: cannot read the goal bundle", errOutage)
+	}
+	return temporal.NewNonRetryableApplicationError("the goal turn gave no valid answer", ErrorTypeGoalRejected, nil, errors.Is(err, errQuotaRefused))
+}
+
 // errOutage marks the failure of a service, which says nothing about the turn.
 var errOutage = errors.New("service outage")
 
@@ -46,7 +58,7 @@ var refusedRE = regexp.MustCompile(`API Error: (?:Request rejected \()?429\b`)
 func QuotaRefused(err error) bool {
 	var appErr *temporal.ApplicationError
 	var refused bool
-	return errors.As(err, &appErr) && appErr.Type() == ErrorTypeTurnRejected && appErr.HasDetails() &&
+	return errors.As(err, &appErr) && (appErr.Type() == ErrorTypeTurnRejected || appErr.Type() == ErrorTypeGoalRejected) && appErr.HasDetails() &&
 		appErr.Details(&refused) == nil && refused
 }
 
@@ -331,6 +343,7 @@ func ParseReviewReport(text string) (ReviewReport, error) {
 	if strings.TrimSpace(report.Summary) == "" {
 		return ReviewReport{}, errors.New("the report has no summary")
 	}
+	report.Findings = slices.DeleteFunc(report.Findings, goalFinding)
 	for i := range report.Findings {
 		f := &report.Findings[i]
 		f.ID = strings.TrimSpace(f.ID)

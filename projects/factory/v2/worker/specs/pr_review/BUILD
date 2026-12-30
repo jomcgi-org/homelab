@@ -5,6 +5,8 @@ _ANCHORED_SRCS = [
     "//projects/factory/v2/worker:live_wiring.go",
     "//projects/factory/v2/worker/review:activities.go",
     "//projects/factory/v2/worker/review:clients.go",
+    "//projects/factory/v2/worker/review:goal.go",
+    "//projects/factory/v2/worker/review:goal_prompt.go",
     "//projects/factory/v2/worker/review:verify.go",
     "//projects/factory/v2/worker/workflows:pr_review.go",
 ]
@@ -24,6 +26,10 @@ tla_spec_tests(
         {
             "name": "pr_review_live_test",
             "cfg": "pr_review_live.cfg",
+        },
+        {
+            "name": "pr_review_goal_test",
+            "cfg": "pr_review_goal.cfg",
         },
         # Non-vacuity: TLC must pass a PR after a turn without a report, and its
         # merge group.
@@ -64,6 +70,7 @@ tla_spec_tests(
             ("forgets_turn", "ReviewedOnce"),
             ("unbounded_turns", "TurnsBounded"),
             ("skips_ci", "ChecksFirst"),
+            ("skips_goal", "PassIsEarned"),
             ("stale_head", "TurnKept"),
             ("leaks_slot", "SlotFreed"),
         ]

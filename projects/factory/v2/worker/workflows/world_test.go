@@ -70,14 +70,15 @@ type world struct {
 	// its name, with its state, and the functions that start and end a turn. A
 	// turn ends once. commit can return activity.ErrResultPending, and call
 	// turnEnds later. outcome has the outcome of each turn that did not succeed.
-	runner  any
-	grants  map[string]string
-	actors  map[string]string
-	begin   func(activities.ReserveGrantInput)
-	commit  func(turnID string) error
-	ends    map[string]error
-	outcome map[string]string
-	awaits  map[string][]byte // the task token of the activity that waits
+	runner   any
+	grants   map[string]string
+	actors   map[string]string
+	begin    func(activities.ReserveGrantInput)
+	commit   func(turnID string) error
+	ends     map[string]error
+	manifest map[string]string // the committed bundle digest, when the world writes a bundle
+	outcome  map[string]string
+	awaits   map[string][]byte // the task token of the activity that waits
 
 	// resident actors stay parked after a turn, and take the next request.
 	// requests has each request that got an answer, as "<actor>#<number>".
@@ -514,7 +515,7 @@ func (w *world) lifecycle() string {
 }
 
 func (w *world) committed(turnID string) activities.AwaitTurnCommitResult {
-	return activities.AwaitTurnCommitResult{TurnID: turnID, Committed: true, Outcome: cmp.Or(w.outcome[turnID], "succeeded")}
+	return activities.AwaitTurnCommitResult{TurnID: turnID, Committed: true, ManifestSHA256: w.manifest[turnID], Outcome: cmp.Or(w.outcome[turnID], "succeeded")}
 }
 
 // turnEnds is the end of a turn whose commit was pending.

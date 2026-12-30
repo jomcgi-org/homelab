@@ -365,6 +365,9 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 		w.RegisterActivity(runnerActs.ExecuteScheduledPass)
 	case roles.RoleReviewApply:
 		reviewActs := buildReviewApplyActivities(cfg)
+		if reviewActs.GoalTracker == nil {
+			slog.Warn("review-apply skips the goal check because the itsaplan URL is empty")
+		}
 		w.RegisterActivity(reviewActs)
 		w.RegisterActivity(runnerActs.ExecuteScheduledPass)
 	case roles.RoleIntsecApply:
@@ -761,7 +764,12 @@ func buildReviewApplyActivities(cfg roles.Config) *review.ReviewApplyActivities 
 			CheckName: cfg.SemgrepCheckName,
 		}
 	}
+	var tracker review.GoalTracker
+	if url := strings.TrimSpace(cfg.ItsaplanURL); url != "" {
+		tracker = &review.HTTPGoalTracker{BaseURL: url, APIKeyFile: cfg.ItsaplanKeyFile}
+	}
 	return &review.ReviewApplyActivities{
+		GoalTracker:       tracker,
 		GitHubReader:      ghClient,
 		GitHubWriter:      ghClient,
 		Artifacts:         artifactsStore,

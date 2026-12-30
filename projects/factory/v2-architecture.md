@@ -40,7 +40,7 @@ Code paths are relative to `projects/factory/`.
 | `reviewer-runner` | Runs `PRReviewWorkflow` | `v2/worker/` | Turn status | The same as `author-runner` |
 | `intsec-runner` | Runs the INTSEC passes | `v2/worker/` | Turn status | Pod certificate, tokens for `api.ate-system.svc` and `factory-artifacts-intsec` |
 | `author-apply` | Checks and pushes patches, opens and queues PRs, writes the tracker | `v2/worker/` | Committed bundles, issue and PR text | Pod certificate, tokens for `factory-artifacts`, `factory-broker` and `bosun-notify` (no code uses the last one), tracker key of `factory-coordinator` |
-| `review-apply` | Checks review bundles and publishes `factory review`. Its `model-verifier` sidecar re-runs the TLA+ models that a report names | `v2/worker/` | Committed bundles, PR text and comments | Pod certificate, tokens for `factory-artifacts`, `factory-broker` and `factory-review-broker`, read-only tracker key of `factory-reviewer` (unused until the goal check) |
+| `review-apply` | Checks review bundles and publishes `factory review`. Its `model-verifier` sidecar re-runs the TLA+ models that a report names | `v2/worker/` | Committed bundles, PR text, comments and the HOME issue | Pod certificate, tokens for `factory-artifacts`, `factory-broker` and `factory-review-broker`, read-only tracker key of `factory-reviewer` |
 | `intsec-apply` | Writes INTSEC results to the tracker | `v2/worker/` | Committed bundles of `factory-intsec` | Pod certificate, token for `factory-artifacts-intsec`, tracker keys of `homelab-intsec` and `homelab-intsec-fix` |
 | `turn-agent` | Runs one turn in an actor: reads inputs, runs the CLI, commits the result | `v2/turn-agent/`, `v2/seeds/` | Repository content, tool output, model output | None (`FACT-1`, `FACT-2`) |
 
@@ -242,13 +242,17 @@ The seeds hold static `settings.json` and `config.toml` files. They turn off plu
 ```mermaid
 stateDiagram-v2
   [*] --> Prepare: webhook or reconcile signal
-  Prepare --> Publish: author approves, a stored review fits, or 3 turns gave no report
-  Prepare --> Idle: review needed, and a required check fails or runs
-  Prepare --> Admission: review needed
-  Admission --> Turn: one of two slots
-  Turn --> Prepare: newer head, or no report
-  Turn --> Publish: committed bundle
-  Publish --> Prepare: the PR changed
+  Prepare --> Publish: authorship pass or 3 turns without a report
+  Prepare --> Idle: a required check or quota holds a turn
+  Prepare --> Code: no matching code review
+  Prepare --> Goal: stored code review
+  Code --> Goal: committed code bundle
+  Goal --> Publish: no list, fixed finding or matching goal turn
+  Goal --> GoalTurn: new head or goal input
+  GoalTurn --> Publish: committed goal bundle
+  Code --> Prepare: cancelled or no report
+  GoalTurn --> Prepare: cancelled or no report
+  Publish --> Prepare: PR or goal input changed
   Publish --> Idle
   Idle --> Prepare: a change of the PR, a check, a merge group or the next try
   Idle --> [*]: PR closed, or 24 hours without a signal
@@ -256,6 +260,9 @@ stateDiagram-v2
 
 - **Signals are only wakeups:** `review-apply` reads the PR from GitHub again before it reviews and before it publishes. If Temporal refuses a signal, the receiver sends it again for up to one hour, and `github-reconcile` finds a PR that changed by its `updated_at` ([repair of a lost signal](ARCHITECTURE.md#state-and-wakeups)).
 - **Checks first:** no turn starts while a required check of the head fails or runs. The run publishes nothing then, so the comment of the last review stays. The end of the check wakes the run, and so does each reconcile pass.
+- **Goal check (HOME-2511).** For a PR by `jomcgi-factory[bot]`, `review-apply` takes the HOME key from `factory/home-N`. For an author in `humanApprovers`, it takes the first `Refs HOME-N` in the description, then looks in commits if necessary. It skips the check if there is no reference or the issue has no Done-when list. A missing issue or unreadable list gets a fixed medium finding without a turn. An empty itsaplan URL disables the check and the worker logs this at startup.
+- **Private goal turn.** Only this review prompt gets issue text. `reviewer-runner` uses a separate grant and actor in the reviewer atespace with the same role, slot, checks, quota and cancellation rules. The actor has no tracker access. The run keeps the turn reference for the head and input digest. `review-apply` reads the issue at preparation, staging and publication. A changed digest starts the round again without publishing. An issue edit sends no signal. Comment on the PR or edit its description to start a new read.
+- **Goal verdict.** After it checks the bundle and coverage, `review-apply` requires one verdict per line. An unmet or unverified line blocks, subject to the [advisory rules](../../REVIEW.md#severity). A tracker outage retries the round. Three invalid answers give `No review report`. The authorship pass and a publish with `GateOnly` or `NoReport` skip the goal check. Only fixed wording goes into the check and review comment. The code prompt, its `basis_hash`, prior findings, line comments and `candidate_review_v1` contain no goal data.
 - **Later heads ([rules](../../REVIEW.md)):** the review comment keeps the blocking findings in a hidden block, and only a comment of the reviewer App counts. The next head gets them in its prompt and its `basis_hash`. A finding stays open at its severity until the report says that it is fixed or justified. A new medium finding in lines that the head did not change becomes low and deferred (`v2/worker/review/rounds.go`). When GitHub cannot compare the two heads, it stays medium.
 - **Line comments:** `review-apply` posts at most 25 findings on lines of the diff as review threads, the worst ones first. `factory-review-broker` holds the write token. The review comment links these threads. It has each other finding in full: one outside the diff, one that GitHub refuses, or all of them when the broker fails. It also counts the open findings and those fixed since the last reviewed head. A second publish on one head adds no thread. If the head moved, the run publishes nothing for the old one (`v2/worker/review/inline.go`).
 - **Shared admission:** reviews before and after the push take the two slots of `reviewer-v2` from one table, so coders cannot starve other PRs. A waiting PR goes first after 600 seconds. A review that does not ask for five minutes loses its place, so a dead one blocks nobody.
@@ -387,7 +394,6 @@ Delete a row when its work is live.
 | Blockers | The tracker client expects blocker details that the API omits. "Start on merge" (`HOME-1741-1`) never releases a run. A run with an archived blocker waits for ever and keeps one of the two slots | HOME-2530 |
 | Stop and steer | The T3 commands send another operator name than the dispatcher allows, so nobody can stop or steer a run. To take work back, remove the delegate and close the PR | HOME-2519 |
 | Work that waits for Joe | A PR with a human gate gets no issue. A handover during PR delivery files an unassigned issue in Backlog, outside the Needs Joe view. A completed run without a merge can start again after 7 days | HOME-1374, HOME-2522 |
-| Goal check | No review compares a PR with the Done-when list of its issue | HOME-2511 |
 | Model re-run | The prompt does not ask a reviewer to name TLA+ models, so `model-verifier` never runs. Its list of models ([`factory-model`](harness/codex/factory-model)) names no model of v2. `pr-checks` still checks each accepted config | HOME-2504 |
 | Deferred starts | Nothing starts an issue with the label `deferred` on its start date | HOME-2518 |
 | Factory orchestrator | No client lists the areas of mesh peers, so only the open runs show busy areas | HOME-2797 |

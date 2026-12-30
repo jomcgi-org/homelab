@@ -101,6 +101,9 @@ type PRReviewInput struct {
 	ReadAt time.Time `json:"read_at,omitzero"`
 	// Turn is the last turn with a report. Each round can use it for its input.
 	Turn *ReviewTurn `json:"turn,omitempty"`
+	// GoalTurn is private to this run and survives continue-as-new. The
+	// candidate store only has code reviews.
+	GoalTurn *ReviewTurn `json:"goal_turn,omitempty"`
 	// RejectedReviewID is a stored review that VerifyAndPublishReview rejected.
 	RejectedReviewID string `json:"rejected_review_id,omitempty"`
 	// NoReport counts the turns without a report.
@@ -112,6 +115,7 @@ type PRReviewInput struct {
 
 // ReviewTurn is a committed turn of the reviewer's model.
 type ReviewTurn struct {
+	GoalDigest          string `json:"goal_digest,omitempty"`
 	TurnID              string `json:"turn_id"`
 	HeadSHA             string `json:"head_sha"`
 	BasisHash           string `json:"basis_hash,omitempty"`
@@ -133,8 +137,13 @@ type NoReport struct {
 	Refused bool `json:"refused,omitempty"`
 }
 
-// reviewInput names what the model reviews.
-func reviewInput(headSHA, basisHash string) string { return headSHA + ":" + basisHash }
+// input keeps retries of a goal separate from retries of the code review.
+func (t ReviewTurn) input() string {
+	if t.GoalDigest != "" {
+		return t.HeadSHA + ":goal:" + t.GoalDigest
+	}
+	return t.HeadSHA + ":" + t.BasisHash
+}
 
 // PRReviewResult is the compact terminal receipt of PRReviewWorkflow.
 type PRReviewResult struct {
@@ -417,15 +426,20 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 
 	// noReport notes that a turn gave no report for its input.
 	noReport := func(turn ReviewTurn, err error) {
-		if input := reviewInput(turn.HeadSHA, turn.BasisHash); input != state.NoReport.Input {
+		if input := turn.input(); input != state.NoReport.Input {
 			state.NoReport = NoReport{Input: input}
 		}
 		state.NoReport.Turns++
-		state.NoReport.Reason = noReportReason(err)
 		failed := turn.Outcome == "failed" || turn.Outcome == "" && !temporal.IsTimeoutError(err)
 		state.NoReport.RetryAt = workflow.Now(ctx).Add(reviewRetryWait(state.NoReport.Turns, failed))
 		state.NoReport.Refused = review.QuotaRefused(err)
-		state.Turn = nil
+		if turn.GoalDigest != "" {
+			state.NoReport.Reason = "the goal turn gave no valid answer"
+			state.GoalTurn = nil
+		} else {
+			state.NoReport.Reason = noReportReason(err)
+			state.Turn = nil
+		}
 	}
 
 	var reviewActs *review.ReviewApplyActivities
@@ -462,15 +476,15 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 	}
 
 	// runTurn runs the KVM fork review turn on reviewer-runner, racing against
-	// newer heads. It leaves the turn in state.Turn. passes says that the PR has
+	// newer heads. It keeps each kind of turn separately. passes says that the PR has
 	// a passing check meanwhile.
-	runTurn := func(turnID string, roundNum int, prep review.PrepareReviewResult, passes bool) (roundEnd, error) {
+	runTurn := func(want ReviewTurn, roundNum int, prep review.PrepareReviewResult, passes bool) (roundEnd, error) {
 		turnCtx, cancelTurn := workflow.WithCancel(ctx)
 		defer cancelTurn()
 		doneCh := workflow.NewBufferedChannel(ctx, 1)
 		turnState := state
 		workflow.Go(turnCtx, func(gCtx workflow.Context) {
-			doneCh.Send(ctx, executeReviewTurn(gCtx, runnerActs, reviewActs, reviewApplyAO, turnState, workflowID, turnID, roundNum, prep))
+			doneCh.Send(ctx, executeReviewTurn(gCtx, runnerActs, reviewActs, reviewApplyAO, turnState, workflowID, want, roundNum, prep))
 		})
 
 		var outcome reviewTurnOutcome
@@ -503,7 +517,11 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 		}
 
 		if outcome.err == nil && !outcome.superseded && !outcome.noQuota {
-			state.Turn = &outcome.turn
+			if want.GoalDigest != "" {
+				state.GoalTurn = &outcome.turn
+			} else {
+				state.Turn = &outcome.turn
+			}
 		}
 		switch {
 		case superseded || outcome.superseded:
@@ -601,15 +619,34 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 			ClearedFindingIDs:    state.ClearedFindingIDs,
 		}
 
-		// 2. Get a review: the turn that the run has, or a new one.
+		// 2. A stored review replaces only the code turn. Read the version
+		// when a goal first needs a turn, including in a run open at rollout.
+		var needed []ReviewTurn
 		if prep.Action == review.ActionReview {
-			input := reviewInput(prep.HeadSHA, prep.BasisHash)
-			if input != state.NoReport.Input {
+			needed = append(needed, ReviewTurn{TurnID: turnID, HeadSHA: prep.HeadSHA, BasisHash: prep.BasisHash})
+		}
+		checkGoal := !verify.AuthorApproved && prep.GoalDigest != "" &&
+			workflow.GetVersion(ctx, "pr-review-goal", workflow.DefaultVersion, 1) >= 1
+		if checkGoal {
+			needed = append(needed, ReviewTurn{TurnID: turnID + "-goal", HeadSHA: prep.HeadSHA, GoalDigest: prep.GoalDigest})
+		}
+		for _, want := range needed {
+			turn := state.Turn
+			if want.GoalDigest != "" {
+				turn = state.GoalTurn
+			}
+			// Older open runs also need to keep their code turn while a
+			// goal retries, or each code turn would reset the goal count.
+			hasTurn := (recoveryV1 || checkGoal) && (want.BasisHash != "" || want.GoalDigest != "") &&
+				turn != nil && want.input() == turn.input()
+			if hasTurn {
+				continue // keep the retry count of the other turn
+			}
+			if want.input() != state.NoReport.Input {
 				state.NoReport = NoReport{}
 			}
-			hasTurn := recoveryV1 && prep.BasisHash != "" && state.Turn != nil && input == reviewInput(state.Turn.HeadSHA, state.Turn.BasisHash)
-			passes := recoveryV1 && prep.Passes
-			if passes && !hasTurn {
+			passes := (recoveryV1 || checkGoal) && prep.Passes
+			if passes {
 				pub, err := closeGate()
 				switch {
 				case err != nil:
@@ -627,7 +664,6 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 			}
 			state.NoReport.Refused = false
 			switch waits := !state.NoReport.RetryAt.IsZero(); {
-			case hasTurn:
 			case waitsForChecks(ctx, prep.PendingRequiredChecks):
 				// The end of a check wakes the run, and the reconcile pass does it
 				// while the verdict says so. A head that fails CI costs no turn.
@@ -642,11 +678,16 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 				state.QuotaRetryAt, state.ReadAt = prep.QuotaRetryAt, prep.UpdatedAt
 				return roundDone, nil
 			default:
-				if end, err := runTurn(turnID, roundNum, prep, passes); err != nil || end != roundDone {
+				if end, err := runTurn(want, roundNum, prep, passes); err != nil || end != roundDone {
 					return end, err
 				}
 			}
-			if verify.NoReport == "" {
+			if verify.NoReport != "" {
+				break
+			}
+		}
+		if verify.NoReport == "" {
+			if prep.Action == review.ActionReview {
 				verify.TurnID = state.Turn.TurnID
 				verify.BasisHash = state.Turn.BasisHash
 				verify.RulesDigest = state.Turn.RulesDigest
@@ -654,6 +695,11 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 				verify.ManifestKey = state.Turn.ManifestKey
 				verify.ManifestSHA256 = state.Turn.ManifestSHA256
 				verify.TurnOutcome = state.Turn.Outcome
+			}
+			if checkGoal {
+				verify.GoalDigest = state.GoalTurn.GoalDigest
+				verify.GoalTurnID = state.GoalTurn.TurnID
+				verify.GoalManifestSHA256 = state.GoalTurn.ManifestSHA256
 			}
 		}
 
@@ -664,6 +710,9 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 		err := workflow.ExecuteActivity(applyCtx, reviewActs.VerifyAndPublishReview, verify).Get(ctx, &pub)
 		var appErr *temporal.ApplicationError
 		switch {
+		case errors.As(err, &appErr) && appErr.Type() == review.ErrorTypeGoalRejected && state.GoalTurn != nil:
+			noReport(*state.GoalTurn, err)
+			return roundRejected, nil
 		case errors.As(err, &appErr) && appErr.Type() == review.ErrorTypeTurnRejected:
 			if verify.CandidateReused {
 				state.RejectedReviewID = verify.ReusedCandidateID
@@ -797,10 +846,11 @@ func executeReviewTurn(
 	reviewApplyAO workflow.ActivityOptions,
 	state PRReviewInput,
 	workflowID string,
-	turnID string,
+	turn ReviewTurn,
 	roundNum int,
 	prep review.PrepareReviewResult,
 ) (res reviewTurnOutcome) {
+	turnID := turn.TurnID
 	shortAO := workflow.ActivityOptions{
 		StartToCloseTimeout: 30 * time.Second,
 		RetryPolicy: &temporal.RetryPolicy{
@@ -942,11 +992,16 @@ func executeReviewTurn(
 		}
 	}()
 
-	// Stage PR-independent prompt.md on review-apply strictly AFTER ReserveGrant
+	// Stage the prompt on review-apply strictly AFTER ReserveGrant
 	// creates the turn_grant row and BEFORE CreateActor/ActivateGrant.
 	applyCtx := workflow.WithActivityOptions(ctx, reviewApplyAO)
 	var staged review.StageReviewInputsResult
-	if err := workflow.ExecuteActivity(applyCtx, reviewActs.StageReviewInputs, review.StageReviewInputsInput{
+	stage := reviewActs.StageReviewInputs
+	if turn.GoalDigest != "" {
+		stage = reviewActs.StageGoalInputs
+	}
+	if err := workflow.ExecuteActivity(applyCtx, stage, review.StageReviewInputsInput{
+		GoalDigest:      turn.GoalDigest,
 		Owner:           state.Owner,
 		Repo:            state.Repo,
 		PRNumber:        state.PRNumber,
@@ -968,12 +1023,10 @@ func executeReviewTurn(
 	if waitsForQuota(ctx, staged.QuotaRetryAt) {
 		return reviewTurnOutcome{noQuota: true}
 	}
-	turn := ReviewTurn{
-		TurnID:              turnID,
-		HeadSHA:             prep.HeadSHA,
-		BasisHash:           firstNonEmpty(staged.BasisHash, prep.BasisHash),
-		RulesDigest:         firstNonEmpty(staged.RulesDigest, prep.RulesDigest),
-		InvariantBaseDigest: prep.InvariantBaseDigest,
+	if turn.GoalDigest == "" {
+		turn.BasisHash = firstNonEmpty(staged.BasisHash, prep.BasisHash)
+		turn.RulesDigest = firstNonEmpty(staged.RulesDigest, prep.RulesDigest)
+		turn.InvariantBaseDigest = prep.InvariantBaseDigest
 	}
 
 	actorCreateAttempted = true

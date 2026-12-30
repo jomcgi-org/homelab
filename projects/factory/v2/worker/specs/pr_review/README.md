@@ -14,31 +14,48 @@ updates the model and the replay traces in the same PR.
 ## What is modelled
 
 ```
- webhook, or reconcile pass
-          │
-          ▼
-        read ─▶ closed ─▶ end
-          │ ▲
-          │ └──────── the PR changed ────────────────────────┐
-          │                                                  │
-          ├─ a review of this input ─────────────────────▶ publish ─▶ wait
-          │                                                  ▲
-          ├─ gate ─▶ slot ─▶ actor ─▶ model turn ─▶ report ──┤
-          │                                ▲          │      │
-          │                                └── none ──┘      │
-          ├─ no report from 3 turns in a row ────────────────┘
-          └─ a required check did not pass ─▶ wait
+ webhook or reconcile pass
+   │
+   ▼
+ read ── closed ─▶ end
+   │
+   ├─ required check not green ─▶ wait
+   ├─ stored code review ────────────┐
+   └─ gate ─▶ slot ─▶ code turn ─────┤
+                                     ▼
+                             need a goal turn?
+                               │             │
+                              yes            no
+                               ▼             │
+                      slot ─▶ goal turn      │
+                               │             │
+                               ▼             │
+ read ◀── input changed ─── publish ◀────────┘
+                               │
+                               ▼
+                              wait
 ```
 
-An input is what the model reads: the head, the title, the description, the
-files, the comments of trusted people and the rules. `basisHash` names it. The
-factory pays for one review of an input, and each publish reads the PR again:
+The code input (`basisHash`) covers the head, title, description, files,
+trusted comments and rules. Only the separate goal prompt gets issue text.
+The run keeps the goal turn for a head and goal digest. A stored code review
+never supplies it. A change of either input at publication starts a new read.
+
+Both turns wait for checks and quota and stop on a new head. An invalid
+answer retries that turn. A tracker outage retries the round and keeps both
+committed turns. An issue edit sends no signal. A comment on the PR or an
+edit of its description wakes the run.
+
+`Spec` covers a PR without a list. `GoalSpec` covers a PR with one readable
+list, up to three tries and one webhook in flight. It uses the same code
+review and publish actions and omits holds, close and merge groups. The Go
+replay also covers missing issues, unreadable lists and private output.
 
 | The PR at the publish | `factory review` |
 |---|---|
-| it is closed, or has another head or input | nothing, and the run reads the PR again |
+| it is closed, or the head, code input or goal digest changed | nothing, and the run reads the PR again |
 | 3 turns in a row gave no report | fails: no review report |
-| a finding, or a violation of a TLA+ model | fails: changes requested |
+| a blocking code or goal finding, or a violation of a TLA+ model | fails: changes requested |
 | a person must approve the head, or holds it | fails: waits for a person |
 | a required check did not pass | fails: waits for CI |
 | none of these | passes, and so does the merge group |
@@ -68,7 +85,9 @@ must approve now, a check that passes fails at once (`gate`).
 | Property | Plain English |
 |---|---|
 | `IdleIsCurrent` | A run that waits or ended heard of each change, or its check is right. |
-| `PassIsEarned` | A pass goes to a head with a clean review, green checks and no hold. |
+| `PassIsEarned` | A pass needs a clean code review, a met goal when required, green checks and no hold. |
+| `GoalOnce` | The run starts no goal turn if it has the answer for this head and digest. |
+| `GoalSettled` | After the run handles the last change it heard of, the check reflects both reviews or says there was no report. |
 | `HoldShows` | While a turn runs, a PR that needs a person has no check that passes. |
 | `ChangesHaveDefect` | The check asks the author for changes only for a finding. |
 | `ReviewedOnce` | No turn starts for an input that has a review. |
@@ -84,9 +103,8 @@ reconcile pass costs no read of a PR that did not change.
 
 ## Broken protocols
 
-Each one is a defect that the model, the replay, the reading for them or a live
-incident found in the code. HOME-2573 fixed `misses_group`, and the PR that added
-this model fixed the others.
+Each config introduces a defect and names the invariant that must fail.
+HOME-2573 fixed `misses_group`. HOME-2813 covers `skips_goal`.
 
 | `Bug` | Breakage | Caught by |
 |---|---|---|
@@ -108,6 +126,7 @@ this model fixed the others.
 | `forgets_turn` | An outage at the publish loses a turn that ended | `ReviewedOnce` |
 | `unbounded_turns` | Each turn without a report starts the next one | `TurnsBounded` |
 | `skips_ci` | A turn starts before the required checks pass | `ChecksFirst` |
+| `skips_goal` | A clean code review passes without a required goal turn | `PassIsEarned` |
 | `stale_head` | A late webhook moves the run back to an old head | `TurnKept` |
 | `leaks_slot` | A release that fails leaves the slot to a dead turn | `SlotFreed` |
 
@@ -164,5 +183,6 @@ failed invariant.
 | Config | Bounds | Distinct states | Time |
 |---|---|---|---|
 | `pr_review.cfg` | 2 turns, 2 webhooks on the way | 524,156 (depth 43) | 22 s |
+| `pr_review_goal.cfg` | 3 tries, 1 webhook on the way | 41,304 (depth 54) | <1 s (everystate) |
 | `pr_review_live.cfg` | 1 turn, 1 webhook on the way | 101,191 (depth 42) | 48 s |
 | Witness and broken protocols | 1 or 2 of each | TLC stops at the violation | 1 s to 2 s each |
