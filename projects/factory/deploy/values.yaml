@@ -140,7 +140,7 @@ grimoireFeedback:
 factoryRun:
   otlpEndpoint: http://otel-collector.otel-collector.svc:4317
   enabled: true
-  template: code-runner-v3
+  template: code-runner-v6
   excludeStaticSecretEndpoints: true
   # code_run of Bosun's OpenRouter turns (bridge.codeRun in projects/bosun).
   # invariant: HOME-928-2
