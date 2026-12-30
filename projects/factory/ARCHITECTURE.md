@@ -399,10 +399,10 @@ decision](https://github.com/jomcgi-org/homelab/pull/8188#issuecomment-696066951
   for the next pass.
 - **Why no import Job.** The one-shot Job stopped the factory sync three
   times on 2026-11-26, so Joe replaced it with this loop.
-- **Operator sessions.** The bridge can open a session with operator tools in
-  a thread (HOME-314). They are `staged off`: the live policy names the
-  operator channel only to keep its messages out of the memory and the archive
-  (HOME-2526).
+- **Operator sessions.** The bridge runs Joe's operator sessions in `#operator`
+  threads with operator and observe tools (HOME-314, HOME-2825). They are on in
+  `projects/bosun/deploy/values.yaml`, while the operator channel still stays
+  out of Hindsight memory and the message archive (HOME-2526).
 - **Server agents.** [Server agents](discord/server-agents.md) has the
   design of the agents for each server (HOME-905).
 
@@ -474,8 +474,8 @@ These agents exist in the tracker:
 | `intsec-sync` | Files findings of a scanner | No program now (HOME-2507) |
 | `factory-storyboard` | Reads HOME ([HOME-543](https://factory-plan.jomcgi.dev/factory/issue/HOME-543)) | The storyboard publisher |
 | `grimoire-feedback` | Files feedback | Grimoire, in its own namespace |
-| `bosun-requests` | Reads HOME and creates issues there with the label `bosun-fr`. It never edits. Off by default ([HOME-2825](https://factory-plan.jomcgi.dev/factory/issue/HOME-2825#comment-42090)) | The Discord bridge, for the feature request of any person |
-| `bosun-operator` | Reads, creates and edits HOME issues. Off by default (HOME-2825) | The Discord bridge, only for Joe's sessions |
+| `bosun-requests` | Reads HOME and creates issues there with the label `bosun-fr`. It never edits. Off by chart default; live in deploy values ([HOME-2825](https://factory-plan.jomcgi.dev/factory/issue/HOME-2825#comment-42090)) | The Discord bridge, for the feature request of any person |
+| `bosun-operator` | Reads, creates and edits HOME issues. Off by chart default; live in deploy values (HOME-2825) | The Discord bridge, only for Joe's sessions |
 | `factory-tla` | Key disabled | TLA+ check history (HOME-2508) |
 | `homelab-planner` | Key disabled | Schedule history (HOME-2509) |
 | `homelab-codex-reader` | Key disabled while the tracker binding is off | Staged tracker reads (HOME-82) |

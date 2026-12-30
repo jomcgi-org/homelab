@@ -320,6 +320,22 @@ def test_bridge_consumes_factory_artifacts_sse_and_has_scoped_netpol() -> None:
                 }
             ],
         },
+        {
+            "fromEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "ate-system",
+                        "app": "atenet-egress",
+                    }
+                }
+            ],
+            "toPorts": [
+                {
+                    "ports": [{"port": "8080", "protocol": "TCP"}],
+                    "rules": {"http": [{"method": "POST", "path": "^/operator/mcp$"}]},
+                }
+            ],
+        },
     ]
     assert {
         "toEntities": ["kube-apiserver"],
@@ -328,6 +344,8 @@ def test_bridge_consumes_factory_artifacts_sse_and_has_scoped_netpol() -> None:
 
     no_notify_docs = _render(
         "bridge.notify.enabled=false",
+        "bridge.operatorTools.enabled=false",
+        "bridge.policy.operator.session=false",
         "hindsightView.enabled=false",
         use_deploy_values=True,
     )
@@ -410,6 +428,7 @@ def test_the_operator_channel_is_not_ordinary_chat() -> None:
     assert policy["operator"] == {
         "guild": "1501965852042330302",
         "channels": ["1575140752776757368"],
+        "session": True,
     }
 
 
@@ -1394,9 +1413,21 @@ def test_the_peer_tools_are_off_by_chart_default() -> None:
     )
 
 
+_NO_OPERATOR_TOOLS = (
+    "bridge.operatorTools.enabled=false",
+    "bridge.policy.operator.session=false",
+)
+
+
 def test_the_bridge_serves_the_peer_tools_when_they_are_on() -> None:
-    off = _render(use_deploy_values=True)
-    docs = _render(*_PAGES_ON, *_PEERS_ON, _PEER_TOOLS, use_deploy_values=True)
+    off = _render(*_NO_OPERATOR_TOOLS, use_deploy_values=True)
+    docs = _render(
+        *_NO_OPERATOR_TOOLS,
+        *_PAGES_ON,
+        *_PEERS_ON,
+        _PEER_TOOLS,
+        use_deploy_values=True,
+    )
     pools = _policy_pools(docs)
     assert pools["agent"]["mcpServers"] == ["bosun-artifacts", "bosun-peers"]
     cm = _one(docs, "ConfigMap", "discord-bridge-policy", namespace="factory-discord")
@@ -1445,6 +1476,7 @@ def test_the_bridge_serves_the_peer_tools_when_they_are_on() -> None:
     # The rule does not depend on the other callers.
     alone = _render(
         *_PEERS_ON,
+        *_NO_OPERATOR_TOOLS,
         "bridge.notify.enabled=false",
         "hindsightView.enabled=false",
         use_deploy_values=True,
@@ -1464,10 +1496,14 @@ def test_the_bridge_serves_the_peer_tools_when_they_are_on() -> None:
 # invariant: HOME-2791-1
 def test_openrouter_turns_get_the_peer_tools_without_the_mcp_path() -> None:
     """The bridge runs the tools itself, so no actor needs a way to them."""
-    off = _render("bridge.peers.enabled=false", use_deploy_values=True)
+    off = _render(
+        "bridge.peers.enabled=false",
+        *_NO_OPERATOR_TOOLS,
+        use_deploy_values=True,
+    )
     assert "peers" not in _policy(off)["openrouter"]
 
-    on = _render(use_deploy_values=True)
+    on = _render(*_NO_OPERATOR_TOOLS, use_deploy_values=True)
     policy = _policy(on)
     assert policy["openrouter"].pop("peers") is True
     assert policy == _policy(off)
@@ -1490,6 +1526,7 @@ def test_openrouter_turns_get_the_peer_tools_without_the_mcp_path() -> None:
     # The tools need no Cilium rule here, and the policy alone is no switch.
     _render(
         "bridge.peers.enabled=true",
+        *_NO_OPERATOR_TOOLS,
         "networkPolicy.cilium=false",
         "webFetch.enabled=false",
         "pdfRead.enabled=false",
@@ -1558,6 +1595,7 @@ def test_wrong_values_of_the_peer_tools_fail_the_render() -> None:
         (
             (
                 *_PEERS_ON,
+                "bridge.operatorTools.enabled=false",
                 "networkPolicy.cilium=false",
                 "pages.gateMode=off",
                 "webFetch.enabled=false",
@@ -1572,7 +1610,11 @@ def test_wrong_values_of_the_peer_tools_fail_the_render() -> None:
         assert message in res.stderr, res.stderr
 
 
-_NO_ARCHIVE = ("bridge.archive.enabled=false", "bridge.backfill.enabled=false")
+_NO_ARCHIVE = (
+    "bridge.archive.enabled=false",
+    "bridge.backfill.enabled=false",
+    "bridge.requests.enabled=false",
+)
 
 
 def _apps_wiring(docs: list[dict[str, Any]]) -> dict[str, Any]:
@@ -2316,12 +2358,7 @@ def test_request_and_operator_tools_have_separate_credentials() -> None:
     assert "REQUESTS_ITSAPLAN_KEY_FILE" not in off
     assert "OPERATOR_MCP_AUDIENCE" not in off
     assert "TEMPORAL_ADDRESS" not in off
-    docs = _render(
-        "bridge.requests.enabled=true",
-        "bridge.operatorTools.enabled=true",
-        "bridge.policy.operator.session=true",
-        use_deploy_values=True,
-    )
+    docs = _render(use_deploy_values=True)
     pool = _policy_pools(docs)["operator"]
     assert pool["actorTemplate"] == "bosun-operator-r4"
     assert pool["model"] == "claude-opus-5-6" and pool["effort"] == "medium"

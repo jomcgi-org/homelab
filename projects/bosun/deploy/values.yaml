@@ -55,6 +55,12 @@ bridge:
   # Direct OpenRouter turns for default chat (HOME-2799).
   openrouter:
     enabled: true
+  # Non-operator feature request intake and thread follow-ups (HOME-2825).
+  requests:
+    enabled: true
+  # Operator factory tools (/operator/mcp) for Joe's #operator threads (HOME-2825).
+  operatorTools:
+    enabled: true
   policy:
     guilds:
       "185442367703220224":
@@ -123,6 +129,7 @@ bridge:
     operator:
       guild: "1501965852042330302"
       channels: ["1575140752776757368"]
+      session: true
 
 render:
   enabled: true

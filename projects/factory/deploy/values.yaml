@@ -4,6 +4,8 @@
 networkPolicy:
   t3AteBridge:
     enabled: true
+  bosunBridge:
+    enabled: true
   otlp:
     endpoints:
       - matchLabels:
@@ -114,6 +116,7 @@ observe:
   toolAtespaces:
     - discord-1501965852042330302
     - discord-unsafe
+    - factory-discord-operator
   glovesAtespaces:
     - discord-unsafe
   factoryAgents:
@@ -134,6 +137,12 @@ githubReceiver:
   webhookItem: factory-github-webhook
 
 grimoireFeedback:
+  enabled: true
+
+# Bosun non-operator feature request intake and operator factory sessions (HOME-2825).
+bosunRequests:
+  enabled: true
+bosunOperator:
   enabled: true
 
 # factory-run MCP server (HOME-928, HOME-929).
