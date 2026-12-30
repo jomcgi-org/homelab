@@ -29,10 +29,12 @@ var emitErrors = []string{
 	fmt.Sprintf("emit: the sources of one run are over %d bytes together.", evalapi.MaxArtifactBytes),
 }
 
-// emitScript runs before the script. It keeps its own references to print and the
-// other builtins, because the script can replace them.
+// emitScript runs before the script. It reads builtins from globalThis and keeps
+// its own references, because the script shares its block scope and can declare
+// or replace them.
 const emitScript = `((mark, maxCount, maxBytes, errors) => {
-  const send = print, Fault = TypeError, { apply } = Reflect, { stringify } = JSON, codeAt = String.prototype.charCodeAt;
+  const { print: send, TypeError: Fault, Reflect: { apply }, JSON: { stringify }, String: Str, Object: Obj } = globalThis;
+  const codeAt = Str.prototype.charCodeAt;
   let count = 0, total = 0;
   const emit = (kind, source) => {
     const spec = kind === "vega-lite" || kind === "table";
@@ -57,7 +59,7 @@ const emitScript = `((mark, maxCount, maxBytes, errors) => {
     total += bytes;
     send(mark + " " + kind + " " + bytes + "\n" + source);
   };
-  Object.defineProperty(globalThis, "emit", { value: Object.freeze(emit) });
+  Obj.defineProperty(globalThis, "emit", { value: Obj.freeze(emit) });
 })(%q, %d, %d, %s);
 `
 
