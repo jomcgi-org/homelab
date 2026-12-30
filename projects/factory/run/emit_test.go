@@ -37,19 +37,19 @@ emit("svg", '<svg viewBox="0 0 1 1">\n<text>private é😀</text></svg>');
 console.log("between");
 emit("vega-lite", {mark: "bar", data: {values: [1]}});
 emit("table", '{"columns":["a"],"rows":[]}');
-emit("mermaid", "flowchart TD\n");
+emit("html", "<p tw='p-2'>private</p>");
 print("after");
 return;`)
 	want := []evalapi.Artifact{
 		{Kind: "svg", Source: "<svg viewBox=\"0 0 1 1\">\n<text>private é😀</text></svg>"},
 		{Kind: "vega-lite", Source: `{"mark":"bar","data":{"values":[1]}}`},
 		{Kind: "table", Source: `{"columns":["a"],"rows":[]}`},
-		{Kind: "mermaid", Source: "flowchart TD\n"},
+		{Kind: "html", Source: "<p tw='p-2'>private</p>"},
 	}
 	if out.Output != "before\nbetween\nafter\n" || out.Truncated || !reflect.DeepEqual(out.Artifacts, want) {
 		t.Errorf("%+v", out)
 	}
-	if log := f.log.String(); strings.Contains(log, "private") || strings.Contains(log, "flowchart") || !strings.Contains(log, `"artifact_count":4`) {
+	if log := f.log.String(); strings.Contains(log, "private") || !strings.Contains(log, `"artifact_count":4`) {
 		t.Errorf("log %s", log)
 	}
 }
@@ -69,7 +69,7 @@ Reflect.apply = (fn, self, args) => { seen.push(String(fn)); };
 Error.prepareStackTrace = (_, sites) => { for (const s of sites ?? []) try { seen.push(String(s.getFunction())); } catch {} return ""; };
 const frozen = Object.isFrozen(emit) && !Object.getOwnPropertyDescriptor(globalThis, "emit").writable;
 emit("table", {columns: ["a"]});
-try { emit("html", "x"); } catch (e) { seen.push(String(e.stack)); }
+try { emit("png", "x"); } catch (e) { seen.push(String(e.stack)); }
 try { (function f() { seen.push(String(f.caller)); })(); } catch {}
 seen.push(String(emit));
 native(frozen);
@@ -117,13 +117,14 @@ console.log(seen.length);`)
 func TestEmitKeepsItsLimits(t *testing.T) {
 	kind, source, count, size := emitErrors[0], emitErrors[1], emitErrors[2], emitErrors[3]
 	for script, want := range map[string]string{
-		`emit("html", "x")`:      kind,
+		`emit("png", "x")`:       kind,
 		`emit()`:                 kind,
 		`emit("svg", "")`:        source,
 		`emit("svg", "a\0b")`:    source,
 		`emit("svg", "\ud800")`:  source,
 		`emit("svg", "\udc00a")`: source,
 		`emit("svg", {})`:        source,
+		`emit("html", {})`:       source,
 		`emit("table", null)`:    source,
 		`emit("table", 1)`:       source,
 		`for (let i = 0; i < 5; i++) emit("svg", "x")`:                              count,
@@ -131,8 +132,9 @@ func TestEmitKeepsItsLimits(t *testing.T) {
 		`emit("svg", "é".repeat(24001))`:                                            size,
 		`emit("svg", "a".repeat(24000)); emit("mermaid", "a".repeat(24001))`:        size,
 		`emit("svg", "a".repeat(48000)); print("b".repeat(16383))`:                  "",
+		`emit("mermaid", "flowchart TD"); print(1)`:                                 "",
 		`for (let i = 0; i < 4; i++) emit("vega-lite", "é".repeat(6000)); print(1)`: "",
-		`try { emit("html", "x") } catch (e) { print(e.message) }`:                  "",
+		`try { emit("png", "x") } catch (e) { print(e.message) }`:                   "",
 	} {
 		f := quickEval(t)
 		// The error of emit reaches the caller also when the turn has a file.
