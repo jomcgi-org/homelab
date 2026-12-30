@@ -867,6 +867,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 			authorID: m.Author.ID, authorName: m.Author.Username, operator: operator, scope: scope, urls: turnURLs(m), pdfs: pdfs,
 			textFiles: textFiles, images: images,
 		})
+		// invariant: HOME-2832-1
 		agentCtx = withGeneratedImages(withTurnImages(agentCtx, images), &generated)
 		answer, err = b.Agent.Turn(agentCtx, m.ID, prompt)
 	}
