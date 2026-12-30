@@ -3,6 +3,7 @@ package run
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -31,7 +32,8 @@ import (
 //
 //	bearer token -> TokenReview -> allowlist -> free slot, or 429
 //	  -> create the child without a parent -> deny-all egress policy
-//	  -> resume -> run the script -> answer -> delete the child
+//	  -> resume -> run emitPreamble and the script -> takeArtifacts -> answer
+//	  -> delete the child
 //
 // A failed step ends the request, and the child is deleted.
 
@@ -129,6 +131,8 @@ type evalResult struct {
 	RunID     string `json:"run_id"`
 	Output    string `json:"output"`
 	Truncated bool   `json:"truncated"`
+	// Artifacts are the sources that the script gave to emit (emit.go).
+	Artifacts []evalapi.Artifact `json:"artifacts,omitempty"`
 }
 
 type evalFailure struct {
@@ -137,10 +141,11 @@ type evalFailure struct {
 }
 
 // evalRun is what the log line and the span of a request say about it. It has
-// no field for the script, its output, the files or the token.
+// no field for the script, its output, its artifacts, the files or the token.
 type evalRun struct {
 	id, subject, scriptHash           string
 	scriptBytes, fileCount, fileBytes int
+	artifactCount, artifactBytes      int
 }
 
 // ServeHTTP checks the caller before it reads the body, and the body before it
@@ -328,7 +333,11 @@ func (h *EvalHandler) eval(w http.ResponseWriter, r *http.Request, start time.Ti
 		if outcome != evalOK && r.Context().Err() != nil {
 			outcome = evalCanceled
 		}
-		span.SetAttributes(attribute.String("run.outcome", outcome))
+		span.SetAttributes(
+			attribute.String("run.outcome", outcome),
+			attribute.Int("artifacts.count", run.artifactCount),
+			attribute.Int("artifacts.bytes", run.artifactBytes),
+		)
 		if outcome != evalOK {
 			span.SetStatus(otelcodes.Error, outcome)
 		}
@@ -355,14 +364,17 @@ func (h *EvalHandler) eval(w http.ResponseWriter, r *http.Request, start time.Ti
 		unavailable("resume", evalResumeError, err)
 		return
 	}
-	output, err := h.cfg.Router.Run(runCtx, h.cfg.CodeRunnerAtespace+"/"+child, RunPayload{Script: script, Endpoints: []RunEndpoint{}})
+	mark := rand.Text()
+	output, err := h.cfg.Router.Run(runCtx, h.cfg.CodeRunnerAtespace+"/"+child, RunPayload{Script: emitPreamble(mark) + script, Endpoints: []RunEndpoint{}})
 	if err != nil {
 		var re *RouterError
 		switch {
 		case errors.As(err, &re) && re.Kind == "script_error":
 			// A parser diagnostic or a thrown error can quote a file.
 			message := "Script execution failed."
-			if run.fileCount == 0 {
+			if e := emitError(re.Message); e != "" {
+				message = e
+			} else if run.fileCount == 0 {
 				message, _ = boundEvalText(re.Message, maxEvalErrorBytes)
 			}
 			finish(evalScriptError, http.StatusOK, evalFailure{RunID: run.id, Error: message})
@@ -373,8 +385,17 @@ func (h *EvalHandler) eval(w http.ResponseWriter, r *http.Request, start time.Ti
 		}
 		return
 	}
+	output, artifacts, err := takeArtifacts(output, mark)
+	if err != nil {
+		finish(evalRouterError, http.StatusBadGateway, evalFailure{RunID: run.id, Error: "sandbox execution failed"})
+		return
+	}
+	run.artifactCount = len(artifacts)
+	for _, a := range artifacts {
+		run.artifactBytes += len(a.Source)
+	}
 	output, truncated := boundEvalText(output, maxEvalOutputBytes)
-	finish(evalOK, http.StatusOK, evalResult{RunID: run.id, Output: output, Truncated: truncated})
+	finish(evalOK, http.StatusOK, evalResult{RunID: run.id, Output: output, Truncated: truncated, Artifacts: artifacts})
 }
 
 // boundEvalText returns at most limit bytes of valid UTF-8, and whether it cut
@@ -459,6 +480,8 @@ func (h *EvalHandler) record(start time.Time, run evalRun, outcome string) {
 		"script_bytes", run.scriptBytes,
 		"file_count", run.fileCount,
 		"file_bytes", run.fileBytes,
+		"artifact_count", run.artifactCount,
+		"artifact_bytes", run.artifactBytes,
 		"script_sha256", run.scriptHash,
 		"duration_ms", took.Milliseconds(),
 		"outcome", outcome,

@@ -234,11 +234,12 @@ invariants:
   test: //projects/factory/run:run_test
   state: live
 - id: HOME-928-2
-  statement: Only an allowlisted ServiceAccount with a token for the audience of `/eval`, verified through TokenReview, runs a script there. The script runs in a single-use child with no parent actor, no MCP endpoint and a deny-all egress policy. If factory-run cannot create that policy, it deletes the child and never starts it. A request over the concurrency limit starts no child, and no log line or span holds a script, its output or a token.
+  statement: Only an allowlisted ServiceAccount with a token for the audience of `/eval`, verified through TokenReview, runs a script there. The script runs in a single-use child with no parent actor, no MCP endpoint and a deny-all egress policy. If factory-run cannot create that policy, it deletes the child and never starts it. A request over the concurrency limit starts no child, and no log line or span holds a script, its output, a picture source that it emits or a token.
   mechanism:
   - projects/factory/chart/templates/factory-run.yaml
   - projects/factory/deploy/values.yaml
   - projects/factory/run/ateclient.go
+  - projects/factory/run/emit.go
   - projects/factory/run/eval.go
   test: //projects/factory/run:run_test
   state: live

@@ -1,4 +1,5 @@
-// Package evalapi defines the attachments Bosun sends to factory-run.
+// Package evalapi defines the attachments Bosun sends to factory-run and the
+// pictures that a script sends back.
 package evalapi
 
 // MaxImageBytes leaves room in the child's 1 MiB request for four base64
