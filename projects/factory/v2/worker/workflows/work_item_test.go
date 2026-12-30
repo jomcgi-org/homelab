@@ -666,6 +666,7 @@ func TestWorkItemDeliveryWaitsForASignal(t *testing.T) {
 		signal  bool
 		seconds int // DeliveryPollSeconds
 		next    int // NextPollSeconds
+		recheck bool
 		want    time.Duration
 	}{
 		"the signal of the merge":     {version: 1, signal: true, want: mergedAt},
@@ -673,6 +674,7 @@ func TestWorkItemDeliveryWaitsForASignal(t *testing.T) {
 		"a run of an older worker":    {version: workflow.DefaultVersion, want: 90 * time.Second},
 		"a poll time in the input":    {version: 1, seconds: 100, want: 100 * time.Second},
 		"a poll time from the status": {version: 1, next: 50, want: 100 * time.Second},
+		"a recheck of the enqueue":    {version: 1, recheck: true, want: 90 * time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env, _, authorActs := newGuardedWorkItemEnv(t)
@@ -685,8 +687,13 @@ func TestWorkItemDeliveryWaitsForASignal(t *testing.T) {
 					if saw >= mergedAt {
 						return author.CheckDeliveryStatusResult{State: "merged", Merged: true, HeadSHA: "head"}, nil
 					}
-					return author.CheckDeliveryStatusResult{State: "merging", HeadSHA: "head", NextPollSeconds: tc.next}, nil
+					state := "merging"
+					if tc.recheck {
+						state = "ready_to_enqueue"
+					}
+					return author.CheckDeliveryStatusResult{State: state, HeadSHA: "head", NextPollSeconds: tc.next}, nil
 				})
+			env.OnActivity(authorActs.EnqueuePullRequest, mock.Anything, mock.Anything).Return(author.EnqueuePullRequestResult{Recheck: true}, nil).Maybe()
 			if tc.signal {
 				env.RegisterDelayedCallback(func() {
 					env.SignalWorkflow(workflows.SignalWorkItemDeliveryEvent, workflows.WorkItemDeliverySignal{EventKind: "pull_request", Summary: "closed"})
