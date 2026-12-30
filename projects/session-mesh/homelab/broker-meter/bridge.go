@@ -43,6 +43,9 @@ const (
 	cash = "provider_cash_exposure"
 	// refillEvery bounds how often a sweep asks the ledger for a refill.
 	refillEvery = time.Minute
+	// infraRetention keeps the maxima of an activation after its last sample. A
+	// rollup that goes away before a late sample would count its usage twice.
+	infraRetention = 30 * 24 * time.Hour
 )
 
 type bridge struct {
@@ -216,7 +219,11 @@ type UsageEnvelope struct {
 	Turn         *meshv1.TurnUsage  `json:"turn,omitempty"`
 	Tokens       *meshv1.TokenUsage `json:"tokens,omitempty"`
 	Infra        *meshv1.InfraUsage `json:"infra,omitempty"`
-	CPUDeltaMS   uint64             `json:"cpu_delta_ms,omitempty"`
+	// The deltas are the increase over the maxima of the activation.
+	CPUDeltaMS        uint64 `json:"cpu_delta_ms,omitempty"`
+	MemoryMiBSecDelta uint64 `json:"memory_mib_sec_delta,omitempty"`
+	WallSecDelta      uint64 `json:"wall_sec_delta,omitempty"`
+	EgressBytesDelta  uint64 `json:"egress_bytes_delta,omitempty"`
 }
 
 func validEvent(e *meshv1.UsageEvent, r *reservation) bool {
@@ -246,10 +253,29 @@ func validEvent(e *meshv1.UsageEvent, r *reservation) bool {
 				e.SessionId == r.Token.SessionID && e.TraceId == r.Token.TraceID))
 	case e.GetInfra() != nil:
 		pool := e.GetInfra().PoolClass
+		if _, ok := eventTenant(e); !ok {
+			return false
+		}
 		return e.ActorUid != "" && e.ActivationId != "" && (pool == "" || opaque(pool))
 	default:
 		return false
 	}
+}
+
+// eventTenant returns the tenant subject, or an empty ID without one. It reports
+// false for two different tenants, because the sample then has no single owner.
+func eventTenant(e *meshv1.UsageEvent) (string, bool) {
+	tenant := ""
+	for _, s := range e.Subjects {
+		if s.GetKind() != "tenant" {
+			continue
+		}
+		if tenant != "" && tenant != s.GetId() {
+			return "", false
+		}
+		tenant = s.GetId()
+	}
+	return tenant, true
 }
 
 // Every prefix must have a funded account. The tenant is always part of
@@ -429,6 +455,9 @@ func (b *bridge) Reserve(ctx context.Context, req *meshv1.ReserveRequest) (*mesh
 	p, err := b.auth.authenticate(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if !p.spends() {
+		return nil, denied
 	}
 	if !opaque(req.GetRequestId()) || !opaque(req.HolderId) || (req.Jti != nil && !opaque(*req.Jti)) || !validSubjects(req.Subjects) ||
 		req.UnitKind != cash || !modelName.MatchString(req.CostBasis.GetModel()) || ipv4Like.MatchString(req.CostBasis.Model) ||
@@ -691,6 +720,9 @@ func (b *bridge) Settle(ctx context.Context, q *meshv1.SettleRequest) (*meshv1.S
 	if err != nil {
 		return nil, err
 	}
+	if !caller.spends() {
+		return nil, denied
+	}
 	if !opaque(q.GetReservationId()) {
 		return nil, badCounters
 	}
@@ -857,6 +889,67 @@ type eventRecord struct {
 	Event UsageEnvelope
 }
 
+// infraRollup holds the cumulative maxima of one activation. The samples can
+// arrive late or out of order.
+type infraRollup struct {
+	CPUMs, MemoryMiBSec, WallSec, EgressBytes uint64
+	// SnapshotMiB is a gauge: the value of the sample with the highest WallSec.
+	SnapshotMiB uint64
+}
+
+// rollupInfra raises the maxima of the activation and sets the deltas of item.
+// The rollup is observability only. It debits no account (MESH-10).
+func (b *bridge) rollupInfra(tx ledgerTx, item *UsageEnvelope, tenant string) error {
+	activation := item.ActorUID + "/" + item.ActivationID
+	// An opaque ID has no slash, so the two forms of the key cannot collide.
+	key := activation
+	if tenant != "" {
+		key = tenant + "/" + activation
+	}
+	var prev infraRollup
+	_, err := tx.read("infra", key, &prev)
+	if err != nil {
+		return err
+	}
+	if tenant == "" {
+		// Older replicas kept only the CPU maximum without a tenant. Reconcile
+		// against it only for unqualified events so a legacy record cannot cross
+		// tenant boundaries, and check on every write in case an older replica
+		// advances it during rollout.
+		var legacyCPU uint64
+		if _, err := tx.read("cpu", activation, &legacyCPU); err != nil {
+			return err
+		}
+		prev.CPUMs = max(prev.CPUMs, legacyCPU)
+	}
+	sample := item.Infra
+	next := infraRollup{
+		CPUMs:        max(prev.CPUMs, sample.CpuMs),
+		MemoryMiBSec: max(prev.MemoryMiBSec, sample.MemoryMibSec),
+		WallSec:      max(prev.WallSec, sample.WallSec),
+		EgressBytes:  max(prev.EgressBytes, sample.EgressBytes),
+		SnapshotMiB:  prev.SnapshotMiB,
+	}
+	if sample.WallSec > prev.WallSec {
+		next.SnapshotMiB = sample.SnapshotMib
+	} else if sample.WallSec == prev.WallSec {
+		next.SnapshotMiB = max(prev.SnapshotMiB, sample.SnapshotMib)
+	}
+	item.CPUDeltaMS = next.CPUMs - prev.CPUMs
+	item.MemoryMiBSecDelta = next.MemoryMiBSec - prev.MemoryMiBSec
+	item.WallSecDelta = next.WallSec - prev.WallSec
+	item.EgressBytesDelta = next.EgressBytes - prev.EgressBytes
+	retain := b.now().Add(infraRetention)
+	if tenant == "" {
+		// Dual-write the legacy unqualified CPU maximum in the same transaction
+		// so older replicas do not double-count during a mixed-version rollout.
+		if err := tx.write("cpu", activation, next.CPUMs, retain, nil); err != nil {
+			return err
+		}
+	}
+	return tx.write("infra", key, next, retain, nil)
+}
+
 func (b *bridge) record(tx ledgerTx, p principal, events []*meshv1.UsageEvent, r *reservation) ([]UsageEnvelope, error) {
 	var out []UsageEnvelope
 	retain := b.now().Add(retention)
@@ -895,14 +988,8 @@ func (b *bridge) record(tx ledgerTx, p principal, events []*meshv1.UsageEvent, r
 			item.Kind = "tokens"
 		case item.Infra != nil:
 			item.Kind = "infra"
-			key := e.ActorUid + "/" + e.ActivationId
-			var previous uint64
-			if _, err := tx.read("cpu", key, &previous); err != nil {
-				return nil, err
-			}
-			current := max(previous, item.Infra.CpuMs)
-			item.CPUDeltaMS = current - previous
-			if err := tx.write("cpu", key, current, retain, nil); err != nil {
+			tenant, _ := eventTenant(e) // validEvent refused two tenants
+			if err := b.rollupInfra(tx, &item, tenant); err != nil {
 				return nil, err
 			}
 		}
@@ -929,6 +1016,7 @@ func (b *bridge) EmitUsage(ctx context.Context, req *meshv1.EmitUsageRequest) (*
 		return nil, err
 	}
 	b.metrics.countTokens(out)
+	b.metrics.countInfra(out)
 	b.deliverUsage(ctx, out)
 	return &meshv1.EmitUsageResponse{}, nil
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -110,6 +111,59 @@ func TestRPCAndTokenCounters(t *testing.T) {
 		`broker_meter_usage_tokens_total{kind="cached",model="model-1"} 20`,
 		`broker_meter_usage_tokens_total{kind="output",model="model-1"} 12`,
 	)
+}
+
+func TestInfraCounters(t *testing.T) {
+	f := setup(t)
+	f.metrics = newMeterMetrics("small", "large")
+	wantLines(t, scrape(t, f.metrics.handler(f.store)),
+		`broker_meter_infra_cpu_ms_total{pool_class="small"} 0`,
+		`broker_meter_infra_memory_mib_seconds_total{pool_class="large"} 0`,
+		`broker_meter_infra_wall_seconds_total{pool_class="unknown"} 0`,
+		`broker_meter_infra_egress_bytes_total{pool_class="unspecified"} 0`,
+	)
+	q := &meshv1.EmitUsageRequest{}
+	for i, s := range []struct {
+		activation, pool string
+		n                uint64
+	}{
+		{"run1", "small", 10},
+		{"run1", "small", 4}, // late
+		{"run1", "small", 15},
+		{"run2", "", 20},
+		{"run3", "uid1", 30},
+		{"run4", "gpu", 5},
+		// Only the empty class is unspecified.
+		{"run5", "unspecified", 1},
+	} {
+		e := infraEvent(string(rune('a'+i)), &meshv1.InfraUsage{
+			CpuMs: s.n, MemoryMibSec: 2 * s.n, WallSec: 3 * s.n, EgressBytes: 4 * s.n, PoolClass: s.pool,
+		})
+		e.ActivationId = s.activation
+		q.UsageEvents = append(q.UsageEvents, e)
+	}
+	// A replay must not count again.
+	for range 2 {
+		_, err := f.EmitUsage(f.ctx, q)
+		code(t, err, codes.OK)
+	}
+	// Neither must a batch that the ledger rolls back.
+	_, err := f.EmitUsage(f.ctx, &meshv1.EmitUsageRequest{UsageEvents: []*meshv1.UsageEvent{
+		infraEvent("new", &meshv1.InfraUsage{CpuMs: 100, PoolClass: "small"}), infraEvent("a", &meshv1.InfraUsage{CpuMs: 100}),
+	}})
+	code(t, err, codes.AlreadyExists)
+
+	var want []string
+	for i, name := range []string{"cpu_ms", "memory_mib_seconds", "wall_seconds", "egress_bytes"} {
+		for class, n := range map[string]int{"small": 15, "large": 0, "unspecified": 20, "unknown": 36} {
+			want = append(want, fmt.Sprintf("broker_meter_infra_%s_total{pool_class=%q} %d", name, class, n*(i+1)))
+		}
+	}
+	body := scrape(t, f.metrics.handler(f.store))
+	wantLines(t, body, want...)
+	if n := strings.Count(body, "\nbroker_meter_infra_"); n != len(want) {
+		t.Errorf("%d infra series, want %d", n, len(want))
+	}
 }
 
 func TestPostgresLedgerMetrics(t *testing.T) {

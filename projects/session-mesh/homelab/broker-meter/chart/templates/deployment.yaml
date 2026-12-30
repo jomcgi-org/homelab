@@ -57,6 +57,12 @@ spec:
             {{- with .Values.tokenReview.budgetCallers }}
             - {{ printf "--budget-callers=%s" (join "," .) | quote }}
             {{- end }}
+            {{- with .Values.tokenReview.infraCallers }}
+            - {{ printf "--infra-callers=%s" (join "," .) | quote }}
+            {{- end }}
+            {{- with .Values.metrics.infraPoolClasses }}
+            - {{ printf "--infra-pool-classes=%s" (join "," .) | quote }}
+            {{- end }}
             {{- with .Values.accountOnlyAtespaces }}
             - {{ printf "--account-only-atespaces=%s" (join "," .) | quote }}
             {{- end }}

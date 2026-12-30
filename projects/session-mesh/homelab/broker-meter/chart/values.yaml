@@ -14,6 +14,9 @@ service:
 metrics:
   enabled: true
   port: 9090
+  # Values that the pool_class label of the infra metrics may have. Each other
+  # class counts as "unknown".
+  infraPoolClasses: []
 tls:
   serverSecretName: broker-meter-tls
 jwks:
@@ -33,6 +36,9 @@ tokenReview:
   # Callers as "namespace/serviceaccount" that may move budget between envelopes.
   # None may also be a broker caller. An empty list refuses each move.
   budgetCallers: []
+  # Callers as "namespace/serviceaccount" that may only emit infra usage. None may
+  # also be a broker or budget caller. An empty list admits no such caller.
+  infraCallers: []
   kubeTokenExpirationSeconds: 3600
 defaultAtespace: ""
 # Atespaces whose calls need no turn grant when the charge token names a user.

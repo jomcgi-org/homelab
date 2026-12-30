@@ -62,6 +62,21 @@ if ! grep -Fq -- '"--budget-callers=one/apply,two/apply"' <<<"$budget"; then
 	exit 1
 fi
 
+# The same holds for the callers and pool classes of infra usage.
+if grep -Eq -- '--infra-(callers|pool-classes)' <<<"$rendered"; then
+	echo 'Default render must not pass an infra flag' >&2
+	exit 1
+fi
+infra=$("$helm" template broker-meter "$chart" --namespace session-mesh --set-string "image.digest=$digest" \
+	--set-json 'tokenReview.infraCallers=["one/collector","two/collector"]' \
+	--set-json 'metrics.infraPoolClasses=["small","large"]')
+for required in '"--infra-callers=one/collector,two/collector"' '"--infra-pool-classes=small,large"'; do
+	if ! grep -Fq -- "$required" <<<"$infra"; then
+		echo "Missing $required" >&2
+		exit 1
+	fi
+done
+
 # The same holds for the atespaces that need no turn grant.
 if grep -Fq -- '--account-only-atespaces' <<<"$rendered"; then
 	echo 'Default render must not pass --account-only-atespaces' >&2
