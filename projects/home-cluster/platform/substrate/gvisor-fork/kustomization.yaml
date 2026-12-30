@@ -30,6 +30,7 @@ resources:
   - reviewer-v2-systrap-pool.yaml
   - orchestrator-v2-pool.yaml
   - evaluator-v2-pool.yaml
+  - replay-evaluator-v2-pool.yaml
   - conformance-job.yaml
   # Gate X5 for fork children (HOME-924).
   - x5

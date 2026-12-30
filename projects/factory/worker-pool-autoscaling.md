@@ -73,6 +73,7 @@ exporters.
 | --- | --- | --- |
 | `planner-v2`, `fable-v2`, `arbiter-v2`, `memory-audit-v2`, `storyboard-agent-v2`, `intsec-v2`, `pilot-systrap` | [`gvisor-fork/`](../home-cluster/platform/substrate/gvisor-fork/) | `substrate` |
 | `evaluator-v2` | [`gvisor-fork/`](../home-cluster/platform/substrate/gvisor-fork/evaluator-v2-pool.yaml) | `substrate`. At most 1 worker, so that one benchmark runs at a time. The WorkerPool CRD has no `podAntiAffinity`, so other workers can share its node |
+| `replay-evaluator-v2` | [`gvisor-fork/`](../home-cluster/platform/substrate/gvisor-fork/replay-evaluator-v2-pool.yaml) | `substrate`. It scales from 0 to 1 worker for broker-mediated reviewer replay |
 | `reviewer-v2-systrap` | [`gvisor-fork/`](../home-cluster/platform/substrate/gvisor-fork/reviewer-v2-systrap-pool.yaml) | `substrate`. It keeps 1 to 4 workers. A reviewer that waits for the next head holds its worker for up to 2 minutes |
 | `bosun`, `bosun-operator`, `homelab`, `explorer`, `unsafe` | [Bosun chart](../bosun/chart/templates/pools.yaml) | `bosun` |
 | `t3-operator` | [t3-ate chart](../home-cluster/platform/t3-ate/chart/templates/operator-pool.yaml) | `t3-ate` |
