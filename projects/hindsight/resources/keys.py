@@ -34,14 +34,12 @@ KEYS = "hindsight-keys"
 CONSUMERS = [
     ("mcp-token", "factory-r-homelab", "hindsight-mcp"),
     ("recall-token", "factory-r-homelab", "hindsight-recall"),
-    ("retain-token", "factory", "hindsight-connector"),
     ("auditor-token", "factory-memory-audit", "hindsight-auditor"),
     ("recall-token", "factory-r-homelab-review", "hindsight-recall"),
 ]
 FIELDS = (
     "tenant-api-key",
     "mcp-token",
-    "retain-token",
     "recall-token",
     "auditor-token",
 )
@@ -93,14 +91,17 @@ def ensure_keys():
     """Fill each absent key once; return the Secret's data."""
     source = get_eventually(KEYS, NAMESPACE)
     data = dict(source.get("data") or {})
+    # The v1 connector no longer has a REST route. Remove its old token
+    # even on an upgrade where every current field is already present.
+    retired = data.pop("retain-token", None)
     missing = [field for field in FIELDS if not data.get(field)]
     for field in missing:
         # Hex, so the value needs no escaping in a header.
         data[field] = b64(secrets.token_hex(32))
-    if missing:
+    if missing or retired is not None:
         source["data"] = data
         call("PUT", secret_path(KEYS, NAMESPACE), source)
-        print(f"filled {NAMESPACE}/{KEYS}: {', '.join(missing)}")
+        print(f"updated {NAMESPACE}/{KEYS}")
     else:
         print(f"{NAMESPACE}/{KEYS} complete")
     return data

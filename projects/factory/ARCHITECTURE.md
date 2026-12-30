@@ -51,7 +51,7 @@ These components run in the cluster:
 | itsaplan-web | Serves the tracker's web app with the factory patch | `itsaplan-web/` | Issue and run responses | None. The browser holds the session cookie |
 | broker | `factory-broker` relays model calls and mints author App tokens. `factory-review-broker` mints reviewer App tokens and writes PR comments | `broker/` | Model requests of actors | Codex grant, Claude token, author App key and a ledger login in the first. Reviewer App key in the second |
 | push-guard | Scans each new Git object of a factory branch, then forwards the push ([details](push-guard/README.md)) | `push-guard/` | Git objects | Private fingerprint index, and the GitHub token of a push in transit |
-| github-receiver | Checks and stores each webhook delivery and wakes the PR's workflow | `github-receiver/` (image), `connector/cmd/github-receiver/` | GitHub webhook bodies | Webhook HMAC secret, `factory-webhook-db` login, pod certificate. The owner login of `factory_connector` only in an init container ([migrations](v2-architecture.md#databases)) |
+| github-receiver | Checks and stores each webhook delivery and wakes the PR's workflow | `github-receiver/` (image), `connector/cmd/github-receiver/` | GitHub webhook bodies | Webhook HMAC secret, `factory-webhook-db` login, pod certificate. The `factory_migrator` login only in an init container ([migrations](v2-architecture.md#databases)) |
 | observe | Serves read-only cluster and database tools over MCP | `observe/` | Log lines, events, object text and database rows | ServiceAccount token without Secret access, SELECT-only database logins, BuildBuddy key |
 | run | Runs agent scripts in single-use gVisor fork children with the caller's MCP rights (HOME-928) | `run/` | Scripts, tool arguments and tool output | ServiceAccount token for `ateapi`, pod certificate, and the caller's actor JWT in transit |
 | discord | Holds the code of the Discord bridge and the Hindsight page, which [Bosun](../bosun/ARCHITECTURE.md) deploys | `discord/` | Discord messages | Bot token, Discord memory key, archive login, Joe's Discord user ID, Kubernetes API token for `TokenReview`, and tokens for `factory-artifacts` and `api.ate-system.svc` |
@@ -70,7 +70,7 @@ No deployment runs the components below:
 | connector | The v1 dispatcher ([architecture](connector/ARCHITECTURE.md)) | Live programs import its packages `provenance`, `itsaplan`, `kagent` and `notify`. `connector/image` builds the image of `factory-observe`, the Discord bridge and the Hindsight page. Invariants, TLA+ models and CI name the rest (HOME-2506) | None | None |
 | reviewer | The v1 reviewer | `pr-checks` runs `reviewer/cmd/check-invariants`. Invariants and CI name the rest (HOME-2506) | `INVARIANTS.yaml` files of a PR, in CI | None |
 | acceptance, lessons | The role criteria and lesson lines of v1 | Only the two programs above import them (HOME-2506) | None | None |
-| taskpin | A broker route that returned the main commit of a v1 task | The broker still registers the route, and nothing calls it (HOME-2515) | Actor requests | Actor JWT in transit |
+| taskpin | A broker route that returned the main commit of a v1 task | The broker still registers the route, and nothing calls it (HOME-2506) | Actor requests | Actor JWT in transit |
 | preflight | Scans and capped Workers AI triage for invariant agents (HOME-1438) | No v2 pass runs it (HOME-2509) | Checkout, diffs and model answers | None |
 | mandoline | Wrapper of the Semgrep Mandoline CLI | The broker imports `mandoline/telemetry`. CI builds three images with the CLI and publishes none. No v2 seed holds it | Tool output and checkout | None |
 | intsec-harness | Finds and verifies security bugs in one git range (HOME-233). A fork of defending-code-reference-harness d3bea6b5793b | An operator starts it by hand in the last published Claude harness image | Checkout and agent output | None |
@@ -410,9 +410,12 @@ of its own.
   decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-57#comment-292)).
 - **Bootstrap.** `files/itsaplan/bootstrap.py` runs in wave 1 of each sync. It
   creates the first admin on an empty database, sets registration and the OIDC
-  provider, and creates the team, the project and the agents. It writes each
-  agent key to the Secret `factory-itsaplan-agent-<username>`. It also creates
-  the `Area` labels
+  provider, and creates the team, the project and the agents. It writes the
+  keys that callers use to `factory-itsaplan-agent-<username>`. Wave 2 runs
+  [revoke_keys.sql](chart/files/itsaplan/revoke_keys.sql) after bootstrap.
+  It disables keys for the five accounts below, including the key that
+  itsaplan issues on creation of the delegate. Bootstrap also creates the
+  `Area` labels
   ([HOME-965](https://factory-plan.jomcgi.dev/factory/issue/HOME-965)). It adds
   what is missing, and never renames, moves or deletes a label.
 - **Public API surface.** The public route answers 404 for MCP and for the
@@ -424,26 +427,26 @@ These agents exist in the tracker:
 
 | Agent | Rights | Used by |
 | --- | --- | --- |
-| `task-agent` | Delegate of coder work | People delegate issues to it. No program uses its key |
+| `task-agent` | Delegate of coder work, key disabled | People delegate issues to it |
 | `factory-coordinator` | Edits issues | `author-apply` |
 | `homelab-intsec` | Reads, creates and edits INTSEC issues | `intsec-apply` |
 | `homelab-intsec-fix` | Reads HOME and creates neutral fix issues there. It never edits | `intsec-apply` |
 | `intsec-sync` | Files findings of a scanner | No program now (HOME-2507) |
 | `factory-storyboard` | Reads HOME ([HOME-543](https://factory-plan.jomcgi.dev/factory/issue/HOME-543)) | The storyboard publisher |
 | `grimoire-feedback` | Files feedback | Grimoire, in its own namespace |
-| `factory-tla` | Files findings of the TLA+ checks | No program now (HOME-2508) |
-| `homelab-planner` | Reads HOME | No program now (HOME-2509) |
-| `homelab-codex` | Retired, both triggers off (HOME-898) | Kept for its run history. The dispatcher still accepts it as a delegate |
+| `factory-tla` | Key disabled | TLA+ check history (HOME-2508) |
+| `homelab-planner` | Key disabled | Schedule history (HOME-2509) |
+| `homelab-codex-reader` | Key disabled while the tracker binding is off | Staged tracker reads (HOME-82) |
+| `homelab-codex` | Key disabled | The dispatcher still accepts it as a delegate (HOME-898) |
 
 ## Credential broker
 
 **Live in the deployment values.** Two Deployments of one program hold separate
 GitHub App keys. Each broker checks its App ID before it mints a token for a
-bound repository. Each one has its own ServiceAccount, and RBAC limits the
-namespaces that it can write. An [admission
-rule](chart/templates/broker-admission.yaml) accepts only its grant Secret and
-`github-git` Secrets ([author broker](chart/templates/broker.yaml), [review
-broker](chart/templates/review-broker.yaml)).
+bound repository. Each one has its own ServiceAccount. RBAC and an
+[admission rule](chart/templates/broker-admission.yaml) allow only the
+[author broker](chart/templates/broker.yaml) to update its grant Secret.
+The [review broker](chart/templates/review-broker.yaml) writes no Secret.
 
 | | `factory-broker` | `factory-review-broker` |
 | --- | --- | --- |
@@ -468,10 +471,8 @@ broker](chart/templates/review-broker.yaml)).
   ([choice of the reviewer](v2-architecture.md#prreviewworkflow-and-candidate_review_v1)). The next review sends
   the probe, so reviews can clear the warning without another caller (HOME-2778). A
   worker from before that key cannot replay a run that waited.
-- **Unused parts of v1.** The brokers still write a `github-git` token into
-  two namespaces every 30 minutes. External Secrets mints two Dependabot
-  tokens with the key of a third App every 20 minutes. No pod reads any of
-  these tokens (HOME-2515 for Git, HOME-2507 for Dependabot).
+- **Dependabot.** External Secrets mints two tokens with the key of a third
+  App every 20 minutes (HOME-2507).
 
 [Broker operations](broker/README.md) covers the Git credentials, the comment
 credential of the reviewer and the states of the Codex grant.
@@ -937,8 +938,39 @@ describes them. HOME-2505 deleted the code that nothing named.
 | What remains | Why it is still here | Work |
 | --- | --- | --- |
 | The connector and the reviewer: about 158,000 lines of Go with their tests. No live program imports about 145,000 of them | Invariants, TLA+ models, the state machine registry and CI name them | HOME-2506 |
-| Database logins, tracker keys, tokens and one namespace | No program uses them | HOME-2515 |
 | The tables of v1 in the database `factory_connector` | The storyboard and `factory_sql` read them | HOME-2498 |
 
 Comments in the code cite sections of that version, such as "Arbiter first on
 coder holds", and a few cite sections of an older one.
+
+### Check the upgrade from v1 (HOME-2515)
+
+Argo CD keeps Secrets with `Prune=false`. An operator removes the old copies
+once their writers have stopped. Check names and metadata without printing
+Secret data.
+
+1. Check that `factory_connector` still owns its database. It and the roles
+   `factory_reviewer`, `factory_reaper`, `factory_leaderboard` and
+   `factory_connector_archive` must all have `rolcanlogin = false`.
+   Remove `factory-db/factory-db-connector-login` if it remains. Check that
+   `factory-db-setup` updated `factory/factory-connector-db` and that the
+   receiver migration succeeds. Keep that Secret and `factory-storyboard-db`.
+2. After a full sync, check the log of `factory-itsaplan-revoke-keys` in
+   `factory`. On upgrade, expect zero active keys for each of `task-agent`,
+   `homelab-codex`, `homelab-codex-reader`, `homelab-planner` and `factory-tla`.
+   Remove their old `factory-itsaplan-agent-<username>` Secrets. Keep the
+   accounts. After Hindsight rolls out, remove `factory/hindsight-connector`.
+3. After both brokers roll out, remove any expired `github-git` Secret with
+   label `app.kubernetes.io/managed-by=factory-broker` in `factory-r-homelab`,
+   `factory-r-homelab-review` and `factory-memory-audit`.
+4. If the Kubernetes namespace `factory-r-homelab-planner` remains, check
+   that it is empty before deleting it. Keep the Substrate atespace of that
+   name. Check that `software-factory` is Synced and Healthy.
+
+On a fresh install, let `factory-db-setup` write the migration URL before
+the receiver starts. Only `task-agent` needs to exist among the five accounts.
+On rollback, the old bootstrap can issue new keys. A chart rollback alone
+leaves the migration URL usable. If the database changes also roll back,
+verify the receiver with the restored owner login. Then disable
+`factory_migrator` through the managed roles and remove its retained login
+Secret. Removing a role from the list leaves it in PostgreSQL.

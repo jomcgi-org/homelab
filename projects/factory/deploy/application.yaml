@@ -77,19 +77,7 @@ spec:
       jsonPointers: [/data]
     - kind: Secret
       namespace: factory
-      name: factory-itsaplan-agent-homelab-codex
-      jsonPointers: [/data]
-    - kind: Secret
-      namespace: factory
-      name: factory-itsaplan-agent-task-agent
-      jsonPointers: [/data]
-    - kind: Secret
-      namespace: factory
       name: factory-itsaplan-agent-factory-coordinator
-      jsonPointers: [/data]
-    - kind: Secret
-      namespace: factory
-      name: factory-itsaplan-agent-homelab-planner
       jsonPointers: [/data]
     - kind: Secret
       namespace: factory
@@ -106,10 +94,6 @@ spec:
     - kind: Secret
       namespace: factory
       name: factory-itsaplan-agent-homelab-intsec-fix
-      jsonPointers: [/data]
-    - kind: Secret
-      namespace: factory
-      name: factory-itsaplan-agent-factory-tla
       jsonPointers: [/data]
     # Grimoire's feedback filing key and the bootstrap's copy (HOME-1859).
     - kind: Secret

@@ -76,7 +76,7 @@ spec:
               protocol: TCP
     {{- end }}
     {{- end }}
-    # TokenReview, and the grant, quota and github-git objects.
+    # TokenReview, the grant Secret and the quota ConfigMap.
     - toEntities: [kube-apiserver]
       toPorts:
         - ports:

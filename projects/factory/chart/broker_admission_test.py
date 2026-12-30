@@ -1,24 +1,11 @@
 """Check the rendered broker admission policies for FACT-7 and FACT-8."""
 
-import ast
 import os
-import re
 from pathlib import Path
 
 import pytest
 
 from projects.factory.chart.render_helper import render
-
-
-def test_review_binding_documents_admission_test():
-    helpers = Path(__file__).parent / "templates/_helpers.tpl"
-    before, definition, _ = helpers.read_text().partition(
-        '{{- define "factory.reviewBrokerBindings"'
-    )
-    assert definition
-    comment = before.rstrip().removesuffix("*/}}").rsplit("{{/*", 1)[-1]
-    assert "broker-admission.yaml" in comment
-    assert "//projects/factory/chart:broker_admission_test" in comment
 
 
 def _policy(name, *values):
@@ -41,7 +28,7 @@ def _policy(name, *values):
     return {doc["kind"]: doc for doc in docs if doc["metadata"]["name"] == name}
 
 
-def _check_secret(docs, namespaces=("sample-review",)):
+def _check_secret(docs):
     policy = docs["ValidatingAdmissionPolicy"]
     spec = policy["spec"]
     assert spec["failurePolicy"] == "Fail"
@@ -65,13 +52,9 @@ def _check_secret(docs, namespaces=("sample-review",)):
     ]
     (validation,) = spec["validations"]
     expected = f"""
-        (request.userInfo.username == {broker} && request.namespace == 'factory' &&
-          object.metadata.name == 'factory-broker-grant-codex-primary') ||
-        (request.namespace != 'factory' &&
-          (request.userInfo.username == {broker} ||
-            request.namespace in {list(namespaces)!r}) &&
-          object.metadata.name == 'github-git' &&
-          has(object.type) && object.type == 'Opaque')
+        request.userInfo.username == {broker} &&
+        request.namespace == 'factory' &&
+        object.metadata.name == 'factory-broker-grant-codex-primary'
     """
     assert validation["expression"].split() == expected.split()
     assert docs["ValidatingAdmissionPolicyBinding"]["spec"] == {
@@ -140,11 +123,5 @@ def test_deployed_broker_admission():
     values = Path(__file__).resolve().parent.parent / "deploy/values.yaml"
     deploy = os.environ.get("DEPLOY_VALUES", str(values))
     docs = _policy("factory-broker-secrets", "-f", deploy)
-    (validation,) = docs["ValidatingAdmissionPolicy"]["spec"]["validations"]
-    (namespaces,) = re.findall(
-        r"request\.namespace in (\[[^\]]*\])", validation["expression"]
-    )
-    enrolled = ast.literal_eval(namespaces)
-    assert enrolled == ["factory-r-homelab-review"]
-    _check_secret(docs, enrolled)
+    _check_secret(docs)
     _check_operator(_policy("factory-broker-operator-pods", "-f", deploy))

@@ -18,6 +18,8 @@ import (
 // second start changes nothing.
 func TestRunFillsAnEmptyDatabase(t *testing.T) {
 	ctx := context.Background()
+	// The receiver login sets the owner role at connection startup. A plain
+	// membership would leave new tables and default grants under the login.
 	owner, err := sql.Open("postgres", pgtest.UnmigratedDB(t))
 	if err != nil {
 		t.Fatal(err)
@@ -28,6 +30,14 @@ func TestRunFillsAnEmptyDatabase(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(&log, nil))
 	if err := migrations.Run(ctx, logger, owner); err != nil {
 		t.Fatal(err)
+	}
+	var login, tableOwner string
+	if err := owner.QueryRow(`SELECT session_user, relowner::regrole::text
+		FROM pg_class WHERE oid = 'public.schema_migrations'::regclass`).Scan(&login, &tableOwner); err != nil {
+		t.Fatal(err)
+	}
+	if login != "factory_migrator" || tableOwner != "factory_connector" {
+		t.Fatalf("migration login %s, table owner %s", login, tableOwner)
 	}
 	want, err := migrations.Versions()
 	if err != nil {

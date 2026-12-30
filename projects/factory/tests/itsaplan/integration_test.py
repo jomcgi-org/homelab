@@ -167,6 +167,7 @@ def test_upstream_factory_contracts(tmp_path):
                 "APP_ENCRYPTION_KEY": "0" * 64,
                 "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
                 "PSQL_BIN": str(pg_bin / "psql"),
+                "REVOKE_KEYS_SQL": str(adapter / "revoke_keys.sql"),
                 "USAGE_REPORT": str(connector / "itsaplan/report-delivered-usage.sh"),
             }
             run(

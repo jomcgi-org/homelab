@@ -357,7 +357,7 @@ patches:
         value: |
           local all all trust
           hostssl all postgres all reject
-          hostssl atepg substrate_owner_user,substrate_readwrite_user,factory_reaper all cert
+          hostssl atepg substrate_owner_user,substrate_readwrite_user all cert
   # Every podCertificate projection of the rendered Substrate workloads requests
   # a P-384 key (HOME-1426). Upstream hard-codes keyType: ECDSAP256, so each
   # patch tests the volume name and the old key type before it replaces it: a

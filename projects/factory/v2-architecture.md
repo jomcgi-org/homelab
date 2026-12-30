@@ -33,7 +33,7 @@ Code paths are relative to `projects/factory/`.
 | Component | Role | Code | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- |
 | `temporal-server` | Runs Temporal and admits each caller to one namespace | `v2/temporal-server/` | Workflow payloads of 16 KiB or less | `temporal-db` login, server certificate |
-| `factory-github-receiver` | Checks and stores each webhook delivery, then signals `PRReviewWorkflow` | `connector/cmd/github-receiver/` | GitHub webhook bodies | Webhook HMAC secret, `factory-webhook-db` login, pod certificate; the owner login only in the migration init container |
+| `factory-github-receiver` | Checks and stores each webhook delivery, then signals `PRReviewWorkflow` | `connector/cmd/github-receiver/` | GitHub webhook bodies | Webhook HMAC secret, `factory-webhook-db` login and pod certificate. Only the migration init container gets the `factory_migrator` login |
 | `factory-artifacts` | Stores grants, turn files and review admission, and relays actor traces | `v2/artifacts/` | Uploads of each actor outside `factory-intsec` | Keys of bucket `factory-bundles`, login `factory_v2_artifacts`, Kubernetes API token for `TokenReview`; the owner login only in the migration init container |
 | `factory-artifacts-intsec` | The same program for `factory-intsec`, without migrations or a trace relay | `v2/artifacts/` | Uploads of `factory-intsec` actors | Keys of bucket `factory-intsec-bundles`, login `factory_v2_intsec`, Kubernetes API token for `TokenReview` |
 | `author-runner` | Runs work items, scheduled passes and the orphan sweep | `v2/worker/` | Turn status | Pod certificate, tokens for `api.ate-system.svc` and `factory-artifacts` |
@@ -70,9 +70,12 @@ One Go binary serves the six worker roles, and the role name is also the Tempora
 | `factory_connector` | `factory-db` | GitHub facts of the webhook receiver, and the history of v1 |
 | Temporal stores | `temporal-db` | Workflow histories, kept for 168 hours, and visibility records |
 
-Init containers with the owner login apply the migrations: `factory-artifacts` has the one for `factory_v2`, and `factory-github-receiver` the one for `factory_connector`.
+The init container of `factory-artifacts` migrates `factory_v2` with its owner login.
+The init container of `factory-github-receiver` reads `factory-connector-db` and signs in as `factory_migrator`.
+On each connection it assumes the owner role `factory_connector`, which cannot log in (HOME-2515).
+New tables and default privileges stay with the owner.
+The receiver also grants read access to the `factory_sql` logins at each start.
 If a migration fails, the new pods do not start, and the old pods continue.
-The one of the receiver also gives the `factory_sql` logins their read access. A new login waits for the next start of a receiver pod.
 
 `temporal-db` is a cluster of its own, because Temporal supports older PostgreSQL versions than `factory-db` runs.
 The split also keeps the write volume of Temporal away from the tracker.
@@ -402,7 +405,7 @@ Delete a row when its work is live.
 | Tracker runs | Each delegation leaves a `pending` agent run, and the page Agent runs has no phase data | HOME-2521 |
 | Lost CI start | Nothing starts `pr-checks` for a PR head that has no run | HOME-2514 |
 | Orphan sweep | The sweep skips the coder, reviewer and INTSEC atespaces. A lost coder or reviewer actor keeps its worker until its lifetime limit, and a lost INTSEC actor until the next INTSEC pass | HOME-2516 |
-| Remains of v1 | Unused logins and keys, and code that invariants and TLA+ models still name | HOME-2515, HOME-2506 |
+| Remains of v1 | [Check the upgrade](ARCHITECTURE.md#check-the-upgrade-from-v1-home-2515) for retained Secrets and the planner namespace. Invariants and TLA+ models still name v1 code | HOME-2515, HOME-2506 |
 
 ## Slices
 

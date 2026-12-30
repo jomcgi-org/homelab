@@ -29,10 +29,6 @@ spec:
       jsonPointers: [/data]
     - group: ""
       kind: Secret
-      name: hindsight-connector
-      jsonPointers: [/data]
-    - group: ""
-      kind: Secret
       name: hindsight-recall
       jsonPointers: [/data]
     - group: ""

@@ -193,16 +193,11 @@ def test_generated_secrets_are_kept_and_never_rendered() -> None:
         "factory-itsaplan-admin",
         "factory-itsaplan-joe-sessions",
         "factory-itsaplan-bootstrap",
-        "factory-itsaplan-agent-task-agent",
-        "factory-itsaplan-agent-homelab-codex",
         "factory-itsaplan-agent-factory-coordinator",
         "factory-itsaplan-agent-factory-storyboard",
-        "factory-itsaplan-agent-homelab-planner",
-        "factory-itsaplan-agent-homelab-codex-reader",
         "factory-itsaplan-agent-intsec-sync",
         "factory-itsaplan-agent-homelab-intsec",
         "factory-itsaplan-agent-homelab-intsec-fix",
-        "factory-itsaplan-agent-factory-tla",
         "factory-itsaplan-agent-grimoire-feedback",
     }
     for s in secrets:
@@ -308,15 +303,11 @@ def test_job_roles_name_only_their_secrets() -> None:
     assert bootstrap[1]["resourceNames"] == [
         "factory-itsaplan-bootstrap",
         "factory-itsaplan-joe-sessions",
-        "factory-itsaplan-agent-task-agent",
-        "factory-itsaplan-agent-homelab-codex",
         "factory-itsaplan-agent-factory-coordinator",
         "factory-itsaplan-agent-factory-storyboard",
-        "factory-itsaplan-agent-homelab-planner",
         "factory-itsaplan-agent-intsec-sync",
         "factory-itsaplan-agent-homelab-intsec",
         "factory-itsaplan-agent-homelab-intsec-fix",
-        "factory-itsaplan-agent-factory-tla",
         "factory-itsaplan-agent-grimoire-feedback",
     ]
     assert bootstrap[1]["verbs"] == ["get", "update"]
@@ -377,14 +368,11 @@ def test_bootstrap_config_lists_the_agents() -> None:
     )
     assert [a["username"] for a in config["agents"]] == [
         "task-agent",
-        "homelab-codex",
         "factory-coordinator",
         "factory-storyboard",
-        "homelab-planner",
         "intsec-sync",
         "homelab-intsec",
         "homelab-intsec-fix",
-        "factory-tla",
         "grimoire-feedback",
     ]
     read_only = {a["username"] for a in config["agents"] if a.get("readOnly")}
@@ -394,7 +382,7 @@ def test_bootstrap_config_lists_the_agents() -> None:
     assert config["oidc"]["clientId"] == "factory-itsaplan"
 
 
-_READ_ONLY = ("factory-storyboard", "homelab-planner")
+_READ_ONLY = ("factory-storyboard",)
 
 
 @pytest.fixture
@@ -491,12 +479,12 @@ class ReviewerBootstrapAPI:
         if path == "/teams/1/ai-agents":
             if method == "GET":
                 return copy.deepcopy(list(self.agents.values()))
-            assert body["projectIds"] == []
             username = body["username"]
+            assert body["projectIds"] == ([3] if username == "task-agent" else [])
             agent = {
                 "id": 9 + len(self.agents),
                 "userId": f"{username}-id",
-                "projects": [],
+                "projects": [{"id": p} for p in body["projectIds"]],
                 **body,
             }
             self.agents[username] = agent
@@ -607,8 +595,9 @@ def test_read_only_bootstrap_is_read_only_before_key_publication(
 
 
 def test_read_only_agents_share_one_role(bootstrap, monkeypatch):
+    readers = (*_READ_ONLY, "another-reader")
     bootstrap.CONFIG["agents"] = [
-        {"username": u, "name": u, "readOnly": True} for u in _READ_ONLY
+        {"username": u, "name": u, "readOnly": True} for u in readers
     ]
     api = ReviewerBootstrapAPI()
     monkeypatch.setattr(bootstrap, "request", api.request)
@@ -620,10 +609,8 @@ def test_read_only_agents_share_one_role(bootstrap, monkeypatch):
     roles = [w for w in api.writes if w[1] == "/teams/1/roles"]
     assert len(roles) == 1 and roles[0][2]["name"] == "Factory reviewer"
     assert {m["roleId"] for m in api.members.values()} == {7}
-    assert sorted(api.effective_reads) == sorted(_READ_ONLY)
-    assert sorted(published) == sorted(
-        f"factory-itsaplan-agent-{u}" for u in _READ_ONLY
-    )
+    assert sorted(api.effective_reads) == sorted(readers)
+    assert sorted(published) == sorted(f"factory-itsaplan-agent-{u}" for u in readers)
 
 
 @pytest.mark.parametrize("failure", ["wrong identity", "role ignored"])
@@ -1018,35 +1005,81 @@ def test_grimoire_agent_name_is_reserved() -> None:
         )
 
 
-def test_v2_provisions_tla_tracker_agent() -> None:
-    off = json.loads(
-        _one(
-            _render(["v2.enabled=false"]),
-            "ConfigMap",
-            "factory-itsaplan-scripts",
-        )["data"]["config.json"]
+@pytest.mark.parametrize("v2", ["true", "false"])
+def test_retired_keys_are_disabled_after_bootstrap(v2):
+    docs = _render([f"v2.enabled={v2}"])
+    scripts = _one(docs, "ConfigMap", "factory-itsaplan-scripts")["data"]
+    agents = {a["username"]: a for a in json.loads(scripts["config.json"])["agents"]}
+    assert agents["task-agent"]["triggerOnAssign"]
+    retired = {
+        "factory-tla",
+        "homelab-codex",
+        "homelab-codex-reader",
+        "homelab-planner",
+        "task-agent",
+    }
+    assert set(agents) & retired == {"task-agent"}
+    for name in retired:
+        assert f"'{name}'" in scripts["revoke_keys.sql"]
+        assert not any(
+            doc["metadata"]["name"] == f"factory-itsaplan-agent-{name}" for doc in docs
+        )
+    job = _one(docs, "Job", "factory-itsaplan-revoke-keys")
+    bootstrap = _one(docs, "Job", "factory-itsaplan-bootstrap")
+    wave = "argocd.argoproj.io/sync-wave"
+    assert int(job["metadata"]["annotations"][wave]) > int(
+        bootstrap["metadata"]["annotations"][wave]
     )
-    assert "factory-tla" not in [a["username"] for a in off["agents"]]
-    docs = _render(["v2.enabled=true"])
-    config = json.loads(
-        _one(docs, "ConfigMap", "factory-itsaplan-scripts")["data"]["config.json"]
-    )
-    (agent,) = [a for a in config["agents"] if a["username"] == "factory-tla"]
-    assert not agent.get("readOnly")
-    assert not agent.get("triggerOnAssign") and not agent.get("triggerOnMention")
-    assert config["coordinator"] != "factory-tla"
-    role = _one(docs, "Role", "factory-itsaplan-bootstrap")["rules"]
-    assert "factory-itsaplan-agent-factory-tla" in role[1]["resourceNames"]
+    spec = job["spec"]["template"]["spec"]
+    assert spec["automountServiceAccountToken"] is False
+    (container,) = spec["containers"]
+    assert container["command"] == [
+        "psql",
+        "$(DATABASE_URL)",
+        "-X",
+        "--single-transaction",
+        "--set=ON_ERROR_STOP=1",
+        "--set=team_slug=factory",
+        "--set=project_key=HOME",
+        "--set=retire_reader=true",
+        "-f",
+        "/scripts/revoke_keys.sql",
+    ]
+    policy = _one(docs, "CiliumNetworkPolicy", "factory-itsaplan-revoke-keys")
+    assert policy["spec"]["egress"] == [
+        _one(docs, "CiliumNetworkPolicy", "factory-itsaplan-api")["spec"]["egress"][0]
+    ]
 
 
-def test_tla_agent_name_is_reserved() -> None:
-    with pytest.raises(RuntimeError, match="reserved for the scheduled TLA"):
+@pytest.mark.parametrize(
+    "username", ["factory-tla", "homelab-codex", "homelab-planner"]
+)
+def test_retired_agent_names_are_reserved(username):
+    with pytest.raises(RuntimeError, match="retired tracker agent"):
         _render(
             [
-                "itsaplan.bootstrap.agents[0].username=factory-tla",
+                f"itsaplan.bootstrap.agents[0].username={username}",
                 "itsaplan.bootstrap.agents[0].name=x",
             ]
         )
+
+
+def test_delegate_keeps_its_account_without_a_key_secret(bootstrap, monkeypatch):
+    bootstrap.CONFIG["agents"] = [
+        {"username": "task-agent", "name": "Task agent", "triggerOnAssign": True}
+    ]
+    api = ReviewerBootstrapAPI()
+    monkeypatch.setattr(bootstrap, "k8s", lambda *_: pytest.fail("key Secret access"))
+    first = bootstrap.ensure_agents(api, 1, 3)
+    assert first["task-agent"]["triggerOnAssign"]
+    assert first["task-agent"]["kind"] == "external"
+    assert api.writes[0][2]["projectIds"] == [3]
+    api.writes.clear()
+    api.agents["homelab-planner"] = {"username": "homelab-planner", "id": 42}
+    again = bootstrap.ensure_agents(api, 1, 3)
+    assert again["task-agent"]["id"] == first["task-agent"]["id"]
+    assert again["homelab-planner"]["id"] == 42
+    assert api.writes == []
 
 
 def test_reviewer_bootstrap_does_not_publish_when_role_fails(bootstrap, monkeypatch):
@@ -1079,6 +1112,7 @@ def test_policies_select_their_pods() -> None:
         ("factory-itsaplan-worker", "factory-itsaplan-worker"),
         ("factory-itsaplan-secret-init", "factory-itsaplan-secret-init"),
         ("factory-itsaplan-bootstrap", "factory-itsaplan-bootstrap"),
+        ("factory-itsaplan-revoke-keys", "factory-itsaplan-revoke-keys"),
     ):
         selector = _one(docs, "CiliumNetworkPolicy", policy)["spec"][
             "endpointSelector"
@@ -1492,8 +1526,11 @@ def test_coder_tracker_reader_is_opt_in_and_read_only():
         agents = json.loads(scripts["data"]["config.json"])["agents"]
         readers = [a for a in agents if a["username"] == reader]
         assert bool(readers) == enabled
-        _one(docs, "Secret", f"factory-itsaplan-agent-{reader}", _NS)
+        job = _one(docs, "Job", "factory-itsaplan-revoke-keys")
+        command = job["spec"]["template"]["spec"]["containers"][0]["command"]
+        assert f"--set=retire_reader={str(not enabled).lower()}" in command
         for kind, name in (
+            ("Secret", f"factory-itsaplan-agent-{reader}"),
             ("Secret", reader),
             ("Role", "tracker-reader-bootstrap"),
             ("RoleBinding", "tracker-reader-bootstrap"),

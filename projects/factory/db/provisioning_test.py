@@ -21,8 +21,8 @@ ROOT = Path(__file__).resolve().parent
 LOGINS = [
     ("factory-db-itsaplan-login", "itsaplan", "factory", "factory-itsaplan-db"),
     (
-        "factory-db-connector-login",
-        "factory_connector",
+        "factory-db-migrator-login",
+        "factory_migrator",
         "factory",
         "factory-connector-db",
     ),
@@ -174,6 +174,7 @@ LOGINS = [
 ]
 # These logins share another login's database and own none.
 DATABASES = {
+    "factory_migrator": "factory_connector",
     "factory_broker_accounting": "factory_v2",
     "factory_storyboard": "factory_connector",
     "factory_webhook": "factory_connector",
@@ -414,6 +415,8 @@ def test_provisioning_preserves_passwords_and_reruns_without_writes(
                 f"postgres://{login}:{old_passwords[name]}@"
                 f"factory-db-rw.factory-db.svc:5432/{DATABASES.get(login, login)}?sslmode=require"
             )
+            if login == "factory_migrator":
+                url += "&role=factory_connector"
             api.secrets[(namespace, target)]["data"] = {"DATABASE_URL": encode(url)}
 
     script.main("init")
@@ -447,7 +450,10 @@ def test_provisioning_preserves_passwords_and_reruns_without_writes(
         assert url.hostname == "factory-db-rw.factory-db.svc"
         assert url.port == 5432
         assert url.path == f"/{DATABASES.get(login, login)}"
-        assert parse_qs(url.query) == {"sslmode": ["require"]}
+        query = {"sslmode": ["require"]}
+        if login == "factory_migrator":
+            query["role"] = ["factory_connector"]
+        assert parse_qs(url.query) == query
 
     snapshot = copy.deepcopy(api.secrets)
     api.writes.clear()
@@ -663,7 +669,7 @@ def test_managed_roles_and_databases_use_the_provisioned_logins():
         assert broker[capability] is False
     assert not broker.get("inRoles")
     owners = {login for _, login, _, _ in LOGINS[1:]} - set(DATABASES)
-    owners |= set(UNUSED[:2])
+    owners |= {"factory_connector", *UNUSED[:2]}
     assert set(databases) == owners
     for login, database in databases.items():
         assert database["spec"]["owner"] == login
@@ -682,6 +688,33 @@ def test_managed_roles_and_databases_use_the_provisioned_logins():
             {"name": extension, "ensure": "present", "schema": "public"}
             for extension in ("vector", "pg_trgm")
         ]
+
+
+def test_only_the_migrator_can_assume_the_connector_owner(provisioning):
+    script, api = provisioning
+    _, roles, _ = cluster_manifests()
+    owner = roles["factory_connector"]
+    assert owner["ensure"] == "present"
+    assert not owner["login"] and owner["disablePassword"]
+    assert "passwordSecret" not in owner
+    assert [r for r in roles if "factory_connector" in roles[r].get("inRoles", [])] == [
+        "factory_migrator"
+    ]
+    migrator = roles["factory_migrator"]
+    assert migrator["inherit"] is False
+    assert migrator["inRoles"] == ["factory_connector"]
+    for flag in ("superuser", "createdb", "createrole", "replication", "bypassrls"):
+        assert migrator[flag] is False
+    # On upgrade the receiver still mounts the same Secret. Replace its old URL.
+    target = ("factory", "factory-connector-db")
+    api.secrets[target]["data"] = {
+        "DATABASE_URL": encode("postgres://factory_connector:old@db/factory_connector")
+    }
+    script.main("connections")
+    url = urlsplit(decode(api.secrets[target]["data"]["DATABASE_URL"]))
+    assert url.username == "factory_migrator" and url.password != "old"
+    assert url.path == "/factory_connector"
+    assert parse_qs(url.query)["role"] == ["factory_connector"]
 
 
 def test_a_role_that_no_program_uses_cannot_log_in(provisioning):
@@ -834,6 +867,8 @@ def test_factory_v2_database_and_rls_roles():
         ("factory", "factory-itsaplan/worker", "5432", True),
         ("factory", "factory-itsaplan/web", "5432", False),
         ("factory", "factory-itsaplan-secret-init", "5432", True),
+        ("factory", "factory-itsaplan-revoke-keys", "5432", True),
+        ("other", "factory-itsaplan-revoke-keys", "5432", False),
         ("factory", "factory-broker", "5432", True),
         ("factory", "factory-storyboard", "5432", True),
         ("factory", "factory-github-receiver", "5432", True),

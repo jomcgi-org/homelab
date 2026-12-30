@@ -42,8 +42,8 @@ HOST = "factory-db-rw.factory-db.svc"
 LOGINS = [
     ("factory-db-itsaplan-login", "itsaplan", "factory", "factory-itsaplan-db"),
     (
-        "factory-db-connector-login",
-        "factory_connector",
+        "factory-db-migrator-login",
+        "factory_migrator",
         "factory",
         "factory-connector-db",
     ),
@@ -195,6 +195,7 @@ LOGINS = [
 ]
 # These logins share another login's database and own none.
 DATABASES = {
+    "factory_migrator": "factory_connector",
     "factory_broker_accounting": "factory_v2",
     "factory_storyboard": "factory_connector",
     "factory_webhook": "factory_connector",
@@ -337,6 +338,10 @@ def write_connection(passwords, name, login, database, namespace, target):
         return False
     password = passwords[name]
     url = f"postgres://{login}:{password}@{HOST}:5432/{database}?sslmode=require"
+    if login == "factory_migrator":
+        # lib/pq sends this setting on every connection. New objects and
+        # default privileges must still belong to the database owner.
+        url += "&role=factory_connector"
     want = {"DATABASE_URL": b64(url)}
     if current.get("data") != want:
         current["data"] = want

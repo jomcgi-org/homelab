@@ -96,6 +96,71 @@ async function fixture(email?: string) {
   };
 }
 
+test("retire tracker keys and keep agents and active callers", async () => {
+  const { client, coordinator, teamId } = await fixture();
+  const [team] = await db.execute<{ slug: string }>(
+    sql`select slug from team where id = ${teamId}`,
+  );
+  const retired = [];
+  for (const username of [
+    "task-agent",
+    "homelab-codex",
+    "homelab-planner",
+    "factory-tla",
+    "homelab-codex-reader",
+  ]) {
+    const result = await createAgent(client, "HOME", {
+      username,
+      name: username,
+      kind: "external",
+      runnerScope: "team",
+    });
+    retired.push(result.data!);
+  }
+  async function works(key: string) {
+    const response = await app.handle(
+      new Request("http://localhost/me", { headers: { "x-api-key": key } }),
+    );
+    if (response.status === 401) return false;
+    expect(response.status).toBe(200);
+    return (await response.json()).authenticated === true;
+  }
+  function revoke(retireReader: boolean, project = "HOME") {
+    return Bun.spawnSync([
+      process.env.PSQL_BIN!,
+      process.env.DATABASE_URL!,
+      "-X",
+      "-At",
+      "--single-transaction",
+      "--set=ON_ERROR_STOP=1",
+      "--set=team_slug=" + team!.slug,
+      "--set=project_key=" + project,
+      "--set=retire_reader=" + retireReader,
+      "-f",
+      process.env.REVOKE_KEYS_SQL!,
+    ]);
+  }
+  expect(revoke(true, "MISSING").exitCode).not.toBe(0);
+  for (const agent of retired) expect(await works(agent.apiKey!)).toBe(true);
+
+  for (const retireReader of [false, true, true]) {
+    const child = revoke(retireReader);
+    expect(child.exitCode, child.stderr.toString()).toBe(0);
+    for (const { agent, apiKey } of retired) {
+      const keep = agent.username === "homelab-codex-reader" && !retireReader;
+      expect(await works(apiKey!)).toBe(keep);
+      if (!keep) {
+        expect(child.stdout.toString()).toContain(agent.username + "|0");
+      }
+      const rows = await db.execute(
+        sql`select id from ai_agent where id = ${agent.id} and user_id = ${agent.userId}`,
+      );
+      expect(rows).toHaveLength(1);
+    }
+    expect(await works(coordinator.apiKey!)).toBe(true);
+  }
+});
+
 test("a new issue credits its creator for the original title", async () => {
   const { id, owner } = await fixture();
   const [creation] = await db

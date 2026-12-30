@@ -10,8 +10,8 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/internal/pgtest"
 )
 
-// TestMigrateFlag starts the program as the init container does: with the login of
-// the owner, and without the configuration of the receiver. The database of a
+// TestMigrateFlag starts the program with the init container's migration URL
+// and without the configuration of the receiver. The database of a
 // fresh install can then store a delivery.
 func TestMigrateFlag(t *testing.T) {
 	dsn := pgtest.UnmigratedDB(t)

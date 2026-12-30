@@ -23,8 +23,7 @@ http://{{ include "factory.itsaplanName" . }}-api.{{ .Values.itsaplan.namespace 
 {{- define "factory.itsaplanAgentSecret" -}}factory-itsaplan-agent-{{ . }}{{- end }}
 
 {{/*
-The reviewer identity is mandatory when enabled, independent of user agent
-lists. A readOnly agent gets only work_items read in the bound project, and no
+A readOnly agent gets only work_items read in the bound project, and no
 triggers (files/itsaplan/bootstrap.py, verify_read_only).
 */}}
 {{- define "factory.itsaplanAgents" -}}
@@ -33,8 +32,8 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- if eq (lower .username) "homelab-codex-reader" -}}
 {{- fail "homelab-codex-reader is reserved for the coder tracker binding" -}}
 {{- end -}}
-{{- if eq (lower .username) "homelab-planner" -}}
-{{- fail "homelab-planner is reserved for scheduled planning" -}}
+{{- if has (lower .username) (list "homelab-planner" "homelab-codex" "factory-tla") -}}
+{{- fail (printf "%s is a retired tracker agent" .username) -}}
 {{- end -}}
 {{- if eq (lower .username) "intsec-sync" -}}
 {{- fail "intsec-sync is reserved for Semgrep" -}}
@@ -44,9 +43,6 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- end -}}
 {{- if eq (lower .username) "homelab-intsec-fix" -}}
 {{- fail "homelab-intsec-fix is reserved for the daily INTSEC triage" -}}
-{{- end -}}
-{{- if eq (lower .username) "factory-tla" -}}
-{{- fail "factory-tla is reserved for the scheduled TLA+ check" -}}
 {{- end -}}
 {{- if eq (lower .username) "grimoire-feedback" -}}
 {{- fail "grimoire-feedback is reserved for Grimoire's feedback filing" -}}
@@ -61,7 +57,6 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- if include "factory.trackerReader" . -}}
 {{- $agents = append $agents (dict "username" "homelab-codex-reader" "name" "Homelab coder reader" "readOnly" true "triggerOnAssign" false "triggerOnMention" false) -}}
 {{- end -}}
-{{- $agents = append $agents (dict "username" "homelab-planner" "name" "Homelab planner" "readOnly" true) -}}
 {{- if and .Values.v2.enabled .Values.v2.intsec.enabled -}}
 {{- $agents = append $agents (dict "username" "intsec-sync" "name" "factory-semgrep-sync") -}}
 {{- /* INTSEC only, with create and comment (files/itsaplan/bootstrap.py, INTSEC_AGENTS). */ -}}
@@ -75,10 +70,6 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- if .Values.v2.intsec.triageEnabled -}}
 {{- $agents = append $agents (dict "username" (include "factory.intsecTriageFixAgentKey" .) "name" "Daily INTSEC triage") -}}
 {{- end -}}
-{{- end -}}
-{{- /* HOME read, create and comment, for TLA+ check tickets (bootstrap.py, TLA_AGENT). */ -}}
-{{- if .Values.v2.enabled -}}
-{{- $agents = append $agents (dict "username" (include "factory.tlaAgentKey" .) "name" "Scheduled TLA+ check") -}}
 {{- end -}}
 {{- /* HOME read and create only, for Grimoire feedback (bootstrap.py, GRIMOIRE_AGENT). */ -}}
 {{- if .Values.grimoireFeedback.enabled -}}
@@ -94,8 +85,16 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{/* The HOME itsaplan agent of the INTSEC triage (HOME-86). */}}
 {{- define "factory.intsecTriageFixAgentKey" -}}homelab-intsec-fix{{- end }}
 
-{{/* The HOME itsaplan agent of the scheduled TLA+ check (HOME-1382). */}}
-{{- define "factory.tlaAgentKey" -}}factory-tla{{- end }}
+{{/* Only agents with a caller need a Secret and a bootstrap RBAC grant. */}}
+{{- define "factory.itsaplanKeyOwners" -}}
+{{- $owners := list -}}
+{{- range include "factory.itsaplanAgents" . | fromJsonArray -}}
+{{- if ne (lower .username) "task-agent" -}}
+{{- $owners = append $owners .username -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $owners -}}
+{{- end -}}
 
 {{/* The restricted security context every itsaplan container runs with. */}}
 {{- define "factory.itsaplanContainerSecurity" -}}

@@ -1,6 +1,6 @@
 {{- if .Values.itsaplan.enabled }}
 {{- /*
-itsaplan's two Jobs, both idempotent standard-library Python from files/itsaplan/:
+itsaplan's sync Jobs use the scripts in files/itsaplan/:
 
 - secret-init (wave -1, before the workloads) generates BETTER_AUTH_SECRET,
   APP_ENCRYPTION_KEY and the break-glass admin's password, each only when
@@ -11,19 +11,21 @@ itsaplan's two Jobs, both idempotent standard-library Python from files/itsaplan
   on a fresh database, where the first account is the instance admin; sets
   invite-only registration and the OIDC provider; and creates the team,
   project, Joe's sessions member and external agents. It generates and keeps
-  the sessions password in its own Secret. It writes each agent's API key,
+  the sessions password in its own Secret. It writes each worker's API key,
   which the api returns only once, to that agent's Secret, and rotates the
   key of an agent whose Secret lost it rather than creating a second agent.
 
-Each gets/updates only the Secrets named in its Role.
+- revoke-keys (wave 2) disables the retired agents' keys after bootstrap.
+  Upstream issues a key even when we create task-agent only for delegation.
+  This step needs no Kubernetes API access.
 */}}
 {{- $i := .Values.itsaplan }}
 {{- $ns := $i.namespace }}
 {{- $name := include "factory.itsaplanName" . }}
 {{- $agentSecrets := list }}
 {{- $agents := include "factory.itsaplanAgents" . | fromJsonArray }}
-{{- range $agents }}
-{{- $agentSecrets = append $agentSecrets (include "factory.itsaplanAgentSecret" .username) }}
+{{- range include "factory.itsaplanKeyOwners" . | fromJsonArray }}
+{{- $agentSecrets = append $agentSecrets (include "factory.itsaplanAgentSecret" .) }}
 {{- end }}
 apiVersion: v1
 kind: ConfigMap
@@ -41,6 +43,8 @@ data:
     {{- .Files.Get "files/itsaplan/db_state.sql" | nindent 4 }}
   purge.sql: |
     {{- .Files.Get "files/itsaplan/purge.sql" | nindent 4 }}
+  revoke_keys.sql: |
+    {{- .Files.Get "files/itsaplan/revoke_keys.sql" | nindent 4 }}
   bootstrap.py: |
     {{- .Files.Get "files/itsaplan/bootstrap.py" | nindent 4 }}
 {{- $deferredProjects := $i.bootstrap.deferredProjects | default (list $i.bootstrap.project.key) }}
@@ -281,4 +285,53 @@ spec:
         - name: scripts
           configMap:
             name: {{ $name }}-scripts
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}-revoke-keys
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}-revoke-keys
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      securityContext:
+        {{- include "factory.itsaplanPodSecurity" . | nindent 8 }}
+      containers:
+        - name: revoke-keys
+          image: {{ $i.images.api }}
+          command:
+            - psql
+            - $(DATABASE_URL)
+            - -X
+            - --single-transaction
+            - --set=ON_ERROR_STOP=1
+            - {{ printf "--set=team_slug=%s" $i.bootstrap.team.slug | quote }}
+            - {{ printf "--set=project_key=%s" $i.bootstrap.project.key | quote }}
+            - {{ printf "--set=retire_reader=%t" (not (include "factory.trackerReader" .)) | quote }}
+            - -f
+            - /scripts/revoke_keys.sql
+          {{- include "factory.itsaplanSecretInitDB" . | nindent 10 }}
+      volumes:
+        - name: scripts
+          configMap:
+            name: {{ $name }}-scripts
+            items:
+              - {key: revoke_keys.sql, path: revoke_keys.sql}
+        - name: state
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
 {{- end }}

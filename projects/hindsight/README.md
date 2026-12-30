@@ -10,9 +10,8 @@ MCP takes only the binding tokens of `MCP_BINDINGS` in
 `resources/hindsight.yaml`. `resources/bindings.py` gives each token its bank
 and tools. The server keeps no MCP session, so each request uses its own token.
 An MCP retain adds a document and changes no other: `document_id`,
-`update_mode` and `strategy` are refused. The connector's REST route accepts
-them. Consolidation builds each observation from all facts with the same
-`app:` tag, whatever their `trust:` tag.
+`update_mode` and `strategy` are refused. Consolidation builds each observation
+from all facts with the same `app:` tag, whatever their `trust:` tag.
 
 The `hindsight-agents` PostSync Job copies each token to the Secrets that
 `resources/keys.py` lists. If one is missing for 15 minutes, the sync fails and
@@ -104,13 +103,13 @@ what the patches change.
 
 The key Jobs fill only a field that Secret `hindsight-keys` does not have. To
 rotate a key, remove its field. With an operator's kubectl login, and
-`retain-token` as the example:
+`mcp-token` as the example:
 
 1. Remove the field, then restart the API. The new pod waits for the field.
 
    ```sh
    kubectl -n hindsight patch secret hindsight-keys --type=json \
-     -p '[{"op":"remove","path":"/data/retain-token"}]'
+     -p '[{"op":"remove","path":"/data/mcp-token"}]'
    kubectl -n hindsight rollout restart deployment/hindsight
    ```
 

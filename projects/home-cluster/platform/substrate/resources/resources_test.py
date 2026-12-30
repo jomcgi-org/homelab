@@ -927,6 +927,20 @@ def test_router_rolls_out_on_config_change_before_provisioning() -> None:
     assert _wave(router) < _wave(_factory_v2_provision_job(docs))
 
 
+def test_substrate_postgres_retires_the_factory_reaper() -> None:
+    docs = _docs()
+    hba = _one(docs, "ConfigMap", "postgres-config")["data"]["pg_hba.conf"]
+    assert "factory_reaper" not in hba
+    assert "hostssl atepg substrate_owner_user,substrate_readwrite_user all cert" in hba
+    pod = _one(docs, "StatefulSet", "postgres")["spec"]["template"]["spec"]
+    postgres = next(c for c in pod["containers"] if c["name"] == "postgres")
+    sql = postgres["lifecycle"]["postStart"]["exec"]["command"][-1]
+    assert "CREATE ROLE factory_reaper" not in sql
+    assert "ALTER ROLE factory_reaper NOLOGIN PASSWORD NULL" in sql
+    assert "DROP ROLE factory_reaper" in sql
+    assert "CASCADE" not in sql
+
+
 def test_each_atespace_injects_only_its_own_labelled_secrets() -> None:
     # credential-provider-policy.yaml. An atespace reads only the namespace of its own
     # name, and only Secrets with the injectable label. factory-intsec,
@@ -939,13 +953,12 @@ def test_each_atespace_injects_only_its_own_labelled_secrets() -> None:
     assert {
         "factory-r-homelab",
         "factory-r-homelab-review",
-        "factory-r-homelab-planner",
-        "factory-memory-audit",
         "factory-intsec",
         "factory-fable",
         "factory-arbiter",
         "code-runner",
     } <= set(atespaces)
+    assert {"factory-r-homelab-planner", "factory-memory-audit"}.isdisjoint(atespaces)
     for policy in policies:
         assert policy == {
             "atespace": policy["atespace"],

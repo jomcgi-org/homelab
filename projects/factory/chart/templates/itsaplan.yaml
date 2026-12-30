@@ -125,18 +125,13 @@ metadata:
     argocd.argoproj.io/sync-wave: "-2"
     {{- include "factory.keep" . | nindent 4 }}
 type: Opaque
-{{- $keyOwners := include "factory.itsaplanAgents" . | fromJsonArray }}
-{{- if not (include "factory.trackerReader" .) }}
-{{- /* Keep the original reader key declared across disable and re-enable. */}}
-{{- $keyOwners = append $keyOwners (dict "username" "homelab-codex-reader") }}
-{{- end }}
-{{- range $keyOwners }}
+{{- range include "factory.itsaplanKeyOwners" . | fromJsonArray }}
 ---
-# The external agent {{ .username }}'s API key, written by the bootstrap Job.
+# The external agent {{ . }}'s API key, written by the bootstrap Job.
 apiVersion: v1
 kind: Secret
 metadata:
-  name: {{ include "factory.itsaplanAgentSecret" .username }}
+  name: {{ include "factory.itsaplanAgentSecret" . }}
   namespace: {{ $ns }}
   labels:
     {{- include "factory.labels" $ | nindent 4 }}

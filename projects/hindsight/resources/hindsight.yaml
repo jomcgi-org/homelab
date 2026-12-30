@@ -114,13 +114,6 @@ spec:
             # MCP takes the binding tokens instead, which cannot reach REST.
             # bindings.py gives each token its tools. A retain adds a document
             # and cannot name a stored one.
-            - name: HINDSIGHT_API_HTTP_EXTENSION
-              value: bindings:ConnectorRetain
-            - name: CONNECTOR_RETAIN_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: hindsight-keys
-                  key: retain-token
             - name: HINDSIGHT_API_MCP_EXTENSION
               value: bindings:MemoryTools
             # Each request stands alone: its own token sets the tools and the

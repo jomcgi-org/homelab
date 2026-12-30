@@ -193,6 +193,12 @@ def server(observed_retains):
             "    def register_tools(self, mcp, memory):\n"
             "        mcp.add_middleware(FixtureBoundary(memory))\n"
         )
+    # Exercise the old extension with a fixture key only. The deployed
+    # server has neither the route nor the credential.
+    assert "CONNECTOR_RETAIN_TOKEN" not in env
+    assert "HINDSIGHT_API_HTTP_EXTENSION" not in env
+    env["CONNECTOR_RETAIN_TOKEN"] = SECRET_VALUES["retain-token"]
+    env["HINDSIGHT_API_HTTP_EXTENSION"] = "bindings:ConnectorRetain"
     env["HINDSIGHT_API_MCP_EXTENSION"] = "observer:FixtureTools"
     env["PYTHONPATH"] = f"{home}:{ROOT / 'resources'}"
     env["AGED_FIXTURE"] = str(observed_retains.with_name("aged.json"))

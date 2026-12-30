@@ -121,7 +121,6 @@ func run(logger *slog.Logger) error {
 	var listeners map[string]http.Handler
 	settle := func() error { return nil }
 	if cfg.GitHubReviewEnabled() {
-		go d.reviewMinter.Run(ctx)
 		mux := http.NewServeMux()
 		mux.HandleFunc("GET /healthz", healthz)
 		mux.Handle("GET /metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
@@ -165,9 +164,7 @@ func run(logger *slog.Logger) error {
 		go d.verifier.Run(ctx)
 		go d.grants.Run(ctx)
 		go d.usage.Run(ctx)
-		if d.minter != nil {
-			go d.minter.Run(ctx)
-		} else {
+		if d.minter == nil {
 			logger.Warn("GitHub App not configured; no tokens will be minted")
 		}
 
@@ -284,15 +281,11 @@ func build(ctx context.Context, cfg config.Config, client kubernetes.Interface, 
 		}
 		app := &github.App{APIURL: r.APIURL, AppID: r.AppID, InstallationID: r.InstallationID, Key: key}
 		d.reviewMinter = &github.Minter{
-			App:    app,
-			Client: client, Bindings: cfg.ReviewBindings, SecretName: r.AgentSecretName,
-			AgentPermissions: r.AgentPermissions, ConnectorPermissions: r.ConnectorPermissions,
-			Interval: r.MintInterval.Duration, RetryInterval: time.Minute, ConnectorMinLife: 15 * time.Minute,
-			AgentKind: "review_agent", TokenKind: "reviewer", Metrics: m, Logger: logger,
+			App: app, Bindings: cfg.ReviewBindings, ConnectorPermissions: r.ConnectorPermissions,
+			ConnectorMinLife: 15 * time.Minute, TokenKind: "reviewer", Metrics: m, Logger: logger,
 		}
 		if len(r.CommentPermissions) > 0 && r.CommentAuthor != "" {
-			// Mints for the comment proxy only; it never runs, so it writes
-			// no agent Secret.
+			// Mints for the comment proxy only.
 			d.commentMinter = &github.Minter{
 				App: app, Bindings: cfg.ReviewBindings, ConnectorPermissions: r.CommentTokenPermissions(),
 				ConnectorMinLife: 15 * time.Minute, TokenKind: "reviewer_comment", Metrics: m, Logger: logger,
@@ -385,11 +378,10 @@ func build(ctx context.Context, cfg config.Config, client kubernetes.Interface, 
 			return nil, err
 		}
 		d.minter = &github.Minter{
-			App:    &github.App{APIURL: cfg.GitHub.APIURL, AppID: cfg.GitHub.AppID, InstallationID: cfg.GitHub.InstallationID, Key: key},
-			Client: client, Bindings: cfg.Bindings, SecretName: cfg.GitHub.AgentSecretName,
-			AgentPermissions: cfg.GitHub.AgentPermissions, ConnectorPermissions: cfg.GitHub.ConnectorPermissions,
-			Interval: cfg.GitHub.MintInterval.Duration, RetryInterval: time.Minute, ConnectorMinLife: 15 * time.Minute,
-			Metrics: m, Logger: logger,
+			App:      &github.App{APIURL: cfg.GitHub.APIURL, AppID: cfg.GitHub.AppID, InstallationID: cfg.GitHub.InstallationID, Key: key},
+			Bindings: cfg.Bindings, ConnectorPermissions: cfg.GitHub.ConnectorPermissions,
+			ConnectorMinLife: 15 * time.Minute,
+			Metrics:          m, Logger: logger,
 		}
 	}
 

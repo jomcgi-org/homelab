@@ -89,17 +89,19 @@ func (s *Server) createTemplate() error {
 // NewDB creates an empty, migrated database for one test and returns its DSN.
 func NewDB(t testing.TB) string {
 	t.Helper()
-	return createDB(t, "migrated_template")
+	srv, name := createDB(t, "migrated_template")
+	return strings.Replace(srv.DSN(name), "user=test", "user=factory_connector", 1)
 }
 
 // UnmigratedDB creates a database as CloudNativePG makes it at a fresh install,
-// without a migration, and returns the DSN of its owner.
+// without a migration, and returns the receiver init container's migration URL.
 func UnmigratedDB(t testing.TB) string {
 	t.Helper()
-	return createDB(t, "template1")
+	srv, name := createDB(t, "template1")
+	return fmt.Sprintf("postgres://factory_migrator@127.0.0.1:%d/%s?sslmode=disable&role=factory_connector", srv.port, name)
 }
 
-func createDB(t testing.TB, template string) string {
+func createDB(t testing.TB, template string) (*Server, string) {
 	t.Helper()
 	mu.Lock()
 	srv := current
@@ -124,7 +126,7 @@ func createDB(t testing.TB, template string) string {
 			t.Errorf("drop test database %s: %v", name, err)
 		}
 	})
-	return strings.Replace(srv.DSN(name), "user=test", "user=factory_connector", 1)
+	return srv, name
 }
 
 // AsRole connects to an existing test database as a separate login, so tests
@@ -261,7 +263,9 @@ func start() (*Server, error) {
 		err = db.Ping()
 		if err == nil {
 			// CloudNativePG supplies these roles independently of migrations.
+			// Older tests still connect directly as the owner.
 			_, err = db.Exec(`CREATE ROLE factory_connector LOGIN;
+				CREATE ROLE factory_migrator LOGIN NOINHERIT IN ROLE factory_connector;
 				CREATE ROLE factory_broker_accounting LOGIN NOINHERIT;
                 CREATE ROLE factory_storyboard LOGIN NOINHERIT;
 				CREATE ROLE factory_reaper LOGIN NOINHERIT;
