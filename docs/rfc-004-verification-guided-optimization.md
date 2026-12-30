@@ -265,7 +265,7 @@ Measured on 2026-12-30 with the evaluator image in gVisor `20261207.3`, the rele
 
 - **Scope:** The benchmark calls `mesh_core` as `lib.rs` does. A change of `lib.rs` alone does not move a metric. A change that breaks these calls fails the `conformance` check of Gate 1.
 - **Limits of the model:** Valgrind shows no SHA extension of the CPU, so SHA-256 weighs too much. `fast_path_ns` does not contain the time of `getrandom`.
-- **Slice 4c:** After CI publishes the seed, pin its digest in a new template `evaluator-v2-r2`. The `gate` of `evaluator-v2-r1` has no `microbench` command.
+- **Slice 4c:** `evaluator-v2-r2` pins the `065bec999` seed with Valgrind 3.28.1 and `gate microbench`. The `gate` binary in `evaluator-v2-r1` had no `microbench` command.
 
 ### Follow-on targets after the pilot
 
