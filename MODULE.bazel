@@ -125,6 +125,13 @@ http_archive(
 )
 
 http_archive(
+    name = "discord_render_takumi",
+    build_file_content = 'exports_files(["takumi", "LICENSE"])',
+    sha256 = "a206ebe36eb3cabf8e90e9ed2891ab098d3ea5eb0df641e79f79f8baef6205f8",
+    urls = ["https://github.com/kane50613/takumi/releases/download/takumi-cli@0.4.7/takumi-x86_64-unknown-linux-musl.tar.gz"],
+)
+
+http_archive(
     name = "discord_render_fonts",
     build_file_content = 'exports_files(["LICENSE"])\nfilegroup(name = "fonts", srcs = glob(["ttf/*.ttf"]), visibility = ["//visibility:public"])',
     sha256 = "fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7",

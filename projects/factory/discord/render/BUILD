@@ -37,7 +37,10 @@ filegroup(
 # Keep the paths that include_str! and include_bytes! use in the offline build.
 filegroup(
     name = "oracle_sources",
-    srcs = ["src/main.rs"] + glob(["goldens/*.json"]) + HOUSE_THEME,
+    srcs = [
+        "src/html.rs",
+        "src/main.rs",
+    ] + glob(["goldens/*.json"]) + HOUSE_THEME,
     visibility = ["//projects/factory/discord/render/evaluator:__pkg__"],
 )
 
@@ -64,7 +67,10 @@ filegroup(
 
 rust_binary(
     name = "factory-discord-render",
-    srcs = EDITABLE + ["src/main.rs"],
+    srcs = EDITABLE + [
+        "src/html.rs",
+        "src/main.rs",
+    ],
     compile_data = HOUSE_THEME,
     crate_name = "factory_discord_render",
     edition = "2021",
@@ -86,11 +92,13 @@ tar(
     srcs = [
         ":factory-discord-render",
         "@discord_render_mmdr//:mmdr",
+        "@discord_render_takumi//:takumi",
         "@discord_render_vl_convert//:bin/vl-convert",
     ],
     mtree = [
         "./usr/local/bin/factory-discord-render type=file content=$(execpath :factory-discord-render) mode=0755 uid=0 gid=0 time=1672560000",
         "./usr/local/bin/mmdr type=file content=$(execpath @discord_render_mmdr//:mmdr) mode=0755 uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/takumi type=file content=$(execpath @discord_render_takumi//:takumi) mode=0755 uid=0 gid=0 time=1672560000",
         "./usr/local/bin/vl-convert type=file content=$(execpath @discord_render_vl_convert//:bin/vl-convert) mode=0755 uid=0 gid=0 time=1672560000",
     ],
 )
@@ -156,6 +164,7 @@ tar(
         "@discord_render_fonts//:LICENSE",
         "@discord_render_source_sans_license//file",
         "@discord_render_source_serif//:LICENSE.md",
+        "@discord_render_takumi//:LICENSE",
         "@discord_render_vl_convert//:bin/LICENSE",
         "@discord_render_vl_convert//:bin/thirdparty_font.md",
         "@discord_render_vl_convert//:bin/thirdparty_javascript.md",
@@ -166,6 +175,7 @@ tar(
         "./usr/share/doc/dejavu/LICENSE type=file content=$(execpath @discord_render_fonts//:LICENSE) mode=0644 uid=0 gid=0 time=1672560000",
         "./usr/share/doc/source-sans/LICENSE type=file content=$(execpath @discord_render_source_sans_license//file) mode=0644 uid=0 gid=0 time=1672560000",
         "./usr/share/doc/source-serif/LICENSE type=file content=$(execpath @discord_render_source_serif//:LICENSE.md) mode=0644 uid=0 gid=0 time=1672560000",
+        "./usr/share/doc/takumi/LICENSE type=file content=$(execpath @discord_render_takumi//:LICENSE) mode=0644 uid=0 gid=0 time=1672560000",
         "./usr/share/doc/noto-emoji/LICENSE type=file content=$(execpath @discord_render_emoji_license//file) mode=0644 uid=0 gid=0 time=1672560000",
     ] + [
         "./usr/share/doc/vl-convert/%s type=file content=$(execpath @discord_render_vl_convert//:bin/%s) mode=0644 uid=0 gid=0 time=1672560000" % (file, file)

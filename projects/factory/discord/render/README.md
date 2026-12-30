@@ -1,7 +1,8 @@
 # factory-discord-render
 
 POST a raw Vega-Lite JSON document to `/vega-lite`, UTF-8 Mermaid source to
-`/mermaid`, an SVG document to `/svg` or a table to `/table` on port 8080. A successful request
+`/mermaid`, an SVG document to `/svg`, a table to `/table` or an HTML page to
+`/html` on port 8080. A successful request
 returns `image/png`. Requests over 65,536 bytes receive HTTP 413. External
 inputs, unsupported specs and outputs over 4096 pixels on either side receive
 HTTP 422. A conversion killed at the five-second deadline receives HTTP 504.
@@ -13,6 +14,7 @@ flowchart LR
   U[SVG from the agent] --> S
   T[Table JSON] -->|src/table.rs| S
   S -->|vl-convert svg2png| P[PNG]
+  H[HTML from the agent] -->|src/html.rs, takumi| P
 ```
 
 A table is `{"columns": [...], "align": ["left"|"center"|"right", ...],
@@ -25,7 +27,37 @@ past the four-image limit, becomes an aligned monospace table in a code
 block. Memory keeps the table as Markdown.
 
 The drawing step has 3 seconds and the raster step has 2 seconds. A table
-or an agent's SVG has no drawing step, so its raster step has 5 seconds.
+or an agent's SVG has no drawing step, so its raster step has 5 seconds. An HTML
+page has one step of 5 seconds.
+
+## HTML
+
+[takumi](https://takumi.kane.tw/docs) 0.4.7 lays out a page and draws it. It is one
+static binary without a browser: it runs no script and has no network code. Each
+request starts one process, which ends with the picture.
+
+- **Size.** The page is 380 px wide and as high as its content. The scale is 3, so a
+  picture is 1140 pixels wide, and a page over 1365 px high is refused.
+- **Style.** `src/html.rs` puts the house style before the source: a white ground, the
+  text font, and the colours of the tokens as `--color-*`. Its rules have the lowest
+  specificity, so each rule of the page wins. The agent sets the look of a page, as
+  it does in an SVG.
+- **Tailwind.** Utilities go in the attribute `tw`, and takumi ignores them in
+  `class`. They also read the house tokens, as in `tw="bg-band text-ink2"`.
+  `@import "tailwindcss"` turns its reset on.
+- **Fonts.** takumi reads no system font, so the server names each font file. It
+  refuses a page that asks first for a font that the image does not have. That
+  includes the bare `monospace`: use `var(--font-mono)`.
+
+These limits hold for a hostile page:
+
+| Limit | Who holds it |
+| --- | --- |
+| No tag that loads or runs something, no `src`, no `@import` but Tailwind, and only `#id` in `href` and `url()`, also behind character references and CSS escapes | `src/html.rs`, before a process starts |
+| No file and no network for a page from standard input. A resource, a font, a glyph, a property or a value that is missing is an error | takumi with `--deny-warnings` |
+| 256 MiB of address space. The pod has 512 MiB, so the page ends its own process and the server answers the next request | `ulimit -v` |
+| 512 levels of elements, and 64 megapixels | takumi |
+| 5 seconds, and 4096 pixels on each side | The server |
 
 ## Sizes
 
@@ -126,7 +158,8 @@ keeps the 2x scale, because resvg sizes it to its content.
 
 ## House theme
 
-The renderer applies one theme to every image. The agent cannot replace it.
+The renderer applies one theme to every image. The agent cannot replace it, except
+in an SVG or an [HTML page](#html).
 Chart storytelling and diagram restraint follow `docs/visuals.md`; this
 renderer enforces the fixed opaque-white ground for Discord's light and dark
 themes.
@@ -148,8 +181,8 @@ themes.
 - A Mermaid node takes the class `focal` (red) or `compare` (blue), for
   example `A:::focal`. The renderer adds the two `classDef` lines to a
   flowchart, state diagram or requirement diagram that names one of them.
-- Every image has an opaque white background, so it reads on Discord's dark
-  and light themes.
+- An image has an opaque white background, so it reads on Discord's dark and
+  light themes. Only an SVG or an HTML page can set another one.
 
 mmdr 0.3.1 has no setting for the corner radius of a node. It also picks its
 own colours for a gantt chart. A pie has the colours of a chart: the fourth
@@ -162,7 +195,7 @@ slice and each later one are grey.
 | Noto Color Emoji | 2.051 | Emoji |
 | DejaVu | 2.37 | Fallback for other glyphs |
 
-Both engines read `fonts.conf`, which the image has at `/etc/fonts/fonts.conf`.
+mmdr and vl-convert read `fonts.conf`, which the image has at `/etc/fonts/fonts.conf`.
 It names the three font folders in the order of the fallback, so an emoji comes
 from Noto before DejaVu. Source Sans 3 draws a glyph that it has itself, in the
 colour of the text: that includes U+2714, U+2611, U+2764, U+2615, U+1F512,
@@ -191,7 +224,7 @@ per line.
 
 `fidelity_test` unpacks the image and starts its server on a free loopback
 port, with the engines, the C library and the fonts of the image. It posts
-every `goldens/*.mmd` and `goldens/*.json` and compares the result byte for
+every `goldens/*.mmd`, `*.json` and `*.html` and compares the result byte for
 byte with the PNG of the same name. A failure names each PNG that differs. It
 also fails for a hex colour in `src/` outside the unit tests, and for a theme
 font that the image does not ship. Run it hosted:
@@ -233,7 +266,8 @@ and titles, and names from a transform. `capabilities.table.json` (posted to
 `/table`) is a capability matrix with emoji, and `symbols.table.json` pins the
 order of the font folders. `long-column.table.json` wraps one column,
 `dates.table.json` wraps a list of dates, and `six-columns.table.json` drops
-to rows. Review the images when you change the engines, fonts or theme.
+to rows. `card.html` has a gradient, a shadow, a grid, a table and an inline SVG, and
+`tailwind.html` has Tailwind utilities. Review the images when you change the engines, fonts or theme.
 
 The Bazel target `//projects/factory/discord/render:image` packages the Rust
 server, native engines, fonts and theme. The published factory chart pins

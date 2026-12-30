@@ -9,8 +9,9 @@ invariants:
   test: //projects/bosun/chart:chart_test
   state: live
 - id: HOME-585-2
-  statement: The renderer rejects external data, Mermaid links and specs larger than 65536 bytes before launching a converter.
+  statement: The renderer rejects external data, Mermaid links, HTML that names an outside resource and specs larger than 65536 bytes before launching a converter.
   mechanism:
+  - projects/factory/discord/render/src/html.rs
   - projects/factory/discord/render/src/main.rs
   test: //projects/factory/discord/render:input_test
   state: live

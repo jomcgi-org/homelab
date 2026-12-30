@@ -1,11 +1,13 @@
 mod chart;
+mod html;
 mod table;
 mod theme;
 
 use serde_json::Value;
 use std::fs::{self, File};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::os::unix::process::ExitStatusExt;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use tiny_http::{Header, Method, Request, Response, Server};
 
@@ -81,13 +83,18 @@ fn svg_allowed(input: &str) -> bool {
     if unsafe_tokens.iter().any(|token| compact.contains(token)) {
         return false;
     }
-    let fragment_only = |marker: &str| {
-        compact.match_indices(marker).all(|(at, _)| {
-            let rest = compact[at + marker.len()..].trim_start_matches(['"', '\'', '=']);
-            rest.starts_with('#')
-        })
-    };
-    fragment_only("href=") && fragment_only("url(") && svg_size_allowed(&lower)
+    fragment_only(&compact, "href=")
+        && fragment_only(&compact, "url(")
+        && svg_size_allowed(&lower)
+}
+
+// fragment_only reports whether each value after marker names a #id of the
+// same document. The text has no whitespace.
+fn fragment_only(compact: &str, marker: &str) -> bool {
+    compact.match_indices(marker).all(|(at, _)| {
+        let rest = compact[at + marker.len()..].trim_start_matches(['"', '\'', '=']);
+        rest.starts_with('#')
+    })
 }
 
 // attribute reads a quoted attribute of one tag: the name must follow
@@ -302,12 +309,23 @@ fn merge_theme(target: &mut Value, house: Value) {
 }
 
 // A request becomes an SVG drawing, then a PNG. Job.input is the file the
-// renderer writes; Job.command, when present, turns it into the SVG.
+// renderer writes.
 #[derive(Debug)]
 struct Job {
     input: Vec<u8>,
-    command: Option<Command>,
+    step: Step,
 }
+
+// Step is what the input needs before it is a PNG.
+#[derive(Debug)]
+enum Step {
+    Draw(Command), // The command makes the SVG.
+    Raster,        // The input is the SVG.
+    Page(Command), // The command makes the PNG from its standard input.
+}
+
+// The PNG that each request writes.
+const OUTPUT: &str = "output.png";
 
 fn deadline(seconds: &str) -> Command {
     let mut process = Command::new("timeout");
@@ -361,14 +379,26 @@ fn worker(route: &str, body: &[u8], input: &Path, svg: &Path) -> Result<Job, Fai
             }
             return Ok(Job {
                 input: body.to_vec(),
-                command: None,
+                step: Step::Raster,
             });
         }
         "/table" => {
             let drawing = table::svg(body).ok_or(INVALID)?;
             return Ok(Job {
                 input: drawing.into_bytes(),
-                command: None,
+                step: Step::Raster,
+            });
+        }
+        "/html" => {
+            let source = std::str::from_utf8(body).map_err(|_| INVALID)?;
+            if !html::allowed(source) {
+                return Err(INVALID);
+            }
+            let mut process = deadline("5");
+            html::draw(&mut process, &input.with_file_name(OUTPUT))?;
+            return Ok(Job {
+                input: html::themed(source).into_bytes(),
+                step: Step::Page(process),
             });
         }
         _ => return Err((404, "Unknown renderer")),
@@ -376,7 +406,7 @@ fn worker(route: &str, body: &[u8], input: &Path, svg: &Path) -> Result<Job, Fai
     process.arg(input).arg("-o").arg(svg);
     Ok(Job {
         input: spec,
-        command: Some(process),
+        step: Step::Draw(process),
     })
 }
 
@@ -389,11 +419,36 @@ fn run(mut process: Command) -> Result<(), Failure> {
     if status.success() {
         return Ok(());
     }
-    Err(match status.code() {
-        Some(124 | 137) | None => (504, "Render deadline exceeded"),
-        Some(125..=127) => INTERNAL,
+    // An engine that aborts, as at its memory limit, refuses the input. The
+    // timeout of the image becomes the engine, so a signal can show itself.
+    Err(match (status.code(), status.signal()) {
+        (Some(124 | 137), _) | (_, Some(9)) => (504, "Render deadline exceeded"),
+        (Some(125..=127), _) => INTERNAL,
         _ => INVALID,
     })
+}
+
+// rasterize turns an SVG file into the PNG at the scale of its size.
+fn rasterize(drawing: &Path, output: &Path, seconds: &str) -> Result<(), Failure> {
+    // The root tag starts the converters' drawings; svg_allowed has read
+    // the whole of an agent's SVG, so its first 64 KiB hold the root.
+    let mut head = Vec::new();
+    File::open(drawing)
+        .and_then(|file| file.take(LIMIT as u64).read_to_end(&mut head))
+        .map_err(|_| INTERNAL)?;
+    let head = String::from_utf8_lossy(&head);
+    let drawing_size =
+        svg_size(&head.to_ascii_lowercase()).ok_or((422, "PNG exceeds output bounds"))?;
+    // The target scale needs the size resvg will use; any doubt keeps SCALE.
+    let exact = exact_size(&head).as_ref() == Some(&drawing_size);
+    let scale = format!("{:.3}", raster_scale(&drawing_size, exact));
+    let mut raster = deadline(seconds);
+    raster
+        .args(["vl-convert", "svg2png", "--scale", &scale, "-i"])
+        .arg(drawing)
+        .arg("-o")
+        .arg(output);
+    run(raster)
 }
 
 fn render(req: &mut Request, dir: &Path) -> Result<File, Failure> {
@@ -410,37 +465,22 @@ fn render(req: &mut Request, dir: &Path) -> Result<File, Failure> {
         .map_err(|_| (400, "Incomplete request"))?;
     let input = dir.join("spec");
     let drawing = dir.join("drawing.svg");
-    let output = dir.join("output.png");
+    let output = dir.join(OUTPUT);
     let job = worker(req.url(), &body, &input, &drawing)?;
     fs::write(&input, &job.input).map_err(|_| INTERNAL)?;
-    // An agent's SVG and a table have no drawing step, so their raster
-    // gets the whole deadline.
-    let (drawing, raster_seconds): (PathBuf, &str) = match job.command {
-        Some(process) => {
+    match job.step {
+        Step::Draw(process) => {
             run(process)?;
-            (drawing, "2")
+            rasterize(&drawing, &output, "2")?;
         }
-        None => (input, "5"),
-    };
-    // The root tag starts the converters' drawings; svg_allowed has read
-    // the whole of an agent's SVG, so its first 64 KiB hold the root.
-    let mut head = Vec::new();
-    File::open(&drawing)
-        .and_then(|file| file.take(LIMIT as u64).read_to_end(&mut head))
-        .map_err(|_| INTERNAL)?;
-    let head = String::from_utf8_lossy(&head);
-    let drawing_size =
-        svg_size(&head.to_ascii_lowercase()).ok_or((422, "PNG exceeds output bounds"))?;
-    // The target scale needs the size resvg will use; any doubt keeps SCALE.
-    let exact = exact_size(&head).as_ref() == Some(&drawing_size);
-    let scale = format!("{:.3}", raster_scale(&drawing_size, exact));
-    let mut raster = deadline(raster_seconds);
-    raster
-        .args(["vl-convert", "svg2png", "--scale", &scale, "-i"])
-        .arg(&drawing)
-        .arg("-o")
-        .arg(&output);
-    run(raster)?;
+        // An agent's SVG and a table have no drawing step, so their raster
+        // gets the whole deadline.
+        Step::Raster => rasterize(&input, &output, "5")?,
+        Step::Page(mut process) => {
+            process.stdin(File::open(&input).map_err(|_| INTERNAL)?);
+            run(process)?;
+        }
+    }
     let mut header = [0u8; 24];
     let mut png = File::open(&output).map_err(|_| INTERNAL)?;
     png.read_exact(&mut header).map_err(|_| INTERNAL)?;
@@ -470,7 +510,7 @@ fn main() {
     fs::write(dir.join("mermaid.json"), theme::MERMAID.as_str()).expect("write Mermaid theme");
     for mut req in server.incoming_requests() {
         let result = render(&mut req, &dir);
-        for name in ["spec", "drawing.svg", "output.png"] {
+        for name in ["spec", "drawing.svg", OUTPUT] {
             let _ = fs::remove_file(dir.join(name));
         }
         match result {
@@ -511,6 +551,7 @@ mod tests {
                 r#"<svg><a xlink:href = "file:///etc/hostname"><text>x</text></a></svg>"#,
             ),
             ("/svg", r#"<svg><style>@import url(x.css)</style></svg>"#),
+            ("/html", r#"<img src="https://example.org/a.png">"#),
             (
                 "/svg",
                 r#"<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/hostname">]><svg/>"#,
@@ -704,7 +745,7 @@ mod tests {
 
     #[test]
     fn size_limit_applies_to_every_format() {
-        for route in ["/vega-lite", "/mermaid", "/svg", "/table"] {
+        for route in ["/vega-lite", "/mermaid", "/svg", "/table", "/html"] {
             let result = worker(
                 route,
                 &vec![b' '; LIMIT + 1],

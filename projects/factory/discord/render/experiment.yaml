@@ -13,6 +13,7 @@ immutable_paths:
   - projects/factory/discord/render/BUILD
   - projects/factory/discord/render/Cargo.toml
   - projects/factory/discord/render/Cargo.lock
+  - projects/factory/discord/render/src/html.rs
   - projects/factory/discord/render/src/main.rs
   - projects/factory/discord/render/goldens
   - projects/factory/discord/render/fidelity.py
