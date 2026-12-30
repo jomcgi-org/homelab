@@ -3,10 +3,15 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,7 +35,7 @@ func liveBackend(t *testing.T, handler http.HandlerFunc) *httpBackend {
 		handler(w, r)
 	}))
 	t.Cleanup(s.Close)
-	b, err := newHTTPBackend(s.URL+"/", s.URL+"/router/", "team", "TEST_TOKEN")
+	b, err := newHTTPBackend(s.URL+"/", s.URL+"/router/", "team", "TEST_TOKEN", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,16 +280,48 @@ func TestHTTPConfiguration(t *testing.T) {
 	for _, c := range []struct{ api, router, tenant, env string }{
 		{"", s.URL, "team", ""}, {s.URL, "", "team", ""}, {s.URL, s.URL, "", ""}, {s.URL, s.URL, "team", "EMPTY_TOKEN"},
 	} {
-		if _, err := newHTTPBackend(c.api, c.router, c.tenant, c.env); err == nil {
+		if _, err := newHTTPBackend(c.api, c.router, c.tenant, c.env, ""); err == nil {
 			t.Error("accepted incomplete API configuration")
 		}
 	}
-	b, err := newHTTPBackend(s.URL, s.URL, "team", "")
+	b, err := newHTTPBackend(s.URL, s.URL, "team", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	v, err := b.VerifyCaller(t.Context(), &meshv1.VerifyCallerRequest{Credential: "valid"})
 	if err != nil || v.Principal.ActorId != "a" || v.Principal.RuntimeBinding.RuntimeRef != "a" {
 		t.Fatal(v, err)
+	}
+}
+
+func TestHTTPAPICA(t *testing.T) {
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"tenant_id":"team","actor_uid":"u","actor_activation_uid":"run"}`)
+	}))
+	s.Config.ErrorLog = log.New(io.Discard, "", 0) // The rejected handshake is expected.
+	s.StartTLS()
+	defer s.Close()
+	dir := t.TempDir()
+	ca, invalid := filepath.Join(dir, "ca.pem"), filepath.Join(dir, "invalid.pem")
+	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw})
+	for path, data := range map[string][]byte{ca: cert, invalid: []byte("not a certificate")} {
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, want := range map[string]codes.Code{ca: codes.OK, "": codes.Unavailable} {
+		b, err := newHTTPBackend(s.URL, s.URL, "team", "", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = b.ResolveEndpoint(t.Context(), &meshv1.ResolveEndpointRequest{TenantId: "team", ActorUid: "u"})
+		if status.Code(err) != want {
+			t.Errorf("CA %q: got %v, want %v", path, err, want)
+		}
+	}
+	for _, path := range []string{invalid, filepath.Join(dir, "missing.pem")} {
+		if _, err := newHTTPBackend(s.URL, s.URL, "team", "", path); err == nil {
+			t.Errorf("accepted the CA file %s", filepath.Base(path))
+		}
 	}
 }

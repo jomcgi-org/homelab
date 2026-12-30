@@ -171,6 +171,7 @@ func main() {
 	router := flag.String("router-base-url", "", "runtime router base URL")
 	tenant := flag.String("tenant-id", "", "tenant served by this adapter")
 	tokenEnv := flag.String("api-token-env", "", "optional environment variable with the API bearer token")
+	apiCA := flag.String("api-tls-ca", "", "PEM CA bundle for --api-url (default system roots)")
 	meter := flag.String("meter-endpoint", "", "TLS gRPC meter target (host:port) for trusted JSON samples on stdin")
 	meterCA := flag.String("meter-tls-ca", "", "CA bundle (PEM) for -meter-endpoint (default system roots)")
 	meterServerName := flag.String("meter-tls-server-name", "", "TLS server name override for -meter-endpoint")
@@ -178,7 +179,7 @@ func main() {
 	if *authToken == "" {
 		*authToken = os.Getenv("MESH_ADAPTER_AUTH_TOKEN")
 	}
-	liveBackend := *api != "" || *router != "" || *tenant != "" || *tokenEnv != "" || *meter != ""
+	liveBackend := *api != "" || *router != "" || *tenant != "" || *tokenEnv != "" || *apiCA != "" || *meter != ""
 	listener, err := net.Listen("tcp", *listen)
 	if err != nil {
 		log.Fatal(err)
@@ -198,7 +199,7 @@ func main() {
 		log.Fatal("cannot combine a fixture with live API settings")
 	} else {
 		var live *httpBackend
-		live, err = newHTTPBackend(*api, *router, *tenant, *tokenEnv)
+		live, err = newHTTPBackend(*api, *router, *tenant, *tokenEnv, *apiCA)
 		adapter = live
 		if err == nil && *meter != "" {
 			meterToken := os.Getenv("MESH_METER_AUTH_TOKEN")

@@ -3,9 +3,15 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -26,7 +32,7 @@ func kubeAPI(t *testing.T, handler http.HandlerFunc) *kubeBackend {
 		handler(w, r)
 	}))
 	t.Cleanup(s.Close)
-	b, err := newKubeBackend(s.URL+"/", "space", "team", "TEST_KUBE_TOKEN")
+	b, err := newKubeBackend(kubeConfig{api: s.URL + "/", ns: "space", tenant: "team", tokenEnv: "TEST_KUBE_TOKEN"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +324,7 @@ func TestKubeScaleCycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			// A new process has no local suspension history.
-			b, err = newKubeBackend(b.api, b.ns, b.tenant, "TEST_KUBE_TOKEN")
+			b, err = newKubeBackend(kubeConfig{api: b.api, ns: b.ns, tenant: b.tenant, tokenEnv: "TEST_KUBE_TOKEN"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -370,15 +376,130 @@ func TestKubeScaleCycle(t *testing.T) {
 func TestKubeConfiguration(t *testing.T) {
 	t.Setenv("TEST_TOKEN", "token")
 	t.Setenv("EMPTY_TOKEN", "")
-	for _, c := range []struct{ api, ns, tenant, env string }{
-		{"", "space", "team", "TEST_TOKEN"},
-		{"https://api.invalid", "../space", "team", "TEST_TOKEN"},
-		{"https://api.invalid", "space", "", "TEST_TOKEN"},
-		{"https://api.invalid", "space", "team", "EMPTY_TOKEN"},
+	const api = "https://api.invalid"
+	noCerts := writeFile(t, "not a certificate")
+	token := writeFile(t, "token")
+	valid := kubeConfig{api: api, ns: "space", tenant: "team", tokenEnv: "TEST_TOKEN"}
+	if _, err := newKubeBackend(valid); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]kubeConfig{
+		"no API":           {ns: "space", tenant: "team", tokenEnv: "TEST_TOKEN"},
+		"bad namespace":    {api: api, ns: "../space", tenant: "team", tokenEnv: "TEST_TOKEN"},
+		"no tenant":        {api: api, ns: "space", tokenEnv: "TEST_TOKEN"},
+		"empty token env":  {api: api, ns: "space", tenant: "team", tokenEnv: "EMPTY_TOKEN"},
+		"no token source":  {api: api, ns: "space", tenant: "team"},
+		"both sources":     {api: api, ns: "space", tenant: "team", tokenEnv: "TEST_TOKEN", tokenFile: token},
+		"no token file":    {api: api, ns: "space", tenant: "team", tokenFile: token + ".missing"},
+		"empty token file": {api: api, ns: "space", tenant: "team", tokenFile: writeFile(t, " \n")},
+		"no CA file":       {api: api, ns: "space", tenant: "team", tokenEnv: "TEST_TOKEN", caFile: noCerts + ".missing"},
+		"no certificates":  {api: api, ns: "space", tenant: "team", tokenEnv: "TEST_TOKEN", caFile: noCerts},
 	} {
-		if _, err := newKubeBackend(c.api, c.ns, c.tenant, c.env); err == nil {
-			t.Error("accepted invalid Kubernetes configuration")
+		if _, err := newKubeBackend(c); err == nil {
+			t.Errorf("%s: accepted invalid Kubernetes configuration", name)
 		}
+	}
+}
+
+func writeFile(t *testing.T, data string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func tlsKubeAPI(t *testing.T) (url, ca string) {
+	t.Helper()
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"items":[%s]}`, podJSON("team", "pod", true))
+	}))
+	s.Config.ErrorLog = log.New(io.Discard, "", 0) // The rejected handshakes are expected.
+	s.StartTLS()
+	t.Cleanup(s.Close)
+	return s.URL, writeFile(t, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw})))
+}
+
+func TestKubeCA(t *testing.T) {
+	t.Setenv("TEST_TOKEN", "token")
+	api, ca := tlsKubeAPI(t)
+	for _, tc := range []struct {
+		name, flag, mounted string
+		code                codes.Code
+	}{
+		{"flag", ca, "", codes.OK},
+		{"mounted CA", "", ca, codes.OK},
+		{"system roots", "", "", codes.Unavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			previous := serviceAccountCA
+			t.Cleanup(func() { serviceAccountCA = previous })
+			serviceAccountCA = tc.mounted
+			if tc.mounted == "" {
+				serviceAccountCA = filepath.Join(t.TempDir(), "missing")
+			}
+			b, err := newKubeBackend(kubeConfig{api: api, ns: "space", tenant: "team", tokenEnv: "TEST_TOKEN", caFile: tc.flag})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = b.ResolveEndpoint(t.Context(), &meshv1.ResolveEndpointRequest{TenantId: "team", ActorUid: "a"})
+			if status.Code(err) != tc.code {
+				t.Fatalf("got %v, want %v", err, tc.code)
+			}
+		})
+	}
+	t.Run("invalid mounted CA", func(t *testing.T) {
+		previous := serviceAccountCA
+		t.Cleanup(func() { serviceAccountCA = previous })
+		serviceAccountCA = writeFile(t, "not a certificate")
+		if _, err := newKubeBackend(kubeConfig{api: api, ns: "space", tenant: "team", tokenEnv: "TEST_TOKEN"}); err == nil {
+			t.Fatal("ignored an invalid mounted CA")
+		}
+	})
+}
+
+func TestKubeTokenFileRotation(t *testing.T) {
+	var got []string
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("Authorization"))
+		fmt.Fprintf(w, `{"items":[%s]}`, podJSON("team", "pod", true))
+	}))
+	t.Cleanup(s.Close)
+	path := writeFile(t, "first\n")
+	b, err := newKubeBackend(kubeConfig{api: s.URL, ns: "space", tenant: "team", tokenFile: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolve := func() codes.Code {
+		_, err := b.ResolveEndpoint(t.Context(), &meshv1.ResolveEndpointRequest{TenantId: "team", ActorUid: "a"})
+		return status.Code(err)
+	}
+	replace := func(data string) {
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := resolve(); code != codes.OK {
+		t.Fatal(code)
+	}
+	replace(" second \n")
+	if code := resolve(); code != codes.OK {
+		t.Fatal(code)
+	}
+	// Do not fall back to the last good token.
+	replace("\n")
+	if code := resolve(); code != codes.Unavailable {
+		t.Fatalf("empty token file: %v", code)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if code := resolve(); code != codes.Unavailable {
+		t.Fatalf("missing token file: %v", code)
+	}
+	if want := []string{"Bearer first", "Bearer second"}; !slices.Equal(got, want) {
+		t.Fatalf("authorization headers %q, want %q", got, want)
 	}
 }
 

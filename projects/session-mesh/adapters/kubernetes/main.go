@@ -151,12 +151,14 @@ func main() {
 	api := flag.String("kube-api-url", "", "Kubernetes API base URL")
 	ns := flag.String("kube-namespace", "", "namespace served by this adapter")
 	tokenEnv := flag.String("kube-token-env", "", "environment variable with the ServiceAccount bearer token")
+	tokenFile := flag.String("kube-token-file", "", "file containing the ServiceAccount bearer token, re-read on each request")
+	kubeCA := flag.String("kube-ca", "", "PEM CA bundle for the Kubernetes API server (default: the ServiceAccount CA if present, else system roots)")
 	tenant := flag.String("tenant-id", "", "tenant served by this adapter")
 	flag.Parse()
 	if *authToken == "" {
 		*authToken = os.Getenv("MESH_ADAPTER_AUTH_TOKEN")
 	}
-	liveBackend := *api != "" || *ns != "" || *tokenEnv != "" || *tenant != ""
+	liveBackend := *api != "" || *ns != "" || *tokenEnv != "" || *tokenFile != "" || *kubeCA != "" || *tenant != ""
 	listener, err := net.Listen("tcp", *listen)
 	if err != nil {
 		log.Fatal(err)
@@ -175,7 +177,10 @@ func main() {
 	} else if *path != "" {
 		log.Fatal("cannot combine a fixture with live API settings")
 	} else {
-		adapter, err = newKubeBackend(*api, *ns, *tenant, *tokenEnv)
+		adapter, err = newKubeBackend(kubeConfig{
+			api: *api, ns: *ns, tenant: *tenant,
+			tokenEnv: *tokenEnv, tokenFile: *tokenFile, caFile: *kubeCA,
+		})
 	}
 	if err != nil {
 		log.Fatal(err)

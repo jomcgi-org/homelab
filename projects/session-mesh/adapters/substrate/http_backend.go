@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -30,7 +32,7 @@ type httpBackend struct {
 	flights                    singleflight.Group
 }
 
-func newHTTPBackend(api, router, tenant, tokenEnv string) (*httpBackend, error) {
+func newHTTPBackend(api, router, tenant, tokenEnv, caFile string) (*httpBackend, error) {
 	for _, base := range []string{api, router} {
 		u, err := url.Parse(base)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -46,6 +48,19 @@ func newHTTPBackend(api, router, tenant, tokenEnv string) (*httpBackend, error) 
 		if b.token == "" {
 			return nil, fmt.Errorf("API token environment variable is empty")
 		}
+	}
+	if caFile != "" {
+		pem, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, fmt.Errorf("read -api-tls-ca: %w", err)
+		}
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("no CA certificates in -api-tls-ca")
+		}
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
+		b.client.Transport = transport
 	}
 	b.client.Timeout = 15 * time.Second
 	// A redirect could forward the caller credential in the request body.
