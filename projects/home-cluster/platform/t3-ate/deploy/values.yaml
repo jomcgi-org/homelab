@@ -119,16 +119,16 @@ agents:
     namespace: factory-r-homelab-review
     name: reviewer-v2
     atespace: factory-r-homelab-review
-    poolNamespace: substrate-reviewer-v2
-    pool: reviewer-v2
-    actorTemplate: reviewer-v2-claude-r14
-    poolClass: kvm
+    poolNamespace: substrate-reviewer-v2-systrap
+    pool: reviewer-v2-systrap
+    actorTemplate: reviewer-v2-systrap-claude-r4
+    poolClass: systrap
     temporalNamespace: factory
     taskQueue: reviewer-runner
-    displayName: Homelab Reviewer v2 (KVM)
-    description: Hot KVM seed-and-fork PR reviewer running Claude Code via PRReviewWorkflow.
+    displayName: Homelab Reviewer v2 (Systrap)
+    description: Warm Systrap PR reviewer running Claude Code via PRReviewWorkflow.
     harness: claude
-    model: claude-sonnet-5-5
+    model: claude-sonnet-5-6
     egressSummary: factory-artifacts + broker Claude relay + session-mesh MCP + factory-bazel-remote
 
   - id: factory-r-homelab-planner/homelab-planner

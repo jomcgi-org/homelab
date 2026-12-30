@@ -87,16 +87,16 @@ func TestBuildReviewApplyActivitiesWiring(t *testing.T) {
 		ReviewCheckName:       "factory review",
 		ReviewShadowMode:      true,
 		ReviewerAtespace:      "factory-r-homelab-review",
-		ReviewerTemplate:      "reviewer-v2-r5",
-		ReviewerPool:          "reviewer-v2",
+		ReviewerTemplate:      "reviewer-v2-systrap-r4",
+		ReviewerPool:          "reviewer-v2-systrap",
 		ReviewerModel:         "gpt-5.4",
 		ReviewerCLI:           "codex",
 	}
 
 	acts := buildReviewApplyActivities(cfg)
 	if acts.ReviewerAtespace != "factory-r-homelab-review" ||
-		acts.ReviewerTemplate != "reviewer-v2-r5" ||
-		acts.ReviewerPool != "reviewer-v2" ||
+		acts.ReviewerTemplate != "reviewer-v2-systrap-r4" ||
+		acts.ReviewerPool != "reviewer-v2-systrap" ||
 		acts.ReviewerModel != "gpt-5.4" ||
 		acts.ReviewerCLI != "codex" {
 		t.Fatalf("reviewer runtime defaults not wired: %+v", acts)
@@ -131,7 +131,7 @@ func TestBuildReviewApplyActivitiesWiring(t *testing.T) {
 	if acts.CodeReviewerModel != "" {
 		t.Fatalf("CodeReviewerModel = %q for a Codex reviewer, want none", acts.CodeReviewerModel)
 	}
-	if f := acts.CodexFallback; f == nil || f.Template != "reviewer-v2-r13" || f.Model != "gpt-6.3-astra" || f.Quota != review.CodexQuota(quota) {
+	if f := acts.CodexFallback; f == nil || f.Template != "reviewer-v2-systrap-r4" || f.Model != "gpt-6.3-astra" || f.Quota != review.CodexQuota(quota) {
 		t.Fatalf("CodexFallback = %+v, want the warm Codex seed", f)
 	}
 	cfg.ReviewerCLI, cfg.ReviewerModel = "claude", "claude-sonnet-5-6"
@@ -364,8 +364,8 @@ func TestApplyOverridesSlice234Fields(t *testing.T) {
 	var cfg roles.Config
 	applyOverrides(&cfg, overrideValues{
 		reviewerAtespace:       "factory-r-homelab-review",
-		reviewerTemplate:       "reviewer-v2-r5",
-		reviewerPool:           "reviewer-v2",
+		reviewerTemplate:       "reviewer-v2-systrap-r4",
+		reviewerPool:           "reviewer-v2-systrap",
 		reviewerModel:          "gpt-5.4",
 		reviewerCLI:            "claude",
 		pushGuardURL:           "https://factory-push-guard.factory-r-homelab.svc/jomcgi-org/homelab.git",
@@ -395,8 +395,8 @@ func TestApplyOverridesSlice234Fields(t *testing.T) {
 		t.Fatalf("applyOverrides did not set remoteExec fields: %+v", cfg)
 	}
 	if cfg.ReviewerAtespace != "factory-r-homelab-review" ||
-		cfg.ReviewerTemplate != "reviewer-v2-r5" ||
-		cfg.ReviewerPool != "reviewer-v2" ||
+		cfg.ReviewerTemplate != "reviewer-v2-systrap-r4" ||
+		cfg.ReviewerPool != "reviewer-v2-systrap" ||
 		cfg.ReviewerModel != "gpt-5.4" ||
 		cfg.ReviewerCLI != "claude" {
 		t.Fatalf("applyOverrides did not set reviewer runtime fields: %+v", cfg)

@@ -49,6 +49,7 @@ invariants:
   # (projects/home-cluster/README.md, "gVisor sandbox fork").
   - projects/home-cluster/platform/substrate/gvisor-fork/kvm-pool.yaml
   - projects/home-cluster/platform/substrate/gvisor-fork/code-runner-pool.yaml
+  - projects/home-cluster/platform/substrate/gvisor-fork/reviewer-v2-systrap-pool.yaml
   test: //projects/home-cluster/platform/substrate/resources:worker_egress_test
   state: live
 - id: PLAT-7

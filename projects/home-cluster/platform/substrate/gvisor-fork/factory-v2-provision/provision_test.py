@@ -1,6 +1,6 @@
 """Validate Factory v2 Agent Substrate provisioning (Slice 1 + Slice 2):
 - all five v2 ActorTemplates match their JSON copies and pin published v2 seed digests
-- the four KVM fork templates satisfy fork-d2077e5332da validation rules
+- the two KVM fork templates satisfy fork-d2077e5332da validation rules
 - pilot-systrap-v2 is a non-fork Systrap template
 - pool capacity fits every provisioned seed plus one active child
 - provision.py is idempotent, preserves coexisting v1 objects, waits for KVM
@@ -88,8 +88,6 @@ _PROVISION_JOB = "factory-v2-fork-provision-41"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
-    "reviewer-v2",
-    "reviewer-v2-claude",
     "pilot-systrap-v2",
     "planner-v2",
     "fable-v2",
@@ -116,8 +114,6 @@ _TEMPLATE_NAMES = (
 _FORK_TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
-    "reviewer-v2",
-    "reviewer-v2-claude",
 )
 _TRUST_BUNDLE_VOLUME = {
     "name": "egress-mitm-ca",
@@ -190,20 +186,6 @@ def _pool(filename: str, pool_name: str) -> dict:
             "factory-r-homelab",
             "coder-v2-claude-r13",
             "coder-v2",
-            _CLAUDE_KVM_SEED_IMAGE,
-        ),
-        (
-            "reviewer-v2",
-            "factory-r-homelab-review",
-            "reviewer-v2-r13",
-            "reviewer-v2",
-            _CODEX_KVM_SEED_IMAGE,
-        ),
-        (
-            "reviewer-v2-claude",
-            "factory-r-homelab-review",
-            "reviewer-v2-claude-r14",
-            "reviewer-v2",
             _CLAUDE_KVM_SEED_IMAGE,
         ),
         (
@@ -365,50 +347,6 @@ def test_coder_v2_templates_match_slice_1_spec() -> None:
             "maxLifetimeSeconds": 1800,
             "pidsLimit": 2048,
             "logBytesLimit": 64 * (1 << 20),
-            "egress": "FORK_EGRESS_GATEWAY",
-        }
-
-
-def test_reviewer_v2_templates_match_spec() -> None:
-    for filename, cli in (("reviewer-v2", "codex"), ("reviewer-v2-claude", "claude")):
-        t = yaml.safe_load((_HERE / f"{filename}.yaml").read_text())
-        (c,) = t["containers"]
-        assert c["command"] == ["/usr/local/bin/turn-agent", "--mode=seed"]
-        assert c["wakeupProbe"] == {
-            "httpGet": {"path": "/healthz", "port": 80},
-            "timeoutSeconds": 20,
-        }
-        env = {e["name"]: e["value"] for e in c["env"]}
-        expected_env = {
-            "ATE_FORK_ROOT_OVERLAY_BYTES": "4294967296",
-            "TURN_AGENT_WORKSPACE": "/workspace",
-            "TURN_AGENT_WORK": "/work",
-            "TURN_AGENT_CLI": cli,
-            "FACTORY_ARTIFACTS_URL": "http://factory-artifacts.factory.svc.${CLUSTER_DOMAIN}:8080",
-            "NODE_EXTRA_CA_CERTS": "/etc/substrate/ca/egress-mitm.crt",
-        }
-        if cli == "codex":
-            expected_env["OPENAI_BASE_URL"] = (
-                "http://factory-broker.factory.svc.${CLUSTER_DOMAIN}/v1"
-            )
-        else:
-            expected_env["ANTHROPIC_BASE_URL"] = (
-                "http://factory-broker.factory.svc.${CLUSTER_DOMAIN}/anthropic"
-            )
-        assert env == expected_env
-        assert t["resources"]["limits"] == {
-            "cpuMillicores": 2000,
-            "memoryBytes": 3 * (1 << 30),
-        }
-        assert t["forkConfig"] == {
-            "mode": "FORK_MODE_SEED_AND_FORK",
-            "seedResources": {
-                "limits": {"cpuMillicores": 1000, "memoryBytes": 1 << 30}
-            },
-            "singleUse": True,
-            "maxLifetimeSeconds": 1200,
-            "pidsLimit": 1024,
-            "logBytesLimit": 32 * (1 << 20),
             "egress": "FORK_EGRESS_GATEWAY",
         }
 
@@ -652,7 +590,7 @@ def test_rule_check_rejects_disallowed_volumes_and_secret_env() -> None:
 def test_template_checks_pass_and_catch_edits() -> None:
     mod = _load()
     loaded = mod.load_and_validate_templates(_HERE)
-    assert len(loaded) == len(mod.TEMPLATES) == 26
+    assert len(loaded) == len(mod.TEMPLATES) == 24
 
     coder_spec = next(s for s in mod.TEMPLATES if s.name == "coder-v2-r13")
     coder_text = (_HERE / "coder-v2.yaml").read_text()
@@ -751,7 +689,6 @@ def test_server_template_checks_catch_edits_and_keep_the_cli_checks() -> None:
 
 def test_worker_pools_fit_provisioned_seeds_and_children() -> None:
     coder_pool = _pool("coder-v2-pool.yaml", "coder-v2")
-    reviewer_pool = _pool("reviewer-v2-pool.yaml", "reviewer-v2")
     pilot_pool = _pool("pilot-systrap-pool.yaml", "pilot-systrap")
 
     coder_templates = [
@@ -779,34 +716,6 @@ def test_worker_pools_fit_provisioned_seeds_and_children() -> None:
         int(coder_limits["memory"].removesuffix("Gi")) * (1 << 30)
     )
     assert coder_seeds_cpu + coder_child_cpu <= int(coder_limits["cpu"]) * 1000
-
-    reviewer_templates = [
-        json.loads((_HERE / f"{name}.json").read_text())
-        for name in ("reviewer-v2", "reviewer-v2-claude")
-    ]
-    for tmpl in reviewer_templates:
-        assert (
-            tmpl["workerSelector"]["matchLabels"] == reviewer_pool["metadata"]["labels"]
-        )
-    rev_seeds_mem = sum(
-        t["forkConfig"]["seedResources"]["limits"]["memoryBytes"]
-        for t in reviewer_templates
-    )
-    rev_seeds_cpu = sum(
-        t["forkConfig"]["seedResources"]["limits"]["cpuMillicores"]
-        for t in reviewer_templates
-    )
-    rev_child_mem = max(
-        t["resources"]["limits"]["memoryBytes"] for t in reviewer_templates
-    )
-    rev_child_cpu = max(
-        t["resources"]["limits"]["cpuMillicores"] for t in reviewer_templates
-    )
-    rev_limits = reviewer_pool["spec"]["template"]["resources"]["limits"]
-    assert rev_seeds_mem + rev_child_mem + (16 << 20) <= (
-        int(rev_limits["memory"].removesuffix("Gi")) * (1 << 30)
-    )
-    assert rev_seeds_cpu + rev_child_cpu <= int(rev_limits["cpu"]) * 1000
 
     pilot_tmpl = json.loads((_HERE / "pilot-systrap-v2.json").read_text())
     assert (
@@ -1072,7 +981,7 @@ def test_atespaces_and_editors_match_slice_1_contract() -> None:
         ),
         ("t3-operator", "viewer", "user:system:serviceaccount:session-mesh:ate-bridge"),
     )
-    assert mod.KVM_POOLS == ("coder-v2", "reviewer-v2")
+    assert mod.KVM_POOLS == ("coder-v2",)
 
 
 def test_policy_with_editor_is_idempotent_and_preserves_v1_members() -> None:
@@ -1117,6 +1026,10 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
         },
         "containers": [{"name": "v1", "image": "example/v1@sha256:" + "a" * 64}],
     }
+    retired_reviewers = {
+        ("factory-r-homelab-review", "reviewer-v2-r13"),
+        ("factory-r-homelab-review", "reviewer-v2-claude-r14"),
+    }
     state: dict = {
         # Pre-existing v1 atespaces, policies, and v1 template must stay intact.
         "atespaces": {
@@ -1132,6 +1045,7 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
         },
         "templates": {
             ("factory-r-homelab", "coder-v1"): v1_template,
+            **{key: {"metadata": {"name": key[1]}} for key in retired_reviewers},
         },
         "seed_polls": {},
         "next_uid": 1,
@@ -1144,7 +1058,7 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
         if cmd[:4] == ["get", "workers", "--sandbox-class", "gvisor"]:
             # pilot-systrap has ZERO workers (scale-to-zero).
             workers = []
-            for pool in ("coder-v2", "reviewer-v2"):
+            for pool in mod.KVM_POOLS:
                 seeds = []
                 for (ns, name), tmpl in state["templates"].items():
                     if (
@@ -1250,13 +1164,14 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
     mod.ate = fake_ate
     mod.apply(_HERE, tmp_path)
 
-    # The KVM pools have no room for the warm seeds of two revisions.
+    assert retired_reviewers.isdisjoint(state["templates"])
     assert {
         ("factory-r-homelab", "coder-v2-r12"),
         ("factory-r-homelab", "coder-v2-claude-r12"),
         ("factory-r-homelab-review", "reviewer-v2-r12"),
         ("factory-r-homelab-review", "reviewer-v2-claude-r12"),
         ("factory-r-homelab-review", "reviewer-v2-claude-r13"),
+        *retired_reviewers,
     } <= set(mod.RETIRED_TEMPLATES)
     assert all(
         (c[c.index("-a") + 1], c[2]) in mod.RETIRED_TEMPLATES
@@ -1324,12 +1239,10 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
             assert f".{mod.CLUSTER_DOMAIN}:8081/" in env_vals["LIVE_APP_LLM_URL"]
             continue
         assert env_vals["FACTORY_ARTIFACTS_URL"].endswith(f".{mod.CLUSTER_DOMAIN}:8080")
-    # All 4 KVM fork seeds were polled until ACTOR_STATE_RUNNING; pilot-systrap was NOT.
+    # Only the two coder KVM seeds need to reach ACTOR_STATE_RUNNING.
     assert set(state["seed_polls"]) == {
         ("factory-r-homelab", "seed-coder-v2-r13"),
         ("factory-r-homelab", "seed-coder-v2-claude-r13"),
-        ("factory-r-homelab-review", "seed-reviewer-v2-r13"),
-        ("factory-r-homelab-review", "seed-reviewer-v2-claude-r14"),
     }
     assert all(count == 2 for count in state["seed_polls"].values())
 

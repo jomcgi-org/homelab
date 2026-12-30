@@ -6,7 +6,7 @@ HorizontalPodAutoscaler (HPA) adds a worker when a turn waits, and removes it
 when the pool is idle. A KVM pool has a fixed number of workers and no HPA
 ([pool
 classes](v2-architecture.md#worker-pool-split-kvm-forks-vs-scale-to-zero-systrap)).
-`code-runner` and `reviewer-v2` have two workers, and `coder-v2` has one. These
+`code-runner` has two workers and `coder-v2` has three. These
 workers must run to keep their warm seeds. The test pools `gvisor-fork` and
 `microvm-spike` also have one worker, without a seed.
 

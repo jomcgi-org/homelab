@@ -1049,7 +1049,7 @@ func (w *reviewWorld) run(sig workflows.PRHeadSignal) {
 		// so a seed keeps its trace.
 		var fallback *review.CodexFallback
 		if w.spare {
-			fallback = &review.CodexFallback{Template: "reviewer-v2-r13", Model: "codex-model", Quota: w}
+			fallback = &review.CodexFallback{Template: review.CodexFallbackTemplate, Model: "codex-model", Quota: w}
 		}
 		env.RegisterActivity(&review.ReviewApplyActivities{
 			GitHubReader: github, GitHubWriter: github, Now: env.Now,

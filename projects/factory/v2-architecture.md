@@ -87,16 +87,16 @@ The evaluator pool is a Systrap pool with its own placement. Both classes use th
 
 | Pool class | Pools | Workers | Used for |
 | --- | --- | --- | --- |
-| KVM seed and fork | `coder-v2` (atespace `factory-r-homelab`), `reviewer-v2` (atespace `factory-r-homelab-review`) | Three for `coder-v2` and two for `reviewer-v2`, always on, each with two warm seeds (Codex and Claude Code) and one active child | Frequent turns: a child forks from the seed |
+| KVM seed and fork | `coder-v2` (atespace `factory-r-homelab`) | Three, always on, each with two warm seeds (Codex and Claude Code) and one active child | Frequent turns: a child forks from the seed |
 | Systrap | `planner-v2`, `fable-v2`, `arbiter-v2`, `memory-audit-v2`, `storyboard-agent-v2`, `intsec-v2`, `pilot-systrap`, `t3-operator` and five Bosun pools | 0 to 3, set by an HPA | Scheduled and chat turns |
-| Warm Systrap | `reviewer-v2-systrap` (atespace `factory-r-homelab-review`) | 1 to 4, set by an HPA | [Resident reviewers](#resident-reviewers) |
+| Warm Systrap | `reviewer-v2-systrap` (atespace `factory-r-homelab-review`) | 1 to 4, set by an HPA | [Resident reviewers](#resident-reviewers), pre-push reviews and Codex fallback |
 | Evaluator | `evaluator-v2` (atespace `factory-r-homelab-evaluator`) | 0 or 1, set by an HPA | The gates of [RFC 4](../../docs/rfc-004-verification-guided-optimization.md): one benchmark at a time, on an agent node without Bazel. Its actors get a token for `factory-artifacts` only. The commands of a gate run in their own namespaces without a network (`HOME-2806-7`) |
 | Replay evaluator | `replay-evaluator-v2` (atespace `factory-r-homelab-replay-evaluator`), not provisioned yet | 0 | The [live reviewer replay](../../docs/rfc-004-verification-guided-optimization.md#broker-mediated-reviewer-replay). Its actors also get a token for `factory-broker` (`HOME-2829-1`) |
 
 - A KVM worker keeps one atespace for its life and must run to hold its seed ([docs/forks.md](../../docs/forks.md)).
 - Fork siblings share the address layout, stack canaries, `AT_RANDOM`, and the user and cgroup namespaces. Each trust class therefore has its own atespace, pool and seeds.
 - An always-on worker for each of the 13 Systrap roles would hold idle memory. An HPA removes a Systrap worker after 10 minutes without demand, or after 15 minutes for `explorer` and `unsafe`.
-- A coder child has 2 CPU, 4 GiB and at most 30 minutes. A reviewer child has 2 CPU, 3 GiB and at most 20 minutes. A Systrap actor has 2 CPU and 2 GiB.
+- A coder child has 2 CPU, 4 GiB and at most 30 minutes. A Systrap reviewer has 2 CPU and 3 GiB.
 - The pools and templates of the factory are in `projects/home-cluster/platform/substrate/gvisor-fork/`.
 
 ### Demand metrics
@@ -196,11 +196,11 @@ stateDiagram-v2
 ## Resident reviewers
 
 With `v2.review.residentEnabled`, `PRReviewWorkflow` keeps one Claude reviewer for the heads of its PR ([RFC 5](../../docs/rfc-005-fast-event-driven-pr-review.md)).
-The chart sets it to `false`, and `deploy/values.yaml` does not turn it on yet.
+The chart defaults to `false`. The deployment enables it with `reviewer-v2-systrap-claude-r4`.
 The protocol is the one of the resident orchestrators, with these differences:
 
 - **Grace window:** after a review, the actor stays in memory for 120 seconds (`TURN_AGENT_PARK_GRACE_MS`; other resident actors have 30 seconds). During that time `turn-agent` waits for a mesh message and for a request, and either one starts a turn at once. Then Agent Substrate suspends the actor.
-- **Slots:** a turn holds one of two slots of `reviewer-v2-systrap`. The reviews before the push and the Codex reviews keep the two slots of `reviewer-v2`. A reviewer in its grace window holds a worker and no slot, so the pool has up to four workers.
+- **Slots:** Resident reviews, pre-push reviews and Codex fallback share two slots on `reviewer-v2-systrap`. A reviewer in its grace window holds a worker and no slot, so the pool has up to four workers.
 - **End of the actor:** the workflow deletes it when the PR closes or has no signal for 24 hours. It also does so when the merge base, the base rules, the invariants, the model or the CLI change, after two failed turns in a row, or after 50 requests. A push during a turn ends the actor too, because its model is still at work. The next actor resumes the archived session of the last verified turn.
 - **Codex:** a fallback review has an actor of its own for one turn.
 
@@ -313,20 +313,20 @@ stateDiagram-v2
 - **Checks first:** no turn starts while a required check of the head fails or runs. The run publishes nothing then, so the comment of the last review stays. The end of the check wakes the run, and so does each reconcile pass. With `v2.review.candidateCIEnabled`, a trusted record of `pr-checks` (below) starts the turn before GitHub has the result.
 - **Later heads ([rules](../../REVIEW.md)):** the review comment keeps the blocking findings in a hidden block, and only a comment of the reviewer App counts. The next head gets them in its prompt and its `basis_hash`. A finding stays open at its severity until the report says that it is fixed or justified. A new medium finding in lines that the head did not change becomes low and deferred (`v2/worker/review/rounds.go`). When GitHub cannot compare the two heads, it stays medium.
 - **Line comments:** `review-apply` posts at most 25 findings on lines of the diff as review threads, the worst ones first. `factory-review-broker` holds the write token. The review comment links these threads. It has each other finding in full: one outside the diff, one that GitHub refuses, or all of them when the broker fails. It also counts the open findings and those fixed since the last reviewed head. A second publish on one head adds no thread. If the head moved, the run publishes nothing for the old one (`v2/worker/review/inline.go`).
-- **Shared admission:** reviews before and after the push take the two slots of `reviewer-v2` from one table, so coders cannot starve other PRs. A waiting PR goes first after 600 seconds. A review that does not ask for five minutes loses its place, so a dead one blocks nobody.
+- **Shared admission:** reviews before and after the push take the two slots of `reviewer-v2-systrap` from one table, so coders cannot starve other PRs. A waiting PR goes first after 600 seconds. A review that does not ask for five minutes loses its place, so a dead one blocks nobody.
 - **Fresh at each publish:** the rules and the invariants on the base branch, required checks, human gates, approval of the exact head (`FACT-11`), merge-group checks and the model runs that the review names. When the PR, its rules or its invariants changed after the review read them, there is no check, and the run reads the PR again.
 - **Hold:** the merge queue does not wait for a turn. So a check that passes fails before the next turn, or during it, when the PR needs a person.
 - **Failures:** after an outage the same round starts again in 1 to 10 minutes, or at the next signal. After 3 turns in a row without a complete report, the check says "No review report", and the next turn comes after a longer wait.
 - **Reuse:** `candidate_review_v1` stores the findings of a review. It reuses findings only, and never a verdict or an approval. One prompt builder serves both reviews, and it leaves out the PR number, the URL and the pull ref. The review after the push uses the findings of the review before it when both have the same `basis_hash`. A review before the push does not know the open findings of the last head, so it fits only when there are none. A trusted comment on the PR, or a change of its rules on `main`, starts a new review.
 - **Rules (`FACT-9`):** the root `AGENTS.md` and `REVIEW.md`, and the `REVIEW.md` of each directory above a changed path, also above the old path of a rename. An `Includes:` line adds more files, 10 for each file and five levels deep. All are from the base branch. A failed read stops the review, and so does a changed path with `..` or a control character.
 - **Files of the reviewer:** `/workspace` has the changed files, and `.factory-review/pr.patch` has the diff. With `v2.review.fullCheckout`, `/workspace` is a checkout of the whole repository at the head. Then `review-apply` fetches the commits from `github.com` and stages them as `base.bundle` (the merge base) and `patch.bundle`. When the PR contains a merge, or its merge base is too far away, `base.bundle` is the head itself, and there is no `patch.bundle`. A PR that has its own `.factory-review` gets no `pr.patch`.
-- **Rollout of the checkout:** The chart sets `v2.review.fullCheckout` to `false` by default. `deploy/values.yaml` enables it with `reviewer-v2-claude-r14`, which pins the isolated `seeds/claude` image. The review before the push always has the checkout.
+- **Rollout of the checkout:** The chart sets `v2.review.fullCheckout` to `false` by default. `deploy/values.yaml` enables it with `reviewer-v2-systrap-claude-r4`, which pins the isolated `seeds/claude` image. The review before the push always has the checkout.
 - **Limits of the reviewer:** a checkout can have hooks, MCP servers and skills. So Claude Code loads only the settings of the image (`--setting-sources user`, with hooks off) and the MCP servers of the turn (`--strict-mcp-config`), and it has no Bash, Edit, Write or NotebookEdit (`v2/turn-agent/runner.go`). The Codex reviewer has none of these limits, so its workspace has nothing that can control it: only the changed files, also with `v2.review.fullCheckout`, and none of `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.codex`, `.agents` and `.claude`.
 - **Choice of the reviewer (HOME-2786):** `PrepareReview` picks it (`v2/worker/review/reviewers.go`), and each choice has its own `basis_hash`. So no review counts for another model.
 
   | PR | Claude has quota | Claude has none |
   | --- | --- | --- |
-  | Code | `claude-opus-5-6` | Codex: `gpt-6.3-astra` on the seed `reviewer-v2-r13` |
+  | Code | `claude-opus-5-6` | Codex: `gpt-6.3-astra` on `reviewer-v2-systrap-r4` |
   | Renovate | `v2.review.model` (`claude-sonnet-5-6`) | The same Codex reviewer |
   | Changes a file that can control Codex | As above | Waits for Claude |
 
@@ -493,7 +493,6 @@ Delete a row when its work is live.
 | Deferred starts | Nothing starts an issue with the label `deferred` on its start date | HOME-2518 |
 | Factory and perf orchestrator | No client lists the areas of mesh peers, so only the open runs show busy areas | HOME-2797 |
 | Resident orchestrators | The code keeps an orchestrator parked between turns and `orchestrator-v2-r5` runs the seed with request markers, but no live park, suspend and wake cycle was verified yet | HOME-2784 |
-| Resident reviewers | `v2.review.residentEnabled` is off. The seed of `v2.review.residentTemplate` and `session-mesh` must first have the wake path of the grace window | [RFC 5](../../docs/rfc-005-fast-event-driven-pr-review.md) section 8, Slice 2 |
 | Trusted CI records | `v2.review.candidateCIEnabled` and `CANDIDATE_CI_ENABLED` in `pr-checks.yml` are off, and `v2.artifacts.ciAttesterSubjects` is empty. The `ate-ci-runner` control server must first write the records | [RFC 5](../../docs/rfc-005-fast-event-driven-pr-review.md) section 8, Slice 3 |
 | Perf orchestrator | Nothing started it yet. `broker-meter` must have the perf pool first | HOME-2822 |
 | Experiment evaluator | Explorer seeds have no Rust compiler, so an explorer cannot build or measure its patch | [RFC 4](../../docs/rfc-004-verification-guided-optimization.md) section 7, Slice 4c |

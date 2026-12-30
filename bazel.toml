@@ -568,7 +568,6 @@ test_data = [
     "//projects/home-cluster/platform/substrate/gvisor-fork:orchestrator-v2-pool.yaml",
     "//projects/home-cluster/platform/substrate/gvisor-fork:pilot-systrap-pool.yaml",
     "//projects/home-cluster/platform/substrate/gvisor-fork:planner-v2-pool.yaml",
-    "//projects/home-cluster/platform/substrate/gvisor-fork:reviewer-v2-pool.yaml",
     "//projects/home-cluster/platform/substrate/gvisor-fork:reviewer-v2-systrap-pool.yaml",
     "//projects/home-cluster/platform/substrate/gvisor-fork:storyboard-agent-v2-pool.yaml",
     "@multitool//tools/kustomize",

@@ -495,8 +495,8 @@ func TestPrepareReviewConfiguredRuntimeDefaultsAndStageSuperseded(t *testing.T) 
 		GitHubReader:     reader,
 		Artifacts:        store,
 		ReviewerAtespace: "factory-r-homelab-review",
-		ReviewerTemplate: "reviewer-v2-r5",
-		ReviewerPool:     "reviewer-v2-pool",
+		ReviewerTemplate: "reviewer-v2-systrap-r4",
+		ReviewerPool:     "reviewer-v2-systrap",
 		ReviewerModel:    "gpt-5.4",
 		ReviewerCLI:      "codex",
 	}
@@ -515,8 +515,8 @@ func TestPrepareReviewConfiguredRuntimeDefaultsAndStageSuperseded(t *testing.T) 
 		t.Fatalf("PrepareReview(defaults): %v", err)
 	}
 	if prepDefault.ReviewerAtespace != "factory-r-homelab-review" ||
-		prepDefault.ReviewerTemplate != "reviewer-v2-r5" ||
-		prepDefault.ReviewerPool != "reviewer-v2-pool" ||
+		prepDefault.ReviewerTemplate != "reviewer-v2-systrap-r4" ||
+		prepDefault.ReviewerPool != "reviewer-v2-systrap" ||
 		prepDefault.ReviewerModel != "gpt-5.4" ||
 		prepDefault.ReviewerCLI != "codex" {
 		t.Fatalf("expected configured defaults on PrepareReviewResult, got %+v", prepDefault)

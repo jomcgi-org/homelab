@@ -131,7 +131,7 @@ Each worker pool requires a node with the label
 `factory.jomcgi.dev/agents=true`, and so do NativeLink and the snapshot Garage.
 Agent workers and their disk traffic therefore stay off the operator
 workstation, whose disk also serves etcd. The agent pools write no snapshots,
-but `coder-v2`, `reviewer-v2` and `code-runner` get their gVisor build from the
+but `coder-v2` and `code-runner` get their gVisor build from the
 snapshot Garage. The Bazel runner pool keeps its golden snapshot and its newest
 warm snapshots there. `atelet` runs on every node, so `DeleteActor` can stop an
 actor on each node (HOME-1516). The factory chart sets no node rule.

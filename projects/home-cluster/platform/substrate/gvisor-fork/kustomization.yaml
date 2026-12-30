@@ -18,7 +18,6 @@ resources:
   - bazel-rbe-pool.yaml
   - code-runner-pool.yaml
   - coder-v2-pool.yaml
-  - reviewer-v2-pool.yaml
   - pilot-systrap-pool.yaml
   - planner-v2-pool.yaml
   - intsec-v2-pool.yaml
@@ -28,6 +27,7 @@ resources:
   - storyboard-agent-v2-pool.yaml
   - coder-v2-systrap-pool.yaml
   - reviewer-v2-systrap-pool.yaml
+  - reviewer-v2-systrap-egress.yaml
   - orchestrator-v2-pool.yaml
   - evaluator-v2-pool.yaml
   - conformance-job.yaml

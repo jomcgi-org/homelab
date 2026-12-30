@@ -699,13 +699,6 @@ def test_code_runner_pool_is_sized_for_both_seeds_and_seven_children() -> None:
             {"cpu": "200m", "memory": "1Gi"},
             {"cpu": "6", "memory": "10Gi"},
         ),
-        (
-            "reviewer-v2",
-            "substrate-reviewer-v2",
-            2,
-            {"cpu": "100m", "memory": "640Mi"},
-            {"cpu": "4", "memory": "6Gi"},
-        ),
     ],
 )
 def test_pilot_v2_kvm_pools_use_fork_config_and_dedicated_namespaces(
@@ -841,32 +834,6 @@ def test_pilot_v2_kvm_pools_fit_their_provisioned_seeds_and_active_child() -> No
         t["resources"]["limits"]["cpuMillicores"] for t in coder_templates
     )
     assert coder_seeds_cpu + coder_child_cpu <= int(coder_limits["cpu"]) * 1000
-
-    reviewer_pool = _one(docs, "WorkerPool", "reviewer-v2", "substrate-reviewer-v2")
-    reviewer_templates = [
-        json.loads((provision / name).read_text())
-        for name in ("reviewer-v2.json", "reviewer-v2-claude.json")
-    ]
-    rev_limits = reviewer_pool["spec"]["template"]["resources"]["limits"]
-    rev_seeds_mem = sum(
-        t["forkConfig"]["seedResources"]["limits"]["memoryBytes"]
-        for t in reviewer_templates
-    )
-    rev_child_mem = max(
-        t["resources"]["limits"]["memoryBytes"] for t in reviewer_templates
-    )
-    assert (
-        rev_seeds_mem + rev_child_mem + 16 * 1024**2
-        <= int(rev_limits["memory"].removesuffix("Gi")) * 1024**3
-    )
-    rev_seeds_cpu = sum(
-        t["forkConfig"]["seedResources"]["limits"]["cpuMillicores"]
-        for t in reviewer_templates
-    )
-    rev_child_cpu = max(
-        t["resources"]["limits"]["cpuMillicores"] for t in reviewer_templates
-    )
-    assert rev_seeds_cpu + rev_child_cpu <= int(rev_limits["cpu"]) * 1000
 
 
 def test_pilot_systrap_pool_scales_to_zero_on_workers_wanted() -> None:
