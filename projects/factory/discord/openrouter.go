@@ -29,8 +29,8 @@ import (
 //	bridge <- answer, tokens and cost <-
 //
 // The bridge gives each turn its tools (Bridge.turnTools, openrouter_tools.go):
-// memory, message history, reminders, web search, research, code_run, the peer tools
-// and the tools of live apps.
+// memory, message history, reminders, web search, web_fetch, research, code_run, the
+// peer tools and the tools of live apps.
 // Without a tool, the model gets text and returns text in one call.
 //
 //	call with tools -> tool calls -> turnTools.call -> results -> next call
@@ -79,6 +79,14 @@ type OpenRouterConfig struct {
 	// invariant: HOME-2791-2
 	// invariant: HOME-2799-5
 	CodeRun CodeRunner `json:"-"`
+	// WebFetch and ExternalInspect together give web_fetch (web_fetch.go) to the
+	// default agent's turns; without one of them, no turn has it. As with CodeRun,
+	// the bridge sets them, never the policy, and never for the agent that answers
+	// another server.
+	// invariant: HOME-2791-2
+	// invariant: HOME-2799-6
+	WebFetch        WebFetcher        `json:"-"`
+	ExternalInspect ExternalInspector `json:"-"`
 }
 
 // OpenRouterProvider pins the providers that may serve the model. It has no

@@ -105,9 +105,10 @@ const peerOpenRouterSystemPrompt = "You are Bosun, the assistant of a Discord se
 // (HOME-2799). Without `openrouter` in the policy, the default pool keeps them.
 // The bridge gives each turn its tools (Bridge.turnTools). With `peers`, the turns
 // of linked servers also get the peer tools, and the question of another server
-// goes to the same model without tools and code_run, so its turn cannot ask a further server.
+// goes to the same model without tools, code_run and web_fetch, so its turn cannot ask a further server.
 // invariant: HOME-2791-2
 // invariant: HOME-2799-5
+// invariant: HOME-2799-6
 func wireOpenRouter(log *slog.Logger, b *discord.Bridge) error {
 	cfg := b.Config.OpenRouter
 	if cfg == nil {
@@ -123,6 +124,10 @@ func wireOpenRouter(log *slog.Logger, b *discord.Bridge) error {
 	base := firstEnv("OPENROUTER_BASE_URL")
 	agent := &discord.OpenRouterAgent{Config: *cfg, BaseURL: base, KeyFile: key, Tools: b}
 	b.Agent = agent
+	if cfg.WebFetch != nil {
+		// The bridge reads this for each turn. The agent has its own copy of cfg.
+		cfg.ExternalInspect = agent
+	}
 	log.Info("default turns call OpenRouter", "model", cfg.Model, "providers", cfg.Provider.Only)
 	if cfg.WebSearch {
 		b.WebSearch, b.Researcher = agent, agent
@@ -131,6 +136,7 @@ func wireOpenRouter(log *slog.Logger, b *discord.Bridge) error {
 	if cfg.Peers {
 		peerCfg := *cfg
 		peerCfg.Peers, peerCfg.WebSearch, peerCfg.CodeRun, peerCfg.SystemPrompt = false, false, nil, peerOpenRouterSystemPrompt
+		peerCfg.WebFetch, peerCfg.ExternalInspect = nil, nil
 		b.PeerAgent = &discord.OpenRouterAgent{Config: peerCfg, BaseURL: base, KeyFile: key, Timeout: peerTurnTimeout}
 		log.Info("openrouter peer tools on")
 	}

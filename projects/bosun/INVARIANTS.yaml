@@ -170,19 +170,21 @@ invariants:
   test: //projects/factory/discord:discord_test
   state: live
 - id: HOME-2799-1
-  statement: Each model request that the bridge sends to OpenRouter, web searches and research included, denies data collection by the model provider, whatever the policy says.
+  statement: Each model request that the bridge sends to OpenRouter, web searches, research and page inspections included, denies data collection by the model provider, whatever the policy says.
   mechanism:
+  - projects/factory/discord/external_inspect.go
   - projects/factory/discord/openrouter.go
   - projects/factory/discord/web_search.go
   test: //projects/factory/discord:discord_test
   state: live
 - id: HOME-2799-2
-  statement: A public turn starts only when the cost that the bridge knows for the window, a fixed hold for each turn in flight and the hold of the new turn fit into the global cost limit and, except for Joe, into the limit of its user. The bridge reads the cost of earlier turns back after a restart, and starts no turn that has a cost limit before that. The turn that answers a peer ask, and a research run, each need their own hold in the same limits, on the user whose OpenRouter turn asked. A web search counts in the cost of the turn or the run that makes it.
+  statement: A public turn starts only when the cost that the bridge knows for the window, a fixed hold for each turn in flight and the hold of the new turn fit into the global cost limit and, except for Joe, into the limit of its user. The bridge reads the cost of earlier turns back after a restart, and starts no turn that has a cost limit before that. The turn that answers a peer ask, and a research run, each need their own hold in the same limits, on the user whose OpenRouter turn asked. A web search or a page inspection counts in the cost of the turn or the run that makes it.
   mechanism:
   - projects/bosun/deploy/values.yaml
   - projects/factory/discord/archive/usage.go
   - projects/factory/discord/bridge.go
   - projects/factory/discord/cost_quota.go
+  - projects/factory/discord/external_inspect.go
   - projects/factory/discord/openrouter.go
   - projects/factory/discord/peers.go
   - projects/factory/discord/research.go
@@ -214,5 +216,22 @@ invariants:
   - projects/factory/discord/code_run.go
   - projects/factory/discord/openrouter.go
   - projects/factory/discord/openrouter_tools.go
+  test: //projects/factory/discord:discord_test
+  state: live
+- id: HOME-2799-6
+  statement: Only an OpenRouter turn of the bridge itself gets `web_fetch`, and the turn that answers a peer ask never does. It opens only a URL that stands in the tagging message, in the message that it replies to, or in the sources of a web search of the same turn. The pod `bosun-fetch` opens the page. It holds no credential, admits only the bridge, and reaches only DNS and public addresses on ports 80 and 443. It checks each address that a name resolves to, also after a redirect, and connects to the checked address. It removes invisible characters and hidden elements. A model call without tools then reads the text, and the turn gets only the bounded verdict of that call, never the text of the page. A page with a high risk gives only the signals, a page with much hidden text is never a low risk, and a failed or invalid verdict gives a fixed error. No log line holds a page or a URL.
+  mechanism:
+  - projects/bosun/chart/templates/bridge.yaml
+  - projects/bosun/chart/templates/fetch.yaml
+  - projects/bosun/deploy/values.yaml
+  - projects/factory/discord/cmd/discord-bridge/operator.go
+  - projects/factory/discord/external_inspect.go
+  - projects/factory/discord/fetch/fetch.go
+  - projects/factory/discord/fetch/sanitize.go
+  - projects/factory/discord/fetch/server.go
+  - projects/factory/discord/openrouter.go
+  - projects/factory/discord/openrouter_tools.go
+  - projects/factory/discord/web_fetch.go
+  - projects/factory/discord/web_search.go
   test: //projects/factory/discord:discord_test
   state: live

@@ -314,6 +314,7 @@ func TestAPlaceBoundServerOnAnotherPoolGivesAWarning(t *testing.T) {
 // pool stays.
 // invariant: HOME-2791-1
 // invariant: HOME-2791-2
+// invariant: HOME-2799-6
 func TestThePolicyGivesOpenRouterTurnsThePeerTools(t *testing.T) {
 	var out bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&out, nil))
@@ -333,7 +334,7 @@ func TestThePolicyGivesOpenRouterTurnsThePeerTools(t *testing.T) {
 		}
 	}
 
-	b := &discord.Bridge{PeerAgent: pool, Config: discord.Config{OpenRouter: &discord.OpenRouterConfig{Model: "m", SystemPrompt: "s", MaxTokens: 7, Peers: true, WebSearch: true, CodeRun: &discord.FactoryRunEvalClient{}}}}
+	b := &discord.Bridge{PeerAgent: pool, Config: discord.Config{OpenRouter: &discord.OpenRouterConfig{Model: "m", SystemPrompt: "s", MaxTokens: 7, Peers: true, WebSearch: true, CodeRun: &discord.FactoryRunEvalClient{}, WebFetch: &discord.WebFetchClient{}}}}
 	if err := wireOpenRouter(log, b); err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +348,11 @@ func TestThePolicyGivesOpenRouterTurnsThePeerTools(t *testing.T) {
 	if agent.Config.CodeRun == nil {
 		t.Error("the default agent has no code_run")
 	}
-	// The agent for other servers has no tools, no web search and no code_run.
+	if b.Config.OpenRouter.ExternalInspect != discord.ExternalInspector(agent) {
+		t.Errorf("reader of web_fetch: %T", b.Config.OpenRouter.ExternalInspect)
+	}
+	// The agent for other servers has no tools, no web search, no code_run and no
+	// web_fetch.
 	want := &discord.OpenRouterAgent{
 		Config:  discord.OpenRouterConfig{Model: "m", SystemPrompt: peerOpenRouterSystemPrompt, MaxTokens: 7},
 		BaseURL: "https://example.test/v1", KeyFile: "/key", Timeout: 2 * time.Minute,

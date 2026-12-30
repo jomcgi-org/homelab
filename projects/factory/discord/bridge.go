@@ -840,7 +840,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		agentCtx = withPeerCaller(withTurnPlace(agentCtx, place), m.Author.ID, m.ID, operator)
 		agentCtx = withToolTurn(agentCtx, toolTurn{
 			guildID: m.GuildID, channelID: m.ChannelID, messageID: m.ID,
-			authorID: m.Author.ID, authorName: m.Author.Username, operator: operator, scope: scope,
+			authorID: m.Author.ID, authorName: m.Author.Username, operator: operator, scope: scope, urls: turnURLs(m),
 		})
 		answer, err = b.Agent.Turn(withTurnImages(agentCtx, images), m.ID, prompt)
 	}

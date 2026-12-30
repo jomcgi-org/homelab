@@ -136,9 +136,10 @@ func oneLine(text string, limit int) string {
 }
 
 // addWebSearchTool lets a turn or a research run search the web, at most limit
-// times.
+// times. web_fetch may then open the sources, which go into urls; nil keeps none.
 // invariant: HOME-2799-4
-func addWebSearchTool(t *turnTools, web WebSearcher, limit int64) {
+// invariant: HOME-2799-6
+func addWebSearchTool(t *turnTools, web WebSearcher, limit int64, urls *urlAllowlist) {
 	var used atomic.Int64
 	t.addWithin(webSearchTimeout, "web_search",
 		fmt.Sprintf("Search the web and get a short summary with its sources. Use it for current facts, news or documentation, or to find a link. The query goes to an outside search engine: "+
@@ -165,6 +166,9 @@ func addWebSearchTool(t *turnTools, web WebSearcher, limit int64) {
 			found, err := web.Search(ctx, query, webResults)
 			if err != nil {
 				return nil, err
+			}
+			for _, source := range found.Sources {
+				urls.add(source.URL)
 			}
 			return struct {
 				WebSearchResult

@@ -14,6 +14,7 @@ streams from factory-artifacts (/v1/turns/{turn_id}/stream).
 {{- $peerAtespaces := list }}
 {{- $or := $b.openrouter | default dict }}
 {{- $apps := $b.apps | default dict }}
+{{- $webFetch := .Values.webFetch | default dict }}
 {{- range $guild, $settings := ($b.policy.guilds | default dict) }}
 {{- if ($settings | default dict).apps }}
 {{- if not $apps.enabled }}
@@ -320,6 +321,10 @@ spec:
             {{- if .Values.render.enabled }}
             - name: DISCORD_RENDER_URL
               value: {{ printf "http://factory-discord-render.%s.svc:8080" $ns | quote }}
+            {{- end }}
+            {{- if $webFetch.enabled }}
+            - name: BOSUN_FETCH_URL
+              value: {{ printf "http://bosun-fetch.%s.svc:8080" $ns | quote }}
             {{- end }}
             {{- if $or.enabled }}
             - name: OPENROUTER_API_KEY_FILE
@@ -657,6 +662,18 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ $ns }}
             app.kubernetes.io/name: factory-discord-render
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    {{- end }}
+    {{- if $webFetch.enabled }}
+    # web_fetch: POST /fetch of bosun-fetch (templates/fetch.yaml).
+    # invariant: HOME-2799-6
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app.kubernetes.io/name: bosun-fetch
       toPorts:
         - ports:
             - port: "8080"
