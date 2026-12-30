@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -250,6 +251,15 @@ type Config struct {
 	IntsecDismissLabel     string `yaml:"intsecDismissLabel"`
 	IntsecAssignee         string `yaml:"intsecAssignee"`
 	IntsecMaxIssues        int    `yaml:"intsecMaxIssues"`
+
+	// Optional sources for intsec-apply. Its semgrepApiKeyFile must point to
+	// its own key. Only review-apply receives the reviewer key (HOME-121-1).
+	IntsecSyncItsaplanKeyFile string `yaml:"intsecSyncItsaplanKeyFile"`
+	SemgrepDeployment         string `yaml:"semgrepDeployment"`
+	DependabotReadTokenFile   string `yaml:"dependabotReadTokenFile"`
+	DependabotTriageTokenFile string `yaml:"dependabotTriageTokenFile"`
+	AlertmanagerURL           string `yaml:"alertmanagerUrl"`
+	IntsecSyncStateDir        string `yaml:"intsecSyncStateDir"`
 }
 
 // LoadConfig reads an optional YAML file and applies defaults for role-derived fields.
@@ -319,6 +329,9 @@ func (c *Config) NormalizeAndValidate() error {
 		if strings.TrimSpace(c.CIAttesterTokenFile) == "" {
 			return errors.New("worker config: ciAttesterUrl requires ciAttesterTokenFile")
 		}
+	}
+	if err := c.validateIntsecSources(); err != nil {
+		return fmt.Errorf("worker config: %w", err)
 	}
 	if c.Role.IsIntsec() {
 		if c.Namespace != NamespaceFactoryIntsec {
@@ -451,6 +464,42 @@ func (c *Config) NormalizeAndValidate() error {
 		if target.Spare < 0 {
 			return fmt.Errorf("worker config: censusTargets[%d] spare must be >= 0", i)
 		}
+	}
+	return nil
+}
+
+func (c *Config) validateIntsecSources() error {
+	if c.Role != RoleIntsecApply {
+		if c.Role != RoleReviewApply && strings.TrimSpace(c.SemgrepAPIKeyFile) != "" {
+			return fmt.Errorf("role %s forbids semgrepApiKeyFile", c.Role)
+		}
+		for _, field := range []struct{ name, value string }{
+			{"intsecSyncItsaplanKeyFile", c.IntsecSyncItsaplanKeyFile},
+			{"semgrepDeployment", c.SemgrepDeployment},
+			{"dependabotReadTokenFile", c.DependabotReadTokenFile},
+			{"dependabotTriageTokenFile", c.DependabotTriageTokenFile},
+			{"alertmanagerUrl", c.AlertmanagerURL},
+			{"intsecSyncStateDir", c.IntsecSyncStateDir},
+		} {
+			if strings.TrimSpace(field.value) != "" {
+				return fmt.Errorf("role %s forbids %s", c.Role, field.name)
+			}
+		}
+		return nil
+	}
+
+	// A pass checks for missing credentials when it runs.
+	sameFile := func(a, b string) bool {
+		a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+		return a != "" && b != "" && filepath.Clean(a) == filepath.Clean(b)
+	}
+	if sameFile(c.IntsecItsaplanKeyFile, c.HomeFixItsaplanKeyFile) ||
+		sameFile(c.IntsecItsaplanKeyFile, c.IntsecSyncItsaplanKeyFile) ||
+		sameFile(c.HomeFixItsaplanKeyFile, c.IntsecSyncItsaplanKeyFile) {
+		return errors.New("intsecItsaplanKeyFile, homeFixItsaplanKeyFile and intsecSyncItsaplanKeyFile must differ")
+	}
+	if sameFile(c.DependabotReadTokenFile, c.DependabotTriageTokenFile) {
+		return errors.New("dependabotReadTokenFile and dependabotTriageTokenFile must differ")
 	}
 	return nil
 }
