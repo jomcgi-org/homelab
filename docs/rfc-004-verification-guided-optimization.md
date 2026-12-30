@@ -140,7 +140,7 @@ execution:
 - **Stale candidates:** When a peer moved `best_sha` in the meantime, `author-apply` puts the change on the new `best_sha` and evaluates it there. A change that does not apply gets the decision `rejected_patch`.
 - **Environment:** The commands of the gates get a fixed list of variables, without the address or a token of a service. Each command also gets its own process, network, mount and IPC namespaces, without a capability ([`isolate.go`](../projects/factory/v2/turn-agent/isolate.go)). It sees the exported tree at `/src`, an empty `/tmp` and read-only system directories. It reaches neither the runner, the report, the other arm nor the network of the actor.
 - **Residual risk:** Candidate code runs inside the test binary and inside the Envoy of the benchmark, so it can fake the result of its own gate. It reaches nothing else. The review of the final pull request and `pr-checks` must catch it (`OPT-6`).
-- **Judges:** An evaluator actor has no network, so it cannot run Bazel. The seed [`seeds/evaluator`](../projects/factory/v2/seeds/evaluator/BUILD) carries the compiler, the crates, Envoy, the control plane and the tests in Go that CI built. `gate` refuses a tree whose immutable files differ from those of the image, so an experiment pins the image that belongs to its baseline.
+- **Offline judges.** Gate commands have only loopback. The actor can reach `factory-artifacts`. The [Envoy seed](../projects/factory/v2/seeds/evaluator/BUILD) carries the compiler, crates, Envoy, control plane and prebuilt Go tests. Pin the image to the baseline. `gate` rejects a tree if its immutable files differ from the image.
 
 ## 5. Dual-plane coordination and eager cancellation
 
@@ -269,9 +269,59 @@ Measured on 2026-12-30 with the evaluator image in gVisor `20261207.3`, the rele
 
 ### Follow-on targets after the pilot
 
-1. **Factory review and coder replay eval suite (`docs/agents/evolution.md`):** Pin 20 historical merged and rejected PRs as an immutable Gate 1/Gate 2 harness. Optimize reviewer prompts, context staging, and model routing against false-accept rate (Gate 1 hard bound = 0) and microdollars per merged PR (Gate 2 ratchet).
-2. **gVisor fork seed footprint (`docs/forks.md`):** Gate 1 runs the live isolation and `kcmp` checks; Gate 2 minimizes child private PSS and `Fork()` latency.
-3. **Forecast services (`projects/capacity-forecast`, `projects/stars-forecast`):** Gate 1 runs schema and contract tests; Gate 2 minimizes holdout forecast error.
+Two planned homelab contracts use the offline evaluator.
+
+| Target | Gate 1 | Gate 2 |
+| --- | --- | --- |
+| [`discord/render`](../projects/factory/discord/render/) ([HOME-2827](https://factory-plan.jomcgi.dev/factory/issue/HOME-2827)) | Unit tests and golden layouts | Cachegrind estimated cycles with time and allocation guards |
+| [`egress-scan`](../projects/home-cluster/platform/substrate/egress-scan/) ([HOME-2828](https://factory-plan.jomcgi.dev/factory/issue/HOME-2828)) | Unit tests and zero misses on the secret corpus | Scan cost on fixed 512 KiB payloads |
+
+Other candidates remain in scope.
+
+- [gVisor](forks.md) must pass live isolation and `kcmp` checks before we measure private PSS and `Fork()` latency.
+- `projects/capacity-forecast` and `projects/stars-forecast` must pass schema and contract tests before we measure holdout error.
+
+#### External forks
+
+[HOME-2830](https://factory-plan.jomcgi.dev/factory/issue/HOME-2830) uses [jomcgi-org/everystate](https://github.com/jomcgi-org/everystate) as the first [upstream-first performance fork](forks.md#upstream-first-performance-forks).
+On 2026-12-30, the fork matched [upstream `main`](https://github.com/mattzcarey/everystate/commit/fa358130f6278257a5e29f9367006aecb8e8f2f8).
+CI still fetches [upstream `v0.4.14`](../bazel/tla/repositories.bzl).
+
+[`PerfOrchestratorWorkflow`](../projects/factory/v2/worker/workflows/perf_orchestrator.go) manages one repository per run.
+[`StartPerfExperiment`](../projects/factory/v2/worker/author/perf_orchestrator.go) passes the repository, base ref and baseline SHA to the runner.
+[`ExperimentWorkflow`](../projects/factory/v2/worker/workflows/experiment.go) uses that repository in `open` and `publish`.
+
+| Current limit | Follow-on work |
+| --- | --- |
+| [`perfStart`](../projects/factory/v2/worker/perfctl.go) fixes the binding to `homelab`, project to `HOME` and source to `jomcgi-org/homelab` on `main`. [`experimentStart`](../projects/factory/v2/worker/perf_wiring.go) keys the workflow by binding. | Keep one active experiment. Let the orchestrator select a reviewed repository, base ref and evaluator template. Key contract history by repository and path. |
+| In `author-apply`, [`discoverContracts`](../projects/factory/v2/worker/author/perf_orchestrator.go) reads `experiment.yaml` files from one base tree. [`BuildBaseBundle`](../projects/factory/v2/worker/author/bundle.go) uses `BaseRepoDir` if set, else GitHub. [`ConnectorToken`](../projects/factory/broker/github/minter.go) requires a binding. [Deployment values](../projects/factory/deploy/values.yaml) list only homelab. | Put the contract on a fork branch based on upstream. Bind the fork for publication. For reads, select its mirror or request its own installation token. Keep tokens out of actors. |
+| [`DefaultPushGuardURL`](../projects/factory/v2/worker/author/types.go) points to homelab. In `factory-push-guard`, [`servesRoute`](../projects/factory/push-guard/receiver/http.go) accepts only the homelab routes. [`upstream`](../projects/factory/push-guard/receiver/main.go) fixes the GitHub destination. | Allowlist the fork with its own [bare repository](../projects/factory/push-guard/image/seed-repository.sh), route and destination. Reject mismatches. Keep the hook and branch checks. Submit only the reviewed patch upstream, without the pilot contract. |
+| [`RunEvaluatorTurn`](../projects/factory/v2/worker/experiment_wiring.go) takes a template but fixes the pool to [`EvaluatorPool`](../projects/factory/v2/worker/experiment/patch.go) (`evaluator-v2`). The [seed](../projects/factory/v2/seeds/evaluator/BUILD) packages the Envoy oracle. | Pin a seed image per fork with the Rust toolchain, vendored crates, conformance tools and fixtures, homelab specs, JRE and `tla2tools.jar`. Build the candidate offline. |
+
+- **Gate 1.** Run the pinned [conformance gates](https://github.com/mattzcarey/everystate/blob/fa358130f6278257a5e29f9367006aecb8e8f2f8/CONFORMANCE.md). The [CI tests](../bazel/tla/defs.bzl) check each verdict separately. Run the candidate `everystate` and Java TLC on identical homelab specs and mutant configs with one worker each. Require identical verdicts, generated and distinct state counts, violated invariants and counterexample state sequences. Reject incomplete runs.
+- **Gate 2.** Compare release builds of the baseline and candidate on the fixed [`bench12` models](https://github.com/mattzcarey/everystate/blob/fa358130f6278257a5e29f9367006aecb8e8f2f8/BENCHMARK.md#how-to-reproduce). Minimize Cachegrind instructions with peak RSS as a guard. Confirm each win with paired runs.
+
+#### Broker-mediated reviewer replay
+
+[HOME-2829](https://factory-plan.jomcgi.dev/factory/issue/HOME-2829) proposes a separate pool for live reviews.
+[`isolatedCommand`](../projects/factory/v2/turn-agent/isolate.go) gives each offline gate a new network namespace with loopback only.
+It cannot reach the LLM broker. Keep that restriction on `evaluator-v2`.
+
+Only the trusted replay runner may request inference in the proposed pool.
+
+```mermaid
+flowchart LR
+  Inputs["Pinned PR diffs and candidate prompt"] -->|stage as data| Runner["Replay runner (proposed)"]
+  Runner -->|inference only| Broker["factory-broker"]
+  Broker -->|charge replay| Meter["broker-meter"]
+  Runner -->|return findings| Oracle["Immutable scorer"]
+  Meter -->|supply cost| Oracle
+```
+
+- **Access.** Stage the pinned base and head locally. Give the runner read-only model access through the broker. Give it no GitHub, push, tracker or meter mutation credentials. Keep labels outside the candidate checkout.
+- **Spend.** Give replay a capped sub-account under the experiment in `broker-meter`. Charge every call, including retries and confirmations. Refuse calls beyond the cap. An incomplete replay gives no decision.
+- **Gate 1.** Pin [`cases.json`](../projects/factory/reviewer/eval/cases.json) and [`score.py`](../projects/factory/reviewer/eval/score.py) outside editable paths. Today `replay` asks a person to match findings when a defect case returns findings. `main` reports rates. Add independent, noninteractive matching and require **zero false accepts** on the scored split. Each known defect needs a failed check with its matching finding in `blocking_ids`. Track false blocks on controls separately.
+- **Gate 2.** Minimize metered microdollars per replayed PR on the same scored set. Count each PR once, even when it has two defect labels. Compare prompt and context changes in paired runs.
 
 ## 8. Phased rollout
 
