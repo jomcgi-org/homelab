@@ -88,6 +88,41 @@ defmodule Mesh.SelfParkTest do
     assert Stub.wakes(opts[:stub]) == []
   end
 
+  test "WAKE-3 a wait in the grace window sees an arrival and keeps the suspend" do
+    %{opts: opts, a: a, b: b, c: c} =
+      mesh(__MODULE__, provisioner_adapter: {Provisioner, [test: self()]})
+
+    {:ok, pid} = SessionSup.attach(b, opts)
+    {:ok, _} = MCP.call(b, "park", %{"grace_ms" => 60_000}, opts)
+    {:parked, %{suspend_at: at}} = :sys.get_state(pid)
+
+    empty = {:ok, %{messages: [], pending_count: 0}}
+    assert ^empty = MCP.call(b, "mesh_inbox", %{"wait_ms" => 150}, opts)
+    assert {:parked, %{suspend_at: ^at, wake: :idle}} = :sys.get_state(pid)
+    assert {:error, :not_found} = MCP.call(b, "mesh_inbox", %{}, opts)
+    assert {:error, :not_found} = MCP.call(c, "mesh_inbox", %{"wait_ms" => 0}, opts)
+    assert {:error, :invalid_params} = MCP.call(b, "mesh_inbox", %{"wait_ms" => 10_001}, opts)
+
+    waiter = Task.async(fn -> MCP.call(b, "mesh_inbox", %{"wait_ms" => 10_000}, opts) end)
+    refute Task.yield(waiter, 200)
+    {:ok, _} = Session.notify(a, "b", "in grace", opts)
+    assert {:ok, {:ok, %{messages: [], pending_count: 1}}} = Task.yield(waiter, 1_000)
+
+    {:ok, ^pid} = SessionSup.attach(b, opts)
+
+    assert {:ok, %{messages: [%{payload: "in grace", msg_id: id}]}} =
+             MCP.call(b, "mesh_inbox", %{"wait_ms" => 10_000}, opts)
+
+    {:ok, 1} = Session.ack(pid, id)
+    refute_receive {:suspend, _, _, _, _}, 50
+
+    # The suspend runs, so an arrival now needs a wake and not an attach.
+    {:ok, _} = MCP.call(b, "park", %{"grace_ms" => 0}, opts)
+    assert_receive {:suspend, "t", "uid-b", "first", task}, 1_000
+    assert {:error, :not_found} = MCP.call(b, "mesh_inbox", %{"wait_ms" => 0}, opts)
+    send(task, :finish)
+  end
+
   test "WAKE-3 ask and notify during suspend commit first and wake once after it finishes" do
     %{opts: opts, a: a, b: b} =
       mesh(__MODULE__, provisioner_adapter: {Provisioner, [test: self()]})

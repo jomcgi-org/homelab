@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/wake"
 	"github.com/jomcgi/homelab/projects/factory/v2/evaluation"
 )
 
@@ -349,6 +351,7 @@ type mockArtifactsServer struct {
 	conflictBlob string
 	revoked      atomic.Bool // The workflow revoked the grant.
 	noBlobReads  bool        // The server has no route to read a blob back.
+	requestWaits bool        // The server has the route that waits for a request.
 	mcpCall      http.HandlerFunc
 }
 
@@ -385,6 +388,17 @@ func newMockArtifactsServer(a Assignment, inputs map[string][]byte) (*mockArtifa
 			m.mu.Lock()
 			defer m.mu.Unlock()
 			_ = json.NewEncoder(w).Encode(m.assignment)
+
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/requests/wait" && m.requestWaits:
+			after, _ := strconv.Atoi(r.URL.Query().Get("after"))
+			newest := 0
+			for r.Context().Err() == nil && newest <= after {
+				time.Sleep(5 * time.Millisecond)
+				m.mu.Lock()
+				newest = wake.NewestRequest(m.assignment.Inputs)
+				m.mu.Unlock()
+			}
+			_ = json.NewEncoder(w).Encode(map[string]int{"request": newest})
 
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/inputs/"):
 			name := strings.TrimPrefix(r.URL.Path, "/v1/inputs/")

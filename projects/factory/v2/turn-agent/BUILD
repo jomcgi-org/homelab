@@ -25,7 +25,10 @@ go_library(
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/v2/turn-agent",
     visibility = ["//visibility:private"],
-    deps = ["//projects/factory/v2/evaluation"],
+    deps = [
+        "//projects/factory/v2/artifacts/wake",
+        "//projects/factory/v2/evaluation",
+    ],
 )
 
 go_binary(
@@ -58,7 +61,10 @@ go_test(
     srcs = TURN_AGENT_TEST_SRCS,
     args = ["-test.skip=" + ISOLATE_TEST_PATTERN],
     embed = [":turn-agent_lib"],
-    deps = ["//projects/factory/v2/evaluation"],
+    deps = [
+        "//projects/factory/v2/artifacts/wake",
+        "//projects/factory/v2/evaluation",
+    ],
 )
 
 go_test(
@@ -67,7 +73,10 @@ go_test(
     args = ["-test.run=" + ISOLATE_TEST_PATTERN],
     embed = [":turn-agent_lib"],
     tags = ["no-nativelink"],
-    deps = ["//projects/factory/v2/evaluation"],
+    deps = [
+        "//projects/factory/v2/artifacts/wake",
+        "//projects/factory/v2/evaluation",
+    ],
 )
 
 tar(

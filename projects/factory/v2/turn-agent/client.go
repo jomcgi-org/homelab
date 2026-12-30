@@ -96,6 +96,29 @@ func (c *ArtifactsClient) GetAssignment(ctx context.Context) (*Assignment, error
 	return &a, nil
 }
 
+// WaitRequest waits until the grant has a request after the last one that got a
+// turn, but not longer than wait. It returns the number of the newest request.
+func (c *ArtifactsClient) WaitRequest(ctx context.Context, after int, wait time.Duration) (int, error) {
+	var answer struct {
+		Request int `json:"request"`
+	}
+	endpoint := fmt.Sprintf("%s/v1/requests/wait?after=%d&timeout=%s", c.baseURL, after, wait)
+	err := c.doWithRetry(ctx, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", actorJWTPlaceholder)
+		return req, nil
+	}, func(resp *http.Response) error {
+		return json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&answer)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("GET /v1/requests/wait: %w", err)
+	}
+	return answer.Request, nil
+}
+
 // GetInput downloads GET /v1/inputs/{name} into dst. Returns found=false on HTTP 404.
 func (c *ArtifactsClient) GetInput(ctx context.Context, name string, dst io.Writer) (bool, error) {
 	cleanName, err := ValidateRelativePath(name)

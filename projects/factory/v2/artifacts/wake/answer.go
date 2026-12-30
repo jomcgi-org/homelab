@@ -1,7 +1,8 @@
-// Package wake has the two parts of an event-driven wait for a turn or a review
-// slot (RFC 5, REV-5): the Hub that wakes a waiter, and the rule that says which
-// blobs of a resident turn answer a request. factory-artifacts and its worker
-// clients share this rule, so they agree on when a wait ends.
+// Package wake has the parts of an event-driven wait for a turn, a review slot or
+// a request (RFC 5, REV-5): the Hub that wakes a waiter, the rule that says which
+// inputs make a request to a resident actor, and the rule that says which blobs
+// answer it. factory-artifacts, its worker clients and turn-agent share these
+// rules, so they agree on when a wait ends.
 package wake
 
 import (
@@ -64,6 +65,33 @@ func forRequest(blobs []Blob, request int) (Blob, bool) {
 		}
 	}
 	return Blob{}, false
+}
+
+// promptInput is the input that a workflow stages last for a later request to a
+// resident actor. The number starts at 2, because the inputs of the assignment
+// are request 1.
+var promptInput = regexp.MustCompile(`^requests/([0-9]{4,9})/prompt\.md$`)
+
+// Request returns the number of the request that the input name completes.
+func Request(name string) (int, bool) {
+	m := promptInput.FindStringSubmatch(name)
+	if m == nil {
+		return 0, false
+	}
+	n, err := strconv.Atoi(m[1])
+	return n, err == nil
+}
+
+// NewestRequest returns the last request that is complete in the inputs of a
+// grant. It is 1 without a later one.
+func NewestRequest(inputs []string) int {
+	newest := 1
+	for _, name := range inputs {
+		if n, ok := Request(name); ok {
+			newest = max(newest, n)
+		}
+	}
+	return newest
 }
 
 // Answer returns the wake that ends the wait for request, and whether the actor

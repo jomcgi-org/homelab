@@ -207,6 +207,7 @@ func New(cfg Config) (*Server, error) {
 	// Actor outbound API.
 	s.mux.HandleFunc("GET /v1/assignment", s.handleActorAssignment)
 	s.mux.HandleFunc("GET /v1/inputs/{name...}", s.handleActorGetInput)
+	s.mux.HandleFunc("GET /v1/requests/wait", s.handleActorWaitRequest)
 	s.mux.HandleFunc("POST /v1/progress", s.handleActorProgress)
 	s.mux.HandleFunc("POST /v1/events", s.handleActorEvents)
 	s.mux.HandleFunc("PUT /v1/blobs/{name...}", s.handleActorPutBlob)

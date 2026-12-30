@@ -319,7 +319,8 @@ func (g Grant) takesInput(name string) bool {
 //
 // A later request clears last_progress_at, so the grant is pending demand again
 // until its actor reports progress. A parked actor has no worker, and its pool
-// can be at zero.
+// can be at zero. The prompt of the request comes last, and it wakes an actor that
+// waits for a request in the grace window of its park.
 func (s *Store) AddInputKey(ctx context.Context, turnID string, ref InputRef, upload func(context.Context) error) (Grant, bool, error) {
 	if turnID == "" || ref.Name == "" || ref.S3Key == "" {
 		return Grant{}, false, ErrInvalidInput
@@ -391,8 +392,17 @@ func (s *Store) AddInputKey(ctx context.Context, turnID string, ref InputRef, up
 	if err != nil {
 		return Grant{}, false, err
 	}
+	_, isRequest := wake.Request(ref.Name)
+	if isRequest {
+		if err := notifyTurn(ctx, tx, turnID); err != nil {
+			return Grant{}, false, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return Grant{}, false, err
+	}
+	if isRequest {
+		s.Wakes.Publish(wake.TurnTopic(turnID))
 	}
 	return updated, true, nil
 }
