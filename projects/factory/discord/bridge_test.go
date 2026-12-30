@@ -464,3 +464,44 @@ func TestGatewayDispatchRejectsMalformedEvents(t *testing.T) {
 		})
 	}
 }
+
+func TestPlainTagUsesOnlyTheAuthorsImmediatelyPrecedingImage(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		age    time.Duration
+		change func(*Bridge, *HistoryMessage)
+		want   int
+	}{
+		{"same author", time.Second, nil, 1},
+		{"two minutes", 2 * time.Minute, nil, 1},
+		{"too old", 2*time.Minute + time.Millisecond, nil, 0},
+		{"future", -time.Second, nil, 0},
+		{"other author", time.Second, func(_ *Bridge, h *HistoryMessage) { h.Author.ID = "other" }, 0},
+		{"bot", time.Second, func(_ *Bridge, h *HistoryMessage) { h.Author.Bot = true }, 0},
+		{"intervening text", time.Second, func(_ *Bridge, h *HistoryMessage) { h.Attachments = nil }, 0},
+		{"blocked", time.Second, func(b *Bridge, h *HistoryMessage) { b.block(h.ID) }, 0},
+		{"gloves off", time.Second, func(b *Bridge, h *HistoryMessage) { b.decided = map[string]unsafeDecision{h.ID: {unsafe: true}} }, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, _, _ := ingestBridge(&fakeAgent{})
+			server := &fakeSessionAgent{}
+			b.Servers = map[string]SessionAgent{guild: server}
+			cdn, _ := attachmentTurn(t)
+			b.Images = &ImageFetcher{HTTP: cdn.client(t)}
+			m := tagged("3", "")
+			prev := HistoryMessage{Message: human("2", ""), Attachments: []Attachment{photo("cat.jpg", 10, 10)}}
+			prev.Timestamp = m.Timestamp.Add(-tc.age)
+			older := prev
+			older.ID, older.Timestamp = "1", m.Timestamp.Add(-time.Minute)
+			if tc.change != nil {
+				tc.change(b, &prev)
+			}
+			history := &channelHistory{msgs: []HistoryMessage{prev, older}}
+			b.History = history
+			b.Turn(t.Context(), m)
+			if len(history.before) != 1 || len(cdn.seen) != tc.want || len(server.images) != 1 || len(server.images[0]) != tc.want {
+				t.Fatalf("history = %v, downloads = %v, want %d images", history.before, cdn.seen, tc.want)
+			}
+		})
+	}
+}

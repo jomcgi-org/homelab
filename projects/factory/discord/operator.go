@@ -220,7 +220,7 @@ func (b *Bridge) operatorMessage(ctx context.Context, m Message) {
 		b.operatorNotice(ctx, m, ReplyOperatorOff)
 		return
 	}
-	if !b.fromOperator(m) || b.stripMention(m.Content) == "" {
+	if !b.fromOperator(m) || (b.stripMention(m.Content) == "" && (b.Images == nil || !hasImageAttachment(m.Attachments))) {
 		return
 	}
 	notices, ok := b.admit(ctx, m)
@@ -258,9 +258,19 @@ func (b *Bridge) operatorTurn(ctx context.Context, m Message) {
 	if s.Fresh {
 		earlier = b.restore(ctx, m)
 	}
-	// The operator Agent runs on the Codex harness, which takes no images.
+	// Only Joe's own upload belongs to this turn. A reply preview can
+	// contain another author's files, even when Joe wrote the reply.
+	prompt := OperatorPrompt(m, b.Places.Resolve(m.GuildID, b.stripMention(m.Content), m.Mentions), earlier)
+	var images []TurnImage
+	if b.Images != nil && hasImageAttachment(m.Attachments) {
+		fetchCtx, cancel := context.WithTimeout(ctx, attachmentFetchTimeout)
+		var missed []string
+		images, missed = b.Images.Fetch(fetchCtx, m.Attachments)
+		cancel()
+		prompt = withImages(prompt, images, missed, false)
+	}
 	start := time.Now()
-	answer, err := b.Operator.Turn(context.WithValue(ctx, turnRecordKey{}, &record), m.ChannelID, m.ID, OperatorPrompt(m, b.Places.Resolve(m.GuildID, b.stripMention(m.Content), m.Mentions), earlier))
+	answer, err := b.Operator.Turn(context.WithValue(ctx, turnRecordKey{}, &record), m.ChannelID, m.ID, prompt, images...)
 	record.agent = time.Since(start)
 	if err != nil {
 		start = time.Now()
