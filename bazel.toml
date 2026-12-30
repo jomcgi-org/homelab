@@ -245,7 +245,6 @@ allow_manual_build_files = [
     "projects/scotland-connector/internal/warnregion/BUILD",
     "projects/scotland-connector/plugin/BUILD",
     "projects/session-mesh/deploy/BUILD",
-    "projects/session-mesh/homelab/ate-bridge/BUILD",
     "projects/session-mesh/homelab/ate-bridge/chart/BUILD",
     "projects/session-mesh/homelab/ate-bridge/deploy/BUILD",
     "projects/session-mesh/homelab/broker-meter/BUILD",
