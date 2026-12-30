@@ -7,9 +7,10 @@
 //!                                  -> FallbackToBeam  ask the control plane
 //! ```
 //!
-//! Each thread caches verified cookie signatures, the digests of bearer tokens
+//! Each thread caches the claims of verified cookies, the digests of bearer tokens
 //! that had a caller, and short pseudonym inputs with their results. Each bearer
-//! request still looks for its caller in the snapshot. The module may only allow
+//! request still looks for its caller in the snapshot, and each cookie still needs
+//! its key there, the issuer and time that is left. The module may only allow
 //! or deny when `ExtAuthz` gives the same answer for the same facts. In each other
 //! case it falls back, also for a request that it cannot read.
 //! `conformance_test.rs` and `fast_path_conformance_test.exs` run the same vectors
@@ -24,17 +25,18 @@ use base64::engine::{DecodePaddingMode, Engine, GeneralPurpose, GeneralPurposeCo
 use ed25519_dalek::{Signature, VerifyingKey};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{BuildHasher, DefaultHasher, Hasher, RandomState};
 use std::net::SocketAddr;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 /// Above it, the module does not keep a caller, and the control plane decides.
 pub const MAX_CALLERS: usize = 10_000;
-/// Above it, a thread forgets its good signatures and checks each one again.
+/// Above it, a thread forgets its good cookies and checks each one again.
 const MAX_VERIFIED: usize = 4_096;
 /// Above it, a thread forgets its digests of tokens and computes each one again.
 const MAX_DIGESTS: usize = 4_096;
@@ -367,14 +369,14 @@ fn decide(request: &RequestMeta, snapshot: &Snapshot, now_ms: u64) -> Result<Fas
         None => return Err(FALLBACK),
     }
     let cookie = mesh_cookie(&seen.cookie).map_err(|DuplicateCookie| UNAUTHORIZED)?;
-    let (principal, session) = match seen.bearer[..] {
+    let (principal, login) = match seen.bearer[..] {
         [] => {
             let (name, token) = cookie.ok_or(FALLBACK)?;
-            let (principal, session) = verify_cookie(token, &snapshot.jwks, &config.mesh_issuer, now_ms).ok_or(FALLBACK)?;
-            if session.embed != (name == EMBED_SESSION) {
+            let login = verify_cookie(token, &snapshot.jwks, &config.mesh_issuer, now_ms).ok_or(FALLBACK)?;
+            if login.session.embed != (name == EMBED_SESSION) {
                 return Err(FALLBACK);
             }
-            (principal, Some(session))
+            (login.principal.clone(), Some(login))
         }
         [bearer] => {
             let token = bearer_token(bearer).ok_or(UNAUTHORIZED)?;
@@ -382,6 +384,7 @@ fn decide(request: &RequestMeta, snapshot: &Snapshot, now_ms: u64) -> Result<Fas
         }
         _ => return Err(UNAUTHORIZED.into()),
     };
+    let session = login.as_ref().map(|login| &login.session);
 
     let websocket = websocket_upgrade(request.method, &seen.upgrade);
     if session.is_some() {
@@ -391,7 +394,7 @@ fn decide(request: &RequestMeta, snapshot: &Snapshot, now_ms: u64) -> Result<Fas
         }
     }
     let name = parse_host(host, config).ok_or(NOT_FOUND)?;
-    if session.as_ref().is_some_and(|session| session.route_id != name.route_id) {
+    if session.is_some_and(|session| session.route_id != name.route_id) {
         return Err(UNAUTHORIZED.into());
     }
 
@@ -421,7 +424,7 @@ fn decide(request: &RequestMeta, snapshot: &Snapshot, now_ms: u64) -> Result<Fas
     if capabilities & DISCOVER == 0 {
         return Err(NOT_FOUND.into());
     }
-    if let Some(session) = &session {
+    if let Some(session) = session {
         // The control plane sends a browser to sign in again.
         if session.owner_binding != route.owner_binding {
             return Err(FALLBACK);
@@ -772,51 +775,119 @@ struct RuntimeBinding {
     runtime_ref: String,
 }
 
-/// The good signatures that a thread saw.
-#[derive(Default)]
+/// Two SipHash states, each after 16 secret random bytes of this thread. No tag
+/// leaves the thread, so a sender cannot look for a token with the tag of another
+/// one and can only guess 128 bits.
+struct Tags([DefaultHasher; 2]);
+
+impl Tags {
+    /// None without random bytes.
+    fn new() -> Option<Self> {
+        let secrets: [[u8; 16]; 2] = [random()?, random()?];
+        Some(Tags(secrets.map(|secret| {
+            let mut hasher = RandomState::new().build_hasher();
+            hasher.write(&secret);
+            hasher
+        })))
+    }
+
+    fn tag(&self, token: &str) -> [u64; 2] {
+        self.0.each_ref().map(|keyed| {
+            let mut hasher = keyed.clone();
+            hasher.write(token.as_bytes());
+            hasher.finish()
+        })
+    }
+}
+
+/// What a good cookie says. It counts only for its issuer and until its expiry.
+struct Login {
+    issuer: String,
+    principal: Principal,
+    session: Session,
+}
+
+/// A cookie with a good signature.
 struct Verified {
-    /// SHA-256 of the 32-byte verifying key followed by the full token.
-    tags: HashSet<[u8; 32]>,
+    kid: String,
+    /// The key that made the signature. `kid` can name another one later.
+    key: [u8; 32],
+    /// None if only the control plane can read the claims.
+    login: Option<Rc<Login>>,
+}
+
+impl Verified {
+    /// None without a good signature of a key of `jwks`.
+    fn new(token: &str, jwks: &Jwks) -> Option<Self> {
+        let (signed, signature) = token.rsplit_once('.')?;
+        let (header, payload) = signed.split_once('.')?;
+        let header: Protected = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(header).ok()?).ok()?;
+        if header.alg != "EdDSA" || header.typ != COOKIE_TYPE {
+            return None;
+        }
+        let key = jwks.get(&header.kid)?;
+        let signature = Signature::from_slice(&URL_SAFE_NO_PAD.decode(signature).ok()?).ok()?;
+        key.verify_strict(signed.as_bytes(), &signature).ok()?;
+        Some(Verified { kid: header.kid, key: *key.as_bytes(), login: read_claims(payload).map(Rc::new) })
+    }
+}
+
+/// The good cookies that a thread saw. A browser sends the same one with each
+/// request, and its signature, base64 and JSON are most of the cost of one.
+///
+/// ```text
+/// token -> tag -> kid, key and claims -> key in the JWKS, issuer, expiry
+///          \_______ here _______/        \____ each request ____/
+/// ```
+///
+/// A token names its key and its claims, so a change of one of them has another
+/// tag. A removed key, a new key with the same id and an expired token fail as
+/// before. Only a good signature takes a place, and the memory has no token.
+#[derive(Default)]
+struct Cookies {
+    /// None before the first cookie, and without random bytes.
+    tags: Option<Tags>,
+    /// By the tag of the token.
+    known: HashMap<[u64; 2], Verified>,
 }
 
 thread_local! {
-    static VERIFIED: RefCell<Verified> = RefCell::default();
+    static COOKIES: RefCell<Cookies> = RefCell::default();
 }
 
-/// Checks the signature of a token, once for each thread and key. A browser sends
-/// the same cookie with each request, and Ed25519 is most of the cost of one.
-///
-/// The tag covers the key and the full token, so a change of one of them needs
-/// a new check. The caller finds the key and reads the claims for each request,
-/// so a removed key and an expired token fail as before. Only a good signature
-/// takes a place, and the memory has no token.
-fn verify_signature(key: &VerifyingKey, token: &str, signed: &str, signature: &str) -> Option<()> {
-    let tag: [u8; 32] = Sha256::new().chain_update(key.as_bytes()).chain_update(token.as_bytes()).finalize().into();
-    if VERIFIED.with_borrow(|verified| verified.tags.contains(&tag)) {
-        return Some(());
-    }
-    let signature = Signature::from_slice(&URL_SAFE_NO_PAD.decode(signature).ok()?).ok()?;
-    key.verify_strict(signed.as_bytes(), &signature).ok()?;
-    VERIFIED.with_borrow_mut(|verified| {
-        if verified.tags.len() >= MAX_VERIFIED {
-            verified.tags.clear();
+impl Cookies {
+    /// The claims of a token that a key of `jwks` signed.
+    fn login(&mut self, token: &str, jwks: &Jwks) -> Option<Rc<Login>> {
+        if self.tags.is_none() {
+            self.tags = Tags::new();
         }
-        verified.tags.insert(tag);
-    });
-    Some(())
+        let Some(tags) = &self.tags else { return Verified::new(token, jwks)?.login };
+        let tag = tags.tag(token);
+        if let Some(known) = self.known.get(&tag) {
+            if jwks.get(&known.kid).is_some_and(|key| *key.as_bytes() == known.key) {
+                return known.login.clone();
+            }
+        }
+        let verified = Verified::new(token, jwks)?;
+        let login = verified.login.clone();
+        if self.known.len() >= MAX_VERIFIED {
+            self.known.clear();
+        }
+        self.known.insert(tag, verified);
+        login
+    }
 }
 
 /// `Login.authenticate_cookie/2`. None for each token that is not good. The
 /// control plane then answers with a redirect or a 401.
-fn verify_cookie(token: &str, jwks: &Jwks, issuer: &str, now_ms: u64) -> Option<(Principal, Session)> {
-    let (signed, signature) = token.rsplit_once('.')?;
-    let (header, payload) = signed.split_once('.')?;
-    let header: Protected = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(header).ok()?).ok()?;
-    if header.alg != "EdDSA" || header.typ != COOKIE_TYPE {
-        return None;
-    }
-    verify_signature(jwks.get(&header.kid)?, token, signed, signature)?;
+fn verify_cookie(token: &str, jwks: &Jwks, issuer: &str, now_ms: u64) -> Option<Rc<Login>> {
+    let login = COOKIES.with_borrow_mut(|cookies| cookies.login(token, jwks))?;
+    (login.issuer == issuer && now_ms < login.principal.expires_at_ms).then_some(login)
+}
 
+/// The claims of a payload with a good signature. None if one is missing, empty
+/// or unknown.
+fn read_claims(payload: &str) -> Option<Login> {
     let claims: Claims = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
     let expires_at_ms = claims.exp.checked_mul(1000)?;
     let named = |value: &String| !value.trim().is_empty();
@@ -824,7 +895,7 @@ fn verify_cookie(token: &str, jwks: &Jwks, issuer: &str, now_ms: u64) -> Option<
     let whole = [&claims.tenant_id, &claims.actor_id, &claims.zone].into_iter().all(named)
         && claims.groups.iter().all(named)
         && binding.iter().all(|b| [&b.actor_uid, &b.activation_id, &b.runtime_ref].into_iter().all(named));
-    if claims.iss != issuer || expires_at_ms <= now_ms || !whole {
+    if !whole {
         return None;
     }
     let owner = claims.owner_actor_uid.zip(claims.rebind_generation);
@@ -841,7 +912,7 @@ fn verify_cookie(token: &str, jwks: &Jwks, issuer: &str, now_ms: u64) -> Option<
         groups: claims.groups,
         expires_at_ms,
     };
-    Some((principal, session))
+    Some(Login { issuer: claims.iss, principal, session })
 }
 
 fn hmac(key: &[u8]) -> Hmac<Sha256> {
@@ -883,10 +954,7 @@ fn caller_digest(mac: &Keyed, key: &Hidden, token: &str) -> [u8; 32] {
 struct Digests {
     /// The number of the MAC. The key itself ends with the lease.
     mac: Option<u64>,
-    /// Two SipHash states, each after 16 secret random bytes of this thread. No
-    /// tag leaves the thread, so a sender cannot look for a token with the tag of
-    /// another one and can only guess 128 bits.
-    keyed: [DefaultHasher; 2],
+    tags: Tags,
     /// By the tag of the token.
     known: HashMap<[u64; 2], [u8; 32]>,
 }
@@ -898,21 +966,7 @@ thread_local! {
 impl Digests {
     /// None without random bytes.
     fn new() -> Option<Self> {
-        let secrets: [[u8; 16]; 2] = [random()?, random()?];
-        let keyed = secrets.map(|secret| {
-            let mut hasher = RandomState::new().build_hasher();
-            hasher.write(&secret);
-            hasher
-        });
-        Some(Digests { mac: None, keyed, known: HashMap::new() })
-    }
-
-    fn tag(&self, token: &str) -> [u64; 2] {
-        self.keyed.each_ref().map(|keyed| {
-            let mut hasher = keyed.clone();
-            hasher.write(token.as_bytes());
-            hasher.finish()
-        })
+        Some(Digests { mac: None, tags: Tags::new()?, known: HashMap::new() })
     }
 
     /// `id` is the number of `mac`, which has `key`.
@@ -929,7 +983,7 @@ impl Digests {
             self.known.clear();
             self.mac = Some(id);
         }
-        let tag = self.tag(token);
+        let tag = self.tags.tag(token);
         if let Some(digest) = self.known.get(&tag) {
             return live_caller(callers, digest, now_ms);
         }
@@ -1103,14 +1157,20 @@ mod repeated_cookie_tests {
 
     #[test]
     fn a_full_cache_restarts_with_the_next_verified_cookie() {
-        VERIFIED.with_borrow_mut(|verified| {
-            verified.tags = (0..MAX_VERIFIED).map(|n| Sha256::digest(n.to_be_bytes()).into()).collect();
+        let verified = || Verified { kid: "k".into(), key: [0; 32], login: None };
+        COOKIES.with_borrow_mut(|cookies| {
+            cookies.known = (0..MAX_VERIFIED as u64).map(|n| ([n, 0], verified())).collect();
         });
         let key = SigningKey::from_bytes(&[7; 32]);
-        let signature = URL_SAFE_NO_PAD.encode(key.sign(b"signed").to_bytes());
-        let token = format!("signed.{signature}");
-        verify_signature(&key.verifying_key(), &token, "signed", &signature).expect("valid signature");
-        VERIFIED.with_borrow(|verified| assert_eq!(verified.tags.len(), 1));
+        let header = format!(r#"{{"alg":"EdDSA","kid":"k","typ":"{COOKIE_TYPE}"}}"#);
+        let signed = format!("{}.{}", URL_SAFE_NO_PAD.encode(header), URL_SAFE_NO_PAD.encode("no claims"));
+        let signature = URL_SAFE_NO_PAD.encode(key.sign(signed.as_bytes()).to_bytes());
+        let jwks = Jwks::from([("k".to_owned(), key.verifying_key())]);
+        // The signature is good, so the cookie takes a place without a login.
+        for _ in 0..2 {
+            assert!(verify_cookie(&format!("{signed}.{signature}"), &jwks, "mesh", 0).is_none());
+            COOKIES.with_borrow(|cookies| assert_eq!(cookies.known.len(), 1));
+        }
     }
 
     #[test]
@@ -1132,10 +1192,13 @@ mod repeated_cookie_tests {
         for _ in 0..3 {
             assert!(verify(&good, &key, 99_999));
             assert!(!verify(&good, &key, 100_000), "expired");
+            let jwks = Jwks::from([("k".to_owned(), key.verifying_key())]);
+            assert!(verify_cookie(&good, &jwks, "other", 99_999).is_none(), "another issuer");
             assert!(!verify(&good, &SigningKey::from_bytes(&[8; 32]), 99_999), "another key with the same id");
             assert!(!verify(&format!("{}.{signature}", signed("other")), &key, 99_999), "other claims");
             assert!(!verify(&format!("{good}A"), &key, 99_999), "another signature");
             assert!(verify_cookie(&good, &Jwks::new(), "mesh", 99_999).is_none(), "a removed key");
+            COOKIES.with_borrow(|cookies| assert_eq!(cookies.known.len(), 1, "only the good cookie"));
         }
     }
 }
