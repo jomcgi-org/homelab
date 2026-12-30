@@ -67,8 +67,8 @@ _CLAUDE_RESIDENT_SEED_IMAGE = (
 )
 _EVALUATOR_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/evaluator:"
-    "2026.12.30.08.16.57-065bec999"
-    "@sha256:6e93e2a5573434ab90df67829866011545414283a7da2cd96b67689ced97bf1f"
+    "2026.12.30.13.01.46-61def896b"
+    "@sha256:1604c00b3266ffa3a4271db2aad10e7e2ca649dd43282a6d2dffebdb318ea860"
 )
 _T3_OPERATOR_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:"
@@ -84,7 +84,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-37"
+_PROVISION_JOB = "factory-v2-fork-provision-38"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -300,7 +300,7 @@ def _pool(filename: str, pool_name: str) -> dict:
         (
             "evaluator-v2",
             "factory-r-homelab-evaluator",
-            "evaluator-v2-r2",
+            "evaluator-v2-r3",
             "evaluator-v2",
             _EVALUATOR_SEED_IMAGE,
         ),
@@ -701,7 +701,7 @@ def test_evaluator_runs_without_model_or_mesh_access() -> None:
 def test_server_template_checks_catch_edits_and_keep_the_cli_checks() -> None:
     mod = _load()
     assert [s.name for s in mod.TEMPLATES if s.expected_cli is None] == [
-        "evaluator-v2-r2",
+        "evaluator-v2-r3",
         "live-app-r4",
         "bosun-app-r1",
     ]
