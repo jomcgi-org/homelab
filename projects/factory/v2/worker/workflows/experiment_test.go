@@ -810,6 +810,9 @@ func TestExperimentOfThePerfOrchestrator(t *testing.T) {
 		if len(x.ended) != 1 || x.ended[0] != want || want.PRNumber == 0 {
 			t.Fatalf("signals = %+v, want %+v", x.ended, want)
 		}
+		if s := x.status(); s.Ended == nil || *s.Ended != want {
+			t.Fatalf("the closed run says %+v", s.Ended)
+		}
 	})
 	t.Run("failed", func(t *testing.T) {
 		x, in := perf(t)
@@ -817,8 +820,23 @@ func TestExperimentOfThePerfOrchestrator(t *testing.T) {
 		if err := x.start(in); err == nil {
 			t.Fatal("the experiment ran")
 		}
-		if len(x.ended) != 1 || x.ended[0].Outcome != workflows.ExperimentFailed {
+		if len(x.ended) != 1 || x.ended[0].Outcome != workflows.ExperimentFailed || !strings.Contains(x.ended[0].Detail, `fails the check "model"`) {
 			t.Fatalf("signals = %+v", x.ended)
+		}
+		x.clean(t)
+	})
+	t.Run("stale evaluator", func(t *testing.T) {
+		x, in := perf(t)
+		x.lab.GateExit = 70
+		if err := x.start(in); err == nil {
+			t.Fatal("the experiment ran")
+		}
+		if len(x.ended) != 1 || x.ended[0].Outcome != workflows.ExperimentEvaluatorStale || len(x.ended[0].Detail) > 200 ||
+			!strings.HasPrefix(x.ended[0].Detail, `evaluator template "evaluator-v2" does not match baseline`) || x.started["MeasureBaseline"] != 1 {
+			t.Fatalf("signals = %+v", x.ended)
+		}
+		if s := x.status(); s.Ended == nil || *s.Ended != x.ended[0] {
+			t.Fatalf("the closed run says %+v", s.Ended)
 		}
 		x.clean(t)
 	})

@@ -296,6 +296,12 @@ func TestEvaluateCandidate(t *testing.T) {
 				{Name: "unit", Status: evaluation.CheckPassed, TimedOut: true},
 			}}},
 		},
+		{
+			name: "a timeout with the exit code of a stale evaluator", decision: DecisionGate1, check: "unit",
+			ev: fakeEvaluator{gate1: Gate1Report{Schema: evaluation.Gate1Schema, Status: evaluation.StatusPartial, CommitSHA: candidateSHA, Checks: []evaluation.CheckResult{
+				{Name: "unit", Status: evaluation.CheckFailed, ExitCode: evaluation.EvaluatorMismatchExitCode, TimedOut: true},
+			}}},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, ev, trial := testContract(t), tc.ev, testTrial()
@@ -347,9 +353,13 @@ func TestEvaluateCandidateFailsClosed(t *testing.T) {
 		"other schema":      {change: func(_ *Trial, f *fakeEvaluator) { f.gate1.Schema = "" }},
 		"other check":       {change: func(_ *Trial, f *fakeEvaluator) { f.gate1.Checks[0].Name = "easy" }},
 		"partial but green": {change: func(_ *Trial, f *fakeEvaluator) { f.gate1.Status = evaluation.StatusPartial }},
-		"missing run":       {measures: 1, change: func(_ *Trial, f *fakeEvaluator) { f.change = func(r *MetricReport) { r.Runs = nil } }},
-		"swapped arm":       {measures: 1, change: func(_ *Trial, f *fakeEvaluator) { f.change = func(r *MetricReport) { r.Runs[0].Arm = "baseline" } }},
-		"wrong commit":      {measures: 1, change: func(_ *Trial, f *fakeEvaluator) { f.change = func(r *MetricReport) { r.Runs[0].CommitSHA = baseSHA } }},
+		"stale evaluator": {change: func(_ *Trial, f *fakeEvaluator) {
+			f.gate1.Status = evaluation.StatusPartial
+			f.gate1.Checks[1].Status, f.gate1.Checks[1].ExitCode = evaluation.CheckFailed, evaluation.EvaluatorMismatchExitCode
+		}},
+		"missing run":  {measures: 1, change: func(_ *Trial, f *fakeEvaluator) { f.change = func(r *MetricReport) { r.Runs = nil } }},
+		"swapped arm":  {measures: 1, change: func(_ *Trial, f *fakeEvaluator) { f.change = func(r *MetricReport) { r.Runs[0].Arm = "baseline" } }},
+		"wrong commit": {measures: 1, change: func(_ *Trial, f *fakeEvaluator) { f.change = func(r *MetricReport) { r.Runs[0].CommitSHA = baseSHA } }},
 		"missing guard": {measures: 1, change: func(_ *Trial, f *fakeEvaluator) {
 			f.change = func(r *MetricReport) { delete(r.Runs[0].Metrics, "cut_ms") }
 		}},

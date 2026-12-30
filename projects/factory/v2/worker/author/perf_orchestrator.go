@@ -36,6 +36,8 @@ const (
 	perfTargetMet    = "target_met"
 	perfPlateau      = "plateau"
 	perfOperatorStop = "operator_stop"
+	// perfEvaluatorStale lasts until the evaluator template changes.
+	perfEvaluatorStale = "evaluator_stale"
 
 	perfSnapshotSchema = "perf_snapshot_v1"
 	contractFile       = "experiment.yaml"
@@ -79,12 +81,22 @@ type ExperimentStart struct {
 // ExperimentRun is a run of ExperimentWorkflow, as its start recorded it.
 type ExperimentRun struct {
 	Open         bool      `json:"-"`
+	RunID        string    `json:"-"`
 	RunKey       string    `json:"-"` // of the request that started it, empty for an operator
 	StartedAt    time.Time `json:"-"`
 	IssueKey     string    `json:"issue_key"`
 	IssueID      int64     `json:"issue_id"`
 	ContractPath string    `json:"contract_path"`
 	BaselineSHA  string    `json:"baseline_sha"`
+}
+
+// ExperimentEnd is how a closed run of ExperimentWorkflow ended. Outcome is empty
+// when the run does not say it.
+type ExperimentEnd struct {
+	Outcome  string `json:"outcome,omitempty"`
+	Detail   string `json:"detail,omitempty"`
+	Trials   int    `json:"trials,omitempty"`
+	PRNumber int    `json:"pr_number,omitempty"`
 }
 
 // ExperimentRunner starts, stops and reads ExperimentWorkflow runs. All runs of a
@@ -97,6 +109,8 @@ type ExperimentRunner interface {
 	StopExperiment(ctx context.Context, binding, issueKey, requestedBy, reason string) error
 	// LatestExperiment reads the open run, or the last one, or nil without any.
 	LatestExperiment(ctx context.Context, binding string) (*ExperimentRun, error)
+	// ExperimentEnd reads the end of a closed run.
+	ExperimentEnd(ctx context.Context, binding, runID string) (*ExperimentEnd, error)
 	// RunningExperiments counts all open runs that Temporal lists.
 	RunningExperiments(ctx context.Context) (int64, error)
 }
@@ -239,6 +253,14 @@ type PerfRun struct {
 	BaselineSHA  string    `json:"baseline_sha"`
 	Tree         string    `json:"tree"` // of the target area at the baseline
 	StartedAt    time.Time `json:"started_at,omitzero"`
+
+	EvaluatorTemplate string `json:"evaluator_template,omitempty"`
+}
+
+// started reports whether run is this experiment. A run of an operator has no run
+// key.
+func (r PerfRun) started(run ExperimentRun) bool {
+	return run.RunKey != "" && run.IssueKey == r.IssueKey && run.ContractPath == r.ContractPath && run.BaselineSHA == r.BaselineSHA
 }
 
 // PerfTarget is what the workflow keeps of the last run of a contract.
@@ -253,16 +275,25 @@ type PerfTarget struct {
 	CooldownUntil time.Time `json:"cooldown_until,omitzero"`
 	Rerun         bool      `json:"rerun,omitempty"` // an operator asked for one more run
 	Gone          bool      `json:"gone,omitempty"`  // the last snapshot had no such contract
+
+	EvaluatorTemplate string `json:"evaluator_template,omitempty"` // of the last run
+	Detail            string `json:"detail,omitempty"`             // why the last run failed
 }
 
 // wait says why the target does not run again now, or "". A plateau or a met
-// target lasts until the target area changes on the base branch.
-func (t PerfTarget) wait(tree, sha string, now time.Time) (why string, saturated bool) {
+// target lasts until the target area changes on the base branch. A stale evaluator
+// lasts until the workflow has another evaluator template.
+func (t PerfTarget) wait(tree, sha, evaluatorTemplate string, now time.Time) (why string, saturated bool) {
 	switch same := t.BaselineSHA == sha || (t.Tree != "" && t.Tree == tree); {
 	case t.Rerun:
 		return "", false
 	case t.Outcome == perfOperatorStop:
 		return "its last run was stopped, so an operator must name it in a steer", false
+	case t.Outcome == perfEvaluatorStale:
+		if t.EvaluatorTemplate != "" && t.EvaluatorTemplate != evaluatorTemplate {
+			return "", false
+		}
+		return fmt.Sprintf("evaluator template %s does not match the oracle; update --evaluator-template or steer to rerun", cmp.Or(t.EvaluatorTemplate, evaluatorTemplate)), false
 	case same && (t.Outcome == perfTargetMet || t.Outcome == perfPlateau):
 		return fmt.Sprintf("its last run ended with %s, and %s did not change since then", t.Outcome, t.TargetArea), true
 	case now.Before(t.CooldownUntil):
@@ -284,6 +315,8 @@ type PerfInput struct {
 	Notes      string       `json:"notes,omitempty"`
 	// FactoryWorkflowID knows the areas of the runs that it started.
 	FactoryWorkflowID string `json:"factory_workflow_id,omitempty"`
+	// EvaluatorTemplate is the one that the next experiment gets.
+	EvaluatorTemplate string `json:"evaluator_template,omitempty"`
 }
 
 // PerfMetrics are the numbers of a snapshot in the workflow state and in the
@@ -305,6 +338,9 @@ type PerfState struct {
 	BaseSHA string      `json:"base_sha"`
 	Metrics PerfMetrics `json:"metrics"`
 	Open    bool        `json:"open,omitempty"` // PerfInput.Active still runs
+	// Ended is the end of PerfInput.Active, when its run is closed. Only
+	// InspectPerf reads it.
+	Ended *ExperimentEnd `json:"ended,omitempty"`
 	// Blind says why the areas of the open work are not known. Nothing starts then.
 	Blind string `json:"blind,omitempty"`
 	// Gone has the paths of PerfInput.Targets that are no contract on the base.
@@ -338,6 +374,7 @@ type perfCandidate struct {
 	Status       string `json:"status"`
 	Wait         string `json:"wait,omitempty"` // why the factory does not start it now
 	LastOutcome  string `json:"last_outcome,omitempty"`
+	LastDetail   string `json:"last_detail,omitempty"` // why the last run failed
 	Plateaus     int    `json:"plateaus,omitempty"`
 
 	issueID int64
@@ -357,6 +394,7 @@ type perfSnapshot struct {
 
 	state  PerfState
 	bundle []byte
+	latest *ExperimentRun
 }
 
 // discoverContracts reads each experiment.yaml of the base branch. A contract
@@ -474,6 +512,7 @@ func (a *AuthorApplyActivities) perf(ctx context.Context, in PerfInput) (*perfSn
 	if err != nil {
 		return nil, err
 	}
+	p.latest = latest
 	running := latest != nil && latest.Open
 	p.state.Open = running && in.Active != nil && latest.IssueKey == in.Active.IssueKey
 	if m.Running, err = a.Experiments.RunningExperiments(ctx); err != nil {
@@ -532,9 +571,9 @@ func (a *AuthorApplyActivities) perf(ctx context.Context, in PerfInput) (*perfSn
 func (a *AuthorApplyActivities) gatePerf(ctx context.Context, c *perfCandidate, in PerfInput, p *perfSnapshot, b *board, runs []PortfolioRun, busy []AreaPeer, experimentOpen bool) error {
 	if at := slices.IndexFunc(in.Targets, func(t PerfTarget) bool { return t.ContractPath == c.ContractPath }); at >= 0 {
 		t := in.Targets[at]
-		c.LastOutcome, c.Plateaus = t.Outcome, t.Plateaus
+		c.LastOutcome, c.LastDetail, c.Plateaus = t.Outcome, t.Detail, t.Plateaus
 		var saturated bool
-		if c.Wait, saturated = t.wait(c.Tree, p.BaseSHA, p.TakenAt); saturated {
+		if c.Wait, saturated = t.wait(c.Tree, p.BaseSHA, in.EvaluatorTemplate, p.TakenAt); saturated {
 			c.Status = perfSaturated
 		}
 		if c.Wait != "" {
@@ -576,11 +615,17 @@ func (a *AuthorApplyActivities) gatePerf(ctx context.Context, c *perfCandidate, 
 }
 
 // InspectPerf takes a snapshot and stages nothing. The workflow starts no turn
-// when there is nothing to decide.
+// when there is nothing to decide. The signal of an end gets lost while the perf
+// orchestrator does not run, so this also reads the end of a closed run.
 func (a *AuthorApplyActivities) InspectPerf(ctx context.Context, in PerfInput) (PerfState, error) {
 	p, err := a.perf(ctx, in)
 	if err != nil {
 		return PerfState{}, err
+	}
+	if run := p.latest; in.Active != nil && run != nil && !run.Open && in.Active.started(*run) {
+		if p.state.Ended, err = a.Experiments.ExperimentEnd(ctx, in.Binding, run.RunID); err != nil {
+			return PerfState{}, err
+		}
 	}
 	return p.state, nil
 }
@@ -674,6 +719,9 @@ func perfText(in PerfInput, p *perfSnapshot) string {
 		if c.LastOutcome != "" {
 			fmt.Fprintf(&b, "  - last run: %s, %d plateaus in sequence\n", c.LastOutcome, c.Plateaus)
 		}
+		if c.LastDetail != "" {
+			fmt.Fprintf(&b, "  - why it failed: %s\n", c.LastDetail)
+		}
 		if c.Wait != "" {
 			fmt.Fprintf(&b, "  - wait: %s\n", c.Wait)
 		}
@@ -712,10 +760,9 @@ func perfText(in PerfInput, p *perfSnapshot) string {
 // state that the gates need.
 type StartPerfExperimentInput struct {
 	PerfInput
-	ContractPath      string `json:"contract_path"`
-	EvaluatorTemplate string `json:"evaluator_template"`
-	PerfWorkflowID    string `json:"perf_workflow_id"`
-	RunKey            string `json:"run_key"` // the same for each attempt of one start
+	ContractPath   string `json:"contract_path"`
+	PerfWorkflowID string `json:"perf_workflow_id"`
+	RunKey         string `json:"run_key"` // the same for each attempt of one start
 }
 
 // StartPerfExperimentResult reports the run. Started is false when another
@@ -771,6 +818,7 @@ func (a *AuthorApplyActivities) StartPerfExperiment(ctx context.Context, in Star
 	}
 	return StartPerfExperimentResult{Started: true, Run: PerfRun{
 		IssueKey: c.IssueKey, IssueID: c.issueID, ContractPath: c.ContractPath, TargetArea: c.TargetArea, BaselineSHA: p.BaseSHA, Tree: c.Tree, StartedAt: p.TakenAt,
+		EvaluatorTemplate: in.EvaluatorTemplate,
 	}}, nil
 }
 
@@ -802,6 +850,7 @@ func (a *AuthorApplyActivities) startedPerf(ctx context.Context, in StartPerfExp
 	}
 	return StartPerfExperimentResult{Started: true, Run: PerfRun{
 		IssueKey: run.IssueKey, IssueID: run.IssueID, ContractPath: run.ContractPath, TargetArea: c.TargetArea, BaselineSHA: sha, Tree: tree, StartedAt: run.StartedAt,
+		EvaluatorTemplate: in.EvaluatorTemplate,
 	}}, nil
 }
 

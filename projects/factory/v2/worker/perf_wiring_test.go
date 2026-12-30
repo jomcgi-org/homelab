@@ -46,7 +46,7 @@ func TestLiveExperimentRunner(t *testing.T) {
 	// The memo of the start gives the run back, with the baseline that it had.
 	memo := temporal.lastStartOpts.Memo
 	temporal.info = experimentInfo(t, enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING, memo[memoBudgetRun].(string), memo[memoExperiment].(author.ExperimentRun))
-	want.StartedAt = temporal.info.GetStartTime().AsTime()
+	want.StartedAt, want.RunID = temporal.info.GetStartTime().AsTime(), "run-1"
 	retry := in
 	retry.BaselineSHA = strings.Repeat("b", 40)
 	if run, err := runner.StartExperiment(t.Context(), retry); err != nil || run == nil || *run != want || len(temporal.started) != 1 {
@@ -69,6 +69,31 @@ func TestLiveExperimentRunner(t *testing.T) {
 	temporal.info = nil
 	if err := runner.StopExperiment(t.Context(), "homelab", "HOME-7", "perf orchestrator", "r"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestExperimentEnd(t *testing.T) {
+	stale := &workflows.PerfExperimentCompletedSignal{Outcome: workflows.ExperimentEvaluatorStale, Detail: "d", Trials: 1, PRNumber: 2}
+	for name, tc := range map[string]struct {
+		status workflows.ExperimentStatus
+		err    error
+		want   author.ExperimentEnd
+		fails  bool
+	}{
+		"the end that it reported":  {status: workflows.ExperimentStatus{Reason: "plateau", Ended: stale}, want: author.ExperimentEnd{Outcome: "evaluator_stale", Detail: "d", Trials: 1, PRNumber: 2}},
+		"only the end of its loop":  {status: workflows.ExperimentStatus{Reason: "plateau", Trials: 4}, want: author.ExperimentEnd{Outcome: "plateau", Trials: 4}},
+		"a run without a task":      {err: serviceerror.NewWorkflowNotReady("no task"), want: author.ExperimentEnd{Detail: "the closed run does not give its outcome: no task"}},
+		"a history that is deleted": {err: serviceerror.NewNotFound("gone"), want: author.ExperimentEnd{Detail: "the closed run does not give its outcome: gone"}},
+		"a replay that fails":       {err: serviceerror.NewQueryFailed("replay"), want: author.ExperimentEnd{Detail: "the closed run does not give its outcome: replay"}},
+		"an outage":                 {err: errors.New("down"), fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeExperimentClient{status: tc.status, queryErr: tc.err}
+			got, err := (&liveExperimentRunner{Temporal: f}).ExperimentEnd(t.Context(), "homelab", "run-1")
+			if (err != nil) != tc.fails || (err == nil && *got != tc.want) {
+				t.Fatalf("end = %+v, %v, want %+v", got, err, tc.want)
+			}
+		})
 	}
 }
 

@@ -53,7 +53,7 @@ func latestExperiment(ctx context.Context, temporal workflowDescriber, binding s
 		return nil, fmt.Errorf("read %s: %w", id, err)
 	}
 	info := res.GetWorkflowExecutionInfo()
-	run := author.ExperimentRun{Open: info.GetStatus() == enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING, StartedAt: info.GetStartTime().AsTime()}
+	run := author.ExperimentRun{Open: info.GetStatus() == enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING, RunID: info.GetExecution().GetRunId(), StartedAt: info.GetStartTime().AsTime()}
 	for name, out := range map[string]any{memoBudgetRun: &run.RunKey, memoExperiment: &run} {
 		field := info.GetMemo().GetFields()[name]
 		if field == nil {
@@ -79,6 +79,36 @@ func (r *liveExperimentRunner) LatestExperiment(ctx context.Context, binding str
 		return nil, errors.New("the Temporal client cannot read a workflow")
 	}
 	return latestExperiment(ctx, describer, binding)
+}
+
+// ExperimentEnd asks a closed run for its end. A run that cannot answer, such as
+// one that an operator terminated, has no outcome, and Detail says why.
+func (r *liveExperimentRunner) ExperimentEnd(ctx context.Context, binding, runID string) (*author.ExperimentEnd, error) {
+	temporal, can := r.Temporal.(workflowReader)
+	if !can {
+		return nil, errors.New("the Temporal client cannot query a workflow")
+	}
+	id := workflows.ExperimentWorkflowID(binding)
+	value, err := temporal.QueryWorkflow(ctx, id, runID, workflows.QueryExperimentStatus)
+	var (
+		notFound *serviceerror.NotFound
+		notReady *serviceerror.WorkflowNotReady
+		failed   *serviceerror.QueryFailed
+	)
+	if errors.As(err, &notFound) || errors.As(err, &notReady) || errors.As(err, &failed) {
+		return &author.ExperimentEnd{Detail: "the closed run does not give its outcome: " + err.Error()}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("query %s: %w", id, err)
+	}
+	var status workflows.ExperimentStatus
+	if err := value.Get(&status); err != nil {
+		return nil, fmt.Errorf("decode the state of %s: %w", id, err)
+	}
+	if end := status.Ended; end != nil {
+		return &author.ExperimentEnd{Outcome: end.Outcome, Detail: end.Detail, Trials: end.Trials, PRNumber: end.PRNumber}, nil
+	}
+	return &author.ExperimentEnd{Outcome: status.Reason, Trials: status.Trials}, nil
 }
 
 func (r *liveExperimentRunner) StartExperiment(ctx context.Context, in author.ExperimentStart) (*author.ExperimentRun, error) {

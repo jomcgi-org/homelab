@@ -98,6 +98,32 @@ func TestBaselineIsMeasuredByTheEvaluator(t *testing.T) {
 	}
 }
 
+// Exit code 70 of a check is a fault of the evaluator image. It is no failure of
+// the baseline, and no decision about a candidate.
+func TestAStaleEvaluatorIsNoDecision(t *testing.T) {
+	for code, kind := range map[int]string{70: experiment.EvaluatorStale, 1: experiment.BaselineFailed} {
+		l := newLoop(t)
+		l.GateExit, l.ref.ExpID = code, "HOME-100-new"
+		if _, err := l.acts.OpenExperiment(t.Context(), experiment.OpenExperimentInput{Ref: l.ref, BaseRef: "main"}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := l.acts.MeasureBaseline(t.Context(), experiment.MeasureBaselineInput{Ref: l.ref, EvaluatorTemplate: "evaluator-r1"})
+		var app *temporal.ApplicationError
+		if !errors.As(err, &app) || app.Type() != kind || !app.NonRetryable() {
+			t.Fatalf("exit %d: error = %v, want %s", code, err, kind)
+		}
+		if code == 70 && (!strings.Contains(err.Error(), `"evaluator-r1" does not match baseline `+l.ref.BaselineSHA) || !strings.Contains(err.Error(), `"unit" exited 70`)) {
+			t.Fatalf("error = %v", err)
+		}
+	}
+
+	l := newLoop(t)
+	l.GateExit = 70
+	if out, err := l.acts.RunTrial(t.Context(), l.input(l.explore("t1", 1, experimenttest.Speed("80", "h")))); err == nil || errorType(err) != experiment.EvaluatorStale || len(l.Log(l.ref.ExpID)) != 0 {
+		t.Fatalf("outcome = %+v, %v", out, err)
+	}
+}
+
 func TestOpenExperimentRejectsAContractThatCannotRun(t *testing.T) {
 	for name, edit := range map[string][2]string{
 		"another issue": {"HOME-100", "HOME-101"},

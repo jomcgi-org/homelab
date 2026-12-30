@@ -76,6 +76,9 @@ type Lab struct {
 	Objects   map[string][]byte // the ledger, by "<exp_id>/<name>"
 	Turns     []string          // each evaluator turn that ran
 
+	// GateExit is the exit code of the first check of each Gate 1.
+	GateExit int
+
 	// Fault can fail an evaluator turn.
 	Fault func(turnID string) error
 }
@@ -231,7 +234,13 @@ func (l *Lab) RunEvaluatorTurn(ctx context.Context, turn experiment.EvaluatorTur
 			if _, err := author.BundleFile(ctx, plan.CandidateSHA, BrokenFile, bundles...); err == nil && check.Name == "model" {
 				res.Status, res.ExitCode, gate.Status = evaluation.CheckFailed, 1, evaluation.StatusPartial
 			}
+			if l.GateExit != 0 {
+				res.Status, res.ExitCode, gate.Status = evaluation.CheckFailed, l.GateExit, evaluation.StatusPartial
+			}
 			gate.Checks = append(gate.Checks, res)
+			if res.Status != evaluation.CheckPassed {
+				break // as turn-agent does
+			}
 		}
 		report = gate
 	} else {

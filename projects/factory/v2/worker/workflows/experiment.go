@@ -34,6 +34,9 @@ const (
 	// These two are faults, and not a stop condition of the contract.
 	ExperimentEvaluatorFailed  = "evaluator_failed"
 	ExperimentExplorersStopped = "explorers_stopped"
+	// ExperimentEvaluatorStale is only an outcome for the perf orchestrator: the
+	// evaluator template does not belong to the baseline, so the run failed.
+	ExperimentEvaluatorStale = "evaluator_stale"
 
 	explorerRunning = "running"
 	explorerStopped = "stopped"
@@ -146,6 +149,9 @@ type ExperimentStatus struct {
 	Evaluating  int                `json:"evaluating,omitempty"` // the trial in the evaluator
 	Queued      int                `json:"queued,omitempty"`
 	Explorers   []ExplorerState    `json:"explorers,omitempty"`
+	// Ended is the end that the run reported. A perf orchestrator that did not get
+	// the signal reads it here.
+	Ended *PerfExperimentCompletedSignal `json:"ended,omitempty"`
 }
 
 // ExperimentResult is the compact terminal receipt of ExperimentWorkflow.
@@ -208,6 +214,7 @@ type experimentRun struct {
 	raised        int // events of this run, and how many of them the orchestrator saw
 	handled       int
 	cleaned       bool
+	ended         *PerfExperimentCompletedSignal
 }
 
 // submission is the candidate of one turn. done reports its decision.
@@ -248,7 +255,7 @@ func (x *experimentRun) status() (ExperimentStatus, error) {
 	s := x.state
 	return ExperimentStatus{
 		IssueKey: s.IssueKey, ExpID: x.expID, Reason: x.reason, BestSHA: s.BestSHA, BestMetrics: s.BestMetrics, Trials: s.Trials,
-		Plateau: s.Plateau, Evaluating: x.evaluating, Queued: len(x.queue), Explorers: s.Explorers,
+		Plateau: s.Plateau, Evaluating: x.evaluating, Queued: len(x.queue), Explorers: s.Explorers, Ended: x.ended,
 	}, nil
 }
 
@@ -925,14 +932,26 @@ func (x *experimentRun) cleanup() {
 // tellPerf sends the end of the experiment to the perf orchestrator that started
 // it. An operator start has none.
 func (x *experimentRun) tellPerf(res ExperimentResult, err error) {
-	outcome := x.reason
-	if err != nil && outcome != ExperimentStopped {
-		outcome = ExperimentFailed
+	outcome, detail := x.reason, ""
+	if err != nil {
+		var app *temporal.ApplicationError
+		detail = err.Error()
+		if errors.As(err, &app) {
+			detail = app.Message() // without the names of the activity and the worker
+		}
+		switch {
+		case outcome == ExperimentStopped:
+		case app != nil && app.Type() == experiment.EvaluatorStale:
+			outcome = ExperimentEvaluatorStale
+		default:
+			outcome = ExperimentFailed
+		}
 	}
-	tellOrchestrator(x.ctx, x.state.PerfWorkflowID, SignalPerfExperimentCompleted, PerfExperimentCompletedSignal{
+	x.ended = &PerfExperimentCompletedSignal{
 		IssueKey: x.state.IssueKey, ContractPath: x.state.ContractPath, BaselineSHA: x.state.BaselineSHA, BestSHA: x.state.BestSHA,
-		Outcome: outcome, Trials: x.state.Trials, PRNumber: res.PRNumber,
-	})
+		Outcome: outcome, Detail: author.CutText(author.OneLine(detail), maxPerfDetail), Trials: x.state.Trials, PRNumber: res.PRNumber,
+	}
+	tellOrchestrator(x.ctx, x.state.PerfWorkflowID, SignalPerfExperimentCompleted, *x.ended)
 }
 
 func (x *experimentRun) result() ExperimentResult {
