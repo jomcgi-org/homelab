@@ -5,6 +5,7 @@ package workflows
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -43,6 +44,9 @@ const (
 	maxReviewTries = 3
 
 	maxKnownHeads = 8
+
+	// defaultWorkItemBinding is the binding of each work item that v2 starts.
+	defaultWorkItemBinding = "homelab"
 
 	// maxEarlierGroups is the number of merge groups that get the check besides
 	// the last one. Each of them costs a read of GitHub at each publish.
@@ -248,6 +252,39 @@ func waitsForQuota(ctx workflow.Context, retryAt time.Time) bool {
 // version is read only then, as in waitsForQuota.
 func waitsForChecks(ctx workflow.Context, pending []string) bool {
 	return len(pending) > 0 && workflow.GetVersion(ctx, "pr-review-after-checks", workflow.DefaultVersion, 1) >= 1
+}
+
+// workItemBranch matches the branch of a work item: factory/ and its issue key
+// in lower case.
+var workItemBranch = regexp.MustCompile(`(?i)^factory/(([a-z][a-z0-9]*)-[1-9][0-9]*)$`)
+
+// workItemOf returns the workflow ID of the work item that owns a PR, or "". A
+// fork can use the same branch name, so the head must be in the repository
+// itself.
+func workItemOf(state PRReviewInput, prep review.PrepareReviewResult) string {
+	m := workItemBranch.FindStringSubmatch(prep.HeadRef)
+	if m == nil || !strings.EqualFold(prep.HeadRepo, state.Owner+"/"+state.Repo) {
+		return ""
+	}
+	return WorkItemWorkflowID(firstNonEmpty(state.Binding, defaultWorkItemBinding), strings.ToUpper(m[2]), strings.ToUpper(m[1]))
+}
+
+// wakeWorkItem tells the work item of a PR that the check has a verdict. A lost
+// signal costs time only, because the item also reads its PR from time to time.
+// The version is read only for a signal, as in waitsForQuota.
+func wakeWorkItem(ctx workflow.Context, state PRReviewInput, prep review.PrepareReviewResult, pub review.VerifyAndPublishResult) {
+	item := workItemOf(state, prep)
+	if item == "" || state.ShadowMode || pub.Verdict == "" ||
+		workflow.GetVersion(ctx, "pr-review-wakes-work-item", workflow.DefaultVersion, 1) < 1 {
+		return
+	}
+	// The signal names no PR: the item reads GitHub again, and it can follow
+	// another PR of its branch.
+	event := WorkItemDeliverySignal{EventKind: "review_verdict", HeadSHA: pub.HeadSHA, Summary: pub.Verdict}
+	if err := workflow.SignalExternalWorkflow(ctx, item, "", SignalWorkItemDeliveryEvent, event).Get(ctx, nil); err != nil {
+		// Also the answer when the item is done, or when a session made the PR.
+		workflow.GetLogger(ctx).Warn("no signal to the work item of the PR", "workItem", item, "error", err)
+	}
 }
 
 // roundPause is the wait after a number of unfinished rounds in a row.
@@ -498,6 +535,7 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 			if passes && !turnFinished && !superseded {
 				if pub, err := closeGate(); err == nil {
 					passes = pub.Verdict == ""
+					wakeWorkItem(ctx, state, prep, pub)
 				}
 			}
 		}
@@ -619,6 +657,7 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 					return roundStale, nil
 				}
 				passes = pub.Verdict == ""
+				wakeWorkItem(ctx, state, prep, pub)
 			}
 			noQuota := waitsForQuota(ctx, prep.QuotaRetryAt)
 			if noQuota && state.NoReport.Refused {
@@ -680,6 +719,7 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 
 		state.LastVerdict = pub.Verdict
 		state.ReadAt = pub.UpdatedAt
+		wakeWorkItem(ctx, state, prep, pub)
 		if verify.NoReport != "" {
 			return roundDone, nil
 		}

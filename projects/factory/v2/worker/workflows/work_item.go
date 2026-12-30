@@ -32,9 +32,12 @@ const (
 
 	defaultAuthorAtespace = "factory-r-homelab"
 
-	defaultWorkItemMaxTurnDuration  = 30 * time.Minute
-	defaultWorkItemPrePushDuration  = 15 * time.Minute
-	defaultWorkItemDeliveryPollWait = 30 * time.Second
+	defaultWorkItemMaxTurnDuration = 30 * time.Minute
+	defaultWorkItemPrePushDuration = 15 * time.Minute
+	// A delivery signal wakes the item when its PR changes. The wait is for a
+	// lost one.
+	defaultWorkItemDeliveryPollWait = 5 * time.Minute
+	olderWorkItemDeliveryPollWait   = 30 * time.Second
 	defaultWorkItemBlockerPollWait  = 60 * time.Second
 	defaultWorkItemMaxReviewRounds  = 3
 
@@ -1002,6 +1005,8 @@ rounds:
 				pollWait = time.Duration(state.DeliveryPollSeconds) * time.Second
 			} else if del.NextPollSeconds > 0 {
 				pollWait = time.Duration(del.NextPollSeconds) * time.Second
+			} else if workflow.GetVersion(ctx, "work-item-delivery-signals", workflow.DefaultVersion, 1) < 1 {
+				pollWait = olderWorkItemDeliveryPollWait
 			}
 			tCtx, cancelTimer := workflow.WithCancel(ctx)
 			timer := workflow.NewTimer(tCtx, pollWait)

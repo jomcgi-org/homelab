@@ -656,3 +656,56 @@ func TestWorkItemBudgetTerminalCleanup(t *testing.T) {
 		})
 	}
 }
+
+// A signal ends the wait for the merge at once, and the timer is for a lost one.
+// The history of an older worker has the shorter timer.
+func TestWorkItemDeliveryWaitsForASignal(t *testing.T) {
+	const mergedAt = 90 * time.Second
+	for name, tc := range map[string]struct {
+		version workflow.Version
+		signal  bool
+		seconds int // DeliveryPollSeconds
+		next    int // NextPollSeconds
+		want    time.Duration
+	}{
+		"the signal of the merge":     {version: 1, signal: true, want: mergedAt},
+		"a lost signal":               {version: 1, want: 5 * time.Minute},
+		"a run of an older worker":    {version: workflow.DefaultVersion, want: 90 * time.Second},
+		"a poll time in the input":    {version: 1, seconds: 100, want: 100 * time.Second},
+		"a poll time from the status": {version: 1, next: 50, want: 100 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env, _, authorActs := newGuardedWorkItemEnv(t)
+			env.OnGetVersion("work-item-delivery-signals", workflow.DefaultVersion, workflow.Version(1)).Return(tc.version).Maybe()
+			start := env.Now()
+			var saw time.Duration
+			env.OnActivity(authorActs.CheckDeliveryStatus, mock.Anything, mock.Anything).Return(
+				func(context.Context, author.CheckDeliveryStatusInput) (author.CheckDeliveryStatusResult, error) {
+					saw = env.Now().Sub(start)
+					if saw >= mergedAt {
+						return author.CheckDeliveryStatusResult{State: "merged", Merged: true, HeadSHA: "head"}, nil
+					}
+					return author.CheckDeliveryStatusResult{State: "merging", HeadSHA: "head", NextPollSeconds: tc.next}, nil
+				})
+			if tc.signal {
+				env.RegisterDelayedCallback(func() {
+					env.SignalWorkflow(workflows.SignalWorkItemDeliveryEvent, workflows.WorkItemDeliverySignal{EventKind: "pull_request", Summary: "closed"})
+				}, mergedAt)
+			}
+			env.ExecuteWorkflow(workflows.WorkItemWorkflow, workflows.WorkItemInput{
+				Binding: "homelab", Project: "HOME", IssueKey: "HOME-3104", BaseSHA: "base",
+				AwaitingDelivery: true, PRNumber: 9104, PRHeadSHA: "head", DeliveryPollSeconds: tc.seconds,
+			})
+			var out workflows.WorkItemResult
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatal(err)
+			}
+			if err := env.GetWorkflowResult(&out); err != nil || out.Status != "completed" {
+				t.Errorf("the run ended with %+v, %v", out, err)
+			}
+			if saw < tc.want || saw > tc.want+time.Second {
+				t.Errorf("the run saw the merge after %v, want %v", saw, tc.want)
+			}
+		})
+	}
+}

@@ -173,6 +173,9 @@ type reviewWorld struct {
 	truth  map[string]*worldTurn
 	tried  map[string][]time.Time
 
+	// told is the last verdict that the work item of the PR heard.
+	told string
+
 	act     string // the present activity
 	attempt int
 	read    worldRead
@@ -206,7 +209,7 @@ func newReviewWorld(t testing.TB) *reviewWorld {
 	}
 	w.world.admit, w.world.freed = w.startTurn, w.stopTurn
 	w.world.begin, w.world.commit = w.assignTurn, w.startModel
-	w.world.schedules = w.schedule
+	w.world.schedules, w.world.wakes = w.schedule, w.hears
 	w.mux = w.routes()
 	w.updated = w.clock
 	w.newHead("")
@@ -1179,6 +1182,8 @@ func (w *reviewWorld) settled(when string) {
 		w.broken("IdleIsCurrent: %s, and the PR is closed", when)
 	case w.state == "open" && got != want:
 		w.broken("IdleIsCurrent: %s, and the check says %q, not %q", when, got, want)
+	case w.state == "open" && got != "nothing" && got != w.told:
+		w.broken("IdleIsCurrent: %s, and the check says %q, but the work item heard %q", when, got, w.told)
 	case w.group != "" && !w.missed && w.conclusion(w.group) != w.conclusion(w.head):
 		w.broken("IdleIsCurrent: %s, and the merge group has %q, not %q", when, w.conclusion(w.group), w.conclusion(w.head))
 	}
@@ -1215,6 +1220,20 @@ func (w *reviewWorld) done() bool {
 // held says that the PR needs a person now.
 func (w *reviewWorld) held() bool {
 	return (w.label || w.weak[w.head] != "") && w.approved != w.head
+}
+
+// hears is the work item of the PR. A signal to a closed run fails, and that
+// must change nothing for the review.
+func (w *reviewWorld) hears(workflowID, signalName string, arg any) error {
+	sig, ok := arg.(workflows.WorkItemDeliverySignal)
+	if !ok || workflowID != "wi/homelab/HOME/HOME-4000" || signalName != workflows.SignalWorkItemDeliveryEvent || sig.PRNumber != 0 {
+		w.broken("the run sends %q with %+v to %s", signalName, arg, workflowID)
+	}
+	w.told = sig.Summary
+	if len(w.checks)%2 == 0 {
+		return errors.New("no open run")
+	}
+	return nil
 }
 
 // verdict is what the review, the holds and CI say now. A head that did not pass
