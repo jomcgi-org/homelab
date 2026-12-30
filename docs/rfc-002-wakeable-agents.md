@@ -84,7 +84,7 @@ Add a `park` tool to `Mesh.MCP` alongside `attach` and `detach`:
 - **Grace window:** If the inbox is empty, `Mesh.Session` transitions to `:parked`, persists its snapshot to `Mesh.Store.Mailbox` with `parked_until = now + parked_ttl_s`, and starts a `suspend` timer for `grace_ms`.
 - **Suspend call:** When the `suspend` timer fires and the session is still `:parked` with an empty inbox, `Mesh.Session` calls `Provisioner.suspend(tenant_id, actor_uid, activation_id)`.
 - **Arrival during grace:** If an authorized `notify`, `ask`, or `reply` arrives before the `suspend` timer fires, `Mesh.Session` cancels the `suspend` timer and triggers `maybe_wake` if `Provisioner.suspend` already started.
-- **No-op when already suspended:** `ate-bridge.Suspend` already returns `OK` when the actor is `ACTOR_STATE_SUSPENDED` and cancels stale in-flight wakes (`projects/session-mesh/homelab/ate-bridge/bridge.go`).
+- **No-op when already suspended:** `ate-bridge.Suspend` already returns `OK` when the actor is `ACTOR_STATE_SUSPENDED` and cancels stale in-flight wakes ([`adapters/substrate/ate_backend.go`](https://github.com/jomcgi-org/ate-mesh/blob/main/adapters/substrate/ate_backend.go) of `ate-mesh`).
 
 ### 3.3 Durable parked presence across restarts and JWT expiry
 
