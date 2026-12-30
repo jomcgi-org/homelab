@@ -36,9 +36,9 @@ Every implementation and deployment must uphold `MESH-1` through `MESH-12`, `FAC
 
 | ID | Rule |
 | --- | --- |
-| `REV-1` | **Trusted-runner CI attestation only:** Only the in-cluster `ate-ci-runner` service writes `candidate_ci_v1` records after executing the full `pr-checks` profile on a clean committed tree. Untrusted actors never write or forge CI attestations (`FACT-1`, `FACT-2`). |
-| `REV-2` | **Exact-commit CI reuse and authoritative merge queue:** `pr-checks` short-circuits on `pull_request` only when `candidate_ci_v1` matches `(repository, merge_base, head_sha, tree_sha, profile_digest)`. Any miss runs full `pr-checks`. `merge_group` always runs full `pr-checks` before merge to `main`. |
-| `REV-3` | **Delta `FACT-10` preserves full coverage:** On a resumed reviewer turn for head `H2` after a verified-complete turn on `H1` with an identical `rules_digest`, `review-apply` requires fresh `Read` coverage on every non-removed file changed in `diff(H1..H2)` and every file newly added to the PR. Any rule change, session loss, or missing prior proof falls back to full `FACT-10` coverage over all PR files. |
+| `REV-1` | **Trusted-runner CI attestation only:** Only the trusted `ate-ci-runner` control server writes `candidate_ci_v1` records, and only after a sandboxed runner actor completes the server-selected full `pr-checks` profile on a clean committed tree. The attestation ServiceAccount token stays in the control server and never enters the sandboxed actor. Client-chosen commands and affected-only runs never write `candidate_ci_v1` (`FACT-1`, `FACT-2`). |
+| `REV-2` | **Exact-commit CI reuse and authoritative merge queue:** `pr-checks` short-circuits on `pull_request` only when `candidate_ci_v1` matches `(repository, merge_base, head_sha, tree_sha, profile_digest)`, and always runs `pr_content_scan` before short-circuiting (`ROOT-5`). Any miss runs full `pr-checks`. `merge_group` always runs full `pr-checks` including `pr_content_scan` before merge to `main`. |
+| `REV-3` | **Delta `FACT-10` preserves full coverage:** On a resumed reviewer turn for head `H2` after a verified-complete turn on `H1` with an identical `rules_digest`, `review-apply` requires fresh `Read` coverage on every non-removed file changed in `diff(H1..H2)`, every file newly present in `PRFiles(H2) \ PRFiles(H1)`, and every file named by open findings, and verifies that `Covered(H2)` contains every non-removed PR file. Any rule change, merge-base drift without clean comparison, session loss, or missing prior proof falls back to full `FACT-10` coverage over all PR files. |
 | `REV-4` | **Advisory mesh coordination (`VAL-6`, `FACT-11`):** `session-mesh` messages between an author and a parked reviewer are untrusted advisory context. `review-apply` computes `factory review` solely from committed, `FACT-10`-verified bundles against the exact pushed head SHA, base-branch rules, and required checks. |
 | `REV-5` | **Event-driven hot path with reconciliation fallback:** PR delivery updates, turn commits, and review slot releases wake waiters through Temporal signals and `factory-artifacts` event streams (`POST /v1/commit` or PostgreSQL `LISTEN/NOTIFY`). Slow timers remain only to recover from dropped events. |
 | `REV-6` | **Always-hot wakeable reviewer capacity:** `reviewer-v2-systrap` keeps at least one warm worker (`minReplicas >= 1`) with an in-memory suspend grace window so active review rounds avoid HPA scale-from-zero delays. The legacy KVM `reviewer-v2` pool retires once cutover completes. |
@@ -68,7 +68,8 @@ Each layer owns one clear responsibility:
 | Layer | Owns | Credentials held |
 | --- | --- | --- |
 | **Author (`coder` or local T3 thread)** | Edits, commits, local validation calls to the shared ATE runner, and optional advisory questions to the parked reviewer | Factory coders hold none (`FACT-1`). Local threads use operator session access |
-| **Trusted ATE Runner (`ate-ci-runner`)** | Runs format, ratchets, affected Bazel tests, and parity gates on a warm NativeLink RBE runner; writes `candidate_ci_v1` on a clean passing commit | Projected ServiceAccount token for `factory-artifacts`, NativeLink endpoint |
+| **Trusted ATE Runner control server (`ate-ci-runner`)** | Selects the fixed full `pr-checks` profile, dispatches runs to isolated sandbox actors, verifies clean `(head_sha, tree_sha)` exit status, and writes `candidate_ci_v1` | Projected ServiceAccount token for `factory-artifacts` (never mounted into runner actors) |
+| **Sandboxed ATE Runner actor** | Executes candidate build, tests, ratchets, and parity scripts inside an isolated gVisor sandbox against NativeLink RBE | NativeLink endpoint only; zero `factory-artifacts` write credentials (`FACT-1`, `REV-1`) |
 | **`factory-artifacts` (`factory_v2`)** | Stores `candidate_ci_v1`, `candidate_review_v1`, turn grants, review admission slots, and event-driven commit and slot-release notifications | Bucket keys, `factory_v2_artifacts` DB login |
 | **Hot Resident Reviewer (`reviewer-v2-systrap`)** | One parked Claude actor per PR with warm prompt cache, `grace_ms` RAM retention, and `session-mesh` peer presence | None (`FACT-1`, `FACT-2`) |
 | **`factory-github-receiver` and Temporal** | Delivers GitHub webhooks immediately to both `PRReviewWorkflow` and `WorkItemWorkflow` | Webhook HMAC secret, Temporal pod certificate |
@@ -96,17 +97,17 @@ The in-cluster `ate-ci-runner` server writes one immutable row to `factory_v2.ca
 }
 ```
 
-- **Profile parity:** `profile_digest` hashes the Bazel test flags, tag filters, excluded target list, parity gate script digests, and `ratchets.sh` digest. Any change to `.github/workflows/pr-checks.yml` or a ratchet script changes `profile_digest` and forces a fresh run.
+- **Profile parity and server-owned selection (`REV-1`):** `profile_digest` hashes the Bazel test flags, tag filters, excluded target list, parity gate script digests, and `ratchets.sh` digest. Any change to `.github/workflows/pr-checks.yml` or a ratchet script changes `profile_digest` and forces a fresh run. The `ate-ci-runner` control server selects the fixed full `pr-checks` profile itself; client-chosen commands (`ate-ci-runner exec`) and affected-only runs validate locally and never write `candidate_ci_v1`.
 - **Clean commit requirement:** Dirty worktree runs verify changes locally for the author and never write a `candidate_ci_v1` row. Only a run against a clean commit whose `HEAD` and tree match `(head_sha, tree_sha)` writes an attestation.
-- **Identity fencing (`REV-1`):** `factory-artifacts` accepts `POST /internal/v1/ci-attestations` only from the projected ServiceAccount token of the trusted `ate-ci-runner` service. Actor JWTs receive `403`.
+- **Credential isolation (`REV-1`):** The ServiceAccount token for `POST /internal/v1/ci-attestations` stays in the `ate-ci-runner` control server and never enters the sandboxed runner actor that executes candidate code. `factory-artifacts` rejects actor JWTs with `403`.
 
 ### How `pr-checks` and `PRReviewWorkflow` consume it
 
-1. **On `pull_request` (`pr-checks.yml`):** Before starting Bazel, the in-cluster `homelab-bazel-fork` runner queries `factory-artifacts` (using a scoped read-only lookup route wired in Slice 3) for `(repository, merge_base, head_sha, tree_sha, profile_digest)`.
+1. **On `pull_request` (`pr-checks.yml`):** Before starting Bazel, the in-cluster `homelab-bazel-fork` runner always runs `pr_content_scan` (Git and Python only, roughly 1 second, preserving `ROOT-5`) and queries `factory-artifacts` (using a scoped read-only lookup route wired in Slice 3) for `(repository, merge_base, head_sha, tree_sha, profile_digest)`.
    - **Hit:** The job logs the attestation ID and exits `0` in roughly 2 seconds.
    - **Miss:** The job runs full `pr-checks` normally. Renovate PRs, GitHub UI edits, and unverified pushes fall back to full CI with zero special cases.
 2. **In `PRReviewWorkflow` (`PrepareReview`):** `review-apply` checks `candidate_ci_v1` directly in `factory_v2`. If a valid attestation exists for the pushed head, `PRReviewWorkflow` starts the review turn immediately without waiting for GitHub Actions to schedule the `pull_request` job.
-3. **On `merge_group`:** `merge_group` always runs full `pr-checks` on the temporary queue commit (`REV-2`). Because `ate-ci-runner` uses the exact same test flags and in-cluster NativeLink RBE ([`bazel/ARCHITECTURE.md`](../bazel/ARCHITECTURE.md)), almost every Bazel action hits the warm Action Cache.
+3. **On `merge_group`:** `merge_group` always runs full `pr-checks`, including `pr_content_scan` (`REV-2`, `ROOT-5`), on the temporary queue commit. Because `ate-ci-runner` uses the exact same test flags and in-cluster NativeLink RBE ([`bazel/ARCHITECTURE.md`](../bazel/ARCHITECTURE.md)), almost every Bazel action hits the warm Action Cache.
 4. **Factory coders (`HOME-2512`):** `author-apply` submits the coder's verified `patch.bundle` to the same shared `ate-ci-runner` before pre-push review. This eliminates `ci-format-bot` head-SHA drift and stops autonomous factory PRs from spending review tokens on broken code.
 
 ## 5. Hot resident reviewer, suspend grace, and delta `FACT-10`
@@ -134,6 +135,7 @@ stateDiagram-v2
   Suspended --> [*]: PR closed, merged, or 24 h TTL
 ```
 
+- **In-grace wake path (required in Slice 2):** Today `awaitWake` in [`resident.go`](../projects/factory/v2/turn-agent/resident.go) sleeps until `grace_ms` plus `parkMargin` (15 s) before checking for new work, and `AwaitTurnCommit` calls `ResumeActor` only after the actor reaches `SUSPENDED`. Raising `grace_ms` to `120000` without an in-grace wake path would stall arrivals by up to 135 s. Slice 2 therefore updates `awaitWake` to listen on both the `session-mesh` inbox and the `factory-artifacts` request wait stream during `WarmGrace`, handling incoming asks or new heads immediately and cancelling the pending suspend timer, while `AwaitTurnCommit` delivers requests without waiting for `SUSPENDED`.
 - **Free-form `session-mesh` Q&A (`REV-4`):** While in `WarmGrace` or `Suspended`, the reviewer stays discoverable on `{kind: "pr", key: "<owner>/<repo>#<num>"}` and `{kind: "task", key: "HOME-N"}`. A factory coder or local T3 thread (`ate_message_actor`) can send an `ask` with a clarifying question or a short unified diff to check whether a proposed fix resolves an open finding. No custom `propose_fix` RPC is needed. The prompt cache stays warm, the exchange takes seconds with zero CI runs, and `review-apply` ignores chat when computing verdicts.
 - **Better models scale naturally:** Capable models skip unnecessary chat on straightforward fixes and use `session-mesh` only when an edge case or intent question actually saves a full round.
 
@@ -141,19 +143,22 @@ stateDiagram-v2
 
 On head `H2` following a verified-complete review on `H1`:
 
-1. `review-apply` checks three preconditions:
+1. `review-apply` checks four preconditions:
    - `H1` has a verified `complete` coverage record stored in `factory_v2`.
    - `rules_digest(H2) == rules_digest(H1)` and `invariant_base_digest(H2) == invariant_base_digest(H1)`.
+   - `merge_base(H2) == merge_base(H1)` (or every file newly present in `PRFiles(H2) \ PRFiles(H1)` is included in `RequiredReads(H2)`).
    - The reviewer turn resumes the `H1` resident actor (or its archived `cli_state.jsonl.gz` session).
-2. When all three hold, `StageReviewInputs` stages `diff(H1..H2)` alongside prior open findings, and `review-apply` computes the required `Read` set as:
+2. When all four hold, `StageReviewInputs` stages `diff(H1..H2)` alongside any files newly present in `PRFiles(H2) \ PRFiles(H1)` and prior open findings. `review-apply` computes the required `Read` set as:
 
-   `RequiredReads(H2) = NonRemovedChangedFiles(diff(H1..H2)) union FilesNamedByOpenFindings(H1)`
+   `RequiredReads(H2) = NonRemovedChangedFiles(diff(H1..H2)) union NonRemoved(PRFiles(H2) \ PRFiles(H1)) union FilesNamedByOpenFindings(H1)`
 
-   The resulting coverage proof covers every file in the PR:
+   The resulting coverage set is:
 
    `Covered(H2) = (Covered(H1) \ Changed(H1..H2)) union Read(H2)`
 
-3. If any precondition fails (base rules moved, actor crashed and session was not archived, or GitHub cannot compare `H1..H2`), `review-apply` falls back automatically to full `FACT-10` coverage over all PR files.
+   `review-apply` accepts delta coverage only when `NonRemoved(PRFiles(H2)) subseteq Covered(H2)` holds.
+
+3. If any precondition fails (base rules moved, merge base moved without a clean file diff, actor crashed and session was not archived, or GitHub cannot compare `H1..H2`), `review-apply` falls back automatically to full `FACT-10` coverage over all PR files.
 
 ## 6. Event-driven wakeups (`REV-5`)
 
@@ -206,15 +211,15 @@ Each slice is independently deployable and reversible.
 | Slice | Depends on | Scope | Exit gate |
 | --- | --- | --- | --- |
 | **1. Event-driven wakeups (`REV-5`)** | None | Add PostgreSQL `LISTEN/NOTIFY` wait endpoints in `factory-artifacts` for turn commits and review slot release; update `AwaitTurnCommit` and `AcquireReviewSlot`; wire `factory-github-receiver` and `PRReviewWorkflow` to signal `WorkItemWorkflow` (`SignalWorkItemDeliveryEvent`). | Integration tests prove under-100 ms wakeup on commit and slot release, fallback timer recovery when notifications drop, and zero regression in `WorkItemWorkflow` replay tests. |
-| **2. Hot resident reviewer and delta `FACT-10` (`REV-3`, `REV-4`, `REV-6`)** | Slice 1 | Set `reviewer-v2-systrap` to `minReplicas: 1` and pass `grace_ms: 120000` on reviewer `park`; wire resident actor lifecycle and `cli_state.jsonl.gz` fallback in `PRReviewWorkflow`; implement delta `FACT-10` verification in `review-apply`; retire KVM `reviewer-v2` pool after live burn-in. | Live PR proves round 1 full coverage, under-1 s `session-mesh` Q&A during `WarmGrace`, round 2 delta `FACT-10` verification, and automatic fallback to full `FACT-10` when base rules change. |
-| **3. Trusted CI attestation (`REV-1`, `REV-2`)** | Slice 1 | Add `factory_v2.candidate_ci` table and ServiceAccount-fenced write/read routes in `factory-artifacts`; have `ate-ci-runner` write `candidate_ci_v1` on clean passing commits; add `candidate_ci_v1` lookup in `.github/workflows/pr-checks.yml` (`pull_request` only) and `PrepareReview`. | Tests prove actor JWTs get `403` on write, `profile_digest` changes invalidate hits, Renovate misses fall back to full `pr-checks`, and `merge_group` always runs full `pr-checks`. |
+| **2. Hot resident reviewer and delta `FACT-10` (`REV-3`, `REV-4`, `REV-6`)** | Slice 1 | Set `reviewer-v2-systrap` to `minReplicas: 1` and pass `grace_ms: 120000` on reviewer `park`; add an in-grace wake path to `turn-agent` (`resident.go`) and `AwaitTurnCommit` so asks and new heads wake immediately during `WarmGrace`; wire resident actor lifecycle and `cli_state.jsonl.gz` fallback in `PRReviewWorkflow`; implement delta `FACT-10` verification in `review-apply`; retire KVM `reviewer-v2` pool after live burn-in. | Live PR proves round 1 full coverage, under-1 s `session-mesh` Q&A during `WarmGrace`, round 2 delta `FACT-10` verification (including rebase-added PR files), and automatic fallback to full `FACT-10` when base rules change. |
+| **3. Trusted CI attestation (`REV-1`, `REV-2`)** | Slice 1 | Add `factory_v2.candidate_ci` table and ServiceAccount-fenced write/read routes in `factory-artifacts`; keep the write token in the `ate-ci-runner` control server (outside runner actors) and write `candidate_ci_v1` only on server-selected full-profile runs of clean commits; enable `pr_content_scan` on `merge_group` and before `pull_request` short-circuit in `.github/workflows/pr-checks.yml`; add `candidate_ci_v1` lookup in `pr-checks.yml` and `PrepareReview`. | Tests prove actor JWTs get `403` on write, client-chosen commands and affected-only runs never write `candidate_ci_v1`, `profile_digest` changes invalidate hits, Renovate misses fall back to full `pr-checks`, and `pr_content_scan` always runs on both `pull_request` and `merge_group`. |
 | **4. Shared ATE runner for factory coders (`HOME-2512`)** | Slice 2, Slice 3 | Have `author-apply` run the shared `ate-ci-runner` (format, ratchets, tests, parity) before pre-push review; pass `PriorFindings` and `TrustedComments` into round 2+ pre-push review so `candidate_review_v1` hits on every round. | Factory work item runs format and tests before pre-push review, populates both `candidate_ci_v1` and `candidate_review_v1`, and lands with zero `ci-format-bot` invalidation. |
 
 ## 9. Risks and rollback
 
 | Risk | Mitigation | Rollback lever |
 | --- | --- | --- |
-| Stale `profile_digest` lets a mismatched `candidate_ci_v1` short-circuit `pull_request` | Hash `.github/workflows/pr-checks.yml` flags, ratchets, and parity script digests into `profile_digest`; `merge_group` always runs full `pr-checks` | Set `CANDIDATE_CI_ENABLED=false` in `pr-checks.yml` or chart values to run full `pr-checks` on every `pull_request` |
+| Stale `profile_digest` lets a mismatched `candidate_ci_v1` short-circuit `pull_request` | Hash `.github/workflows/pr-checks.yml` flags, ratchets, and parity script digests into `profile_digest`; run `pr_content_scan` unconditionally on `pull_request` before short-circuit and on `merge_group`; `merge_group` always runs full `pr-checks` | Set `CANDIDATE_CI_ENABLED=false` in `pr-checks.yml` or chart values to run full `pr-checks` on every `pull_request` |
 | Resident reviewer session accumulates stale context across many rounds | `review-apply` enforces delta `FACT-10` and prior-finding accounting on every head; reset actor on base-rule changes, after two failed turns, or at the request cap (matching [`resident_actor.go`](../projects/factory/v2/worker/workflows/resident_actor.go)) | Set `v2.review.residentEnabled=false` in `projects/factory/deploy/values.yaml` to revert to single-turn actors |
 | Dropped webhook or PostgreSQL `NOTIFY` leaves a workflow idle | Keep 5-minute delivery fallback timer, 15-second commit/slot liveness fallback, and 10-minute `github-reconcile` pass | Revert worker chart pin; fallback timers already preserve liveness |
 | High concurrent PR burst exceeds warm Systrap capacity | `reviewer-v2-systrap` HPA scales from `minReplicas: 1` up to `maxReplicas: 4` with `stabilizationWindowSeconds: 0` on scale-up | Raise `minReplicas` or `maxReplicas` in [`reviewer-v2-systrap-pool.yaml`](../projects/home-cluster/platform/substrate/gvisor-fork/reviewer-v2-systrap-pool.yaml) |
