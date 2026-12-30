@@ -32,12 +32,12 @@ diff "$work/bench.log" "$work/again.log"
 # stage-live writes one prompt for each pull request of the live replay. The runner
 # reads this file, and nothing of the image that the candidate sees has an answer.
 "$gate" stage-live >"$work/stage-live.log"
-grep -qx "stage-live: 13 prompts" "$work/stage-live.log"
+grep -qx "stage-live: 14 prompts" "$work/stage-live.log"
 staged=.replay-stage/prompts.json
 mv "$staged" "$work/prompts.json"
 "$gate" stage-live >/dev/null
 cmp "$staged" "$work/prompts.json"
-[[ $(grep -o '"prompt":"# Code Review Assignment' "$staged" | wc -l) == 13 ]]
+[[ $(grep -o '"prompt":"# Code Review Assignment' "$staged" | wc -l) == 14 ]]
 for label in answer escape control_for; do
 	if grep -rlE "\"$label\\\\?\":" "$work/opt/factory-eval/live-fixtures" "$staged"; then
 		echo "the candidate can read $label"

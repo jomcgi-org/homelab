@@ -95,8 +95,8 @@ The 24-hour judgment window starts when the agent first gets the candidate
 The coder of that proposal reads the `factory review` check run on the
 original PR's head. If a blocking finding on that head names the defect, the
 case enters `cases.json` with split `caught` and `caught_by` set to that
-finding's ID. Otherwise it enters split `scored`. Each case has the original
-PR's merge base and head, a one-sentence answer that names the defect and its
+finding's ID. Otherwise it enters split `scored`. Each case has a base and
+head for replay, a one-sentence answer that names the defect and its
 file, and the `escape` key. `score.py` refuses a second case for one key and
 an escape case without an answer. A head with no recorded review gets no case
 until a replay records one.
@@ -128,8 +128,10 @@ render-lock refreshes, test updates, documentation or new features.
 
 The head of #8501 has no `factory review` check run, so it has no case yet.
 The other four are `scored` cases. Each of the five becomes confirmed when
-the planner files its proposal. The reviews recorded on their heads found
-none of the four: agent finding recall 0/4, check conclusion recall 0/4.
+the planner files its proposal. The reviews in the backfill found none of
+the four. Agent finding recall and check conclusion recall were both 0/4.
+The Garage case [keeps its backfill key](https://factory-plan.jomcgi.dev/factory/issue/HOME-2829#comment-42152)
+and replays the first commit of #9056. The second commit added the missing label.
 
 A TLA+ model checked this flow for v1 ([last
 version](https://github.com/jomcgi-org/homelab/tree/74d656b7baea8ab9e818bff9a850807247580d67/projects/factory/connector/specs/escaped_defects)).
@@ -137,7 +139,7 @@ The v2 code has no model yet (HOME-2508).
 
 ## Warnings image timestamp replay
 
-PR #8973 also introduced a warnings-producer mtree entry without a timestamp.
+PR #8973 introduced a warnings-producer mtree entry without a timestamp.
 On head `1850a8ee` against base `fc9de937`, the factory review succeeded
 with “No blocking findings”. Its sole resolved finding concerned the chart's
 network policy blocking regional feed requests. The review identified no

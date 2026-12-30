@@ -236,19 +236,23 @@ def test_saved_replay_distinguishes_warnings_image_from_garage(
     import score
 
     cases = json.loads(Path(score.__file__).with_name("cases.json").read_text())
-    cases = [case for case in cases if case["pr"] == 8973]
-    assert {case["escape"] for case in cases} == {"8973-home-1089", "8973-home-1518"}
-    assert len({case["head"] for case in cases}) == 1
+    cases = [c for c in cases if c["split"] == "scored" and c["pr"] in (8973, 9056)]
+    assert {c["pr"]: c["escape"] for c in cases} == {
+        9056: "8973-home-1089",
+        8973: "8973-home-1518",
+    }
+    assert len({case["head"] for case in cases}) == 2
     (tmp_path / "cases.json").write_text(json.dumps(cases))
     monkeypatch.setattr(score, "__file__", str(tmp_path / "score.py"))
 
     def replay(_, case):
+        found = case["pr"] == 8973
         return {
             "base": case["base"],
-            "conclusion": "failure",
-            "findings": [{"id": "mtime"}],
-            "blocking_ids": ["mtime"],
-            "matched_id": "mtime" if case["escape"] == "8973-home-1518" else None,
+            "conclusion": "failure" if found else "success",
+            "findings": [{"id": "mtime"}] if found else [],
+            "blocking_ids": ["mtime"] if found else [],
+            "matched_id": "mtime" if found else None,
         }
 
     results = str(tmp_path / "results.json")
@@ -321,8 +325,7 @@ LANDING = "projects/factory-landing/chart/templates/landing.yaml"
 REGISTRIES = "projects/factory-cluster/nodes/registries.yaml"
 INSTALL = "projects/factory/toolchain/install.py"
 
-# For each defect: findings that name it, then findings of the same pull request
-# that name another problem.
+# For each defect: findings that name it, then findings that name another problem.
 FINDINGS = {
     "95402364a1a2ec4501c2de6b02917e3a2a030560": (
         [
@@ -648,8 +651,33 @@ def test_gate_counts_each_pull_request_one_time(tmp_path):
         "METRIC false_accepts=0",
         "METRIC control_false_blocks=0",
         "METRIC control_false_block_rate=0.0000",
-        "METRIC unique_prs=13",
+        "METRIC unique_prs=14",
     ]
+
+
+def test_gate_scores_two_escapes_on_one_head_and_counts_that_pr_once(tmp_path):
+    score, _, rubrics = committed()
+    keys = ["8973-home-1089", "8973-home-1518"]
+    shared = {"pr": 1, "head": HEAD_A, "base": BASE_SHA, "split": "scored"}
+    cases = [dict(shared, escape=key, answer=key) for key in keys]
+    cases.append(dict(shared, pr=2, head=HEAD_B, answer=None))
+    shutil.copy(score.__file__, tmp_path)
+    (tmp_path / "cases.json").write_text(json.dumps(cases))
+    (tmp_path / "rubrics.json").write_text(json.dumps({k: rubrics[k] for k in keys}))
+
+    # The review blocks only the timestamp defect. The other head is a control.
+    results = gate_results(score, cases[1:])
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps(results))
+    result = subprocess.run(
+        [sys.executable, tmp_path / "score.py", "--gate", path],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1, result.stderr
+    assert "Check conclusion recall: 50.0% (1/2)" in result.stdout
+    assert "METRIC false_accepts=1\n" in result.stdout
+    assert "METRIC unique_prs=2\n" in result.stdout
 
 
 def test_gate_reports_a_false_block_without_a_failure(tmp_path):
@@ -795,7 +823,7 @@ def test_rubric_mode_reviews_each_head_one_time(tmp_path, monkeypatch, capsys):
     )
     score.main()
     live = capsys.readouterr().out
-    assert len(calls) == len(set(calls)) == 13
+    assert len(calls) == len(set(calls)) == 14
     monkeypatch.setattr(sys, "argv", ["score.py", "--gate", str(evidence)])
     score.main()
     assert capsys.readouterr().out == live
