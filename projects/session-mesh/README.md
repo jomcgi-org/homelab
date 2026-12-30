@@ -87,7 +87,8 @@ Run the full local stack (control plane, Envoy 1.40.2, mock runtime adapter, and
 ```bash
 # 1. Generate local dev secrets (save if reusing the Postgres volume later)
 export MESH_DEV_PG_PASS="$(openssl rand -hex 32)"
-export MESH_DEV_METER_TOKEN="$(openssl rand -hex 32)"
+dev_meter_auth="$(openssl rand -hex 32)"
+export MESH_DEV_METER_TOKEN="$dev_meter_auth"
 
 # 2. Build and start the local stack
 docker compose -f examples/docker-compose.yml up --build -d --wait
