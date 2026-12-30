@@ -69,6 +69,8 @@ kubelet-arg:
   - "system-reserved=cpu=500m,memory=1Gi"
   - "kube-reserved=cpu=500m,memory=1Gi"
   - "eviction-hard=memory.available<500Mi,nodefs.available<10%"
+  # The kubelet adds the minimum reclaim to 10%, so recovery starts at 12% free.
+  - "eviction-minimum-reclaim=nodefs.available=2%"
   # Unused images go when the root filesystem passes 70%, below the 72%
   # NodeDiskFilling alert, until it is at 60% or no unused image is left
   # (HOME-1172).

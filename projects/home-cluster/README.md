@@ -101,6 +101,13 @@ installs Connect and ArgoCD from this repository's charts, and applies
 Cilium, Connect and ArgoCD installs. On a new cluster, `argocd-server` starts
 late: it waits for the trust bundle that the `edge` Application makes.
 
+Argo CD does not apply `nodes/k3s-config.yaml` or `nodes/k3s-agent-config.yaml`.
+To activate the 12% disk recovery threshold after merge, rerun
+`projects/home-cluster/nodes/bootstrap-nodes.sh` from the first server.
+The script restarts k3s on every server and agent, one node at a time.
+To roll back, revert the change to both files. After the revert merges,
+rerun the script from the first server.
+
 For the HOME-463 rollout, wait for the collector DaemonSet with the audit
 pipeline to roll out. On each node, allocating the `/var/lib/ate` image
 alongside the original tree must leave more than 10% of nodefs free. The
@@ -2605,18 +2612,25 @@ and `NodePIDPressure` notifications for that node.
 
 #### NodeDiskFilling, NodeDiskCritical, NodeDiskPressure and PodsUnschedulable
 
-On 2026-11-23 the kubelet tainted node-1 for disk pressure twice (at 86% and
-at about 80% by `df`). The taint stops all scheduling on the node, and 22 pods
-stayed Pending for hours. Run the commands below as the node operator on the
-node in the alert. `NodeDiskFilling` and `NodeDiskCritical` read the root
-device from cAdvisor and divide by 0.95, so their value matches `df`. They
-cannot fire while cAdvisor reports no root device, and
-`NodeDiskMetricsMissing` fires then. The cluster has no node-exporter, so no
-alert reads inodes or other mounts.
+On servers and agents, the kubelet reports disk pressure when less than 10%
+of the root filesystem is free. The taint blocks most new pods. `t3-relay`
+tolerates the taint and runs at `system-cluster-critical` priority.
 
+With the 2% minimum reclaim, the taint clears after about five minutes with
+at least 12% free. Until the [bootstrap script](#bootstrap-and-rebuild)
+applies this setting, the k3s default requires 20% free.
+
+On 2026-11-23, the first server had disk pressure twice (at 86% and about
+80% by `df`). The taint left 22 pods Pending for hours. `NodeDiskFilling` and
+`NodeDiskCritical` read the root device from cAdvisor and divide by 0.95,
+so their value matches `df`. If cAdvisor reports no root device, neither
+alert can fire. `NodeDiskMetricsMissing` fires then. The cluster has no
+node-exporter, so no alert reads inodes or other mounts.
+
+Run the commands below as the node operator on the node in the alert.
 Find the largest directories: `du -xh --max-depth=3 / 2>/dev/null | sort -h | tail -20`.
-Reading `/var/lib/rancher` needs the operator's elevated access. The usual
-users, on node-1, are:
+Reading `/var/lib/rancher` needs the operator's elevated access.
+The table lists typical disk use on the first server.
 
 | Use | Typical size | Action |
 | --- | --- | --- |
@@ -2671,6 +2685,10 @@ done
 rm -rf --one-file-system /tmp/claude-1000/<project>/<session>
 ```
 
+In `df -h /`, compare `Avail` with `Size` to check the free space.
+Pruning unused images on a node (`k3s crictl rmi --prune`) needs the
+operator's elevated access.
+
 For the one-time cutover on the scratch host, the delivery owner performs these steps.
 
 1. Hold Claude launches and resumes and verify all UID 1000 sessions have ended.
@@ -2703,10 +2721,6 @@ Remove `/var/lib/claude-scratch-gc/legacy-cutoff` and the installed
 `/etc/claude-code/managed-settings.d/claude-scratch-gc.json`, then restart
 the general sweep timer and verify its next run in the journal. Reverting Git
 alone leaves installed files on the host. Deleted scratch stays deleted.
-
-Then check `df -h /`. The taint clears a few minutes after usage falls below
-the kubelet threshold. Pruning unused images on a node
-(`k3s crictl rmi --prune`) needs the operator's elevated access.
 
 For `PodsUnschedulable`, find the pods and the reason, and check the node taints.
 The usual cause is the disk-pressure taint on a node:
