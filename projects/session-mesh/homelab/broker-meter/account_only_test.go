@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -200,16 +201,16 @@ func TestAccountOnlyNeedsOneUserBelowTheAtespace(t *testing.T) {
 	wantRefusal(t, err, refusedBudget)
 }
 
-func TestAtespaceList(t *testing.T) {
-	if got, err := atespaceList(""); err != nil || got != nil {
+func TestOpaqueList(t *testing.T) {
+	if got, err := opaqueList("f", ""); err != nil || got != nil {
 		t.Fatalf("empty list = %v, %v", got, err)
 	}
-	if got, err := atespaceList("one,two"); err != nil || !slices.Equal(got, []string{"one", "two"}) {
+	if got, err := opaqueList("f", "one,two"); err != nil || !slices.Equal(got, []string{"one", "two"}) {
 		t.Fatalf("list = %v, %v", got, err)
 	}
-	for _, bad := range []string{",", "one,", "one, two", "*", "a/b"} {
-		if got, err := atespaceList(bad); err == nil {
-			t.Errorf("accepted %q as %v", bad, got)
+	for _, bad := range []string{",", "one,", "one, two", "*", "a/b", "192.0.2.1", `a"b`} {
+		if got, err := opaqueList("f", bad); err == nil || !strings.Contains(err.Error(), "--f ") {
+			t.Errorf("%q = %v, %v", bad, got, err)
 		}
 	}
 }

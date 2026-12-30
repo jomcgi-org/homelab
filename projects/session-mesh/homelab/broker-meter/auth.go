@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -54,7 +55,9 @@ type tokenReviewConfig struct {
 	brokerCallers string
 	// budgetCallers lists the pairs that may move budget. None is a broker.
 	budgetCallers string
-	client        *http.Client
+	// infraCallers lists the pairs that may only emit InfraUsage events.
+	infraCallers string
+	client       *http.Client
 }
 
 type kubeTokenReviewVerifier struct {
@@ -63,6 +66,7 @@ type kubeTokenReviewVerifier struct {
 	audience   string
 	users      []string
 	budget     []string
+	infra      []string
 	client     *http.Client
 }
 
@@ -97,19 +101,22 @@ func serviceAccounts(pairs []string) ([]string, error) {
 	return users, nil
 }
 
-// budgetUsers lists the ServiceAccounts that may move budget. A broker must not
-// be one of them, because it could then fund its own calls.
-func (cfg tokenReviewConfig) budgetUsers(brokers []string) ([]string, error) {
-	if cfg.budgetCallers == "" {
+// exclusiveUsers lists the ServiceAccounts of one role. Each ServiceAccount has
+// one role: a broker that moves budget could fund its own calls, and an infra
+// caller must not reach the ledger of either.
+func exclusiveUsers(role, callers string, others map[string][]string) ([]string, error) {
+	if callers == "" {
 		return nil, nil
 	}
-	users, err := serviceAccounts(strings.Split(cfg.budgetCallers, ","))
+	users, err := serviceAccounts(strings.Split(callers, ","))
 	if err != nil {
 		return nil, err
 	}
-	for _, user := range users {
-		if slices.Contains(brokers, user) {
-			return nil, errors.New("a broker caller cannot also be a budget caller")
+	for other, taken := range others {
+		for _, user := range users {
+			if slices.Contains(taken, user) {
+				return nil, fmt.Errorf("caller %s cannot have both the %s and the %s role", user, other, role)
+			}
 		}
 	}
 	return users, nil
@@ -127,7 +134,11 @@ func newKubeTokenReviewVerifier(cfg tokenReviewConfig) (*kubeTokenReviewVerifier
 	if err != nil {
 		return nil, err
 	}
-	budget, err := cfg.budgetUsers(users)
+	budget, err := exclusiveUsers("budget", cfg.budgetCallers, map[string][]string{"broker": users})
+	if err != nil {
+		return nil, err
+	}
+	infra, err := exclusiveUsers("infra", cfg.infraCallers, map[string][]string{"broker": users, "budget": budget})
 	if err != nil {
 		return nil, err
 	}
@@ -160,6 +171,7 @@ func newKubeTokenReviewVerifier(cfg tokenReviewConfig) (*kubeTokenReviewVerifier
 		audience:   cfg.audience,
 		users:      users,
 		budget:     budget,
+		infra:      infra,
 		client:     client,
 	}, nil
 }
@@ -220,6 +232,8 @@ func (v *kubeTokenReviewVerifier) verifyPodToken(ctx context.Context, raw string
 		role = "broker"
 	case slices.Contains(v.budget, user):
 		role = "budget"
+	case slices.Contains(v.infra, user):
+		role = "infra"
 	}
 	if !review.Status.Authenticated || review.Status.Error != "" || role == "" ||
 		!slices.Contains(review.Status.Audiences, v.audience) {
@@ -281,6 +295,12 @@ func (a callers) authenticate(ctx context.Context) (principal, error) {
 
 func (p principal) owns(holder string) bool {
 	return p.role == "local" || (p.role == "broker" && p.holder == holder)
+}
+
+// spends reports whether the role has any part in a reservation. Other roles get
+// the same answer for each request, so they cannot probe for reservations.
+func (p principal) spends() bool {
+	return p.role == "local" || p.role == "broker" || p.role == "recovery"
 }
 
 func (p principal) emits(e *meshv1.UsageEvent, settling bool) bool {

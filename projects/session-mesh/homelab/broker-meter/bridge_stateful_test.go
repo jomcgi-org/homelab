@@ -47,6 +47,7 @@ import (
 	meshv1 "github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/pgtest"
 	"github.com/lib/pq"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -1622,5 +1623,111 @@ func TestBridgeNoJTILockViolatesCap(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// fuzzInfra sends random infra samples to b. The deltas of an activation must
+// add up to its maxima, in any order and with replays before and after the
+// retention of the event records.
+func fuzzInfra(ctx context.Context, b *bridge, out *[]UsageEnvelope, seed uint64) error {
+	type sent struct {
+		event   *meshv1.UsageEvent
+		expires time.Time
+	}
+	type totals struct{ cpu, memory, wall, egress uint64 }
+	rng := rand.New(rand.NewPCG(seed, 0))
+	now := time.Now().Truncate(time.Second)
+	b.now = func() time.Time { return now }
+	b.metrics = newMeterMetrics("small")
+	var events []*sent
+	want := make(map[string]totals)
+	emit := func(e *meshv1.UsageEvent) error {
+		_, err := b.EmitUsage(ctx, &meshv1.EmitUsageRequest{UsageEvents: []*meshv1.UsageEvent{e}})
+		return err
+	}
+	for step := range 60 {
+		// All steps together stay below infraRetention.
+		if rng.IntN(3) == 0 {
+			now = now.Add(time.Duration(rng.IntN(12*60)) * time.Minute)
+			if err := b.sweep(ctx); err != nil {
+				return err
+			}
+		}
+		if len(events) > 0 && rng.IntN(3) == 0 {
+			old := events[rng.IntN(len(events))]
+			live := now.Before(old.expires)
+			if e := proto.CloneOf(old.event); live && rng.IntN(2) == 0 {
+				e.GetInfra().CpuMs += 1000
+				if err := emit(e); status.Code(err) != codes.AlreadyExists {
+					return fmt.Errorf("step %d: conflicting %s = %v", step, e.UsageEventId, err)
+				}
+				continue
+			}
+			if err := emit(old.event); err != nil {
+				return fmt.Errorf("step %d: replay: %w", step, err)
+			}
+			if !live {
+				old.expires = now.Add(retention)
+			}
+			continue
+		}
+		e := infraEvent(fmt.Sprintf("e%d", step), &meshv1.InfraUsage{
+			CpuMs: rng.Uint64N(1000), MemoryMibSec: rng.Uint64N(1000), WallSec: rng.Uint64N(1000), EgressBytes: rng.Uint64N(1000),
+			PoolClass: []string{"small", "", "other"}[rng.IntN(3)],
+		})
+		tenant := []string{"t1", "t2", ""}[rng.IntN(3)]
+		e.Subjects = []*meshv1.Subject{{Kind: "zone", Id: "coder"}}
+		if tenant != "" {
+			e.Subjects = append(e.Subjects, &meshv1.Subject{Kind: "tenant", Id: tenant})
+		}
+		e.ActivationId = fmt.Sprintf("run%d", rng.IntN(2))
+		if err := emit(e); err != nil {
+			return fmt.Errorf("step %d: %w", step, err)
+		}
+		events = append(events, &sent{e, now.Add(retention)})
+		key, u := tenant+"/"+e.ActivationId, e.GetInfra()
+		m := want[key]
+		want[key] = totals{max(m.cpu, u.CpuMs), max(m.memory, u.MemoryMibSec), max(m.wall, u.WallSec), max(m.egress, u.EgressBytes)}
+	}
+	got := make(map[string]totals)
+	for _, o := range *out {
+		tenant := ""
+		if len(o.Subjects) == 2 {
+			tenant = o.Subjects[1].Id
+		}
+		key := tenant + "/" + o.ActivationID
+		m := got[key]
+		got[key] = totals{m.cpu + o.CPUDeltaMS, m.memory + o.MemoryMiBSecDelta, m.wall + o.WallSecDelta, m.egress + o.EgressBytesDelta}
+	}
+	if !maps.Equal(got, want) {
+		return fmt.Errorf("deltas %+v, want %+v", got, want)
+	}
+	var cpu, counted float64
+	for _, m := range want {
+		cpu += float64(m.cpu)
+	}
+	for _, class := range []string{"small", poolUnspecified, poolUnknown} {
+		counted += testutil.ToFloat64(b.metrics.infraCPU.WithLabelValues(class))
+	}
+	if counted != cpu {
+		return fmt.Errorf("counters have %v CPU ms, want %v", counted, cpu)
+	}
+	return nil
+}
+
+func TestInfraStatefulRollup(t *testing.T) {
+	first := bridgeFuzzEnv(t, "MESH_BRIDGE_FUZZ_SEED", 1)
+	for seed := first; seed < first+bridgeFuzzEnv(t, "MESH_BRIDGE_FUZZ_SEEDS", 100); seed++ {
+		f := setup(t)
+		if err := fuzzInfra(f.ctx, f.bridge, &f.out, seed); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+	}
+}
+
+func TestPostgresInfraStatefulRollup(t *testing.T) {
+	f, _, replica := postgresFixture(t)
+	if err := fuzzInfra(f.ctx, replica(), &f.out, bridgeFuzzEnv(t, "MESH_BRIDGE_FUZZ_SEED", 1)); err != nil {
+		t.Fatal(err)
 	}
 }

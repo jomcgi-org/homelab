@@ -11,6 +11,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -355,9 +356,8 @@ func TestUsage(t *testing.T) {
 			}
 		}
 	}
-	var maximum uint64
-	if _, err := f.store.read("cpu", "uid1/run1", &maximum); err != nil || total != 97 || maximum != 70 {
-		t.Fatalf("CPU = %d, maximum = %d, err = %v", total, maximum, err)
+	if got := f.rollup(t, "t1/uid1/run1"); total != 97 || got.CPUMs != 70 {
+		t.Fatalf("CPU = %d, rollup = %+v", total, got)
 	}
 	for _, pii := range []string{"email@example.test", "two words", "192.0.2.1"} {
 		e := proto.CloneOf(turn)
@@ -368,6 +368,325 @@ func TestUsage(t *testing.T) {
 		if strings.Contains(err.Error(), pii) || len(f.out) != 6 {
 			t.Fatal("invalid batch reached the sink or disclosed PII")
 		}
+	}
+}
+
+func (f *fixture) rollup(t *testing.T, key string) infraRollup {
+	t.Helper()
+	var got infraRollup
+	if ok, err := f.store.read("infra", key, &got); err != nil || !ok {
+		t.Fatalf("infra record %s: %v, %v", key, ok, err)
+	}
+	return got
+}
+
+func infraEvent(id string, u *meshv1.InfraUsage) *meshv1.UsageEvent {
+	e := tokens(id)
+	e.Kind = &meshv1.UsageEvent_Infra{Infra: u}
+	return e
+}
+
+func (f *fixture) emit(t *testing.T, events ...*meshv1.UsageEvent) {
+	t.Helper()
+	_, err := f.EmitUsage(f.ctx, &meshv1.EmitUsageRequest{UsageEvents: events})
+	code(t, err, codes.OK)
+}
+
+func TestInfraRollup(t *testing.T) {
+	f := setup(t)
+	type deltas struct{ cpu, memory, wall, egress uint64 }
+	for i, step := range []struct {
+		usage *meshv1.InfraUsage
+		want  deltas
+		// The snapshot size follows the wall clock of the samples.
+		snapshot uint64
+	}{
+		{&meshv1.InfraUsage{CpuMs: 50, MemoryMibSec: 100, WallSec: 10, EgressBytes: 1000, SnapshotMib: 7}, deltas{50, 100, 10, 1000}, 7},
+		// A late sample adds nothing, and its snapshot size is old.
+		{&meshv1.InfraUsage{CpuMs: 20, MemoryMibSec: 40, WallSec: 4, EgressBytes: 300, SnapshotMib: 9}, deltas{}, 7},
+		// Each counter has its own maximum.
+		{&meshv1.InfraUsage{CpuMs: 70, MemoryMibSec: 90, WallSec: 12, EgressBytes: 1001, SnapshotMib: 3}, deltas{20, 0, 2, 1}, 3},
+		{&meshv1.InfraUsage{CpuMs: 71, MemoryMibSec: 130, WallSec: 12, EgressBytes: 1001, SnapshotMib: 4}, deltas{1, 30, 0, 0}, 4},
+		// Equal wall time takes the max snapshot so late replays cannot revert it.
+		{&meshv1.InfraUsage{CpuMs: 71, MemoryMibSec: 130, WallSec: 12, EgressBytes: 1001, SnapshotMib: 2}, deltas{}, 4},
+	} {
+		e := infraEvent(fmt.Sprintf("s%d", i), step.usage)
+		f.emit(t, e)
+		// An identical replay is acknowledged and reaches no sink.
+		f.emit(t, e)
+		if len(f.out) != i+1 {
+			t.Fatalf("step %d: %d events", i, len(f.out))
+		}
+		o := f.out[i]
+		if got := (deltas{o.CPUDeltaMS, o.MemoryMiBSecDelta, o.WallSecDelta, o.EgressBytesDelta}); got != step.want {
+			t.Errorf("step %d: deltas %+v, want %+v", i, got, step.want)
+		}
+		if got := f.rollup(t, "t1/uid1/run1").SnapshotMiB; got != step.snapshot {
+			t.Errorf("step %d: snapshot %d, want %d", i, got, step.snapshot)
+		}
+	}
+	want := infraRollup{CPUMs: 71, MemoryMiBSec: 130, WallSec: 12, EgressBytes: 1001, SnapshotMiB: 4}
+	if got := f.rollup(t, "t1/uid1/run1"); got != want {
+		t.Fatalf("rollup = %+v, want %+v", got, want)
+	}
+	// The same event ID with other usage rolls back the whole batch.
+	_, err := f.EmitUsage(f.ctx, &meshv1.EmitUsageRequest{UsageEvents: []*meshv1.UsageEvent{
+		infraEvent("new", &meshv1.InfraUsage{CpuMs: 500}), infraEvent("s0", &meshv1.InfraUsage{CpuMs: 51}),
+	}})
+	code(t, err, codes.AlreadyExists)
+	if got := f.rollup(t, "t1/uid1/run1"); got != want || len(f.out) != 5 {
+		t.Fatalf("a conflict changed the rollup to %+v", got)
+	}
+}
+
+func TestInfraRollupTenants(t *testing.T) {
+	f := setup(t)
+	for i, tenant := range []string{"t1", "t2", ""} {
+		e := infraEvent(fmt.Sprintf("e%d", i), &meshv1.InfraUsage{CpuMs: 50 - uint64(i)})
+		e.Subjects = []*meshv1.Subject{{Kind: "zone", Id: "coder"}}
+		if tenant != "" {
+			e.Subjects = append(e.Subjects, &meshv1.Subject{Kind: "tenant", Id: tenant})
+		}
+		f.emit(t, e)
+		if got := f.out[i].CPUDeltaMS; got != e.GetInfra().CpuMs {
+			t.Errorf("tenant %q: delta %d, want %d", tenant, got, e.GetInfra().CpuMs)
+		}
+	}
+	for key, cpu := range map[string]uint64{"t1/uid1/run1": 50, "t2/uid1/run1": 49, "uid1/run1": 48} {
+		if got := f.rollup(t, key).CPUMs; got != cpu {
+			t.Errorf("%s = %d, want %d", key, got, cpu)
+		}
+	}
+	// Two tenants name no single owner.
+	e := infraEvent("two", &meshv1.InfraUsage{CpuMs: 1})
+	e.Subjects = append(e.Subjects, &meshv1.Subject{Kind: "tenant", Id: "t2"})
+	_, err := f.EmitUsage(f.ctx, &meshv1.EmitUsageRequest{UsageEvents: []*meshv1.UsageEvent{e}})
+	code(t, err, codes.InvalidArgument)
+}
+
+// Older replicas left unqualified CPU maxima only. Reconcile against them only
+// for unqualified events (never crossing tenant boundaries), and keep checking
+// on every write in case a mixed-version replica advances the legacy key.
+func TestInfraRollupSeedsLegacyCPU(t *testing.T) {
+	f := setup(t)
+	legacy := func(cpu uint64) {
+		code(t, f.store.update(f.ctx, func(tx ledgerTx) error {
+			return tx.write("cpu", "uid1/run1", cpu, time.Now().Add(retention), nil)
+		}), codes.OK)
+	}
+	legacy(40)
+	// Tenant-qualified events must never be suppressed by an unqualified legacy record.
+	for i, tenant := range []string{"t1", "t2"} {
+		e := infraEvent(fmt.Sprintf("tenant-%d", i), &meshv1.InfraUsage{CpuMs: 30, WallSec: 5})
+		e.Subjects = []*meshv1.Subject{{Kind: "tenant", Id: tenant}, {Kind: "zone", Id: "coder"}}
+		f.emit(t, e)
+		if got := f.out[len(f.out)-1].CPUDeltaMS; got != 30 {
+			t.Errorf("tenant %s: sample 30 has delta %d, want 30", tenant, got)
+		}
+	}
+	// Unqualified events reconcile against the legacy CPU record, including if
+	// an older replica later raises it from 55 to 70.
+	unqualified := []*meshv1.Subject{{Kind: "zone", Id: "coder"}}
+	for i, step := range []struct{ legacyAfter, cpu, delta uint64 }{
+		{0, 30, 0},
+		{70, 55, 15},
+		{0, 80, 10},
+	} {
+		e := infraEvent(fmt.Sprintf("unqual-%d", i), &meshv1.InfraUsage{CpuMs: step.cpu, WallSec: 5})
+		e.Subjects = unqualified
+		f.emit(t, e)
+		if got := f.out[len(f.out)-1].CPUDeltaMS; got != step.delta {
+			t.Errorf("unqualified: sample %d has delta %d, want %d", step.cpu, got, step.delta)
+		}
+		var dual uint64
+		if ok, err := f.store.read("cpu", "uid1/run1", &dual); err != nil || !ok || dual < step.cpu {
+			t.Errorf("unqualified: dual-written legacy cpu = %d (ok=%v, err=%v), want >= %d", dual, ok, err, step.cpu)
+		}
+		if step.legacyAfter > 0 {
+			legacy(step.legacyAfter)
+		}
+	}
+	if got := f.rollup(t, "uid1/run1"); got.CPUMs != 80 || got.WallSec != 5 {
+		t.Errorf("uid1/run1 = %+v", got)
+	}
+}
+
+// The event record goes away after one day. A replay after that must not count
+// the usage again, and each sample extends the life of the rollup.
+func TestInfraRollupRetention(t *testing.T) {
+	f := setup(t)
+	start := time.Now()
+	at := func(age time.Duration) {
+		t.Helper()
+		f.now = func() time.Time { return start.Add(age) }
+		code(t, f.sweep(f.ctx), codes.OK)
+	}
+	f.emit(t, infraEvent("e", &meshv1.InfraUsage{CpuMs: 50}))
+	for i, step := range []struct {
+		age   time.Duration
+		delta uint64
+	}{
+		{retention + time.Hour, 0},
+		{infraRetention, 0},
+		{2*infraRetention - time.Hour, 0},
+		// The activation had no sample for the whole retention.
+		{3 * infraRetention, 50},
+	} {
+		at(step.age)
+		f.emit(t, infraEvent("e", &meshv1.InfraUsage{CpuMs: 50}))
+		if len(f.out) != i+2 || f.out[i+1].CPUDeltaMS != step.delta {
+			t.Fatalf("replay after %s = %+v", step.age, f.out)
+		}
+	}
+}
+
+func TestInfraCallers(t *testing.T) {
+	config := func(infra string) tokenReviewConfig {
+		return tokenReviewConfig{
+			url: "https://kube.example", audience: "meter", namespace: "mesh", serviceAccount: "mesh",
+			brokerCallers: "b/two", budgetCallers: "c/apply", infraCallers: infra, client: http.DefaultClient,
+		}
+	}
+	v, err := newKubeTokenReviewVerifier(config("d/one,d/two"))
+	if err != nil || !slices.Equal(v.infra, []string{"system:serviceaccount:d:one", "system:serviceaccount:d:two"}) {
+		t.Fatalf("infra callers: %+v, %v", v, err)
+	}
+	if v, err := newKubeTokenReviewVerifier(config("")); err != nil || v.infra != nil {
+		t.Fatalf("no infra callers: %+v, %v", v, err)
+	}
+	for _, bad := range []string{"d/one,", "d", "d/*", "d/one, d/two"} {
+		if v, err := newKubeTokenReviewVerifier(config(bad)); err == nil {
+			t.Errorf("accepted infra callers %q as %+v", bad, v.infra)
+		}
+	}
+	for infra, other := range map[string]string{"mesh/mesh": "broker", "d/one,b/two": "broker", "c/apply": "budget"} {
+		if _, err := newKubeTokenReviewVerifier(config(infra)); err == nil || !strings.Contains(err.Error(), "both the "+other+" and the infra role") {
+			t.Errorf("infra callers %q: %v", infra, err)
+		}
+	}
+	// serve must refuse the overlap before it opens a listener or a database.
+	var o options
+	fs := flag.NewFlagSet("meter", flag.ContinueOnError)
+	o.flags(fs)
+	if err := fs.Parse([]string{
+		"--allow-insecure-local", "--dsn=invalid", "--jwks-url=http://127.0.0.1/keys", "--kube-tokenreview-url=https://kube.example",
+		"--token-audience=meter", "--broker-callers=a/one", "--infra-callers=a/one",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := serve(t.Context(), o); err == nil || !strings.Contains(err.Error(), "infra role") {
+		t.Errorf("serve = %v", err)
+	}
+	for _, bad := range []string{"small,b ad", "unknown", "small,unspecified"} {
+		o.infraCallers, o.infraPoolClasses = "", bad
+		if err := serve(t.Context(), o); err == nil || !strings.Contains(err.Error(), "--infra-pool-classes") {
+			t.Errorf("serve(%q) = %v", bad, err)
+		}
+	}
+}
+
+func TestInfraCallerIsolation(t *testing.T) {
+	const audience = "session-mesh-meter"
+	review := func(change func(status, user map[string]any)) map[string]any {
+		user := map[string]any{
+			"username": "system:serviceaccount:metering:collector",
+			"extra":    map[string][]string{"authentication.kubernetes.io/pod-name": {"collector-0"}},
+		}
+		status := map[string]any{"authenticated": true, "audiences": []string{audience}, "user": user}
+		change(status, user)
+		return map[string]any{"status": status}
+	}
+	reviews := map[string]map[string]any{
+		"infra":           review(func(_, _ map[string]any) {}),
+		"unauthenticated": review(func(s, _ map[string]any) { s["authenticated"] = false }),
+		"no-audience":     review(func(s, _ map[string]any) { delete(s, "audiences") }),
+		"other-audience":  review(func(s, _ map[string]any) { s["audiences"] = []string{"other"} }),
+		"status-error":    review(func(s, _ map[string]any) { s["error"] = "token expired" }),
+		"unbound":         review(func(_, u map[string]any) { delete(u, "extra") }),
+		"other-account":   review(func(_, u map[string]any) { u["username"] = "system:serviceaccount:metering:default" }),
+	}
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Spec struct{ Token string }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad", http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(reviews[req.Spec.Token])
+	}))
+	defer ts.Close()
+	verifier, err := newKubeTokenReviewVerifier(tokenReviewConfig{
+		url: ts.URL, audience: audience, namespace: "session-mesh", serviceAccount: "session-mesh",
+		budgetCallers: "factory/apply", infraCallers: "metering/collector", client: ts.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := setup(t)
+	open := f.begin(t)
+	f.auth = callers{pod: verifier}
+	as := func(token string) context.Context {
+		md, _ := metadata.FromIncomingContext(f.ctx)
+		md.Set("authorization", "Bearer "+token)
+		return metadata.NewIncomingContext(t.Context(), md)
+	}
+	emit := func(token string, events ...*meshv1.UsageEvent) error {
+		_, err := f.EmitUsage(as(token), &meshv1.EmitUsageRequest{UsageEvents: events})
+		return err
+	}
+	sample := infraEvent("sample", &meshv1.InfraUsage{CpuMs: 5})
+	for token := range reviews {
+		if token != "infra" {
+			code(t, emit(token, sample), codes.Unauthenticated)
+		}
+	}
+	if p, err := verifier.verifyPodToken(t.Context(), "infra"); err != nil || p != (principal{role: "infra", holder: "collector-0"}) {
+		t.Fatalf("infra caller = %+v, %v", p, err)
+	}
+
+	turn := tokens("turn")
+	turn.Kind = &meshv1.UsageEvent_Turn{Turn: &meshv1.TurnUsage{Turns: 1}}
+	own := request()
+	own.RequestId, own.HolderId = "own", "collector-0"
+	unknown := proto.CloneOf(open)
+	unknown.ReservationId = "unknown"
+	records := maps.Clone(f.store.records)
+	for name, call := range map[string]func(context.Context) error{
+		"Reserve":         func(ctx context.Context) error { _, err := f.Reserve(ctx, own); return err },
+		"Reserve invalid": func(ctx context.Context) error { _, err := f.Reserve(ctx, &meshv1.ReserveRequest{}); return err },
+		"Settle":          func(ctx context.Context) error { _, err := f.Settle(ctx, open); return err },
+		// The answer must not tell which reservations exist.
+		"Settle unknown": func(ctx context.Context) error { _, err := f.Settle(ctx, unknown); return err },
+		"Settle invalid": func(ctx context.Context) error { _, err := f.Settle(ctx, &meshv1.SettleRequest{}); return err },
+		"Allocate": func(ctx context.Context) error {
+			_, err := f.Allocate(ctx, allocate("r", testPool, featureA, 1))
+			return err
+		},
+		"Transfer": func(ctx context.Context) error {
+			_, err := f.Transfer(ctx, transfer("r", testPool, featureA, 1))
+			return err
+		},
+		"Reclaim": func(ctx context.Context) error { _, err := f.Reclaim(ctx, reclaim("r", featureA)); return err },
+		"GetBalance": func(ctx context.Context) error {
+			_, err := f.GetBalance(ctx, &meshv1.GetBalanceRequest{Path: testPool})
+			return err
+		},
+		"Tokens": func(context.Context) error { return emit("infra", tokens("t")) },
+		"Turn":   func(context.Context) error { return emit("infra", turn) },
+		// One other event refuses the whole batch.
+		"mixed": func(context.Context) error { return emit("infra", sample, turn) },
+	} {
+		if err := call(as("infra")); status.Code(err) != codes.PermissionDenied {
+			t.Errorf("%s = %v", name, err)
+		}
+	}
+	if len(f.out) != 0 || !maps.EqualFunc(records, f.store.records, func(a, b memoryRecord) bool { return bytes.Equal(a.body, b.body) }) {
+		t.Fatal("a refused call changed the ledger")
+	}
+	code(t, emit("infra", sample), codes.OK)
+	if len(f.out) != 1 || f.out[0].CPUDeltaMS != 5 {
+		t.Fatalf("usage = %+v", f.out)
 	}
 }
 
@@ -701,7 +1020,13 @@ func TestRevocationAndRetention(t *testing.T) {
 	code(t, err, codes.OK)
 	f.now = func() time.Time { return time.Now().Add(retention + time.Hour) }
 	code(t, f.sweep(f.ctx), codes.OK)
-	if f.verifier.invalidated("j1") || len(f.store.records) != 0 {
+	// Only the rollup outlives the event, so that a late sample counts once.
+	if _, ok := f.store.records["infra/t1/uid1/run1"]; f.verifier.invalidated("j1") || !ok || len(f.store.records) != 1 {
+		t.Fatalf("retained records %v", slices.Collect(maps.Keys(f.store.records)))
+	}
+	f.now = func() time.Time { return time.Now().Add(infraRetention + time.Hour) }
+	code(t, f.sweep(f.ctx), codes.OK)
+	if len(f.store.records) != 0 {
 		t.Fatalf("retained %d expired records", len(f.store.records))
 	}
 }

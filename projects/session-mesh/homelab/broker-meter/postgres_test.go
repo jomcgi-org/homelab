@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -184,6 +185,62 @@ func TestPostgresReplayPendingUsage(t *testing.T) {
 	pending(0)
 	if len(f.out) != 2 || f.out[0].UsageEventID != "infra" || f.out[0].CPUDeltaMS != 22 || f.out[1].UsageEventID != "usage" || f.out[1].Tokens.GetOutputTokens() != 12 {
 		t.Fatalf("replay=%+v", f.out)
+	}
+}
+
+func TestPostgresInfraRollup(t *testing.T) {
+	f, db, replica := postgresFixture(t)
+	if _, err := db.Exec(`INSERT INTO factory_v2.mesh_meter_records(kind,id,body,retain_until)
+ VALUES('cpu','uid1/run1','40',now()+interval '1 day')`); err != nil {
+		t.Fatal(err)
+	}
+	// jsonb must keep each bit of a counter above the int64 range.
+	const egress = 1<<63 + 1
+	for i, u := range []*meshv1.InfraUsage{
+		{CpuMs: 55, MemoryMibSec: 9, WallSec: 3, EgressBytes: egress, SnapshotMib: 2},
+		{CpuMs: 30, MemoryMibSec: 12, WallSec: 2, EgressBytes: egress + 1},
+	} {
+		q := &meshv1.EmitUsageRequest{UsageEvents: []*meshv1.UsageEvent{infraEvent([]string{"a", "b"}[i], u)}}
+		for range 2 {
+			_, err := replica().EmitUsage(f.ctx, q)
+			code(t, err, codes.OK)
+		}
+	}
+	// An unqualified legacy CPU row must not suppress tenant-qualified events.
+	if len(f.out) != 2 || f.out[0].CPUDeltaMS != 55 || f.out[0].EgressBytesDelta != egress ||
+		f.out[1].CPUDeltaMS != 0 || f.out[1].MemoryMiBSecDelta != 3 || f.out[1].WallSecDelta != 0 || f.out[1].EgressBytesDelta != 1 {
+		t.Fatalf("usage = %+v", f.out)
+	}
+	// An unqualified event reconciles against the legacy CPU row (40 -> 50 = delta 10)
+	// and dual-writes the legacy CPU row so older replicas see 50.
+	unqual := infraEvent("unqual", &meshv1.InfraUsage{CpuMs: 50, WallSec: 1})
+	unqual.Subjects = []*meshv1.Subject{{Kind: "zone", Id: "coder"}}
+	_, err := replica().EmitUsage(f.ctx, &meshv1.EmitUsageRequest{UsageEvents: []*meshv1.UsageEvent{unqual}})
+	code(t, err, codes.OK)
+	if len(f.out) != 3 || f.out[2].CPUDeltaMS != 10 {
+		t.Fatalf("unqualified usage = %+v", f.out)
+	}
+	var legacyCPU uint64
+	if err := db.QueryRow(`SELECT body::text FROM factory_v2.mesh_meter_records
+ WHERE kind='cpu' AND id='uid1/run1'`).Scan(&legacyCPU); err != nil || legacyCPU != 50 {
+		t.Fatalf("dual-written legacy cpu = %d, %v", legacyCPU, err)
+	}
+	var body string
+	var days float64
+	if err := db.QueryRow(`SELECT body::text, extract(epoch FROM retain_until-now())/86400 FROM factory_v2.mesh_meter_records
+ WHERE kind='infra' AND id='t1/uid1/run1'`).Scan(&body, &days); err != nil {
+		t.Fatal(err)
+	}
+	var got infraRollup
+	if err := json.Unmarshal([]byte(body), &got); err != nil || days < 29.9 || days > 30.1 ||
+		got != (infraRollup{CPUMs: 55, MemoryMiBSec: 12, WallSec: 3, EgressBytes: egress + 1, SnapshotMiB: 2}) {
+		t.Fatalf("rollup = %s for %v days, %v", body, days, err)
+	}
+	// Infra usage is observability only (MESH-10).
+	var used int64
+	if err := db.QueryRow(`SELECT (SELECT sum(used) FROM factory_v2.mesh_meter_accounts)
+ + (SELECT sum(reserved_spend_micros+settled_spend_micros) FROM factory_v2.turn_grant)`).Scan(&used); err != nil || used != 0 {
+		t.Fatalf("infra usage charged %d, %v", used, err)
 	}
 }
 

@@ -28,7 +28,8 @@ import (
 type options struct {
 	listen, dsn, keys, jwksFile, atespace, token, holder, authFile, cert, key string
 	tokenReviewURL, kubeCA, kubeBearerFile, tokenAudience, brokerNS, brokerSA string
-	brokerCallers, budgetCallers, metricsListen, accountOnlyAtespaces         string
+	brokerCallers, budgetCallers, infraCallers                                string
+	metricsListen, accountOnlyAtespaces, infraPoolClasses                     string
 	local                                                                     bool
 }
 
@@ -52,6 +53,8 @@ func (o *options) flags(fs *flag.FlagSet) {
 	fs.StringVar(&o.brokerSA, "broker-service-account", "", "expected ServiceAccount name for projected broker tokens")
 	fs.StringVar(&o.brokerCallers, "broker-callers", "", "additional namespace/serviceaccount pairs for projected broker tokens, comma separated")
 	fs.StringVar(&o.budgetCallers, "budget-callers", "", "namespace/serviceaccount pairs that may move budget between envelopes, comma separated")
+	fs.StringVar(&o.infraCallers, "infra-callers", "", "namespace/serviceaccount pairs that may only emit infra usage, comma separated")
+	fs.StringVar(&o.infraPoolClasses, "infra-pool-classes", "", "pool classes that the infra metrics name in their pool_class label, comma separated")
 	fs.StringVar(&o.cert, "tls-cert", "", "server certificate chain")
 	fs.StringVar(&o.key, "tls-key", "", "server private key")
 	fs.BoolVar(&o.local, "allow-insecure-local", false, "allow plaintext loopback development RPCs with caller authentication")
@@ -76,16 +79,16 @@ func main() {
 	}
 }
 
-// atespaceList refuses an empty or malformed item, so a typing error cannot
-// change which atespaces need a turn grant.
-func atespaceList(list string) ([]string, error) {
+// opaqueList refuses an empty or malformed item, so a typing error cannot
+// change which atespaces need a turn grant or add an unsafe metric label.
+func opaqueList(flag, list string) ([]string, error) {
 	if list == "" {
 		return nil, nil
 	}
 	items := strings.Split(list, ",")
 	for _, item := range items {
 		if !opaque(item) {
-			return nil, fmt.Errorf("invalid --account-only-atespaces item %q", item)
+			return nil, fmt.Errorf("invalid --%s item %q", flag, item)
 		}
 	}
 	return items, nil
@@ -95,9 +98,18 @@ func serve(ctx context.Context, o options) error {
 	if o.dsn == "" {
 		return errors.New("missing --dsn or FACTORY_V2_DSN")
 	}
-	accountOnly, err := atespaceList(o.accountOnlyAtespaces)
+	accountOnly, err := opaqueList("account-only-atespaces", o.accountOnlyAtespaces)
 	if err != nil {
 		return err
+	}
+	poolClasses, err := opaqueList("infra-pool-classes", o.infraPoolClasses)
+	if err != nil {
+		return err
+	}
+	for _, class := range poolClasses {
+		if class == poolUnknown || class == poolUnspecified {
+			return fmt.Errorf("reserved --infra-pool-classes item %q", class)
+		}
 	}
 	var verifier *chargeVerifier
 	switch {
@@ -140,6 +152,7 @@ func serve(ctx context.Context, o options) error {
 			serviceAccount: o.brokerSA,
 			brokerCallers:  o.brokerCallers,
 			budgetCallers:  o.budgetCallers,
+			infraCallers:   o.infraCallers,
 		})
 		if err != nil {
 			return err
@@ -174,6 +187,7 @@ func serve(ctx context.Context, o options) error {
 	meter := newBridge(ledger, verifier, o.atespace, nil)
 	meter.auth = auth
 	meter.accountOnly = accountOnly
+	meter.metrics = newMeterMetrics(poolClasses...)
 	if err := meter.sweep(ctx); err != nil {
 		return err
 	}

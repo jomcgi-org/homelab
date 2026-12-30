@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path"
+	"slices"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -15,7 +16,13 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const scrapeTimeout = 3 * time.Second
+const (
+	scrapeTimeout = 3 * time.Second
+	// The pool_class labels of samples that name no class, or one that is not in
+	// --infra-pool-classes.
+	poolUnspecified = "unspecified"
+	poolUnknown     = "unknown"
+)
 
 // meterMetrics holds the counters of this process. No label names an actor, a
 // request, a reservation or a token.
@@ -25,10 +32,25 @@ type meterMetrics struct {
 	tokens       *prometheus.CounterVec
 	refills      prometheus.Counter
 	scrapeErrors prometheus.Counter
+
+	poolClasses                                   []string
+	infraCPU, infraMemory, infraWall, infraEgress *prometheus.CounterVec
 }
 
-func newMeterMetrics() *meterMetrics {
+// newMeterMetrics takes the values that the pool_class label may have (MESH-11).
+func newMeterMetrics(poolClasses ...string) *meterMetrics {
+	infra := func(name, help string) *prometheus.CounterVec {
+		return prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "broker_meter_infra_" + name + "_total",
+			Help: help + " in committed infra usage events by pool class.",
+		}, []string{"pool_class"})
+	}
 	m := &meterMetrics{
+		poolClasses: poolClasses,
+		infraCPU:    infra("cpu_ms", "CPU milliseconds"),
+		infraMemory: infra("memory_mib_seconds", "Memory in MiB-seconds"),
+		infraWall:   infra("wall_seconds", "Wall-clock seconds"),
+		infraEgress: infra("egress_bytes", "Egress bytes"),
 		rpcs: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "broker_meter_rpc_requests_total",
 			Help: "Meter RPCs by method and gRPC status code.",
@@ -60,7 +82,27 @@ func newMeterMetrics() *meterMetrics {
 	for _, r := range refusals {
 		m.refusals.WithLabelValues(string(r))
 	}
+	for _, class := range append([]string{poolUnspecified, poolUnknown}, poolClasses...) {
+		m.addInfra(class, UsageEnvelope{})
+	}
 	return m
+}
+
+func (m *meterMetrics) addInfra(class string, e UsageEnvelope) {
+	m.infraCPU.WithLabelValues(class).Add(float64(e.CPUDeltaMS))
+	m.infraMemory.WithLabelValues(class).Add(float64(e.MemoryMiBSecDelta))
+	m.infraWall.WithLabelValues(class).Add(float64(e.WallSecDelta))
+	m.infraEgress.WithLabelValues(class).Add(float64(e.EgressBytesDelta))
+}
+
+func (m *meterMetrics) poolClass(class string) string {
+	switch {
+	case class == "":
+		return poolUnspecified
+	case slices.Contains(m.poolClasses, class):
+		return class
+	}
+	return poolUnknown
 }
 
 func (m *meterMetrics) countRPC(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
@@ -87,9 +129,20 @@ func (m *meterMetrics) countTokens(events []UsageEnvelope) {
 	}
 }
 
+// countInfra takes events that the ledger committed. A replayed event is not
+// among them. Each event adds only its increase over the activation's maxima.
+func (m *meterMetrics) countInfra(events []UsageEnvelope) {
+	for _, e := range events {
+		if e.Infra != nil {
+			m.addInfra(m.poolClass(e.Infra.PoolClass), e)
+		}
+	}
+}
+
 func (m *meterMetrics) handler(store LedgerStore) http.Handler {
 	reg := prometheus.NewRegistry()
-	reg.MustRegister(m.rpcs, m.refusals, m.tokens, m.refills, m.scrapeErrors, ledgerCollector{store, m.scrapeErrors})
+	reg.MustRegister(m.rpcs, m.refusals, m.tokens, m.refills, m.scrapeErrors,
+		m.infraCPU, m.infraMemory, m.infraWall, m.infraEgress, ledgerCollector{store, m.scrapeErrors})
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
