@@ -2187,6 +2187,10 @@ def test_the_prompt_explains_the_live_apps() -> None:
         "LiveApp.presence.watch(fn)",
         "Share the https:// url that the tool returned, and never invent one",
         "Show state with textContent, never with innerHTML",
+        "Make each app interactive and shared, not a flat static page",
+        "Structure the page with Survey Kit classes:",
+        "Store each viewer's posts, votes or picks under their own keys",
+        "Briefly say what people can do together on the page",
     ):
         assert phrase in prompt, phrase
 

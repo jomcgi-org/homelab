@@ -17,7 +17,7 @@ flowchart LR
   SP -- "S3, one object for each actor" --> GA[("Garage live-app-state")]
 ```
 
-The path through `live-app-state` is `staged off`: the actor templates do not set `LIVE_APP_STATE_URL` yet, so the server uses `state.db` in its sandbox.
+`live-app-r5` and `bosun-app-r2` set `LIVE_APP_STATE_URL` so new actors flush state to `live-app-state` in Garage; actors started on older templates keep using local `state.db`.
 
 | Component | Role | Code | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- |
@@ -183,7 +183,7 @@ sequenceDiagram
 
 | Direction | Implementation | State |
 | --- | --- | --- |
-| Keep the state outside the sandbox | `live-app-state` on the cluster, and `LIVE_APP_STATE_URL` in the actor templates ([HOME-2835](https://factory-plan.jomcgi.dev/factory/issue/HOME-2835)) | `staged off` |
+| Keep the state outside the sandbox | `live-app-state` on the cluster, and `LIVE_APP_STATE_URL` in `live-app-r5` and `bosun-app-r2` ([HOME-2835](https://factory-plan.jomcgi.dev/factory/issue/HOME-2835)) | `live` |
 | Wake an actor when the pool has no free worker | `ate-bridge` exports `pending` demand on `:9090` and retries `ResumeActor` up to 90 s; `live-apps` scales from `minReplicas: 0` | `live` |
 | Create an actor for a user | `https://mesh-auth.jomcgi.dev/.mesh/launch` calls `ProvisionerService/EnsureActor` for authorized `launch_zones` (`coder`) and redirects to `https://a-<32hex>.jomcgi.app/.mesh/login` | `live` |
 | Bill each model call to the user who made it | `x-mesh-charge-handle` exchange in `session-mesh`, `broker-meter` and `roam-broker` | `live` |
