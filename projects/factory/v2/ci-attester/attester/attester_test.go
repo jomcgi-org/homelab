@@ -396,6 +396,8 @@ type world struct {
 	puts     []Attestation
 	putCode  int
 	record   *Attestation
+	inExec   chan struct{}
+	holdExec chan struct{}
 }
 
 const passed = `{"type":"status","message":"fork"}
@@ -413,6 +415,17 @@ func newWorld(t *testing.T) *world {
 		return srv.URL
 	}
 	sessions := serve(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete {
+			if w.inExec != nil {
+				select {
+				case w.inExec <- struct{}{}:
+				default:
+				}
+			}
+			if w.holdExec != nil {
+				<-w.holdExec
+			}
+		}
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		w.headers = append(w.headers, r.Header.Clone())
@@ -679,25 +692,39 @@ func TestRefusedRequestsRunNothing(t *testing.T) {
 
 func TestOneRunAtATime(t *testing.T) {
 	w := newWorld(t)
+	w.inExec = make(chan struct{}, 1)
+	w.holdExec = make(chan struct{})
 	want, bundle := w.candidate()
-	w.mu.Lock() // The first run waits in a fake.
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		w.post(want, bundle, nil)
 	}()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	for busy := false; !busy; {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, w.url+"/internal/v1/attest", nil)
-		req.Header.Set("Authorization", "Bearer caller")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		busy = resp.StatusCode == http.StatusTooManyRequests
+	defer func() {
+		close(w.holdExec)
+		<-done
+	}()
+	select {
+	case <-w.inExec:
+	case <-done:
+		t.Fatal("first run ended before reaching the session server")
+	case <-time.After(30 * time.Second):
+		t.Fatal("timed out waiting for first run to reach the session server")
 	}
-	w.mu.Unlock()
-	<-done
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.url+"/internal/v1/attest", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer caller")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("second run got HTTP %d, want %d", resp.StatusCode, http.StatusTooManyRequests)
+	}
 }
