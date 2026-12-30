@@ -322,12 +322,15 @@ orphanAtespaces:
 
 func TestIntsecConfigIsolationValidation(t *testing.T) {
 	cfg := roles.Config{
-		Role:                   roles.RoleIntsecApply,
-		TemporalAddress:        "temporal-server.factory.svc:7233",
-		ArtifactsURL:           "http://factory-artifacts-intsec.factory.svc:8080",
-		ItsaplanURL:            "http://factory-itsaplan-api.factory.svc:3000",
-		IntsecItsaplanKeyFile:  "/var/run/secrets/itsaplan/apiKey",
-		HomeFixItsaplanKeyFile: "/var/run/secrets/itsaplan-fix/apiKey",
+		Role:                      roles.RoleIntsecApply,
+		TemporalAddress:           "temporal-server.factory.svc:7233",
+		ArtifactsURL:              "http://factory-artifacts-intsec.factory.svc:8080",
+		ItsaplanURL:               "http://factory-itsaplan-api.factory.svc:3000",
+		IntsecItsaplanKeyFile:     "/var/run/secrets/itsaplan/apiKey",
+		HomeFixItsaplanKeyFile:    "/var/run/secrets/itsaplan-fix/apiKey",
+		IntsecSyncItsaplanKeyFile: "/var/run/secrets/itsaplan-sync/apiKey",
+		DependabotReadTokenFile:   "/var/run/secrets/dependabot-read/token",
+		DependabotTriageTokenFile: "/var/run/secrets/dependabot-triage/token",
 	}
 	if err := cfg.NormalizeAndValidate(); err != nil {
 		t.Fatalf("NormalizeAndValidate valid intsec-apply: %v", err)
@@ -368,6 +371,67 @@ func TestIntsecConfigIsolationValidation(t *testing.T) {
 	sameKey.HomeFixAgentKey = sameKey.IntsecAgentKey
 	if err := sameKey.NormalizeAndValidate(); err == nil {
 		t.Fatal("expected error when intsecAgentKey == homeFixAgentKey")
+	}
+}
+
+func TestIntsecSourceFieldsByRole(t *testing.T) {
+	dir := t.TempDir()
+	for _, field := range []struct {
+		key, value string
+		get        func(*roles.Config) string
+	}{
+		{"intsecSyncItsaplanKeyFile", "/keys/sync", func(c *roles.Config) string { return c.IntsecSyncItsaplanKeyFile }},
+		{"semgrepApiKeyFile", "/keys/semgrep", func(c *roles.Config) string { return c.SemgrepAPIKeyFile }},
+		{"semgrepDeployment", "homelab", func(c *roles.Config) string { return c.SemgrepDeployment }},
+		{"dependabotReadTokenFile", "/tokens/read", func(c *roles.Config) string { return c.DependabotReadTokenFile }},
+		{"dependabotTriageTokenFile", "/tokens/triage", func(c *roles.Config) string { return c.DependabotTriageTokenFile }},
+		{"alertmanagerUrl", "https://alerts.example.test", func(c *roles.Config) string { return c.AlertmanagerURL }},
+		{"intsecSyncStateDir", "/state", func(c *roles.Config) string { return c.IntsecSyncStateDir }},
+	} {
+		path := filepath.Join(dir, field.key+".yaml")
+		if err := os.WriteFile(path, []byte(field.key+": "+field.value+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := roles.LoadConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := field.get(&cfg); got != field.value {
+			t.Errorf("LoadConfig: %s = %q, want %q", field.key, got, field.value)
+		}
+		for _, role := range roles.AllRoles() {
+			t.Run(string(role)+"/"+field.key, func(t *testing.T) {
+				c := cfg
+				c.Role = role
+				c.TemporalAddress = "127.0.0.1:7233"
+				allowed := role == roles.RoleIntsecApply || (role == roles.RoleReviewApply && field.key == "semgrepApiKeyFile")
+				err := c.NormalizeAndValidate()
+				if allowed && err != nil {
+					t.Fatal(err)
+				}
+				if !allowed && (err == nil || !strings.Contains(err.Error(), field.key)) {
+					t.Fatalf("got %v, want rejection of %s", err, field.key)
+				}
+			})
+		}
+	}
+}
+
+func TestIntsecApplyCredentialFiles(t *testing.T) {
+	for name, cfg := range map[string]roles.Config{
+		"INTSEC and HOME":  {IntsecItsaplanKeyFile: "/key", HomeFixItsaplanKeyFile: "/key"},
+		"INTSEC and sync":  {IntsecItsaplanKeyFile: "/key", IntsecSyncItsaplanKeyFile: "/key"},
+		"HOME and sync":    {HomeFixItsaplanKeyFile: "/key", IntsecSyncItsaplanKeyFile: "/key"},
+		"read and triage":  {DependabotReadTokenFile: "/token", DependabotTriageTokenFile: "/token"},
+		"equivalent paths": {DependabotReadTokenFile: "/keys/token", DependabotTriageTokenFile: " /keys/./token "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg.Role = roles.RoleIntsecApply
+			cfg.TemporalAddress = "127.0.0.1:7233"
+			if err := cfg.NormalizeAndValidate(); err == nil {
+				t.Fatal("expected rejection of a shared credential file")
+			}
+		})
 	}
 }
 
