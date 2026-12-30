@@ -618,6 +618,10 @@ func TestOrchestratorMetadata(t *testing.T) {
 	if r := []rune(long.Label); len(r) != 72 || r[71] != '…' {
 		t.Errorf("long label = %q", long.Label)
 	}
+	paren := FormatCompactActorTitle("RUNNING", "Orchestrator · HOME-2511 - Fix the view (phase 2)")
+	if label, state, legacy, ok := ParseManagedCompactTitle(paren, protocol.OrchestratorSpace); !ok || legacy || state != "RUNNING" || label != "Orchestrator · HOME-2511 - Fix the view (phase 2)" {
+		t.Errorf("ParseManagedCompactTitle(%q) = %q, %q, legacy=%v, ok=%v", paren, label, state, legacy, ok)
+	}
 }
 
 // During a mesh outage the turn names the feature, but not its title.

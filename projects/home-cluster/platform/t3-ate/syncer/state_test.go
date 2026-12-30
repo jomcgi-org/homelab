@@ -641,3 +641,56 @@ func TestParkedOrchestratorRetriesFailedHistoryRefresh(t *testing.T) {
 		}
 	})
 }
+
+type groupingManager struct {
+	*fakeThreadManager
+}
+
+func (m *groupingManager) SetThreadGroup(_ context.Context, threadID string, group *ThreadGroup) error {
+	if th, ok := m.threads[threadID]; ok {
+		if group != nil {
+			g := *group
+			th.Group = &g
+		} else {
+			th.Group = nil
+		}
+	}
+	return nil
+}
+
+func TestEndedTurnKeepsFeatureFolder(t *testing.T) {
+	const space = "factory-r-homelab-review"
+	mgr := &groupingManager{fakeThreadManager: newFakeThreadManager("project", "ate")}
+	row := actorRow(space, "turn-rev-1", "RUNNING")
+	row.TurnID = "prepush-HOME-HOME-12-01a2c28b-t1-r1.feature.HOME-2511.wi.HOME-12"
+	row.FeatureKey = "HOME-2511"
+	row.FeatureTitle = "Fix T3"
+	row.FeatureKnown = true
+	bridge := &stubBridge{actors: []protocol.ActorSummary{row}}
+	route, err := ParseGroupRoute(space + "=factory-reviewer:Reviewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newTestSyncer(t, bridge, mgr, func(c *Config) {
+		c.GroupRoutes = []GroupRoute{route}
+	})
+	id := fakeImportedThreadID("ate", acp.FormatActorSessionID(space, "turn-rev-1"))
+
+	syncOnce(t, s)
+	th := mgr.threads[id]
+	if th == nil || th.Group == nil || th.Group.ID != "feature-HOME-2511" {
+		t.Fatalf("initial group = %+v, want feature-HOME-2511", th)
+	}
+
+	// Turn ends: ListGrants drops the turn, while the actor is still a mesh peer without a feature topic.
+	row.State = "SUSPENDED"
+	row.TurnID = ""
+	row.FeatureKey = ""
+	row.FeatureTitle = ""
+	row.FeatureKnown = true
+	bridge.actors = []protocol.ActorSummary{row}
+	syncOnce(t, s)
+	if th.Group == nil || th.Group.ID != "feature-HOME-2511" || th.Group.Name != "HOME-2511 · Fix T3" {
+		t.Fatalf("after turn ends: group = %+v, want feature-HOME-2511", th.Group)
+	}
+}
