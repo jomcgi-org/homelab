@@ -1371,7 +1371,7 @@ func executeAuthorTurn(
 		TurnSeq:        state.TurnSequence,
 		Generation:     state.TurnSequence,
 		Atespace:       firstNonEmpty(state.AuthorAtespace, defaultAuthorAtespace),
-		ActorTemplate:  firstNonEmpty(state.AuthorTemplate, "coder-v2-r12"),
+		ActorTemplate:  firstNonEmpty(state.AuthorTemplate, "coder-v2-r13"),
 		Pool:           pool,
 		PoolName:       pool,
 		Role:           "coder",
@@ -1591,7 +1591,7 @@ func executePrePushReviewTurn(
 
 	poolKey := firstNonEmpty(state.ReviewerPool, "reviewer-v2")
 	atespace := firstNonEmpty(state.ReviewerAtespace, "factory-r-homelab-review")
-	template := firstNonEmpty(state.ReviewerTemplate, "reviewer-v2-claude-r13")
+	template := firstNonEmpty(state.ReviewerTemplate, "reviewer-v2-claude-r14")
 	cli := firstNonEmpty(state.ReviewerCLI, "claude")
 	model := state.ReviewerModel
 	maxConc := state.PrePushMaxConcurrency

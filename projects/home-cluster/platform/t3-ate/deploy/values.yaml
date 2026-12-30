@@ -101,7 +101,7 @@ agents:
     atespace: factory-r-homelab
     poolNamespace: substrate-coder-v2
     pool: coder-v2
-    actorTemplate: coder-v2-r12
+    actorTemplate: coder-v2-r13
     poolClass: kvm
     temporalNamespace: factory
     taskQueue: author-runner
@@ -120,7 +120,7 @@ agents:
     atespace: factory-r-homelab-review
     poolNamespace: substrate-reviewer-v2
     pool: reviewer-v2
-    actorTemplate: reviewer-v2-claude-r13
+    actorTemplate: reviewer-v2-claude-r14
     poolClass: kvm
     temporalNamespace: factory
     taskQueue: reviewer-runner

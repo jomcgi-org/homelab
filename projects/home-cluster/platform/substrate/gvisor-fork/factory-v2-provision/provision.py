@@ -218,7 +218,7 @@ EXTRA_ROLE_BINDINGS: tuple[tuple[str, str, str], ...] = (
 TEMPLATES: tuple[TemplateSpec, ...] = (
     TemplateSpec(
         atespace="factory-r-homelab",
-        name="coder-v2-r12",
+        name="coder-v2-r13",
         workload="coder-v2",
         filename="coder-v2",
         fork=True,
@@ -230,7 +230,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab",
-        name="coder-v2-claude-r12",
+        name="coder-v2-claude-r13",
         workload="coder-v2",
         filename="coder-v2-claude",
         fork=True,
@@ -242,7 +242,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab-review",
-        name="reviewer-v2-r12",
+        name="reviewer-v2-r13",
         workload="reviewer-v2",
         filename="reviewer-v2",
         fork=True,
@@ -254,7 +254,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab-review",
-        name="reviewer-v2-claude-r13",
+        name="reviewer-v2-claude-r14",
         workload="reviewer-v2",
         filename="reviewer-v2-claude",
         fork=True,
@@ -573,8 +573,8 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
 )
 
-# Superseded v2 templates replaced blue/green by -r12; retired before creating
-# -r12 so old seeds stop consuming pilot worker slots. Never names any v1 template.
+# Superseded v2 templates. Each one is retired before its replacement is created,
+# so old seeds stop consuming worker slots. Never names any v1 template.
 # A template without a seed uses no worker slot, so its old revision stays: runs in
 # flight and the consumers that did not roll out yet still name it.
 RETIRED_TEMPLATES: tuple[tuple[str, str], ...] = (
@@ -630,6 +630,10 @@ RETIRED_TEMPLATES: tuple[tuple[str, str], ...] = (
     ("factory-r-homelab-review", "reviewer-v2-claude-r11"),
     ("pilot-systrap", "pilot-systrap-v2-r11"),
     ("factory-r-homelab-review", "reviewer-v2-claude-r12"),
+    ("factory-r-homelab", "coder-v2-r12"),
+    ("factory-r-homelab", "coder-v2-claude-r12"),
+    ("factory-r-homelab-review", "reviewer-v2-r12"),
+    ("factory-r-homelab-review", "reviewer-v2-claude-r13"),
     ("factory-r-homelab-planner", "planner-v2"),
     ("factory-intsec", "intsec-v2"),
     ("live-apps", "live-app-r1"),
