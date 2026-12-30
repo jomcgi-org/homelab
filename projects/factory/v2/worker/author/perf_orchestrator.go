@@ -698,7 +698,8 @@ const perfIntentHelp = "- `{\"kind\": \"start_experiment\", \"contract_path\": \
 	"  The best kept commit still goes to a pull request. Only an operator can start the contract again.\n" +
 	"- `{\"kind\": \"request_budget\", \"amount_units\": 15000000, \"reason\": \"...\"}`\n" +
 	"  One million units are $1. The factory orchestrator decides.\n" +
-	"- `{\"kind\": \"idle\", \"reason\": \"...\"}`\n"
+	"- `{\"kind\": \"idle\", \"reason\": \"...\"}`\n\n" +
+	"Keep each `reason` non-empty and at most 500 bytes.\n"
 
 func perfText(in PerfInput, p *perfSnapshot) string {
 	var b strings.Builder
