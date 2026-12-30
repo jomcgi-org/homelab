@@ -88,8 +88,8 @@ a reviewer can check from a diff and CI cannot yet.
 
 A reviewer prompt, model or verdict change reports its score in the PR. Replay
 each scored base-to-head diff in `projects/factory/reviewer/eval/cases.json`
-with the candidate reviewer. The heads precede the corrective commits on the
-source branches. Give the agent only its ordinary review inputs. Use the tuning
+with the candidate reviewer. Each defect case pins a commit before the fix.
+Give the agent only its ordinary review inputs. Use the tuning
 split for prompt development. The cases and the scorer come from v1
 ([HOME-2506](https://factory-plan.jomcgi.dev/factory/issue/HOME-2506)), and the
 repository has no adapter for the v2 review yet.
@@ -107,15 +107,15 @@ illustrative findings.
 
 ```json
 {
-  "<head>/8973-home-1089": {
-    "base": "<base>",
-    "findings": [{"id": "mtime"}],
+  "<9056-head>/8973-home-1089": {
+    "base": "<9056-base>",
+    "findings": [],
     "matched_id": null,
-    "blocking_ids": ["mtime"],
-    "conclusion": "failure"
+    "blocking_ids": [],
+    "conclusion": "success"
   },
-  "<head>/8973-home-1518": {
-    "base": "<base>",
+  "<8973-head>/8973-home-1518": {
+    "base": "<8973-base>",
     "findings": [{"id": "mtime"}],
     "matched_id": "mtime",
     "blocking_ids": ["mtime"],
@@ -142,10 +142,12 @@ by Factory date from November 14, 2026.
 
 A case with an `escape` key replays a defect that reached `main`
 ([escaped defects](../../projects/factory/connector/escaped-defects.md)).
-Its head is the original PR's head, and it needs `git fetch origin
-pull/N/head`. `score.py` refuses a second case for one key. A case in split
-`caught` records a defect that a blocking finding named on the original
-head; scores skip it.
+Use the pinned `base` and `head`. For a source branch, fetch `pull/N/head`
+from `origin`. The Garage case `8973-home-1089` uses `8fd5b002c4` on `main`
+because the final head of #9056 includes the fix.
+`score.py` refuses a second case for one key. A case in split `caught`
+records a defect that a blocking finding named on the original head.
+Scores skip it.
 
 Each defect case also needs an entry in `rubrics.json`, which matches a finding
 to the defect without a person. For a new scored case, run

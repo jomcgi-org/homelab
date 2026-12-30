@@ -54,17 +54,19 @@ DEFECTS = {
             "title": "parseChoices keeps the paragraph open after a thematic break",
         }
     ],
-    8973: [
+    9056: [
         {
             "id": "warnings:garage",
             "path": "projects/scotland-connector/chart/templates/warnings-producer.yaml",
             "title": "The pod lacks the garage-client label that Garage's ingress policy needs",
-        },
+        }
+    ],
+    8973: [
         {
             "id": "image:mtime",
             "path": "projects/scotland-connector/image/BUILD",
             "title": "The mtree entry omits time, so the layer digest is not reproducible",
-        },
+        }
     ],
 }
 
@@ -177,8 +179,8 @@ def test_complete_replay_passes_and_reviews_each_pull_request_one_time(replay):
         "METRIC false_accepts=0",
         "METRIC control_false_blocks=0",
         "METRIC control_false_block_rate=0.0000",
-        "METRIC unique_prs=13",
-        "METRIC replay_completed_prs=13",
+        "METRIC unique_prs=14",
+        "METRIC replay_completed_prs=14",
     ]
     calls = replay.calls()
     assert sorted(c["head"] for c in calls) == sorted(replay.scored)
@@ -207,8 +209,8 @@ def test_false_block_is_a_metric_and_no_rejection(replay):
     ],
 )
 def test_missed_defect_rejects_the_candidate(replay, change):
-    findings = [DEFECTS[8973][0] | change, DEFECTS[8973][1]]
-    replay.plan[replay.heads[8973]] = {"text": report(findings)}
+    findings = [DEFECTS[9056][0] | change]
+    replay.plan[replay.heads[9056]] = {"text": report(findings)}
     result = replay.run()
     assert result.returncode == 3, result.stderr
     assert "METRIC false_accepts=1\n" in result.stdout
@@ -351,7 +353,7 @@ def test_fixtures_are_the_scored_pull_requests_without_labels():
     directory = HERE / "fixtures"
     scored = replay_runner.scored_cases(HERE)
     fixtures = replay_runner.load_fixtures(directory, scored)
-    assert len(fixtures) == 13
+    assert len(fixtures) == 14
     manifest = json.loads((directory / "manifest.json").read_text())
     listed = {c["file"] for c in manifest["cases"]}
     assert {p.name for p in directory.iterdir()} == listed | {"manifest.json"}
@@ -396,6 +398,16 @@ def test_fixtures_are_the_scored_pull_requests_without_labels():
         # The rules are a map of paths, so only its values can hide a label.
         text = json.dumps(fixture)
         assert not [a for a in answers if a in text]
+
+
+def test_garage_replay_includes_the_change_that_enables_uploads(replay):
+    fixture = replay.fixtures[replay.heads[9056]]
+    path = DEFECTS[9056][0]["path"]
+    patch = next(f["patch"] for f in fixture["files"] if f["path"] == path)
+    added = {line[1:].strip() for line in patch.splitlines() if line.startswith("+")}
+    assert "args: [--collect, --publish]" in added
+    assert '- port: "3900"' in added
+    assert "factory.jomcgi.dev/garage-client" not in patch
 
 
 def test_fixtures_of_another_manifest_are_refused(tmp_path):

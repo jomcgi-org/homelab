@@ -76,7 +76,7 @@ class Incomplete(Exception):
 
 
 def scored_cases(oracle):
-    """The base of each scored head. PR 8973 has two defects and is one entry."""
+    """The base of each scored head, even when several defects share it."""
     cases = json.loads((oracle / "cases.json").read_text(encoding="utf-8"))
     return {c["head"]: c["base"] for c in cases if c["split"] == "scored"}
 

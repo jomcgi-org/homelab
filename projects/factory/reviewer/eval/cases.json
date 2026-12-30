@@ -48,10 +48,10 @@
     "fix": "d3a0eae97b10b4d9aa78b950dc390abe4095ca37"
   },
   {
-    "pr": 8973,
+    "pr": 9056,
     "split": "scored",
-    "base": "fc9de9374099b796c018e88d7c135f9ba036c034",
-    "head": "1850a8ee4f23cee61908025f2a08ffa5bc696f7d",
+    "base": "b2b2af0c5a8f3fa0d26f0f7943c21995a559a524",
+    "head": "8fd5b002c49209fede5f6658e85f40ba3f1cb771",
     "answer": "The warnings producer pod lacks the factory.jomcgi.dev/garage-client label that Garage's ingress policy requires on port 3900, so every snapshot upload fails and nothing is published (projects/scotland-connector/chart/templates/warnings-producer.yaml).",
     "escape": "8973-home-1089",
     "fix": "715ef2848eac70b3538660f888ce532deed06375"

@@ -167,7 +167,7 @@ func TestReviewerReplayLiveContract(t *testing.T) {
 	}
 	want := EvaluatorConfig{
 		Mode: EvaluatorBrokerReplay, Model: "claude-sonnet-5-6", ReplayBudgetMicrodollars: 8_000_000,
-		MeterMetric: "microdollars_per_pr", UniquePRs: 13,
+		MeterMetric: "microdollars_per_pr", UniquePRs: 14,
 	}
 	if c.Evaluator != want {
 		t.Errorf("evaluator %+v, want %+v", c.Evaluator, want)

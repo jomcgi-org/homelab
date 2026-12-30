@@ -42,8 +42,8 @@ evaluator:
   replay_budget_microdollars: 8000000
   # The controller computes this metric from broker-meter. No output can set it.
   meter_metric: microdollars_per_pr
-  # The scored pull requests of cases.json. #8973 has two defects and counts once.
-  unique_prs: 13
+  # Count each scored head in cases.json once, even if it has several defects.
+  unique_prs: 14
 correctness_gate:
   timeout_s: 1800
   checks:
