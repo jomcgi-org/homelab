@@ -521,7 +521,10 @@ func (s *changeStore) UpdateFeatureRequestTitle(_ context.Context, id int64, tit
 	return s.saveErr
 }
 
-func (s *changeStore) UpdateFeatureRequestState(_ context.Context, _ int64, thread, state string) error {
+func (s *changeStore) UpdateFeatureRequestState(ctx context.Context, _ int64, thread, state string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	s.thread, s.state = thread, state
 	return s.saveErr
 }
@@ -694,5 +697,30 @@ func TestFollowRequestSkipsCancelingAndClosedRows(t *testing.T) {
 		if err != nil || f.dest != "" {
 			t.Errorf("%s: err=%v, dest=%q", state, err, f.dest)
 		}
+	}
+}
+
+func TestCancelRestoresPendingOnCanceledContextAndRetriesCanceling(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	f := newChangeFixture(t)
+	f.b.FeatureRequests.Tracker = testTracker(t, func(w http.ResponseWriter, r *http.Request) {
+		cancel()
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	if got, err := f.b.turnTools(withToolTurn(ctx, f.turn)).call(ctx, "request_cancel", changeCalls["request_cancel"]); err == nil || got != nil {
+		t.Fatalf("cancel during timeout gave %v, %v", got, err)
+	}
+	if f.store.state != "pending" {
+		t.Fatalf("state = %q, want pending after context cancellation", f.store.state)
+	}
+
+	// An interrupted cancel left in canceling can be retried by request_cancel, while request_update still refuses it.
+	f = newChangeFixture(t)
+	f.store.rows[0].LastState = "canceling"
+	if got, err := f.call(t, "request_update", changeCalls["request_update"]); err == nil || err.reason != "already_triaged" || got != nil {
+		t.Fatalf("update in canceling gave %v, %v", got, err)
+	}
+	if got, err := f.call(t, "request_cancel", changeCalls["request_cancel"]); err != nil || got == nil || f.store.state != "closed" || !slices.Equal(f.tracker.writes, []string{cancelPatch}) {
+		t.Fatalf("retry cancel gave %v, %v, state=%q, writes=%q", got, err, f.store.state, f.tracker.writes)
 	}
 }

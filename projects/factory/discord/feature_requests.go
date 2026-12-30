@@ -6,10 +6,13 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jomcgi/homelab/projects/factory/discord/archive"
 )
+
+const requestStateWriteTimeout = 5 * time.Second
 
 type FeatureRequestStore interface {
 	CreateFeatureRequest(context.Context, archive.FeatureRequest, bool, func(context.Context) (int64, string, error)) (archive.FeatureRequest, error)
@@ -47,8 +50,9 @@ var (
 
 // ownPendingRequest finds a request that the author of the turn may change. It
 // reads only the archive, so it says nothing about other issues of the tracker.
+// allowCanceling lets request_cancel retry a cancel interrupted after saving canceling.
 // invariant: HOME-2825-1
-func (f *FeatureRequests) ownPendingRequest(ctx context.Context, turn toolTurn, issueKey string) (archive.FeatureRequest, error) {
+func (f *FeatureRequests) ownPendingRequest(ctx context.Context, turn toolTurn, issueKey string, allowCanceling bool) (archive.FeatureRequest, error) {
 	var none archive.FeatureRequest
 	issueKey = strings.ToUpper(strings.TrimSpace(issueKey))
 	if !validIssueKey(f.Project, issueKey) {
@@ -62,7 +66,7 @@ func (f *FeatureRequests) ownPendingRequest(ctx context.Context, turn toolTurn, 
 		return none, errRequestUnknown
 	case row.AuthorID != turn.authorID && !turn.operator:
 		return none, &toolError{"forbidden", "Not changed: only the member who filed this request or Joe can change it."}
-	case row.LastState != "pending":
+	case row.LastState != "pending" && (!allowCanceling || row.LastState != "canceling"):
 		return none, errRequestTriaged
 	}
 	return row, nil
@@ -80,12 +84,20 @@ func (b *Bridge) changeRefused(ctx context.Context, row archive.FeatureRequest, 
 	return errors.New("could not change feature request")
 }
 
+// saveRequestState updates local request state on a detached timeout so a
+// canceled or timed-out tool context never leaves a row stuck in canceling.
+func (b *Bridge) saveRequestState(ctx context.Context, row archive.FeatureRequest, state, msg string) {
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), requestStateWriteTimeout)
+	defer cancel()
+	if err := b.FeatureRequests.Store.UpdateFeatureRequestState(wctx, row.ID, row.ThreadID, state); err != nil {
+		b.Log.WarnContext(ctx, msg, "request", row.ID)
+	}
+}
+
 // closeRequestRow stops the follow-ups of a request. The tracker already has the
 // change, so a failed write is only logged: the poller then posts the state itself.
 func (b *Bridge) closeRequestRow(ctx context.Context, row archive.FeatureRequest) {
-	if err := b.FeatureRequests.Store.UpdateFeatureRequestState(ctx, row.ID, row.ThreadID, "closed"); err != nil {
-		b.Log.WarnContext(ctx, "feature request close failed", "request", row.ID)
-	}
+	b.saveRequestState(ctx, row, "closed", "feature request close failed")
 }
 
 // invariant: HOME-2825-1
@@ -136,7 +148,7 @@ func (b *Bridge) addRequestTools(ctx context.Context, t *turnTools, turn toolTur
 		if err != nil {
 			return nil, err
 		}
-		row, err := f.ownPendingRequest(ctx, turn, a.IssueKey)
+		row, err := f.ownPendingRequest(ctx, turn, a.IssueKey, false)
 		if err != nil {
 			return nil, err
 		}
@@ -156,20 +168,20 @@ func (b *Bridge) addRequestTools(ctx context.Context, t *turnTools, turn toolTur
 		if err := decodeArgs(args, &a); err != nil {
 			return nil, err
 		}
-		row, err := f.ownPendingRequest(ctx, turn, a.IssueKey)
+		row, err := f.ownPendingRequest(ctx, turn, a.IssueKey, true)
 		if err != nil {
 			return nil, err
 		}
 		// Persist canceling before mutating the tracker so a racing poller or a
 		// failed close write never posts a redundant "declined" follow-up.
-		if err := f.Store.UpdateFeatureRequestState(ctx, row.ID, row.ThreadID, "canceling"); err != nil {
-			return nil, errors.New("could not change feature request")
+		if row.LastState != "canceling" {
+			if err := f.Store.UpdateFeatureRequestState(ctx, row.ID, row.ThreadID, "canceling"); err != nil {
+				return nil, errors.New("could not change feature request")
+			}
 		}
 		if err := f.Tracker.CancelFeatureRequest(ctx, f.Project, f.Label, row.IssueID); err != nil {
 			if !errors.Is(err, errIssueGone) {
-				if rerr := f.Store.UpdateFeatureRequestState(ctx, row.ID, row.ThreadID, "pending"); rerr != nil {
-					b.Log.WarnContext(ctx, "feature request restore failed", "request", row.ID)
-				}
+				b.saveRequestState(ctx, row, "pending", "feature request restore failed")
 			}
 			return nil, b.changeRefused(ctx, row, err)
 		}
