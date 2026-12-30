@@ -454,6 +454,16 @@ v2:
       - factory-r-homelab
       - factory-r-homelab-review
       - factory-r-homelab-planner
+  # The Bazel session server for actors (projects/home-cluster/platform/substrate/
+  # scaleset-bridge). The egress policy of an actor in allowedAtespaces opens it
+  # with an actor JWT for this audience.
+  remoteExec:
+    enabled: false
+    serviceName: factory-bazel-remote-ate-ci-runner
+    namespace: ate-system
+    port: 8080
+    audience: factory-bazel-remote
+    allowedAtespaces: []
   review:
     shadowMode: true
     # Let a PR review wait while Claude quota is shed (HOME-2778). Turn it on only

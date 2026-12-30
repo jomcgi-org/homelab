@@ -940,6 +940,105 @@ func TestSessionMeshGrantAndEgressPolicyAllowlist(t *testing.T) {
 	}
 }
 
+// The JWT of an actor names it as the owner of its Bazel session. No
+// configuration opens the session server for INTSEC or an evaluator.
+func TestRemoteExecEgressPolicyAllowlist(t *testing.T) {
+	ateSrv := &fakeATE{}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	grpcSrv := grpc.NewServer()
+	ateapi.RegisterControlServer(grpcSrv, ateSrv)
+	go func() { _ = grpcSrv.Serve(lis) }()
+	defer grpcSrv.Stop()
+	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	const (
+		host     = "factory-bazel-remote-ate-ci-runner.ate-system.svc.example.test"
+		short    = "factory-bazel-remote-ate-ci-runner.ate-system.svc"
+		audience = "factory-bazel-remote"
+	)
+	base := activities.RunnerActivities{
+		ATEClient:           ateapi.NewControlClient(conn),
+		ArtifactsActorHost:  "factory-artifacts.factory.example.test",
+		BrokerActorHost:     "factory-broker.factory.example.test",
+		RemoteExecActorHost: host,
+		RemoteExecAudience:  audience,
+		// INTSEC and the evaluator are a configuration error here.
+		RemoteExecAtespaces: []string{
+			"factory-r-homelab", "factory-r-homelab-review", "factory-r-homelab-orchestrator",
+			"factory-r-homelab-factory-orchestrator", "factory-intsec", activities.EvaluatorAtespace,
+		},
+	}
+	for _, tc := range []struct {
+		name, atespace string
+		change         func(*activities.RunnerActivities)
+		wantPort       int32 // 0 for no rule
+	}{
+		{"coder", "factory-r-homelab", nil, 8080},
+		{"reviewer", "factory-r-homelab-review", nil, 8080},
+		{"orchestrator", "factory-r-homelab-orchestrator", nil, 8080},
+		{"factory-orchestrator", "factory-r-homelab-factory-orchestrator", nil, 8080},
+		{"configured port", "factory-r-homelab", func(a *activities.RunnerActivities) { a.RemoteExecPort = 9000 }, 9000},
+		{"intsec", "factory-intsec", nil, 0},
+		{"intsec with session-mesh", "factory-intsec", func(a *activities.RunnerActivities) { a.AllowIntsecSessionMesh = true }, 0},
+		{"evaluator", "factory-r-homelab-evaluator", nil, 0},
+		{"not on the list", "factory-r-homelab-planner", nil, 0},
+		{"no host", "factory-r-homelab", func(a *activities.RunnerActivities) { a.RemoteExecActorHost = " " }, 0},
+		{"no audience", "factory-r-homelab", func(a *activities.RunnerActivities) { a.RemoteExecAudience = "" }, 0},
+		{"no list", "factory-r-homelab", func(a *activities.RunnerActivities) { a.RemoteExecAtespaces = nil }, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			acts := base
+			if tc.change != nil {
+				tc.change(&acts)
+			}
+			idx := len(ateSrv.egressPolicies)
+			if err := acts.CreateActorEgressPolicy(t.Context(), activities.CreateActorEgressPolicyInput{
+				Atespace: tc.atespace, ActorName: "turn-1-g1",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var found []*ateapi.HttpRule
+			for _, rule := range ateSrv.egressPolicies[idx].GetEgressPolicy().GetRules() {
+				http := rule.GetHttp()
+				named := slices.ContainsFunc(http.GetHostnames(), func(h string) bool { return strings.Contains(h, audience) })
+				if named || slices.ContainsFunc(http.GetEffects().GetReplaceHeaders(), func(h *ateapi.CredentialHeader) bool {
+					return slices.Contains(h.GetActorJwt().GetAudiences(), audience)
+				}) {
+					found = append(found, http)
+				}
+			}
+			if tc.wantPort == 0 {
+				if len(found) != 0 {
+					t.Fatalf("%s got a factory-bazel-remote rule: %v", tc.atespace, found)
+				}
+				return
+			}
+			if len(found) != 1 {
+				t.Fatalf("factory-bazel-remote rules = %v, want 1", found)
+			}
+			if got := found[0].GetHostnames(); !slices.Equal(got, []string{host, short}) {
+				t.Errorf("hostnames = %v", got)
+			}
+			if got := found[0].GetPorts().GetNumbers(); !slices.Equal(got, []int32{tc.wantPort}) {
+				t.Errorf("ports = %v, want [%d]", got, tc.wantPort)
+			}
+			hdrs := found[0].GetEffects().GetReplaceHeaders()
+			if len(hdrs) != 1 || hdrs[0].GetHeader() != "Authorization" || hdrs[0].GetPrefix() != "Bearer " ||
+				!slices.Equal(hdrs[0].GetActorJwt().GetAudiences(), []string{audience}) ||
+				hdrs[0].GetActorJwt().GetExpirationSeconds() != 900 {
+				t.Errorf("replace_headers = %v", hdrs)
+			}
+		})
+	}
+}
+
 // OPT-1: an evaluator actor gets a token for factory-artifacts only, even when a
 // configuration error puts its atespace on the session-mesh list.
 func TestEvaluatorEgressHoldsOnlyArtifacts(t *testing.T) {

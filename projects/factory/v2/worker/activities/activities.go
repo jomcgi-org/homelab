@@ -227,6 +227,10 @@ type RunnerActivities struct {
 	SessionMeshActorHost   string
 	SessionMeshAtespaces   []string
 	AllowIntsecSessionMesh bool
+	RemoteExecActorHost    string
+	RemoteExecPort         int
+	RemoteExecAudience     string
+	RemoteExecAtespaces    []string
 	HTTPClient             *http.Client
 }
 
@@ -242,6 +246,29 @@ func (a *RunnerActivities) sessionMeshEnabledFor(atespace string) bool {
 		return false
 	}
 	return slices.Contains(a.SessionMeshAtespaces, sp)
+}
+
+// remoteExecEnabledFor reports whether actors of the atespace may call the
+// session server of factory-bazel-remote. An evaluator holds no credential
+// (OPT-1) and private INTSEC work stays in its own atespace, so no
+// configuration opens it for them.
+func (a *RunnerActivities) remoteExecEnabledFor(atespace string) bool {
+	if strings.TrimSpace(a.RemoteExecActorHost) == "" || strings.TrimSpace(a.RemoteExecAudience) == "" {
+		return false
+	}
+	sp := strings.TrimSpace(atespace)
+	if sp == "" || sp == "factory-intsec" || sp == EvaluatorAtespace {
+		return false
+	}
+	return slices.Contains(a.RemoteExecAtespaces, sp)
+}
+
+// clusterHostnames returns the FQDN of a Service and its short .svc name.
+func clusterHostnames(host string) []string {
+	if idx := strings.Index(host, ".svc."); idx > 0 {
+		return []string{host, host[:idx+len(".svc")]}
+	}
+	return []string{host}
 }
 
 type reserveGrantWireRequest struct {
@@ -474,8 +501,9 @@ func (a *RunnerActivities) CreateActor(ctx context.Context, in CreateActorInput)
 }
 
 // CreateActorEgressPolicy creates the actor's Substrate EgressPolicy so
-// atenet-egress permits outbound HTTP calls to factory-artifacts (and
-// factory-broker when configured) and injects audience-scoped Actor JWTs.
+// atenet-egress permits outbound HTTP calls to factory-artifacts (and, when
+// configured for the atespace, factory-broker, session-mesh and
+// factory-bazel-remote) and injects audience-scoped Actor JWTs.
 func (a *RunnerActivities) CreateActorEgressPolicy(ctx context.Context, in CreateActorEgressPolicyInput) error {
 	if a.ATEClient == nil {
 		return errors.New("create actor egress policy: ateapi client not configured")
@@ -549,17 +577,9 @@ func (a *RunnerActivities) CreateActorEgressPolicy(ctx context.Context, in Creat
 	}
 
 	if a.sessionMeshEnabledFor(in.Atespace) {
-		meshHost := strings.TrimSpace(a.SessionMeshActorHost)
-		hostnames := []string{meshHost}
-		if idx := strings.Index(meshHost, ".svc."); idx > 0 {
-			shortHost := meshHost[:idx+len(".svc")]
-			if shortHost != meshHost {
-				hostnames = append(hostnames, shortHost)
-			}
-		}
 		rules = append(rules, &ateapi.EgressRule{
 			Http: &ateapi.HttpRule{
-				Hostnames: hostnames,
+				Hostnames: clusterHostnames(strings.TrimSpace(a.SessionMeshActorHost)),
 				Ports:     &ateapi.Ports{Numbers: []int32{4000}},
 				Effects: &ateapi.HttpRuleEffects{
 					ReplaceHeaders: []*ateapi.CredentialHeader{
@@ -568,6 +588,33 @@ func (a *RunnerActivities) CreateActorEgressPolicy(ctx context.Context, in Creat
 							Prefix: "Bearer ",
 							ActorJwt: &ateapi.ActorJwtSource{
 								Audiences:         []string{"session-mesh"},
+								ExpirationSeconds: 900,
+							},
+						},
+					},
+				},
+			},
+		})
+	}
+
+	// The session server verifies this JWT: its sub owns the session, and its
+	// atespace sets the permissions.
+	if a.remoteExecEnabledFor(in.Atespace) {
+		port := int32(8080)
+		if a.RemoteExecPort > 0 {
+			port = int32(a.RemoteExecPort)
+		}
+		rules = append(rules, &ateapi.EgressRule{
+			Http: &ateapi.HttpRule{
+				Hostnames: clusterHostnames(strings.TrimSpace(a.RemoteExecActorHost)),
+				Ports:     &ateapi.Ports{Numbers: []int32{port}},
+				Effects: &ateapi.HttpRuleEffects{
+					ReplaceHeaders: []*ateapi.CredentialHeader{
+						{
+							Header: "Authorization",
+							Prefix: "Bearer ",
+							ActorJwt: &ateapi.ActorJwtSource{
+								Audiences:         []string{strings.TrimSpace(a.RemoteExecAudience)},
 								ExpirationSeconds: 900,
 							},
 						},

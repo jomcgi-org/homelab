@@ -18,6 +18,10 @@ flowchart LR
   RF -- "HTTP :8080" --> RC["bazel-remote (ate-ci-runner)"]
   RC -- "CreateActor, SuspendActor" --> API
   RC -- "POST /exec (mTLS)" --> R
+  FA["Factory v2 actor"] -- "mTLS CONNECT" --> EG["atenet-egress (injects the actor JWT)"]
+  EG -- "HTTP :8080" --> FRC["factory-bazel-remote (ate-ci-runner)"]
+  FRC -- "CreateActor, SuspendActor" --> API
+  FRC -- "POST /exec (mTLS)" --> R
   R -- "mTLS CONNECT" --> RS["Session actor (untrusted)"]
   RS -- "gRPC :50051 (read-only AC, MAIN_SCHEDULER)" --> NL
   PR -- "gRPC :50051 (read-only AC, MAIN_SCHEDULER)" --> NL["nativelink (verified CAS + AC)<br/>5.5 GiB RAM over local PVC"]
@@ -42,6 +46,7 @@ flowchart LR
 | `bazel-weekly-rebase` | `ate-system` | `deploy/trigger/` | CronJob, Sundays 03:00 UTC. Creates one Job from the `tagRefresh` template with `--force-rebase` added. It waits for a running refresh, and the Job takes the name of a `tagRefresh` slot, so `concurrencyPolicy: Forbid` starts no other refresh while the rebase runs. | None (zero ingress, fixed arguments) | `bazel-refresh-trigger` SA, egress to the Kubernetes API only |
 | `bazel-remote` | `ate-system` | `deploy/remote-application.yaml`, `deploy/remote-values.yaml` | Runs commands of `ate-ci-runner exec` in warm session actors (`dev-bazel-*`) forked from the newest ready `bazel-rbe-t-*` tag. Holds at most 3 workers, suspends a session after 3 minutes idle and deletes it after 30. Accepts requests without credentials, so its network policy admits only `bazel-remote-session-forward` to `:8080`. | Commands, commits and changed files from the session host | ate API token (`bazel-rbe` editor), router mTLS cert, pod token (`get`, `list`, `patch` on pods in `substrate-bazel-rbe`); no GitHub credential |
 | `bazel-remote-session-forward` | `ate-system` | `deploy/remote-forward/` | Loopback-only (`127.0.0.1:8080`, zero ingress) TCP relay to `bazel-remote-ate-ci-runner:8080`, via `kubectl port-forward` from `factory-node1-sessions`. | HTTP requests from operator sessions | None (`automountServiceAccountToken: false`, egress `bazel-remote` `:8080` + DNS only) |
+| `factory-bazel-remote` | `ate-system` | `deploy/factory-remote-application.yaml`, `deploy/factory-remote-values.yaml` | The session server for factory turns, with its own actors (`factory-bazel-*`) and the same limits as `bazel-remote`. It verifies the actor JWT of each request, so each actor owns its sessions alone, with at most one active and one suspended. Its network policy admits only `atenet-egress` to `:8080`. | Commands, commits and changed files from factory actors | The same as `bazel-remote` |
 | `nativelink` | `nativelink` | `../../nativelink/resources/` | Stays on `factory.jomcgi.dev/bazel-rbe=true` with its `local-path` PVC (`nativelink-cache-v2`). Caches 5 GiB of CAS objects under 4 MiB and 512 MiB of build AC entries in RAM above 17.25 GiB of PVC caches. Serves SHA-256 hash-verified CAS (`verify_size`, `verify_hash`), read-only AC + `MAIN_SCHEDULER` on `:50051`, writable AC on `:50052`, and the WorkerApi on `:50062`. | Remote execution and CAS/AC gRPC requests | None (`automountServiceAccountToken: false`) |
 | `nativelink-worker` | `nativelink` | `../../nativelink/resources/worker.yaml` | Runs 2 to 6 replicas on non-bazel-rbe agent nodes for up to 48 concurrent actions (`max_inflight_tasks: 8`). Each uses a 14 GiB memory-backed work `emptyDir` (4 GiB worker CAS). Runs the actions of every client (PR, `merge_group`, `tagRefresh`, sessions) and uploads the result of each successful action to `AC_MAIN_STORE`. | Bazel actions and inputs from `nativelink`, PR code included | None (`automountServiceAccountToken: false`, egress `:50051` + `:50052` + `:50062` only) |
 | `nativelink-session-forward` | `nativelink` | `../../nativelink/resources/session-forward.yaml` | Loopback-only (`127.0.0.1:50051`, zero ingress) TCP relay to `nativelink:50051` for `ci test` on the session host, via `kubectl port-forward` from `factory-node1-sessions`. | Bazel requests from operator sessions | None (`automountServiceAccountToken: false`, egress `:50051` + DNS only) |
@@ -64,12 +69,30 @@ kubectl -n ate-system port-forward pod/bazel-remote-session-forward-0 8080:8080
 ATE_REMOTE_SERVER=http://127.0.0.1:8080 ate-ci-runner exec -- <command>
 ```
 
-`bazel-remote` shares the service account of `bazel-scaleset`, and so its
-`bazel-rbe` editor role and router SPIFFE ID. `substrate.actorPrefix` must stay
+`bazel-remote` and `factory-bazel-remote` share the service account of
+`bazel-scaleset`, and so its `bazel-rbe` editor role and router SPIFFE ID. `substrate.actorPrefix` must stay
 unique in the atespace, because each controller deletes the actors with its
 prefix that it does not know. A session never becomes a snapshot. `exec` needs a
 warm tag from a `bazel-seed` image whose agent has `POST /exec`
 (`ate-ci-runner` 0.8.0 or later).
+
+### Sessions of factory actors
+
+The runner opens `factory-bazel-remote` in the egress policy of an actor when
+`v2.remoteExec` lists its atespace (`projects/factory/deploy/values.yaml`). The
+gateway adds an actor JWT for the audience `factory-bazel-remote`, and the server
+reads two claims:
+
+| Claim | Use |
+| --- | --- |
+| `sub` (`actor/<atespace>/<actorName>`) | Owner of the session. Another actor cannot use it. |
+| `/actor.ate.dev/atespace` | Permission. A `worker-for-actor.ate.dev` token has no such claim, so the server refuses it. |
+
+| Atespace | Permission |
+| --- | --- |
+| `factory-r-homelab`, `factory-r-homelab-review`, `factory-r-homelab-orchestrator` | Create, use, list and delete its own sessions |
+| `factory-r-homelab-factory-orchestrator` | Also list all sessions, and delete a stuck one with `?owner=`. `POST /exec` stays with the owner. |
+| All others, `factory-intsec` and `factory-r-homelab-evaluator` included | None |
 
 ## Read-only external repositories
 
@@ -139,6 +162,7 @@ push the node root filesystem toward kubelet eviction (HOME-2537).
   releases of other atespaces on the pool via Prometheus, and allows a refresh
   at most 5 active actors (leaving at least 2 of 7 slots free). Sessions use the
   same 7 workers: each active session lowers the cap of `bazel-scaleset` by one.
+  `bazel-remote` and `factory-bazel-remote` can hold 3 workers each.
   A tag older than 15 minutes or whose snapshot sandbox runtime has drifted from active workers bypasses this busy
   gate. Busy worker pods are protected with per-atespace TTL lease annotations
   merged into `pod-deletion-cost`. `bazel-refresh-trigger` stays a separate

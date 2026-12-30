@@ -768,6 +768,7 @@ def test_v2_no_full_cluster_domain_suffix_in_any_v2_manifest() -> None:
                     "artifactsActorHost",
                     "brokerActorHost",
                     "sessionMeshActorHost",
+                    "remoteExecActorHost",
                 }
             }
             assert _FORBIDDEN_CLUSTER_SUFFIX not in yaml.safe_dump(scrubbed), (
@@ -1682,6 +1683,68 @@ def test_v2_session_mesh_pilot_wiring_and_intsec_isolation() -> None:
         ar_cfg["sessionMeshActorHost"]
         == "session-mesh-session-mesh.session-mesh.svc.homelab.local"
     )
+
+
+def _worker_configs(docs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {
+        role: yaml.safe_load(
+            _one(docs, "ConfigMap", f"{role}-config")["data"]["config.yaml"]
+        )
+        for role in _V2_ROLES
+    }
+
+
+def test_v2_remote_exec_reaches_only_the_allowed_runners() -> None:
+    def remote_exec(cfg: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in cfg.items() if k.startswith("remoteExec")}
+
+    # Chart default and current deploy values keep the Bazel session server closed
+    # until the published chart version carries v2.remoteExec.
+    for use_deploy in (False, True):
+        args = ("v2.enabled=true",) if use_deploy else ("v2.enabled=true", "broker.enabled=true")
+        off = _render(*args, use_deploy=use_deploy)
+        for role, cfg in _worker_configs(off).items():
+            assert remote_exec(cfg) == {}, (use_deploy, role)
+
+    allowed = (
+        "v2.remoteExec.enabled=true",
+        "v2.remoteExec.allowedAtespaces={factory-r-homelab,factory-r-homelab-review,factory-r-homelab-orchestrator,factory-r-homelab-factory-orchestrator}",
+    )
+    # intsec-runner and the apply roles never get it.
+    for role, cfg in _worker_configs(_render("v2.enabled=true", *allowed)).items():
+        if role not in ("author-runner", "reviewer-runner"):
+            assert remote_exec(cfg) == {}, role
+            continue
+        assert remote_exec(cfg) == {
+            "remoteExecActorHost": "factory-bazel-remote-ate-ci-runner.ate-system"
+            + _FORBIDDEN_CLUSTER_SUFFIX,
+            "remoteExecPort": 8080,
+            "remoteExecAudience": "factory-bazel-remote",
+            "remoteExecAtespaces": [
+                "factory-r-homelab",
+                "factory-r-homelab-review",
+                "factory-r-homelab-orchestrator",
+                "factory-r-homelab-factory-orchestrator",
+            ],
+        }, role
+
+    custom = _worker_configs(
+        _render("v2.enabled=true", *allowed, "clusterDomain=homelab.local")
+    )
+    assert (
+        custom["author-runner"]["remoteExecActorHost"]
+        == "factory-bazel-remote-ate-ci-runner.ate-system.svc.homelab.local"
+    )
+
+
+@pytest.mark.parametrize("atespace", ["factory-intsec", "factory-r-homelab-evaluator"])
+def test_v2_remote_exec_schema_refuses_isolated_atespaces(atespace: str) -> None:
+    with pytest.raises(RuntimeError, match="allowedAtespaces"):
+        _render(
+            "v2.enabled=true",
+            "v2.remoteExec.enabled=true",
+            f"v2.remoteExec.allowedAtespaces={{{atespace}}}",
+        )
 
 
 @pytest.mark.parametrize("use_deploy", [False, True])

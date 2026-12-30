@@ -153,6 +153,10 @@ type Config struct {
 	BrokerActorHost      string   `yaml:"brokerActorHost"`
 	SessionMeshActorHost string   `yaml:"sessionMeshActorHost"`
 	SessionMeshAtespaces []string `yaml:"sessionMeshAtespaces"`
+	RemoteExecActorHost  string   `yaml:"remoteExecActorHost"`
+	RemoteExecPort       int      `yaml:"remoteExecPort"`
+	RemoteExecAudience   string   `yaml:"remoteExecAudience"`
+	RemoteExecAtespaces  []string `yaml:"remoteExecAtespaces"`
 
 	ATEEndpoint   string `yaml:"ateEndpoint"`
 	ATEServerName string `yaml:"ateServerName"`
@@ -296,6 +300,9 @@ func (c *Config) NormalizeAndValidate() error {
 		if strings.TrimSpace(c.PushGuardURL) != "" {
 			return fmt.Errorf("worker config: intsec role %s forbids pushGuardUrl", c.Role)
 		}
+		if c.hasRemoteExec() {
+			return fmt.Errorf("worker config: intsec role %s forbids remoteExec configuration", c.Role)
+		}
 		if c.Role == RoleIntsecApply {
 			if strings.TrimSpace(c.SessionMeshActorHost) != "" || len(c.SessionMeshAtespaces) > 0 {
 				return fmt.Errorf("worker config: intsec role %s forbids sessionMesh configuration", c.Role)
@@ -360,6 +367,24 @@ func (c *Config) NormalizeAndValidate() error {
 		}
 		c.SessionMeshAtespaces[i] = sp
 	}
+	if c.hasRemoteExec() {
+		if strings.TrimSpace(c.RemoteExecActorHost) == "" || strings.TrimSpace(c.RemoteExecAudience) == "" {
+			return errors.New("worker config: remoteExec requires remoteExecActorHost and remoteExecAudience")
+		}
+		if c.RemoteExecPort < 0 || c.RemoteExecPort > 65535 {
+			return fmt.Errorf("worker config: remoteExecPort %d is not a port", c.RemoteExecPort)
+		}
+	}
+	for i, sp := range c.RemoteExecAtespaces {
+		sp = strings.TrimSpace(sp)
+		if sp == "" {
+			return fmt.Errorf("worker config: remoteExecAtespaces[%d] must be non-empty", i)
+		}
+		if sp == NamespaceFactoryIntsec || sp == "factory-r-homelab-evaluator" {
+			return fmt.Errorf("worker config: remoteExecAtespaces forbids %q", sp)
+		}
+		c.RemoteExecAtespaces[i] = sp
+	}
 	for i, target := range c.CensusTargets {
 		if strings.TrimSpace(target.Atespace) == "" || strings.TrimSpace(target.PoolNamespace) == "" || strings.TrimSpace(target.Pool) == "" {
 			return fmt.Errorf("worker config: censusTargets[%d] requires atespace, poolNamespace, and pool", i)
@@ -369,6 +394,11 @@ func (c *Config) NormalizeAndValidate() error {
 		}
 	}
 	return nil
+}
+
+func (c *Config) hasRemoteExec() bool {
+	return strings.TrimSpace(c.RemoteExecActorHost) != "" || c.RemoteExecPort != 0 ||
+		strings.TrimSpace(c.RemoteExecAudience) != "" || len(c.RemoteExecAtespaces) > 0
 }
 
 func validatePushGuardURL(raw string) error {

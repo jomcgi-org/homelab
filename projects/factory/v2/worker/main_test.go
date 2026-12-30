@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"reflect"
+	"slices"
 	"testing"
 
 	"go.temporal.io/api/serviceerror"
@@ -362,7 +363,15 @@ func TestApplyOverridesSlice234Fields(t *testing.T) {
 		intsecItsaplanKeyFile:  "/var/run/secrets/itsaplan/apiKey",
 		homeFixItsaplanKeyFile: "/var/run/secrets/itsaplan-fix/apiKey",
 		factoryOrchestrator:    true,
+		remoteExecActorHost:    "factory-bazel-remote-ate-ci-runner.ate-system.svc.example.test",
+		remoteExecPort:         8080,
+		remoteExecAudience:     "factory-bazel-remote",
+		remoteExecAtespaces:    "factory-r-homelab, factory-r-homelab-review,",
 	})
+	if cfg.RemoteExecActorHost == "" || cfg.RemoteExecPort != 8080 || cfg.RemoteExecAudience != "factory-bazel-remote" ||
+		!slices.Equal(cfg.RemoteExecAtespaces, []string{"factory-r-homelab", "factory-r-homelab-review"}) {
+		t.Fatalf("applyOverrides did not set remoteExec fields: %+v", cfg)
+	}
 	if cfg.ReviewerAtespace != "factory-r-homelab-review" ||
 		cfg.ReviewerTemplate != "reviewer-v2-r5" ||
 		cfg.ReviewerPool != "reviewer-v2" ||
