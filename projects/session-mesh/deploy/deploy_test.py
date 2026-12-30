@@ -13,6 +13,15 @@ POD_NAMESPACE = "k8s:io.kubernetes.pod.namespace"
 COLLECTOR = "session-mesh-cgroup-collector"
 
 
+def _bridge_application():
+    path = DEPLOY.parent / "homelab/ate-bridge/deploy/application.yaml"
+    source = path.read_text()
+    # The published chart pins the image digest.
+    assert "@sha256:" not in source
+    assert (".svc." + "cluster.local") not in source
+    return yaml.safe_load(source)
+
+
 def _load_script(name):
     spec = importlib.util.spec_from_file_location(
         f"session_mesh_{name}", DEPLOY / f"resources/{name}.py"
@@ -47,7 +56,7 @@ def test_stage_3_live_applications_and_values():
     chart_src, resources_src, onepassword_src = spec["sources"]
     assert chart_src["repoURL"] == "ghcr.io/jomcgi-org/charts"
     assert chart_src["chart"] == "ate-mesh"
-    assert chart_src["targetRevision"] == "0.3.1"
+    assert chart_src["targetRevision"] == "0.4.0"
     assert resources_src == {
         "repoURL": "https://github.com/jomcgi-org/homelab.git",
         "targetRevision": "HEAD",
@@ -213,19 +222,6 @@ def test_stage_3_live_applications_and_values():
         {"kind": "Secret", "name": "mesh-oidc-client", "jsonPointers": ["/data"]},
     ]
 
-    bridge_app = yaml.safe_load(
-        (DEPLOY.parent / "homelab/ate-bridge/deploy/application.yaml").read_text()
-    )
-    assert bridge_app["kind"] == "Application"
-    assert bridge_app["metadata"]["name"] == "session-mesh-ate-bridge"
-    assert (
-        bridge_app["metadata"]["annotations"]["argocd.argoproj.io/compare-options"]
-        == "ServerSideDiff=true"
-    )
-    assert bridge_app["spec"]["source"]["chart"] == "session-mesh-ate-bridge"
-    assert bridge_app["spec"]["destination"]["namespace"] == NAMESPACE
-    assert "managedNamespaceMetadata" not in bridge_app["spec"]["syncPolicy"]
-
     meter_app = yaml.safe_load(
         (DEPLOY.parent / "homelab/broker-meter/deploy/application.yaml").read_text()
     )
@@ -257,6 +253,182 @@ def test_stage_3_live_applications_and_values():
     }
     assert meter_app["spec"]["destination"]["namespace"] == NAMESPACE
     assert "managedNamespaceMetadata" not in meter_app["spec"]["syncPolicy"]
+
+
+def _egress_rule(host, port, header, audience):
+    return {
+        "http": {
+            "hostnames": [host],
+            "ports": {"numbers": [port]},
+            "effects": {
+                "replaceHeaders": [
+                    {
+                        "header": header,
+                        "prefix": "Bearer ",
+                        "actorJwt": {
+                            "audiences": [audience],
+                            "expirationSeconds": 900,
+                        },
+                    }
+                ]
+            },
+        }
+    }
+
+
+def test_ate_bridge_uses_the_upstream_chart_with_the_homelab_values():
+    app = _bridge_application()
+    assert app["kind"] == "Application"
+    assert app["metadata"]["name"] == "session-mesh-ate-bridge"
+    assert app["metadata"]["annotations"] == {
+        # After session-mesh (wave 5), which has the network policies.
+        "argocd.argoproj.io/sync-wave": "6",
+        "argocd.argoproj.io/compare-options": "ServerSideDiff=true",
+    }
+    assert app["spec"]["destination"]["namespace"] == NAMESPACE
+    assert "managedNamespaceMetadata" not in app["spec"]["syncPolicy"]
+    assert "sources" not in app["spec"]
+    source = app["spec"]["source"]
+    helm = source.pop("helm")
+    assert source == {
+        "repoURL": "ghcr.io/jomcgi-org/charts",
+        "chart": "ate-mesh-substrate-adapter",
+        "targetRevision": "0.4.0",
+    }
+    assert set(helm) == {"releaseName", "valuesObject"}
+    assert helm["releaseName"] == "ate-bridge"
+
+    values = helm["valuesObject"]
+    # A Deployment cannot change its selector.
+    assert values["nameOverride"] == "ate-bridge"
+    assert values["fullnameOverride"] == "ate-bridge"
+    assert "image" not in values
+    # Each replica sees only a part of the compute samples.
+    assert values["replicaCount"] == 1
+    assert values["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
+    assert values["service"] == {"port": 50051}
+    assert values["metrics"] == {
+        "enabled": True,
+        "port": 9090,
+        "wakeDemandMetric": "factory_worker_pool_demand",
+    }
+    assert values["tls"] == {"serverSecretName": "ate-bridge-tls"}
+    assert values["tenantId"] == "homelab"
+    assert values["humanAdminZones"] == "human_operator"
+    assert values["meter"] == {
+        "enabled": True,
+        "endpoint": "broker-meter.session-mesh.svc:50052",
+        "tokenAudience": "session-mesh-meter",
+        "tokenExpirationSeconds": 3600,
+    }
+    assert values["computeIngest"] == {
+        "enabled": True,
+        "port": 8443,
+        "tokenAudience": "session-mesh-compute-ingest",
+        "callers": [f"ate-system/{COLLECTOR}"],
+    }
+    assert values["ate"] == {
+        "apiAddr": "dns:///api.ate-system.svc:443",
+        "apiServerName": "api.ate-system.svc",
+        "apiTokenAudience": "api.ate-system.svc",
+        "apiTokenExpirationSeconds": 3600,
+        "caTrustBundle": {
+            "signerName": "servicedns.podcert.ate.dev/identity",
+            "labelSelector": {"matchLabels": {"podcert.ate.dev/canarying": "live"}},
+        },
+        "routerBaseUrl": "https://atenet-router.ate-system.svc:443",
+        "routerMode": "header",
+        "jwtIssuer": "https://idp.ate-system.svc",
+        "jwtAudience": "session-mesh",
+        "previewAllowed": True,
+    }
+    assert values["zoneMap"] == {
+        "factory-r-homelab": "coder",
+        "factory-r-homelab-review": "reviewer",
+        "factory-r-homelab-orchestrator": "orchestrator",
+        "factory-r-homelab-factory-orchestrator": "factory_orchestrator",
+        "factory-r-homelab-planner": "agent_operator",
+        "factory-discord-operator": "agent_operator",
+        "factory-discord-agent": "discord_guild",
+        "discord-explorer": "discord_guild",
+        "factory-intsec": "intsec",
+        "live-apps": "coder",
+        "bosun-apps": "bosun_app",
+        "t3-operator": "t3_operator",
+    }
+    orchestrators = {
+        "namespace": "substrate-orchestrator-v2",
+        "pool": "orchestrator-v2",
+    }
+    assert values["poolMap"] == {
+        "factory-r-homelab": {
+            "namespace": "substrate-coder-v2-systrap",
+            "pool": "coder-v2-systrap",
+        },
+        "factory-r-homelab-review": {
+            "namespace": "substrate-reviewer-v2-systrap",
+            "pool": "reviewer-v2-systrap",
+        },
+        "factory-r-homelab-orchestrator": orchestrators,
+        "factory-r-homelab-factory-orchestrator": orchestrators,
+        "live-apps": {"namespace": "live-apps", "pool": "live-apps"},
+        "bosun-apps": {"namespace": "bosun-apps", "pool": "bosun-apps"},
+    }
+    assert values["serviceCallers"] == {
+        "enabled": True,
+        "tokenAudience": "session-mesh-service",
+        "kubeTokenReviewUrl": (
+            "https://kubernetes.default.svc/apis/authentication.k8s.io/v1/tokenreviews"
+        ),
+        "kubeTokenExpirationSeconds": 3600,
+        "callers": {
+            "factory/factory-broker": "llm_broker",
+            "factory-discord/factory-discord-bridge": "bosun_bridge",
+            "roam-broker/roam-broker": "roam_ui",
+            "t3-ate/t3-ate-bridge": "t3_operator",
+        },
+    }
+    assert values["templateMap"] == {
+        "coder": {"atespace": "live-apps", "name": "live-app-r5"},
+        "bosun_app": {"atespace": "bosun-apps", "name": "bosun-app-r2"},
+    }
+    state = _egress_rule(
+        "live-app-state.live-apps.svc", 8080, "authorization", "live-app-state"
+    )
+    # The bridge gives each live app exactly these three destinations. An app of
+    # Bosun reaches only the store of its own state.
+    assert values["egressPolicyMap"] == {
+        "bosun_app": {"rules": [state]},
+        "coder": {
+            "rules": [
+                _egress_rule(
+                    "session-mesh-session-mesh.session-mesh.svc",
+                    4000,
+                    "x-mesh-authorization",
+                    "session-mesh",
+                ),
+                _egress_rule(
+                    "roam-broker.roam-broker.svc",
+                    8081,
+                    "authorization",
+                    "roam-broker",
+                ),
+                state,
+            ]
+        },
+    }
+    assert values["podSecurityContext"] == {
+        "runAsNonRoot": True,
+        "runAsUser": 65532,
+        "runAsGroup": 65532,
+        "fsGroup": 65532,
+        "seccompProfile": {"type": "RuntimeDefault"},
+    }
+    assert values["securityContext"] == {
+        "allowPrivilegeEscalation": False,
+        "readOnlyRootFilesystem": True,
+        "capabilities": {"drop": ["ALL"]},
+    }
 
 
 def test_homelab_grants_only_direct_coordination_edges():
@@ -675,122 +847,20 @@ def test_cgroup_collector_is_read_only_and_default_deny():
     resources = yaml.safe_load((DEPLOY / "resources/kustomization.yaml").read_text())
     assert "cgroup-collector.yaml" in resources["resources"]
     assert "namespace" not in resources
-    docs = list(
-        yaml.safe_load_all((DEPLOY / "resources/cgroup-collector.yaml").read_text())
+    # The upstream chart has the ServiceAccount and the DaemonSet. Two
+    # Applications must not own them.
+    (policy,) = yaml.safe_load_all(
+        (DEPLOY / "resources/cgroup-collector.yaml").read_text()
     )
-    # No Role, no binding and no Service.
-    assert [doc["kind"] for doc in docs] == [
-        "ServiceAccount",
-        "DaemonSet",
-        "CiliumNetworkPolicy",
-    ]
-    for doc in docs:
-        assert doc["metadata"]["name"] == COLLECTOR
-        assert doc["metadata"]["namespace"] == "ate-system"
-    account, daemon_set, policy = docs
-    for doc in (account, policy):
-        wave = doc["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]
-        assert wave == "-1"
-    # Runs after session-mesh-bridge-trust-sync (wave 1) creates the ClusterTrustBundle.
-    assert daemon_set["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == "2"
-    assert account["automountServiceAccountToken"] is False
-    for path in (DEPLOY / "resources").glob("*.yaml"):
-        for doc in yaml.safe_load_all(path.read_text()):
-            for subject in doc.get("subjects", []):
-                assert subject["name"] != COLLECTOR, path.name
-
-    labels = {"app.kubernetes.io/name": COLLECTOR}
-    assert daemon_set["metadata"]["labels"] == labels
-    assert daemon_set["spec"]["selector"] == {"matchLabels": labels}
-    template = daemon_set["spec"]["template"]
-    assert template["metadata"] == {"labels": labels}
-    pod = template["spec"].copy()
-    (container,) = pod.pop("containers")
-    # The full specification, so no host namespace or init container can appear.
-    assert pod == {
-        "nodeSelector": {"factory.jomcgi.dev/agents": "true"},
-        "tolerations": [{"operator": "Exists"}],
-        "serviceAccountName": COLLECTOR,
-        "automountServiceAccountToken": False,
-        "enableServiceLinks": False,
-        "imagePullSecrets": [{"name": "ghcr-imagepull-secret"}],
-        "securityContext": {
-            "runAsNonRoot": True,
-            "runAsUser": 65532,
-            "runAsGroup": 65532,
-            "seccompProfile": {"type": "RuntimeDefault"},
-        },
-        "volumes": [
-            {
-                "name": "cgroup",
-                "hostPath": {"path": "/sys/fs/cgroup", "type": "Directory"},
-            },
-            {
-                "name": "ingest",
-                "projected": {
-                    "defaultMode": 0o440,
-                    "sources": [
-                        {
-                            "serviceAccountToken": {
-                                "audience": "session-mesh-compute-ingest",
-                                "expirationSeconds": 3600,
-                                "path": "token",
-                            }
-                        },
-                        {
-                            "clusterTrustBundle": {
-                                "name": "session-mesh-bridge-ca",
-                                "path": "ca.crt",
-                            }
-                        },
-                    ],
-                },
-            },
-        ],
-    }
-    assert container == {
-        "name": "cgroup-collector",
-        "image": (
-            "ghcr.io/jomcgi-org/ate-mesh-substrate-adapter:v0.3.1"
-            "@sha256:370bc73f290bd69e9f44bf311e82a6ffccd308d71c4b6f951161eab17b056e0f"
-        ),
-        "imagePullPolicy": "IfNotPresent",
-        "args": [
-            "--mode=cgroup-collector",
-            "--cgroup-root=/host/cgroup",
-            "--collect-interval=15s",
-            "--ingest-url=https://ate-bridge.session-mesh.svc:8443/v1/compute-samples",
-            "--ingest-tls-ca=/var/run/secrets/ingest/ca.crt",
-            "--ingest-token-file=/var/run/secrets/ingest/token",
-        ],
-        "env": [
-            {
-                "name": "NODE_NAME",
-                "valueFrom": {"fieldRef": {"fieldPath": "spec.nodeName"}},
-            }
-        ],
-        "securityContext": {
-            "allowPrivilegeEscalation": False,
-            "readOnlyRootFilesystem": True,
-            "capabilities": {"drop": ["ALL"]},
-        },
-        "resources": {
-            "requests": {"cpu": "10m", "memory": "24Mi"},
-            "limits": {"cpu": "200m", "memory": "96Mi"},
-        },
-        "volumeMounts": [
-            {"name": "cgroup", "mountPath": "/host/cgroup", "readOnly": True},
-            {
-                "name": "ingest",
-                "mountPath": "/var/run/secrets/ingest",
-                "readOnly": True,
-            },
-        ],
-    }
-
     assert policy["apiVersion"] == "cilium.io/v2"
+    assert policy["kind"] == "CiliumNetworkPolicy"
+    assert policy["metadata"] == {
+        "name": COLLECTOR,
+        "namespace": "ate-system",
+        "annotations": {"argocd.argoproj.io/sync-wave": "-1"},
+    }
     assert policy["spec"] == {
-        "endpointSelector": {"matchLabels": labels},
+        "endpointSelector": {"matchLabels": {"app.kubernetes.io/name": COLLECTOR}},
         "enableDefaultDeny": {"ingress": True, "egress": True},
         "ingress": [],
         "egress": [
@@ -806,6 +876,26 @@ def test_cgroup_collector_is_read_only_and_default_deny():
                 "toPorts": [{"ports": [{"port": "8443", "protocol": "TCP"}]}],
             }
         ],
+    }
+    for path in (DEPLOY / "resources").glob("*.yaml"):
+        for doc in yaml.safe_load_all(path.read_text()):
+            for subject in doc.get("subjects", []):
+                assert subject["name"] != COLLECTOR, path.name
+
+    values = _bridge_application()["spec"]["source"]["helm"]["valuesObject"]
+    # The full settings, so no override can weaken the read-only mount, the
+    # security contexts or the ingest URL that the chart gives the DaemonSet.
+    assert values["cgroupCollector"] == {
+        "enabled": True,
+        "name": COLLECTOR,
+        "namespace": "ate-system",
+        "serviceAccountAnnotations": {"argocd.argoproj.io/sync-wave": "-1"},
+        "daemonSetAnnotations": {"argocd.argoproj.io/sync-wave": "2"},
+        "nodeSelector": {"factory.jomcgi.dev/agents": "true"},
+        "tolerations": [{"operator": "Exists"}],
+        "ingestTrustBundleName": "session-mesh-bridge-ca",
+        "ingestTokenAudience": "session-mesh-compute-ingest",
+        "ingestTokenExpirationSeconds": 3600,
     }
 
 

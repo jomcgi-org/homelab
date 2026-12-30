@@ -23,21 +23,21 @@ flowchart LR
 | Path | Contents |
 | --- | --- |
 | [`deploy/application.yaml`](deploy/application.yaml) | Argo CD Application: the version of the `ate-mesh` chart, its values and the zone policy |
-| [`deploy/resources/`](deploy/resources/kustomization.yaml) | Certificates, Secrets and the Job that fills them, RBAC, `session-mesh-cgroup-collector`, network policy and the ReferenceGrant |
+| [`deploy/resources/`](deploy/resources/kustomization.yaml) | Certificates, Secrets and the Job that fills them, RBAC, network policies and the ReferenceGrant |
 | [`deploy/onepassword/`](deploy/onepassword/Chart.yaml) | Image pull Secret from 1Password |
-| [`homelab/ate-bridge`](homelab/ate-bridge/chart/values.yaml) | Helm chart deploying upstream `ate-mesh-substrate-adapter` (`RuntimeService`, `ProvisionerService`, wake demand, compute ingest) |
+| [`homelab/ate-bridge`](homelab/ate-bridge/deploy/application.yaml) | Argo CD Application: the version and values of the upstream `ate-mesh-substrate-adapter` chart (`RuntimeService`, `ProvisionerService`, wake demand, compute ingest and `session-mesh-cgroup-collector`) |
 | [`homelab/broker-meter`](homelab/broker-meter/main.go) | `MeterService` for the `factory_v2` ledger and `InfraUsage` rollups |
 
 ## Operate
 
 ### Change the ate-mesh version
 
-1. Release the change in `jomcgi-org/ate-mesh`. The release publishes the chart, the images and the Go module under one version.
-2. Set `targetRevision` in `deploy/application.yaml`. If the chart gives a value a new name or type, change the value in the same commit.
+1. Release the change in `jomcgi-org/ate-mesh`. The release publishes the charts, the images and the Go module under one version.
+2. Set `targetRevision` in `deploy/application.yaml` and in `homelab/ate-bridge/deploy/application.yaml`. If a chart gives a value a new name or type, change the value in the same commit.
 3. If the `mesh.v1` contract changed, run `go get github.com/jomcgi-org/ate-mesh@v<version>` and `go mod tidy`.
-4. After the merge, check that the `session-mesh` Application is `Healthy` and that three replicas are ready.
+4. After the merge, check that the `session-mesh` and `session-mesh-ate-bridge` Applications are `Healthy`, that three replicas of the mesh are ready, and that each agent node has a ready `session-mesh-cgroup-collector` pod.
 
-To roll back, lower `targetRevision` through a PR.
+To roll back, lower each `targetRevision` through a PR. The `ate-mesh-substrate-adapter` chart starts at `0.4.0`.
 
 ### Change the policy
 

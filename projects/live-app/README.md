@@ -75,7 +75,7 @@ A page calls these routes with `window.LiveApp`. It exists from the `DOMContentL
 ### Deploy a new image
 
 1. Put the new tag and digest in `live-app.yaml` and `live-app.json` of `factory-v2-provision`, and give the template the next name, such as `live-app-r3`.
-2. Use the new name in `provision.py`, add the old name to `RETIRED_TEMPLATES`, and use the new name in `templateMap` of the [ate-bridge chart](../session-mesh/homelab/ate-bridge/chart/values.yaml).
+2. Use the new name in `provision.py`, add the old name to `RETIRED_TEMPLATES`, and use the new name in `templateMap` of the [ate-bridge Application](../session-mesh/homelab/ate-bridge/deploy/application.yaml).
 3. Give the Job in `job.yaml` the next number.
 
 An actor keeps the template that it started with.
