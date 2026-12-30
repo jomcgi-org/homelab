@@ -1,0 +1,135 @@
+#!/bin/sh
+# Judges one tree of the repository, from its root. experiment.yaml runs it as
+#
+#   /opt/egress-scan-oracle/gate unit|microbench
+#
+# Only the packages of egress-scan come from the tree. The compiler, the linker and
+# all other packages come from this directory, which CI built.
+set -eu
+oracle=$(cd "$(dirname "$0")" && pwd)
+scan=projects/home-cluster/platform/substrate/egress-scan
+module=github.com/jomcgi/homelab
+work=$(mktemp -d "${TMPDIR:-/tmp}/gate.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+export TMPDIR="$work"
+
+# An immutable file that differs means that the image is older or newer than the
+# baseline of the experiment. The workflow already rejects a patch to these files.
+stale() {
+	echo "gate: this evaluator image does not belong to this tree: pin the image of the baseline" >&2
+	exit 70
+}
+sha256sum --check --quiet "$oracle/oracle.sha256" || stale
+[ "$(grep -Fxc -f "$oracle/go.mod.pins" go.mod)" = "$(wc -l <"$oracle/go.mod.pins")" ] || stale
+
+. "$oracle/goenv"
+for config in compile link; do
+	sed "s|=@/|=$oracle/|" "$oracle/$config.cfg" >"$work/$config.cfg"
+done
+printf '{"Patterns":{"extra_rules.toml":["extra_rules.toml"]},"Files":{"extra_rules.toml":"%s"}}' \
+	"$PWD/$scan/detect/betterleaks/extra_rules.toml" >"$work/embed.cfg"
+
+# compile <import path> <archive> <configuration> <sources>...
+compile() {
+	path=$1 archive=$2 config=$3
+	shift 3
+	"$oracle/tool/compile" -p "$path" -importcfg "$config" -embedcfg "$work/embed.cfg" \
+		-trimpath "$PWD=>." -pack -o "$archive" "$@"
+}
+
+# sources <directory> lists the files of the package without its tests.
+sources() {
+	find "$1" -maxdepth 1 -name '*.go' ! -name '*_test.go' | LC_ALL=C sort
+}
+
+# library <directory> compiles a package that the later ones import.
+library() {
+	archive=$work/$(basename "$1").a
+	# shellcheck disable=SC2046 # no path has a space
+	compile "$module/$1" "$archive" "$work/compile.cfg" $(sources "$1")
+	for config in compile link; do
+		echo "packagefile $module/$1=$archive" >>"$work/$config.cfg"
+	done
+}
+
+libraries() {
+	library $scan/detect
+	library $scan/detect/detecttest
+	library $scan/detect/betterleaks
+	library $scan/detect/gitleaks
+}
+
+# build_test <name> <directory> links the test binary $work/<name>_test.
+build_test() {
+	for config in compile link; do
+		# The last line for a package wins.
+		{
+			cat "$work/$config.cfg"
+			echo "packagefile $module/$2=$work/$1_test.a"
+		} >"$work/$1_$config.cfg"
+	done
+	# shellcheck disable=SC2046 # no path has a space
+	compile "$module/$2" "$work/$1_test.a" "$work/compile.cfg" $(sources "$2") "$2"/*_test.go
+	compile main "$work/$1_main.a" "$work/$1_compile.cfg" "$oracle/$1_main.go"
+	"$oracle/tool/link" -importcfg "$work/$1_link.cfg" -linkmode internal -w \
+		-X testing.testBinary=1 -o "$work/$1_test" "$work/$1_main.a"
+}
+
+# run_test <name> <directory>: runs all tests. The tests that CI knows must be there.
+run_test() {
+	"$work/$1_test" -test.list '^Test' | LC_ALL=C sort >"$work/found"
+	missing=$(LC_ALL=C comm -23 "$oracle/$1.list" "$work/found")
+	if [ -n "$missing" ]; then
+		printf 'gate: tests are missing:\n%s\n' "$missing" >&2
+		exit 1
+	fi
+	(cd "$2" && "$work/$1_test" -test.timeout=10m)
+}
+
+# count_instructions prints the cost of one session in a model of a CPU, as the
+# gate of envoy-module does. The model has fixed caches.
+count_instructions() {
+	env -i PATH="$PATH" TMPDIR="$work" EGRESS_SCAN_ORACLE=count GODEBUG=asyncpreemptoff=1 \
+		${VALGRIND_LIB:+"VALGRIND_LIB=$VALGRIND_LIB"} \
+		valgrind -q --vgdb=no --tool=cachegrind --instr-at-start=no --cache-sim=yes --branch-sim=no \
+		--I1=32768,8,64 --D1=32768,8,64 --LL=8388608,16,64 \
+		--cachegrind-out-file="$work/cg.out" "$work/egress-scan_test" >"$work/count"
+	awk '
+		$1 == "count:" { scans = $2 }
+		$1 == "events:" { for (i = 2; i <= NF; i++) name[i] = $i }
+		$1 == "summary:" { for (i = 2; i <= NF; i++) n[name[i]] = $i }
+		END {
+			if (scans < 1 || n["Ir"] < 1 || !("DLmw" in n)) exit 1
+			l1 = n["I1mr"] + n["D1mr"] + n["D1mw"]
+			ll = n["ILmr"] + n["DLmr"] + n["DLmw"]
+			printf "METRIC scan_ir=%.1f\n", n["Ir"] / scans
+			printf "METRIC scan_est_cycles=%.1f\n", (n["Ir"] + 10 * l1 + 100 * ll) / scans
+		}' "$work/count" "$work/cg.out" || {
+		echo "gate: Cachegrind counted nothing" >&2
+		exit 1
+	}
+}
+
+case ${1-} in
+unit)
+	libraries
+	build_test detect $scan/detect
+	build_test betterleaks $scan/detect/betterleaks
+	build_test gitleaks $scan/detect/gitleaks
+	build_test egress-scan $scan
+	run_test detect $scan/detect
+	run_test betterleaks $scan/detect/betterleaks
+	run_test gitleaks $scan/detect/gitleaks
+	run_test egress-scan $scan
+	;;
+microbench)
+	libraries
+	build_test egress-scan $scan
+	count_instructions
+	EGRESS_SCAN_ORACLE=time "$work/egress-scan_test"
+	;;
+*)
+	echo "usage: gate unit|microbench" >&2
+	exit 64
+	;;
+esac

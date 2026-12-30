@@ -10,6 +10,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 CONTRACTS = [
     "//projects/factory/discord/render:experiment.yaml",
     "//projects/factory/v2/worker/review:experiment.yaml",
+    "//projects/home-cluster/platform/substrate/egress-scan:experiment.yaml",
     "//projects/session-mesh/envoy-module:experiment.yaml",
 ]
 
@@ -17,6 +18,7 @@ LAYERS = [
     "//projects/factory/discord/render/evaluator:layer",
     "//projects/factory/harness/codex:model_layer",
     "//projects/factory/v2/worker/review/evaluator:layer",
+    "//projects/home-cluster/platform/substrate/egress-scan/evaluator:layer",
     "//projects/session-mesh/envoy-module/evaluator:layer",
     "//projects/factory/v2/turn-agent:layer",
 ]

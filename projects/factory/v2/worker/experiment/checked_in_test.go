@@ -10,6 +10,7 @@ import (
 const (
 	envoyModule  = "projects/session-mesh/envoy-module/"
 	reviewModule = "projects/factory/v2/worker/review/"
+	egressScan   = "projects/home-cluster/platform/substrate/egress-scan/"
 )
 
 // The contract of the pilot parses, and it keeps its judges out of a patch.
@@ -63,6 +64,7 @@ func TestEnvoyModuleContract(t *testing.T) {
 		t.Error("the patch can add a file")
 	}
 }
+
 func TestDiscordRenderContract(t *testing.T) {
 	const area = "projects/factory/discord/render/"
 	raw, err := os.ReadFile("../../../../../" + area + "experiment.yaml")
@@ -144,6 +146,46 @@ func TestReviewReplayContract(t *testing.T) {
 	}
 	// A new source file is not immutable, but it is not editable either.
 	if err := ValidatePatchPaths(c, []string{reviewModule + "new.go"}); err == nil {
+		t.Error("the patch can add a file")
+	}
+}
+
+// The contract of the egress scanner leaves its rules, settings and tests alone.
+func TestEgressScanContract(t *testing.T) {
+	raw, err := os.ReadFile("../../../../../" + egressScan + "experiment.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := ParseContract(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.IssueKey != "HOME-2828" || c.TargetArea+"/" != egressScan {
+		t.Fatalf("issue %s, area %s", c.IssueKey, c.TargetArea)
+	}
+	want := []string{"scan_est_cycles", "scan_ns", "scan_allocs", "scan_alloc_bytes"}
+	if got := c.BenchmarkGate.metricNames(); !slices.Equal(got, want) {
+		t.Errorf("metrics %v, want %v", got, want)
+	}
+	editable := []string{egressScan + "scan.go", egressScan + "detect/host.go", egressScan + "detect/betterleaks/betterleaks.go"}
+	if err := ValidatePatchPaths(c, editable); err != nil {
+		t.Error(err)
+	}
+	for _, p := range []string{
+		"experiment.yaml", "BUILD", "README.md", "main.go", "detectors.go", "labels.go", "metrics.go",
+		"scan_test.go", "llm_body_test.go", "oracle_test.go",
+		"evaluator/gate", "evaluator/cachegrind/cachegrind_amd64.s",
+		"chart/values.yaml", "deploy/application.yaml", "gate/pool.go",
+		"detect/BUILD", "detect/detect.go", "detect/doc.go", "detect/detect_test.go",
+		"detect/detecttest/corpus.go", "detect/gitleaks/matcher.go",
+		"detect/betterleaks/BUILD", "detect/betterleaks/extra_rules.toml", "detect/betterleaks/betterleaks_test.go",
+	} {
+		err := ValidatePatchPaths(c, []string{editable[0], egressScan + p})
+		if err == nil || !strings.Contains(err.Error(), "(immutable)") {
+			t.Errorf("%s: err = %v", p, err)
+		}
+	}
+	if err := ValidatePatchPaths(c, []string{egressScan + "detect/new.go"}); err == nil {
 		t.Error("the patch can add a file")
 	}
 }

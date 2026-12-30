@@ -1,6 +1,29 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 load("//bazel/tools/oci:go_image.bzl", "go_image")
 
+exports_files(["experiment.yaml"])
+
+# experiment.yaml gives this file to an experiment. The rest judges it.
+exports_files(
+    ["scan.go"],
+    visibility = ["//projects/home-cluster/platform/substrate/egress-scan/evaluator:__pkg__"],
+)
+
+filegroup(
+    name = "oracle_inputs",
+    srcs = glob(
+        ["*.go"],
+        exclude = ["scan.go"],
+    ),
+    visibility = ["//projects/home-cluster/platform/substrate/egress-scan/evaluator:__pkg__"],
+)
+
+filegroup(
+    name = "oracle_tests",
+    srcs = glob(["*_test.go"]),
+    visibility = ["//projects/home-cluster/platform/substrate/egress-scan/evaluator:__pkg__"],
+)
+
 go_library(
     name = "egress-scan_lib",
     srcs = [
@@ -11,7 +34,7 @@ go_library(
         "scan.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/home-cluster/platform/substrate/egress-scan",
-    visibility = ["//visibility:private"],
+    visibility = ["//projects/home-cluster/platform/substrate/egress-scan/evaluator:__pkg__"],
     deps = [
         "//projects/home-cluster/platform/substrate/egress-scan/detect",
         "//projects/home-cluster/platform/substrate/egress-scan/detect/betterleaks",
@@ -48,11 +71,19 @@ go_test(
     srcs = [
         "labels_test.go",
         "llm_body_test.go",
+        "oracle_test.go",
         "scan_test.go",
     ],
+    data = ["//projects/home-cluster/platform/substrate/egress-scan/detect/betterleaks:extra_rules.toml"],
     embed = [":egress-scan_lib"],
     deps = [
         "//projects/home-cluster/platform/substrate/egress-scan/detect",
+        "//projects/home-cluster/platform/substrate/egress-scan/detect/betterleaks",
+        "//projects/home-cluster/platform/substrate/egress-scan/detect/detecttest",
+        "//projects/home-cluster/platform/substrate/egress-scan/evaluator/cachegrind",
+        "@com_github_betterleaks_betterleaks_v2//config",
+        "@com_github_betterleaks_betterleaks_v2//report",
+        "@com_github_betterleaks_betterleaks_v2//scan",
         "@com_github_envoyproxy_go_control_plane_envoy//config/core/v3:core",
         "@com_github_envoyproxy_go_control_plane_envoy//service/auth/v3:auth",
         "@com_github_envoyproxy_go_control_plane_envoy//type/v3:type",

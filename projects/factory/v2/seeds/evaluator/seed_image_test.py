@@ -85,6 +85,9 @@ def test_actor_directories_belong_to_the_user(members) -> None:
         "/usr/local/bin/factory-model",
         "/usr/local/bin/turn-agent",
         "/opt/discord-render-oracle/gate",
+        "/opt/egress-scan-oracle/gate",
+        "/opt/egress-scan-oracle/tool/compile",
+        "/opt/egress-scan-oracle/tool/link",
         "/opt/envoy-oracle/envoy",
         "/opt/envoy-oracle/envoy_test",
         "/opt/envoy-oracle/loopback_test",
@@ -105,6 +108,7 @@ def test_each_area_has_its_contract() -> None:
     assert [Path(c).parent.name for c in CONTRACTS] == [
         "render",
         "review",
+        "egress-scan",
         "envoy-module",
     ]
 
@@ -116,7 +120,7 @@ def test_commands_of_the_contract_are_in_the_image(members, path: str) -> None:
     commands = [c["cmd"] for c in checks] + [contract["benchmark_gate"]["cmd"]]
     for command in commands:
         member = _resolve(members, command.split()[0])
-        assert member.isreg() and member.mode & 0o111, command
+        assert member.isreg() and member.mode & 0o111 and member.uid == 0, command
 
 
 def test_judges_belong_to_root(members) -> None:

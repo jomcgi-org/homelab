@@ -197,6 +197,7 @@ allow_manual_build_files = [
     "projects/home-cluster/platform/substrate/egress-scan/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/chart/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/deploy/BUILD",
+    "projects/home-cluster/platform/substrate/egress-scan/evaluator/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/gate/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/gate/ateapi/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/gate/guard/BUILD",
@@ -714,6 +715,7 @@ exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"
 test_data = [
     "//projects/factory/discord/render:experiment.yaml",
     "//projects/factory/v2/worker/review:experiment.yaml",
+    "//projects/home-cluster/platform/substrate/egress-scan:experiment.yaml",
     "//projects/session-mesh/envoy-module:experiment.yaml",
 ]
 
@@ -761,8 +763,42 @@ test_size = "large"
 test_data = ["//projects/factory/deploy:render_manifests", "//projects/home-cluster/platform/external-secrets:checks/allowed.yaml", "//projects/home-cluster/platform/external-secrets:checks/denied.yaml", "//projects/home-cluster/platform/external-secrets:resources/upstream/operator.yaml", "//projects/home-cluster/platform/external-secrets:values.yaml", "//projects/home-cluster/platform/external-secrets/chart", "//projects/home-cluster/platform/external-secrets/chart:Chart.yaml", "@envtest_1_37_0_linux_amd64//:assets", "@envtest_1_37_0_linux_amd64//:kube-apiserver", "@external_secrets_chart_2_15_0//:Chart.yaml", "@external_secrets_chart_2_15_0//:chart_files", "@multitool//tools/helm"]
 test_env = { ESO_ALLOWED = "$(rootpath //projects/home-cluster/platform/external-secrets:checks/allowed.yaml)", ESO_DENIED = "$(rootpath //projects/home-cluster/platform/external-secrets:checks/denied.yaml)", ESO_GUARDS = "$(rootpath //projects/home-cluster/platform/external-secrets/chart:Chart.yaml)", ESO_RENDER = "$(rootpath //projects/home-cluster/platform/external-secrets:resources/upstream/operator.yaml)", ESO_UPSTREAM = "$(rootpath @external_secrets_chart_2_15_0//:Chart.yaml)", ESO_VALUES = "$(rootpath //projects/home-cluster/platform/external-secrets:values.yaml)", FACTORY_RENDER = "$(rootpath //projects/factory/deploy:render_manifests)", HELM_BIN = "$(rootpath @multitool//tools/helm)", TEST_APISERVER = "$(rootpath @envtest_1_37_0_linux_amd64//:kube-apiserver)" }
 
+# experiment.yaml of egress-scan: an experiment changes the exported files, and the
+# evaluator refuses a tree whose oracle_inputs differ from those of its image.
+[go.packages."projects/home-cluster/platform/substrate/egress-scan/detect"]
+exports_files = ["host.go"]
+exports_files_visibility = ["//projects/home-cluster/platform/substrate/egress-scan/evaluator:__pkg__"]
+filegroups = [
+    { name = "oracle_inputs", glob = ["*.go"], exclude = ["host.go"], visibility = ["//projects/home-cluster/platform/substrate/egress-scan/evaluator:__pkg__"] },
+    { name = "oracle_tests", glob = ["*_test.go"], visibility = ["//projects/home-cluster/platform/substrate/egress-scan/evaluator:__pkg__"] },
+]
+
+[go.packages."projects/home-cluster/platform/substrate/egress-scan/detect/betterleaks"]
+exports = [
+    { srcs = ["betterleaks.go"], visibility = ["//projects/home-cluster/platform/substrate/egress-scan/evaluator:__pkg__"] },
+    { srcs = ["extra_rules.toml"], visibility = ["//projects/home-cluster/platform/substrate/egress-scan:__pkg__"] },
+]
+filegroups = [
+    { name = "oracle_inputs", glob = ["*.go", "*.toml"], exclude = ["betterleaks.go"], visibility = ["//projects/home-cluster/platform/substrate/egress-scan/evaluator:__pkg__"] },
+    { name = "oracle_tests", glob = ["*_test.go"], visibility = ["//projects/home-cluster/platform/substrate/egress-scan/evaluator:__pkg__"] },
+]
+
 [go.packages."projects/home-cluster/platform/substrate/egress-scan/detect/detecttest"]
 lib_testonly = true
+filegroups = [
+    { name = "oracle_inputs", glob = ["*.go"], visibility = ["//projects/home-cluster/platform/substrate/egress-scan/evaluator:__pkg__"] },
+]
+
+[go.packages."projects/home-cluster/platform/substrate/egress-scan/detect/gitleaks"]
+filegroups = [
+    { name = "oracle_inputs", glob = ["*.go"], visibility = ["//projects/home-cluster/platform/substrate/egress-scan/evaluator:__pkg__"] },
+    { name = "oracle_tests", glob = ["*_test.go"], visibility = ["//projects/home-cluster/platform/substrate/egress-scan/evaluator:__pkg__"] },
+]
+
+[go.packages."projects/home-cluster/platform/substrate/egress-scan/evaluator/cachegrind"]
+filegroups = [
+    { name = "oracle_inputs", glob = ["*.go", "*.s"], visibility = ["//projects/home-cluster/platform/substrate/egress-scan/evaluator:__pkg__"] },
+]
 
 [go.packages."projects/home-cluster/platform/t3-ate"]
 test_data = ["//projects/home-cluster/platform/t3-ate/specs:model_inputs"]
