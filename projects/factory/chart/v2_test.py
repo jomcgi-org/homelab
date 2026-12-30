@@ -996,12 +996,14 @@ def test_v2_review_apply_shadow_config_and_egress() -> None:
     off_cfg = _one(off, "ConfigMap", "review-apply-config")["data"]["config.yaml"]
     assert yaml.safe_load(off_cfg)["reviewFullCheckout"] is False
     assert chart_defaults["v2"]["review"]["residentEnabled"] is False
-    assert cfg["reviewResidentEnabled"] is False
+    assert cfg["reviewResidentEnabled"] is True
     assert cfg["reviewResidentPool"] == "reviewer-v2-systrap"
-    assert cfg["reviewResidentTemplate"].startswith("reviewer-v2-systrap-claude-r")
-    on = _render("v2.enabled=true", "v2.review.residentEnabled=true")
-    on_cfg = _one(on, "ConfigMap", "review-apply-config")["data"]["config.yaml"]
-    assert yaml.safe_load(on_cfg)["reviewResidentEnabled"] is True
+    assert cfg["reviewResidentTemplate"] == "reviewer-v2-systrap-claude-r4"
+    off_res = _render("v2.enabled=true", "v2.review.residentEnabled=false")
+    off_res_cfg = _one(off_res, "ConfigMap", "review-apply-config")["data"][
+        "config.yaml"
+    ]
+    assert yaml.safe_load(off_res_cfg)["reviewResidentEnabled"] is False
     assert cfg["reviewCheckName"] == "factory review"
     assert cfg["reviewerTemplate"] == "reviewer-v2-claude-r14"
     assert cfg["reviewerAtespace"] == "factory-r-homelab-review"

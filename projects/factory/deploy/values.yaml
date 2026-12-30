@@ -245,6 +245,9 @@ v2:
     quotaPauseEnabled: true
     actorTemplate: reviewer-v2-claude-r14
     fullCheckout: true
+    residentEnabled: true
+    residentPool: reviewer-v2-systrap
+    residentTemplate: reviewer-v2-systrap-claude-r4
     cli: claude
     model: claude-sonnet-5-6
     modelChecks: true
