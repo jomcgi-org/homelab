@@ -608,6 +608,22 @@ func (a *AuthorApplyActivities) SyncFeatureSubtasks(ctx context.Context, in Sync
 		return res, err
 	}
 
+	if len(intent.Subtasks) > 0 && slices.Contains(f.project.labels(f.feature), labelFeatureRequest) {
+		var subAreas []string
+		for _, s := range intent.Subtasks {
+			_, desc := subtaskText(s)
+			subAreas = append(subAreas, s.Areas...)
+			subAreas = append(subAreas, f.project.allAreas(&TrackerIssue{Description: desc})...)
+		}
+		why, err := requestAreasBlocked(ctx, f.tracker, f.project, f.feature, subAreas)
+		if err != nil {
+			return res, err
+		}
+		if why != "" {
+			return res, refuse(RefusedIntent, "%s cannot plan sub-issues without Joe, because of %s", in.Turn.FeatureKey, why)
+		}
+	}
+
 	// node is the key of a sub-issue that exists, or the slug of a new one.
 	issues := map[string]*TrackerIssue{}
 	edges := map[string][]string{}
