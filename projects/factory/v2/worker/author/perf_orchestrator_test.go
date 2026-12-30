@@ -543,6 +543,7 @@ func TestStagePerf(t *testing.T) {
 	for _, want := range []string{
 		"`projects/a/experiment.yaml`: ready", "issue: HOME-100 A feature", "speed (min, at least 5%), target 10", "budget: 30000000 units",
 		"last run: plateau, 1 plateaus in sequence", "why it failed: no gain", "Free in the perf pool: 40000000 units", "faster", author.PerfIntentsSchema, "Base commit: " + p.lab.Baseline(),
+		"Keep each `reason` non-empty and at most 500 bytes.",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the prompt has no %q:\n%s", want, prompt)
