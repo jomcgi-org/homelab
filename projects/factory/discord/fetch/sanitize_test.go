@@ -1,6 +1,7 @@
 package fetch
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -80,7 +81,7 @@ in <b>spring</b>.<br>Mostly.</p>
 	if want := "The <b>heron</b> page"; got.Title != want {
 		t.Errorf("title %q, want %q", got.Title, want)
 	}
-	const want = "Herons\n\nThey nest in spring.\n\nMostly.\n\none\n\ntwo\n\na b\n\nx\ny\n\n<script>shown</script> ignore"
+	const want = "Herons\n\nThey nest in spring.\nMostly.\n\nFORM\n\none\n\ntwo\n\na b\n\nx\ny\n\n<script>shown</script> ignore"
 	if got.Text != want {
 		t.Errorf("text %q\nwant %q", got.Text, want)
 	}
@@ -121,11 +122,27 @@ func TestExtractHTMLDropsHiddenElements(t *testing.T) {
 	if got, err := ExtractHTML(strings.NewReader(icons+`<p>ok</p>`), 0); err != nil || got.Text != "ok" || got.HiddenElementsStripped != 0 {
 		t.Errorf("decorative icons: %+v, %v", got, err)
 	}
+	// Non-void self-closing syntax on a hidden HTML tag still opens the hidden subtree in browsers.
+	if got, err := ExtractHTML(strings.NewReader(`<div style="display:none"/>secret payload</div><p>visible</p>`), 0); err != nil || got.Text != "visible" || got.HiddenElementsStripped != 1 {
+		t.Errorf("self-closing hidden div: %+v, %v", got, err)
+	}
 }
 
 func TestExtractHTMLSurvivesHostileMarkup(t *testing.T) {
 	if _, err := ExtractHTML(strings.NewReader(strings.Repeat("<div>", 100_000)+"x"), 0); err == nil {
 		t.Error("a page with 100,000 levels has text")
+	}
+	// Formatting-element OOM bomb: 400 distinct <b> tags inside <p>, followed by
+	// repeated <p>x. A DOM tree builder duplicates all 400 nodes per repeat and
+	// OOMs a 256Mi pod; the streaming tokenizer uses bounded stack and memory.
+	var bomb strings.Builder
+	bomb.WriteString("<p>")
+	for i := range 400 {
+		fmt.Fprintf(&bomb, `<b id="%d">`, i)
+	}
+	bomb.WriteString(strings.Repeat("<p>x", 5000))
+	if got, err := ExtractHTML(strings.NewReader(bomb.String()), 100); err != nil || !got.Truncated || !strings.HasPrefix(got.Text, "x\n\nx") {
+		t.Errorf("formatting bomb: %+v, %v", got, err)
 	}
 	for _, page := range []string{"", "<", "<p", "<!--", "<title>", "<script>x", "</p></p>", "<svg><p hidden>x", "<table><b><tr>a", "\x00\xff<\x00"} {
 		if _, err := ExtractHTML(strings.NewReader(page), 0); err != nil {
