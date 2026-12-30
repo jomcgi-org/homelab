@@ -641,10 +641,10 @@ def test_a_v2_coder_has_an_egress_rule_for_each_factory_run_endpoint() -> None:
 
 
 def test_a_v2_coder_without_repository_reads_gets_only_factory_run() -> None:
-    docs = _render("observe.enabled=false")
+    docs = _render("observe.enabled=false", "clusterDomain=homelab.local")
     config = _v2_worker_configs(docs)["author-runner"]
     assert _factory_run_route(config) == {
-        "factoryRunActorHost": "factory-run.factory.svc.cluster.local",
+        "factoryRunActorHost": "factory-run.factory.svc.homelab.local",
         "factoryRunAudience": "factory-run",
         "factoryRunAtespaces": ["factory-r-homelab"],
     }
@@ -654,12 +654,12 @@ def test_a_v2_coder_without_repository_reads_gets_only_factory_run() -> None:
     ("url", "overrides", "message"),
     [
         (
-            "http://factory-observe.factory-discord.svc.cluster.local:8080/repository/mcp",
+            "http://factory-observe.factory-discord.svc.homelab.local:8080/repository/mcp",
             ["observe.enabled=false"],
             "needs observe.enabled",
         ),
         (
-            "http://factory-observe.factory-discord.svc.cluster.local:8080/mcp",
+            "http://factory-observe.factory-discord.svc.homelab.local:8080/mcp",
             ["observe.enabled=false"],
             "no egress rule for the factory-run endpoint",
         ),
@@ -672,6 +672,8 @@ def test_a_v2_caller_with_an_unreachable_endpoint_fails_the_render(
     res = _render_flavors(
         {"f": {"endpoints": [_endpoint("extra", "x", url)]}},
         {"factory-r-homelab": ["f"]},
+        "--set",
+        "clusterDomain=homelab.local",
         *(arg for override in overrides for arg in ("--set", override)),
     )
     assert res.returncode != 0
