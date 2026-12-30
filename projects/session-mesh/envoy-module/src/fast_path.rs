@@ -7,7 +7,8 @@
 //!                                  -> FallbackToBeam  ask the control plane
 //! ```
 //!
-//! The module has no side effects. It may only allow or deny when `ExtAuthz`
+//! The only side effect is a memory of good signatures, which changes no answer:
+//! a repeated session cookie needs no second Ed25519 check. The module may only allow or deny when `ExtAuthz`
 //! gives the same answer for the same facts. In each other case it falls back,
 //! also for a request that it cannot read. `conformance_test.rs` and
 //! `fast_path_conformance_test.exs` run the same vectors on both sides.
@@ -21,12 +22,15 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::Deserialize;
 use sha2::Sha256;
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 /// Above it, the module does not keep a caller, and the control plane decides.
 pub const MAX_CALLERS: usize = 10_000;
+/// Above it, a thread forgets its good signatures and checks each one again.
+const MAX_VERIFIED: usize = 4_096;
 
 const SESSION: &str = "__Host-mesh-session";
 const EMBED_SESSION: &str = "__Host-mesh-embed-session";
@@ -718,6 +722,36 @@ struct RuntimeBinding {
     runtime_ref: String,
 }
 
+thread_local! {
+    /// The digest of each key and token with a good signature.
+    static VERIFIED: RefCell<HashSet<[u8; 32]>> = RefCell::default();
+}
+
+/// Checks the signature of a token, once for each thread and key. A browser sends
+/// the same cookie with each request, and Ed25519 is most of the cost of one.
+///
+/// The digest covers the key and the full token, so a change of one of them needs
+/// a new check. The caller finds the key and reads the claims for each request,
+/// so a removed key and an expired token fail as before. Only a good signature
+/// takes a place, and the memory has no token.
+fn verify_signature(key: &VerifyingKey, token: &str, signed: &str, signature: &str) -> Option<()> {
+    use sha2::Digest;
+
+    let digest: [u8; 32] = Sha256::new_with_prefix(key.as_bytes()).chain_update(token).finalize().into();
+    if VERIFIED.with_borrow(|verified| verified.contains(&digest)) {
+        return Some(());
+    }
+    let signature = Signature::from_slice(&URL_SAFE_NO_PAD.decode(signature).ok()?).ok()?;
+    key.verify_strict(signed.as_bytes(), &signature).ok()?;
+    VERIFIED.with_borrow_mut(|verified| {
+        if verified.len() >= MAX_VERIFIED {
+            verified.clear();
+        }
+        verified.insert(digest);
+    });
+    Some(())
+}
+
 /// `Login.authenticate_cookie/2`. None for each token that is not good. The
 /// control plane then answers with a redirect or a 401.
 fn verify_cookie(token: &str, jwks: &Jwks, issuer: &str, now_ms: u64) -> Option<(Principal, Session)> {
@@ -727,8 +761,7 @@ fn verify_cookie(token: &str, jwks: &Jwks, issuer: &str, now_ms: u64) -> Option<
     if header.alg != "EdDSA" || header.typ != COOKIE_TYPE {
         return None;
     }
-    let signature = Signature::from_slice(&URL_SAFE_NO_PAD.decode(signature).ok()?).ok()?;
-    jwks.get(&header.kid)?.verify_strict(signed.as_bytes(), &signature).ok()?;
+    verify_signature(jwks.get(&header.kid)?, token, signed, signature)?;
 
     let claims: Claims = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
     let expires_at_ms = claims.exp.checked_mul(1000)?;
@@ -796,6 +829,38 @@ fn pseudonymous_user(key: &[u8], binding_id: &str, tenant_id: &str, actor_id: &s
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod repeated_cookie_tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+
+    #[test]
+    fn a_known_signature_vouches_for_nothing_else() {
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let signed = |tenant: &str| {
+            let header = format!(r#"{{"alg":"EdDSA","kid":"k","typ":"{COOKIE_TYPE}"}}"#);
+            let claims = format!(
+                r#"{{"iss":"mesh","exp":100,"route_id":"r","embed":false,"tenant_id":"{tenant}","actor_id":"a","zone":"z","groups":[]}}"#
+            );
+            format!("{}.{}", URL_SAFE_NO_PAD.encode(header), URL_SAFE_NO_PAD.encode(claims))
+        };
+        let signature = URL_SAFE_NO_PAD.encode(key.sign(signed("t").as_bytes()).to_bytes());
+        let good = format!("{}.{signature}", signed("t"));
+        let verify = |token: &str, key: &SigningKey, now_ms: u64| {
+            let jwks = Jwks::from([("k".to_owned(), key.verifying_key())]);
+            verify_cookie(token, &jwks, "mesh", now_ms).is_some()
+        };
+        for _ in 0..3 {
+            assert!(verify(&good, &key, 99_999));
+            assert!(!verify(&good, &key, 100_000), "expired");
+            assert!(!verify(&good, &SigningKey::from_bytes(&[8; 32]), 99_999), "another key with the same id");
+            assert!(!verify(&format!("{}.{signature}", signed("other")), &key, 99_999), "other claims");
+            assert!(!verify(&format!("{good}A"), &key, 99_999), "another signature");
+            assert!(verify_cookie(&good, &Jwks::new(), "mesh", 99_999).is_none(), "a removed key");
+        }
+    }
 }
 
 #[cfg(test)]
