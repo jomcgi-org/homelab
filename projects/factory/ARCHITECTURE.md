@@ -197,7 +197,7 @@ The seed image holds every tool of a turn:
 | --- | --- | --- |
 | Codex ([BUILD](v2/seeds/codex/BUILD)) | Coder, Codex passes and the pool `bosun-operator` | Go with an offline module proxy, `gofmt`, CPython without packages, the TLA+ commands `factory-model` and `everystate`, the explorer command `pi` |
 | Claude ([BUILD](v2/seeds/claude/BUILD)) | Reviewer, INTSEC passes, the other Bosun pools and `t3-operator` | Go with an offline module proxy, `gofmt`, CPython without packages |
-| Evaluator ([BUILD](v2/seeds/evaluator/BUILD)) | `evaluator-v2-r1` (`factory-r-homelab-evaluator`) | `everystate`, a C linker, Valgrind, and one directory in `/opt` with prebuilt judges for each area with an `experiment.yaml` |
+| Evaluator ([BUILD](v2/seeds/evaluator/BUILD)) | `evaluator-v2-r2` (`factory-r-homelab-evaluator`) | `everystate`, a C linker, Valgrind, and one directory in `/opt` with prebuilt judges for each area with an `experiment.yaml` |
 
 A coder can run Go tests after it sets `GOPROXY=file:///opt/go-proxy`, but no
 prompt says so. Tests that start PostgreSQL fail, because no seed has it. A
