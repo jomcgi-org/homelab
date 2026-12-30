@@ -38,8 +38,11 @@ const (
 	// lost one.
 	defaultWorkItemDeliveryPollWait = 5 * time.Minute
 	olderWorkItemDeliveryPollWait   = 30 * time.Second
-	defaultWorkItemBlockerPollWait  = 60 * time.Second
-	defaultWorkItemMaxReviewRounds  = 3
+	// The PR changed between its read and the enqueue, so the item reads it again
+	// soon. The signal of that change came before the wait.
+	defaultWorkItemDeliveryRecheckWait = 30 * time.Second
+	defaultWorkItemBlockerPollWait     = 60 * time.Second
+	defaultWorkItemMaxReviewRounds     = 3
 
 	// workItemOutageWindow is how long the run waits for factory-artifacts,
 	// GitHub and the tracker before it fails.
@@ -971,6 +974,7 @@ rounds:
 				continue
 			}
 
+			recheck := false
 			if needsEnqueue {
 				var enq author.EnqueuePullRequestResult
 				if err := retried(authorActs.EnqueuePullRequest, author.EnqueuePullRequestInput{
@@ -991,6 +995,7 @@ rounds:
 					stopReason = "stale stop_generation observed before enqueue"
 					return handleStop()
 				}
+				recheck = enq.Recheck
 			}
 
 			// Wait for next delivery signal, stop signal, or poll interval.
@@ -1007,6 +1012,8 @@ rounds:
 				pollWait = time.Duration(del.NextPollSeconds) * time.Second
 			} else if workflow.GetVersion(ctx, "work-item-delivery-signals", workflow.DefaultVersion, 1) < 1 {
 				pollWait = olderWorkItemDeliveryPollWait
+			} else if recheck {
+				pollWait = defaultWorkItemDeliveryRecheckWait
 			}
 			tCtx, cancelTimer := workflow.WithCancel(ctx)
 			timer := workflow.NewTimer(tCtx, pollWait)
