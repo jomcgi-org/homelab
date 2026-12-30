@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import runpy
+import shutil
 import subprocess
 import tarfile
 from pathlib import Path
@@ -13,6 +15,8 @@ import yaml
 
 LAYOUT = Path(os.environ["IMAGE_LAYOUT"])
 ORACLE = "var/lib/review-replay-oracle"
+FIXTURES = "opt/factory-eval/live-fixtures"
+GARAGE_POLICY = "projects/home-cluster/platform/garage/resources/network-policy.yaml"
 
 
 def _blob(layout: Path, digest: str) -> Path:
@@ -91,6 +95,9 @@ def test_commands_of_the_contract_are_in_the_image(members) -> None:
 
 
 def test_oracle_belongs_to_root_and_is_read_only(members) -> None:
+    bundles = [name for name in members if name.endswith("replay-cases.bundle")]
+    assert bundles == [f"{ORACLE}/replay-cases.bundle"]
+    assert members[bundles[0]].isreg()
     files = {
         name.removeprefix(ORACLE + "/"): m.mode & 0o7777
         for name, m in members.items()
@@ -98,6 +105,7 @@ def test_oracle_belongs_to_root_and_is_read_only(members) -> None:
     }
     assert files == {
         "cases.json": 0o444,
+        "replay-cases.bundle": 0o444,
         "rubrics.json": 0o444,
         "runner": 0o555,
         "score.py": 0o444,
@@ -136,6 +144,49 @@ def test_live_fixtures_agree_with_the_oracle(added) -> None:
         cases = json.loads(layer.extractfile(member).read())
     scored = {c["head"]: c["base"] for c in cases if c["split"] == "scored"}
     assert {c["head"]: c["base"] for c in manifest["cases"]} == scored
+
+
+def test_runner_exports_only_the_pinned_tree_of_each_case(added, tmp_path) -> None:
+    with tarfile.open(added[3]) as layer:
+        layer.extractall(tmp_path, filter="data")
+    oracle = tmp_path / ORACLE
+    runner = runpy.run_path(str(oracle / "runner"))
+    scored = runner["scored_cases"](oracle)
+    repository = tmp_path / "replay.git"
+    heads = runner["unbundle"](oracle / "replay-cases.bundle", repository)
+    assert heads == scored.keys()
+    assert len(heads) == 14
+    git = runner["git"]
+    objects = git(repository, "cat-file", "--batch-all-objects", "--batch-check")
+    assert {s.split()[0] for s in objects.splitlines() if " commit " in s} == heads
+
+    with tarfile.open(added[2]) as layer:
+        for member in layer:
+            if _name(member).startswith(FIXTURES + "/") and member.isreg():
+                layer.extract(member, tmp_path, filter="data")
+    fixtures = runner["load_fixtures"](tmp_path / FIXTURES, scored)
+    workspace = tmp_path / "workspace"
+    hidden = ("projects/factory/reviewer/eval/", ".factory-review/")
+    for head, fixture in fixtures.items():
+        runner["stage"](workspace, fixture, repository)
+        tree = git(repository, "ls-tree", "-rz", "--name-only", head)
+        expected = {
+            name for name in tree.split("\0") if name and not name.startswith(hidden)
+        }
+        files = {
+            str(p.relative_to(workspace))
+            for p in workspace.rglob("*")
+            if p.is_symlink() or p.is_file()
+        }
+        assert files == expected | {".factory-review/pr.patch"}, head
+        assert not (workspace / ".git").exists()
+        if fixture["pr"] == 9056:
+            assert GARAGE_POLICY not in {f["path"] for f in fixture["files"]}
+            label = "factory.jomcgi.dev/garage-client"
+            assert label in (workspace / GARAGE_POLICY).read_text()
+            chart = workspace / "projects/scotland-connector/chart/templates"
+            assert label not in (chart / "warnings-producer.yaml").read_text()
+        shutil.rmtree(workspace)
 
 
 def test_turn_agent_runs(added, tmp_path) -> None:

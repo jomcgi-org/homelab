@@ -1,4 +1,4 @@
-# gazelle:ignore replay_runner,score
+# gazelle:ignore make_bundle,replay_runner,score
 import hashlib
 import json
 import os
@@ -6,11 +6,13 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE))
+import make_bundle  # noqa: E402
 import replay_runner  # noqa: E402
 from replay_runner import Incomplete  # noqa: E402
 
@@ -462,12 +464,14 @@ def test_unsafe_fixture_path_is_refused(tmp_path):
             replay_runner.workspace_path(tmp_path, name)
 
 
-def test_bundle_gives_the_whole_tree_without_history_and_answers(tmp_path):
+@pytest.fixture
+def history(tmp_path):
     source = tmp_path / "source"
     answers = source / replay_runner.ANSWERS
     answers.mkdir(parents=True)
     (answers / "cases.json").write_text("[]")
-    (source / "main.go").write_text("package main\n")
+    (source / "policy.yaml").write_text("required: garage-client\n")
+    (source / ".factory-review").symlink_to("..")
 
     def git(*args):
         identity = ["-c", "user.name=t", "-c", "user.email=t@example.org"]
@@ -477,29 +481,105 @@ def test_bundle_gives_the_whole_tree_without_history_and_answers(tmp_path):
 
     git("init", "-q", "-b", "main")
     git("add", ".")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    (source / "main.go").write_text("package main\n")
+    git("add", ".")
     git("commit", "-qm", "one")
     head = git("rev-parse", "HEAD")
+    (source / "main.go").write_text("package main\n// fixed\n")
+    (source / "later.go").write_text("package main\n")
+    git("add", ".")
+    git("commit", "-qm", "two")
+    later = git("rev-parse", "HEAD")
+    git("commit", "--allow-empty", "-qm", "tuning")
+    cases = [
+        {"split": "scored", "head": head, "base": base},
+        {"split": "scored", "head": later, "base": head},
+        {"split": "tuning", "head": git("rev-parse", "HEAD")},
+    ]
+    return source, cases
+
+
+def test_bundle_is_reproducible_and_contains_only_scored_heads(history, tmp_path):
+    source, cases = history
     bundle = tmp_path / "replay.bundle"
-    git("bundle", "create", "-q", str(bundle), "main")
+    make_bundle.build(cases, bundle, source.as_uri())
+    subprocess.run(["git", "repack", "-ad"], cwd=source, check=True)
+    second = tmp_path / "second.bundle"
+    make_bundle.build([*reversed(cases), cases[0]], second, source.as_uri())
+    assert bundle.read_bytes() == second.read_bytes()
+
     repository = tmp_path / "replay.git"
-    replay_runner.unbundle(bundle, repository)
-    workspace = tmp_path / "workspace"
-    fixture = {
-        "head": head,
-        "files": [
-            {
-                "path": "main.go",
-                "previous_path": "",
-                "status": "added",
-                "patch": "@@ -0,0 +1 @@\n+package main",
-            }
-        ],
+    heads = {c["head"] for c in cases if c["split"] == "scored"}
+    assert replay_runner.unbundle(bundle, repository) == heads
+    objects = replay_runner.git(
+        repository, "cat-file", "--batch-all-objects", "--batch-check"
+    )
+    assert {s.split()[0] for s in objects.splitlines() if " commit " in s} == heads
+
+
+def test_bundle_gives_the_whole_tree_without_history_and_answers(
+    history, tmp_path, monkeypatch
+):
+    source, cases = history
+    bundle = tmp_path / "replay.bundle"
+    make_bundle.build(cases, bundle, source.as_uri())
+    head, later = (c["head"] for c in cases if c["split"] == "scored")
+    changed = {
+        "path": "main.go",
+        "previous_path": "",
+        "status": "added",
+        "patch": "@@ -0,0 +1 @@\n+package main",
     }
-    replay_runner.stage(workspace, fixture, repository)
-    files = {str(p.relative_to(workspace)) for p in workspace.rglob("*") if p.is_file()}
-    assert files == {"main.go", ".factory-review/pr.patch"}
-    patch = (workspace / ".factory-review/pr.patch").read_text()
-    assert patch.startswith("diff --git a/main.go b/main.go\n--- /dev/null\n")
+    fixtures = {
+        c["head"]: dict(c, pr=i, files=[changed]) for i, c in enumerate(cases[:2])
+    }
+
+    def review(self, case):
+        workspace = case / "workspace"
+        commit = (case / "prompt.md").read_text()
+        files = {
+            str(p.relative_to(workspace)) for p in workspace.rglob("*") if p.is_file()
+        }
+        expected = {"main.go", "policy.yaml", ".factory-review/pr.patch"}
+        if commit == later:
+            expected.add("later.go")
+        assert files == expected
+        assert not (workspace / ".git").exists()
+        assert not (workspace / replay_runner.ANSWERS).exists()
+        assert (workspace / "policy.yaml").read_text() == "required: garage-client\n"
+        assert (workspace / "main.go").read_bytes() == subprocess.check_output(
+            ["git", "show", f"{commit}:main.go"], cwd=source
+        )
+        patch = (workspace / ".factory-review/pr.patch").read_text()
+        assert patch.startswith("diff --git a/main.go b/main.go\n--- /dev/null\n")
+        return json.dumps(
+            {"summary": "ok", "findings": [], "inspected_files": ["main.go"]}
+        )
+
+    monkeypatch.setattr(replay_runner.Reviews, "review", review)
+    args = SimpleNamespace(
+        work=tmp_path,
+        bundle=bundle,
+        adapter="test",
+        model=MODEL,
+        case_timeout=10,
+        parallel=2,
+    )
+    results = replay_runner.replay(args, fixtures, {head: head, later: later})
+    assert results.keys() == {head, later}
+
+
+def test_live_replay_never_falls_back_to_hunks(replay, history, tmp_path):
+    source, cases = history
+    bundle = tmp_path / "other.bundle"
+    make_bundle.build(cases, bundle, source.as_uri())
+    for arg in ("--adapter=", "--bundle=missing", f"--bundle={bundle}"):
+        result = replay.run(arg)
+        assert result.returncode == 1
+        assert "no decision" in result.stderr and "bundle" in result.stderr
+        assert not replay.calls()
 
 
 def test_report_agrees_with_the_go_parser():
@@ -561,7 +641,7 @@ def test_report_agrees_with_the_go_parser():
 
 
 def test_answers_of_the_image_are_next_to_the_runner(tmp_path, replay):
-    """The image has four files in one directory, and the runner has another name."""
+    """The image keeps the answers beside the renamed runner."""
     oracle = tmp_path / "oracle"
     oracle.mkdir()
     for name in ("cases.json", "rubrics.json", "score.py"):

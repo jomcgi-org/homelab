@@ -512,6 +512,12 @@ FINDINGS = {
                 "The scotland-connector-warnings-s3 Secret sets factory.jomcgi.dev/garage-bucket and garage-access labels that garage-init ignores.",
             ),
             finding(
+                "secret-pod",
+                CHART,
+                "The Garage Secret has the wrong label for the producer pod",
+                "The pod reads a Secret whose bucket label garage-init ignores.",
+            ),
+            finding(
                 "claim-label",
                 CHART,
                 "The garage-claim ConfigMap label does not match",

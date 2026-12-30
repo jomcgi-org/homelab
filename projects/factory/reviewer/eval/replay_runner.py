@@ -4,7 +4,7 @@
 turn-agent runs this file from the root-owned oracle directory of the replay
 evaluator, after the candidate wrote its prompts and each of its processes ended:
 
-    runner --mode gate1|gate2 --prompts FILE --work DIR [--bundle FILE]
+    runner --mode gate1|gate2 --prompts FILE --work DIR --bundle FILE
 
 REPLAY_MODEL names the model. The reviewer reaches it through factory-broker, and
 broker-meter counts the cost, so this file prints no cost.
@@ -177,11 +177,10 @@ def stage_from_patches(workspace, fixture):
 
 
 def git(repository, *args, **env):
-    subprocess.run(
+    return subprocess.check_output(
         ["git", f"--git-dir={repository}", *args],
-        check=True,
         stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
+        text=True,
         env=os.environ
         | {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
         | env,
@@ -190,13 +189,29 @@ def git(repository, *args, **env):
 
 def unbundle(bundle, repository):
     git(repository, "init", "--quiet", "--bare")
-    git(repository, "bundle", "unbundle", str(bundle))
+    refs = git(repository, "bundle", "unbundle", str(bundle))
+    return {line.split()[0] for line in refs.splitlines()}
 
 
 def stage_from_repository(workspace, repository, head):
     """Check out the tree of head. The workspace has no .git and no answers."""
     index = str(workspace.with_suffix(".index"))
     git(repository, "read-tree", head, GIT_INDEX_FILE=index)
+    # Exclude the answers and any tracked link at the patch path before checkout.
+    git(
+        repository,
+        f"--work-tree={workspace}",
+        "rm",
+        "--cached",
+        "--quiet",
+        "--force",
+        "-r",
+        "--ignore-unmatch",
+        "--",
+        str(ANSWERS),
+        ".factory-review",
+        GIT_INDEX_FILE=index,
+    )
     git(
         repository,
         f"--work-tree={workspace}",
@@ -206,7 +221,6 @@ def stage_from_repository(workspace, repository, head):
         f"--prefix={workspace}/",
         GIT_INDEX_FILE=index,
     )
-    shutil.rmtree(workspace / ANSWERS, ignore_errors=True)
 
 
 def combined_diff(files):
@@ -466,7 +480,14 @@ def replay(args, fixtures, prompts):
     repository = None
     if args.bundle:
         repository = args.work / "replay.git"
-        unbundle(args.bundle, repository)
+        try:
+            heads = unbundle(args.bundle, repository)
+        except (OSError, subprocess.CalledProcessError) as err:
+            raise Incomplete("cannot unpack the replay bundle") from err
+        if heads != fixtures.keys():
+            raise Incomplete("the bundle does not match the scored heads")
+    elif not args.adapter:
+        raise Incomplete("live replay needs a Git bundle")
     reviews = Reviews(
         [args.adapter] if args.adapter else REVIEWER, args.model, args.case_timeout
     )
@@ -491,6 +512,10 @@ def replay(args, fixtures, prompts):
             raise Incomplete(
                 f"the report is not readable: {type(err).__name__}"
             ) from None
+        finally:
+            # Keep at most one checkout per active reviewer in the actor.
+            if repository:
+                shutil.rmtree(case / "workspace")
         return fixture["head"], verdict(fixture["base"], findings)
 
     results = {}

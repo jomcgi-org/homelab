@@ -84,16 +84,15 @@ func (e *evaluator) replay(ctx context.Context, tree string, limit time.Duration
 	runner := replayRunner
 	if other := os.Getenv(replayRunnerEnv); other != "" && !e.isolate {
 		runner = other
-	} else if err := imageOwned(runner); err != nil {
-		return commandRun{}, err
-	}
-	args := []string{"--mode", e.plan.Stage, "--prompts", prompts, "--work", work}
-	if _, err := os.Stat(replayBundle); err == nil {
+	} else {
+		if err := imageOwned(runner); err != nil {
+			return commandRun{}, err
+		}
 		if err := imageOwned(replayBundle); err != nil {
 			return commandRun{}, err
 		}
-		args = append(args, "--bundle", replayBundle)
 	}
+	args := []string{"--mode", e.plan.Stage, "--prompts", prompts, "--work", work, "--bundle", replayBundle}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, runner, args...)
@@ -244,6 +243,12 @@ func replaySandboxMain(workspace, root, model string) int {
 	}
 	if err := mountSandbox(workspace, root, replayWorkspace); err != nil {
 		return fail(fmt.Errorf("mounts: %w", err))
+	}
+	// Only the prompt builder needs the fixtures of other pull requests. The
+	// directory exists in the seed, but can be absent in a local test.
+	const flags = syscall.MS_RDONLY | syscall.MS_NOSUID | syscall.MS_NODEV | syscall.MS_NOEXEC
+	if err := syscall.Mount("tmpfs", "/opt/factory-eval", "tmpfs", flags, "mode=0555"); err != nil && !errors.Is(err, syscall.ENOENT) {
+		return fail(fmt.Errorf("hide replay fixtures: %w", err))
 	}
 	if err := dropPrivileges(); err != nil {
 		return fail(fmt.Errorf("privileges: %w", err))

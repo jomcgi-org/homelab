@@ -124,9 +124,7 @@
       [
         "garage-client",
         "\\bingress\\b[^.]{0,80}(polic|block|drop|deny|refus|reject|admit|allow|pod|client|label|3900)",
-        "(garage|network ?polic(y|ies))[^.]{0,60}\\bingress\\b",
-        "\\bpod[^.]{0,40}\\blabel",
-        "\\blabel[^.]{0,40}\\bpod"
+        "(garage|network ?polic(y|ies))[^.]{0,60}\\bingress\\b"
       ]
     ]
   },

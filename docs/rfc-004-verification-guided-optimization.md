@@ -336,7 +336,8 @@ flowchart LR
     Fixtures["Pinned PR inputs without labels"] --> Stage["gate stage-live with the candidate code"]
   end
   subgraph B["Compartment B: files of the image"]
-    Runner["replay_runner.py"] --> Reviewer["One sandbox for each PR: claude, no MCP server"]
+    Bundle["Git bundle of scored heads"] --> Runner["replay_runner.py"]
+    Runner -->|one tree and its diff| Reviewer["One sandbox for each PR: claude, no MCP server"]
     Reviewer -->|findings| Scorer["score.py and rubrics.json"]
   end
   Stage -->|prompts.json| Runner
@@ -346,21 +347,20 @@ flowchart LR
   Scorer -->|false blocks| Controller
 ```
 
-- **Access.** An actor gets tokens for `factory-artifacts` and `factory-broker` only (`HOME-2829-1`). The sandbox of a reviewer hides `/var` with the answers and `/work` with the results (`HOME-2829-2`).
+- **Access.** An actor gets tokens for `factory-artifacts` and `factory-broker` only (`HOME-2829-1`). The reviewer sees its pinned tree without Git history or the evaluation directory. The sandbox hides the other fixtures, `/var` with the answers and bundle, and `/work` with the results (`HOME-2829-2`).
 - **Spend.** `replay=eval` is an account below the experiment with its own cap, `replay_budget_microdollars`. The broker refuses a call beyond it. The controller reads the cost from the turn grant after `broker-meter` settled each call, and no output of the actor can set it (`HOME-2829-3`). A call that stays open or uncertain gives no decision.
 - **Gate 1.** [`rubrics.json`](../projects/factory/reviewer/eval/rubrics.json) matches findings to known defects without a person (`HOME-2829-4`). Each scored defect needs a failed check with its finding in `blocking_ids`. One missed defect fails the gate.
 - **Gate 2.** The metric is microdollars for each of the 14 scored pull requests. False blocks on controls are the guard metric. Each arm runs in a turn of its own.
 - **Incomplete replay.** A timeout, a refused call, an unreadable report, two findings with one ID or a changed file that the reviewer did not read (`FACT-10`) gives no decision. A missed defect in Gate 2 also gives none.
-- **Activation.** `replay-evaluator-v2-r2` pins the `5d2bf6a98` seed on the scale-to-zero `replay-evaluator-v2` pool (0 or 1 worker). The contract waits until an operator selects `replay-evaluator-v2-r2` in `PerfOrchestratorWorkflow`.
+- **Activation.** `replay-evaluator-v2-r2` pins the `5d2bf6a98` seed on the scale-to-zero `replay-evaluator-v2` pool (0 or 1 worker). Cross-file replay needs a template that pins the seed with the bundle. An operator selects the template in `PerfOrchestratorWorkflow`.
 
 [Joe chose](https://factory-plan.jomcgi.dev/factory/issue/HOME-2829#comment-42152) to keep the escape key `8973-home-1089` and replay the first commit of #9056 (`8fd5b002c4` on `main`).
-It added `--publish` and egress to Garage on port 3900. The next commit added the required pod label.
+It added `--publish` and egress to Garage on port 3900. The reviewer can read the unchanged [Garage ingress policy](../projects/home-cluster/platform/garage/resources/network-policy.yaml). The next commit added the required pod label.
 The image timestamp defect `8973-home-1518` stays on #8973.
 
 The replay has these limits:
 
 - One run of a model has noise. `confirm_runs: 1` compares one pair of runs.
-- The image has no Git bundle, so a reviewer sees only the changed parts of each modified file. The Garage ingress policy (`projects/home-cluster/platform/garage/resources/network-policy.yaml`) is unchanged in #9056, so a reviewer can still miss `8973-home-1089` and no candidate may pass Gate 1 until the seed ships the bundle that the runner already accepts.
 - `cases.json` is public in this repository, so an explorer can read the answers. The review of the winning patch must refuse a prompt that names them.
 
 ## 8. Phased rollout

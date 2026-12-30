@@ -1,6 +1,7 @@
 load("@aspect_bazel_lib//lib:tar.bzl", "tar")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
+# gazelle:exclude make_bundle.py
 # gazelle:exclude make_fixtures.py
 # gazelle:exclude mandoline.py
 # gazelle:exclude replay_runner.py
@@ -23,6 +24,7 @@ py_test(
     srcs = ["replay_runner_test.py"],
     data = [
         "cases.json",
+        "make_bundle.py",
         "replay_runner.py",
         "rubrics.json",
         "score.py",
@@ -57,12 +59,14 @@ tar(
         "replay_runner.py",
         "rubrics.json",
         "score.py",
+        "@review_replay_cases//:replay-cases.bundle",
     ],
     mtree = [
         "./var type=dir mode=0755 uid=0 gid=0 time=1672560000",
         "./var/lib type=dir mode=0755 uid=0 gid=0 time=1672560000",
         "./var/lib/review-replay-oracle type=dir mode=0755 uid=0 gid=0 time=1672560000",
         "./var/lib/review-replay-oracle/cases.json type=file mode=0444 content=$(execpath cases.json) uid=0 gid=0 time=1672560000",
+        "./var/lib/review-replay-oracle/replay-cases.bundle type=file mode=0444 content=$(execpath @review_replay_cases//:replay-cases.bundle) uid=0 gid=0 time=1672560000",
         "./var/lib/review-replay-oracle/rubrics.json type=file mode=0444 content=$(execpath rubrics.json) uid=0 gid=0 time=1672560000",
         "./var/lib/review-replay-oracle/runner type=file mode=0555 content=$(execpath replay_runner.py) uid=0 gid=0 time=1672560000",
         "./var/lib/review-replay-oracle/score.py type=file mode=0444 content=$(execpath score.py) uid=0 gid=0 time=1672560000",
