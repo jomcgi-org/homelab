@@ -838,7 +838,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		prompt = SeedNote + "\n\n" + prompt // Trusted bridge instruction.
 	}
 	var answer string
-	var generated generatedImages
+	var pictures replyImages
 	agentCtx := context.WithValue(ctx, turnRecordKey{}, &record)
 	// A server agent's answer shows in a live message while it is written
 	// (HOME-909). A gloves-off one carries the gloves-off footer in every
@@ -872,7 +872,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 			textFiles: textFiles, images: images,
 		})
 		// invariant: HOME-2832-1
-		agentCtx = withGeneratedImages(withTurnImages(agentCtx, images), &generated)
+		agentCtx = withReplyImages(withTurnImages(agentCtx, images), &pictures)
 		answer, err = b.Agent.Turn(agentCtx, m.ID, prompt)
 	}
 	record.agent = time.Since(start)
@@ -962,10 +962,10 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		acts.ReplyTarget = ""
 	}
 	answer, poll := Polls(answer)
-	// A generated picture is paid for, so it goes before a drawn block at the file
-	// limit of one message.
-	shown, memo, files := visuals(ctx, b.Render, answer, maxImages-len(generated.files))
-	shown, memo, files = generated.place(shown, memo, files)
+	// The model knows that its tools attached these pictures, so they go before a
+	// block of the answer at the file limit of one message.
+	shown, memo, files := visuals(ctx, b.Render, answer, maxImages-len(pictures.files))
+	shown, memo, files = pictures.place(shown, memo, files)
 	shown, _ = PlacePoll(shown, "", nil)
 	start = time.Now()
 	// The answer, its files and its actions can all hold text of a private note.

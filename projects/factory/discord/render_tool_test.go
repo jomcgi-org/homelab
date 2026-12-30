@@ -50,6 +50,15 @@ func newRenderCheck(t *testing.T) (*toolFixture, *checkRenderer) {
 	return f, r
 }
 
+// check runs one render_check with the tools of a research run.
+func (f *toolFixture) check(ctx context.Context, args string) string {
+	out, refused := f.b.researchTools(f.b.Log).call(ctx, "render_check", args)
+	if refused != nil {
+		out = map[string]string{"error": refused.text}
+	}
+	return toolResult(out)
+}
+
 func TestARenderCheckGivesTheSizeOfThePicture(t *testing.T) {
 	const chart, diagram = "{\n\t\"mark\": \"bar\", \"title\": \"heron\"\n}", "flowchart TD\n\tA[heron] --> B\n"
 	f, r := newRenderCheck(t)
@@ -64,7 +73,7 @@ func TestARenderCheckGivesTheSizeOfThePicture(t *testing.T) {
 		{"vega-lite", chart, wideRender + 1, 30, "very wide"},
 	} {
 		r.kinds, r.sources, r.png = nil, nil, pngOf(t, c.width, c.height)
-		got := f.call(t, closedA, "render_check", renderArgs(c.kind, c.source))
+		got := f.check(t.Context(), renderArgs(c.kind, c.source))
 		want := fmt.Sprintf(`{"ok":true,"kind":%q,"width_px":%d,"height_px":%d,"bytes":%d`, c.kind, c.width, c.height, len(r.png))
 		if !strings.HasPrefix(got, want) || strings.Contains(got, `"note"`) != (c.note != "") || !strings.Contains(got, c.note) {
 			t.Errorf("%s: %s, want %s and %q", c.kind, got, want, c.note)
@@ -128,7 +137,7 @@ func TestARenderCheckSaysWhyThereIsNoPicture(t *testing.T) {
 		f := newTools(t)
 		f.b.Render = &HTTPRenderer{BaseURL: srv.URL}
 		status, body = c.status, c.body
-		if got := f.call(t, closedA, "render_check", renderArgs(c.kind, "heron")); got != c.want {
+		if got := f.check(t.Context(), renderArgs(c.kind, "heron")); got != c.want {
 			t.Errorf("%s: %s\nwant %s", name, got, c.want)
 		}
 		if out := f.log.String(); strings.Contains(out, secret) || strings.Contains(out, "heron") || !strings.Contains(out, "ok=false reason=") {
@@ -138,17 +147,17 @@ func TestARenderCheckSaysWhyThereIsNoPicture(t *testing.T) {
 	srv.Close()
 	f := newTools(t)
 	f.b.Render = &HTTPRenderer{BaseURL: srv.URL}
-	if got := f.call(t, closedA, "render_check", renderArgs("mermaid", "heron")); got != unavailable || strings.Contains(f.log.String(), "127.0.0.1") {
+	if got := f.check(t.Context(), renderArgs("mermaid", "heron")); got != unavailable || strings.Contains(f.log.String(), "127.0.0.1") {
 		t.Errorf("down: %s, log %s", got, f.log)
 	}
 	// Any other Renderer has the same limit, and its errors stay out of the result.
 	f, r := newRenderCheck(t)
 	r.png = make([]byte, maxImageBytes+1)
-	if got := f.call(t, closedA, "render_check", renderArgs("mermaid", "heron")); got != tooLarge {
+	if got := f.check(t.Context(), renderArgs("mermaid", "heron")); got != tooLarge {
 		t.Errorf("another renderer: %s", got)
 	}
 	r.err = errors.New(secret)
-	if got := f.call(t, closedA, "render_check", renderArgs("mermaid", "heron")); got != unavailable || strings.Contains(f.log.String(), secret) {
+	if got := f.check(t.Context(), renderArgs("mermaid", "heron")); got != unavailable || strings.Contains(f.log.String(), secret) {
 		t.Errorf("another error: %s, log %s", got, f.log)
 	}
 	if advice := renderAdvice["vega-lite"]; !strings.Contains(advice, "inline data only") || !strings.Contains(advice, "4096") || strings.Contains(advice, "Mermaid") {
@@ -171,9 +180,8 @@ func TestARenderCheckEndsWithItsTime(t *testing.T) {
 	f.b.Render = &HTTPRenderer{BaseURL: srv.URL}
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	out, refused := f.b.turnTools(ctx).call(ctx, "render_check", renderArgs("mermaid", "heron"))
-	if got := toolResult(out); refused != nil || !strings.Contains(got, `"reason":"timeout"`) {
-		t.Errorf("%s, %v", got, refused)
+	if got := f.check(ctx, renderArgs("mermaid", "heron")); !strings.Contains(got, `"reason":"timeout"`) {
+		t.Error(got)
 	}
 }
 
@@ -197,7 +205,7 @@ func TestAWrongRenderCheckReachesNoRenderer(t *testing.T) {
 		"no JSON":        {`heron`, false},
 	} {
 		f, r := newRenderCheck(t)
-		got := f.call(t, closedA, "render_check", c.args)
+		got := f.check(t.Context(), c.args)
 		if c.ok != strings.HasPrefix(got, `{"ok":true`) || c.ok != (len(r.kinds) == 1) || !c.ok && got != `{"error":"`+errRenderArguments.text+`"}` {
 			t.Errorf("%s: %s after %d renders", name, got, len(r.kinds))
 		}
@@ -207,38 +215,165 @@ func TestAWrongRenderCheckReachesNoRenderer(t *testing.T) {
 	}
 }
 
-func TestATurnChecksAtMostFourPictures(t *testing.T) {
+func TestARunChecksAtMostFourPictures(t *testing.T) {
 	f, r := newRenderCheck(t)
-	check, wrong := [2]string{"render_check", renderArgs("mermaid", "x")}, [2]string{"render_check", renderArgs("svg", "x")}
-	sent := f.turn(t, openA, callsTools("", wrong, check, check, check), callsTools("", check, check), says("done"))
-	if len(sent) != 3 || len(r.kinds) != 4 {
-		t.Fatalf("%d calls of the model, %d renders", len(sent), len(r.kinds))
+	tools := f.b.researchTools(f.b.Log)
+	for i := range 6 {
+		kind := "mermaid"
+		if i == 0 {
+			kind = "svg" // A wrong call does not count.
+		}
+		_, refused := tools.call(t.Context(), "render_check", renderArgs(kind, "x"))
+		if (refused != nil) != (i == 0 || i == 5) || i == 5 && !strings.Contains(refused.text, "at most 4 calls of render_check") {
+			t.Errorf("call %d: %v", i, refused)
+		}
 	}
-	if got := sent[2].result(t, 8); !strings.HasPrefix(got, `{"ok":true`) {
-		t.Errorf("the fourth check: %s", got)
-	}
-	if got := sent[2].result(t, 9); !strings.Contains(got, "at most 4 calls of render_check") {
-		t.Errorf("the fifth check: %s", got)
-	}
-	// The next turn has its own four.
-	f.turn(t, openA, callsTools("", check), says("done"))
-	if len(r.kinds) != 5 {
+	if len(r.kinds) != 4 {
 		t.Errorf("%d renders", len(r.kinds))
 	}
 }
 
+// The picture goes out with the answer, and the memory and the log hold no source.
+// invariant: HOME-2832-1
+func TestATurnAttachesTheImageThatItDraws(t *testing.T) {
+	sources := map[string]string{
+		"svg":       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><text>heron</text></svg>`,
+		"mermaid":   "flowchart TD\n\tA[heron] --> B\n",
+		"vega-lite": `{"mark":"bar","title":"heron"}`,
+		"table":     `{"columns":["heron"],"rows":[["1"]]}`,
+	}
+	for kind, source := range sources {
+		f, r := newRenderCheck(t)
+		rep, mem := &fakeReplies{}, &fakeMemory{}
+		f.b.Replies, f.b.Memory = rep, mem
+		sent := f.turn(t, closedA, callsTools("", [2]string{"render_image", renderArgs(kind, source)}), says("Here it is."))
+		name := kind + "-1.png"
+		want := fmt.Sprintf(`{"ok":true,"kind":%q,"filename":%q,"width_px":40,"height_px":30,"bytes":%d,"note":%q}`, kind, name, len(r.png), renderImageNote)
+		if got := sent[1].result(t, 3); got != want {
+			t.Errorf("%s: %s, want %s", kind, got, want)
+		}
+		if len(r.kinds) != 1 || r.kinds[0] != kind || r.sources[0] != source {
+			t.Errorf("rendered %q %q", r.kinds, r.sources)
+		}
+		if len(rep.sent) != 1 || len(rep.sent[0].Files) != 1 || rep.sent[0].Files[0].Name != name || !bytes.Equal(rep.sent[0].Files[0].Data, r.png) {
+			t.Fatalf("%s: replies %+v", kind, rep.sent)
+		}
+		if len(mem.retained) != 1 || !strings.HasSuffix(mem.retained[0], "Here it is.\n  [image: "+name+"]") {
+			t.Errorf("%s: memory %q", kind, mem.retained)
+		}
+		if out := f.log.String(); strings.Contains(out, "heron") || !strings.Contains(out, "kind="+kind+" ok=true width_px=40") {
+			t.Errorf("%s: log %s", kind, out)
+		}
+	}
+
+	f, r := newRenderCheck(t)
+	r.png = pngOf(t, 40, tallRender+1)
+	if got := f.call(t, openA, "render_image", renderArgs("svg", "<svg/>")); !strings.Contains(got, renderImageNote+" This picture is very tall.") {
+		t.Errorf("a tall picture: %s", got)
+	}
+}
+
+// Raw SVG never reaches Discord, also beside a picture.
+func TestAnSVGInTheAnswerStaysOutBesideItsPicture(t *testing.T) {
+	f, _ := newRenderCheck(t)
+	rep := &fakeReplies{}
+	f.b.Replies = rep
+	f.turn(t, openA, callsTools("", [2]string{"render_image", renderArgs("svg", "<svg/>")}), says("```svg\\n<svg viewBox='0 0 1 1'><g/></svg>\\n```"))
+	if len(rep.sent) != 1 || len(rep.sent[0].Files) != 1 || rep.sent[0].Components[0].Content != svgNote {
+		t.Errorf("replies %+v", rep.sent)
+	}
+}
+
+func TestARefusedImageIsNotAttached(t *testing.T) {
+	for _, kind := range []string{"svg", "mermaid", "vega-lite", "table"} {
+		f, r := newRenderCheck(t)
+		rep := &fakeReplies{}
+		f.b.Replies, r.err = rep, ErrRenderRefused
+		got := f.call(t, openA, "render_image", renderArgs(kind, "heron"))
+		if want := toolResult(renderRefusal{Reason: "refused", Message: renderAdvice[kind]}); got != want || renderAdvice[kind] == "" {
+			t.Errorf("%s: %s, want %s", kind, got, want)
+		}
+		if len(rep.sent) != 1 || len(rep.sent[0].Files) != 0 || strings.Contains(f.log.String(), "heron") {
+			t.Errorf("%s: replies %+v, log %s", kind, rep.sent, f.log)
+		}
+	}
+	for _, rule := range []string{"viewBox", "4096", "<script>", "<image>", "<foreignObject>", "<!DOCTYPE>", "href", "url()"} {
+		if !strings.Contains(renderAdvice["svg"], rule) {
+			t.Errorf("the advice on an SVG has no %s", rule)
+		}
+	}
+	f, r := newRenderCheck(t)
+	for name, args := range map[string]string{
+		"another kind": renderArgs("html", "heron"),
+		"a path":       renderArgs("../svg", "heron"),
+		"empty":        renderArgs("svg", ""),
+		"NUL":          renderArgs("svg", "a\x00"),
+		"too long":     renderArgs("svg", strings.Repeat("a", maxRenderSource+1)),
+		"no string":    `{"kind":"table","source":{"columns":[]}}`,
+	} {
+		if got := f.call(t, openA, "render_image", args); got != `{"error":"`+errRenderImageArguments.text+`"}` || len(r.kinds) != 0 {
+			t.Errorf("%s: %s after %d renders", name, got, len(r.kinds))
+		}
+	}
+}
+
+// A turn has six calls, and an answer four pictures of all tools together.
+// invariant: HOME-2832-1
+func TestATurnDrawsAtMostFourPictures(t *testing.T) {
+	draw := [2]string{"render_image", renderArgs("mermaid", "x")}
+	f, r := newRenderCheck(t)
+	rep, paid := &fakeReplies{}, &fakeImages{}
+	f.b.Replies, f.b.ImageGen, f.b.Config.OpenRouter.ImageGen = rep, paid, &OpenRouterImageConfig{Model: "i"}
+	table := "| a | b |\\n|---|---|\\n| 1 | 2 |"
+	sent := f.turn(t, openA, callsTools("", draw, draw, draw, draw), callsTools("", draw, [2]string{"image_generate", imageArgs("a")}), says(table))
+	if got := sent[2].result(t, 8); !strings.Contains(got, `"ok":false,"reason":"limit"`) || len(r.kinds) != 4 {
+		t.Errorf("the fifth picture: %s after %d renders", got, len(r.kinds))
+	}
+	if got := sent[2].result(t, 9); !strings.Contains(got, "4 pictures already") || len(paid.prompts) != 0 {
+		t.Errorf("a paid picture past the limit: %s", got)
+	}
+	if len(rep.sent) != 1 || len(rep.sent[0].Files) != 4 || !strings.Contains(rep.sent[0].Components[0].Content, "```") {
+		t.Errorf("replies %+v", rep.sent)
+	}
+
+	f, r = newRenderCheck(t)
+	r.err = ErrRenderRefused
+	sent = f.turn(t, openA, callsTools("", draw, draw, draw, draw), callsTools("", draw, draw, draw), says("done"))
+	if got := sent[2].result(t, 10); !strings.Contains(got, "at most 6 calls of render_image") || len(r.kinds) != 6 {
+		t.Errorf("the seventh call: %s after %d renders", got, len(r.kinds))
+	}
+}
+
+// A failed turn posts no picture, and a picture alone is an answer.
+// invariant: HOME-2832-1
+func TestADrawnPictureFollowsItsTurn(t *testing.T) {
+	draw := callsTools("", [2]string{"render_image", renderArgs("mermaid", "x")})
+	for last, files := range map[string]int{`{"error":{"code":502}}`: 0, says(""): 1} {
+		f, r := newRenderCheck(t)
+		rep := &fakeReplies{}
+		f.b.Replies = rep
+		f.turn(t, openA, draw, last)
+		if len(r.kinds) != 1 || len(rep.sent) != 1 || len(rep.sent[0].Files) != files {
+			t.Errorf("%s: %d renders, replies %+v", last, len(r.kinds), rep.sent)
+		}
+	}
+}
+
 // invariant: HOME-2791-2
-func TestOnlyTheTurnsOfTheBridgeGetTheRenderCheck(t *testing.T) {
+func TestOnlyTheTurnsOfTheBridgeDraw(t *testing.T) {
 	f := newTools(t)
-	if sent := f.turn(t, openA, says("done")); strings.Contains(toolNames(sent[0]), "render_check") {
+	if sent := f.turn(t, openA, says("done")); strings.Contains(toolNames(sent[0]), "render_") {
 		t.Errorf("without a renderer: tools %q", toolNames(sent[0]))
 	}
 	f, r := newRenderCheck(t)
-	answerer, answered := scriptedOpenRouter(t, nil, callsTools(`"content":"At the lake.",`, [2]string{"render_check", renderArgs("mermaid", "x")}))
+	if f.b.turnTools(t.Context()).has("render_image") || f.b.researchTools(quiet).has("render_image") {
+		t.Error("a turn without a collector or a research run has render_image")
+	}
+	answerer, answered := scriptedOpenRouter(t, nil, callsTools(`"content":"At the lake.",`, [2]string{"render_image", renderArgs("mermaid", "x")}))
 	f.b.PeerAgent = answerer
 	sent := f.turn(t, openA, loads("peers"), callsTools("", [2]string{"peer_ask", toolArgs(placeGuildB, "question", "Where is the heron?")}), says("done"))
-	if !strings.Contains(toolNames(sent[0]), "render_check") {
-		t.Errorf("a turn has %q", toolNames(sent[0]))
+	if names := toolNames(sent[0]); !strings.Contains(names, "render_image") || strings.Contains(names, "render_check") {
+		t.Errorf("a turn has %q", names)
 	}
 	if got := sent[2].result(t, 5); !strings.Contains(got, "At the lake.") || len(*answered) != 1 || (*answered)[0].hasTools || len(r.kinds) != 0 {
 		t.Errorf("answer %s after %d calls, %d renders", got, len(*answered), len(r.kinds))

@@ -419,7 +419,7 @@ func TestAGlovesOffTurnGetsNoPictureTool(t *testing.T) {
 type collectorProbe struct{ asked, collector bool }
 
 func (p *collectorProbe) Turn(ctx context.Context, _, _ string) (string, error) {
-	p.asked, p.collector = true, generatedImagesOf(ctx) != nil
+	p.asked, p.collector = true, replyImagesOf(ctx) != nil
 	return "ok", nil
 }
 
@@ -446,11 +446,11 @@ func TestAFileGoesOutWithItsMediaType(t *testing.T) {
 }
 
 func TestAPictureTakesThePlaceOfTheSVGNote(t *testing.T) {
-	var g generatedImages
+	var g replyImages
 	if text, memo, files := g.place("a", "b", nil); text != "a" || memo != "b" || files != nil {
 		t.Errorf("without a picture: %q, %q, %v", text, memo, files)
 	}
-	g.add(GeneratedImage{Extension: "webp", Data: []byte(webpBytes)})
+	g.add("generated", "webp", []byte(webpBytes))
 	if text, memo, files := g.place(svgOnly, svgMemo, nil); text != svgNote+"\n\n"+imageMark || memo != svgMemo+"\n[image: generated-1.webp]" || len(files) != 1 {
 		t.Errorf("text %q, memo %q, files %v", text, memo, files)
 	}

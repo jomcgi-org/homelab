@@ -562,7 +562,6 @@ def test_public_turns_call_openrouter() -> None:
             "reasoning": True,
             "peers": True,
             "webSearch": True,
-            "imageGen": {"model": "google/gemini-3.1-flash-lite-image"},
             "provider": {"only": ["primeintellect/flex"], "allowFallbacks": False},
             # Bosun has one system prompt, whatever runs the turn.
             "systemPrompt": prompt,
@@ -630,18 +629,16 @@ def test_web_search_is_a_switch_of_the_policy_alone() -> None:
 # invariant: HOME-2832-1
 def test_image_generation_is_a_switch_of_the_policy_alone() -> None:
     """The pictures use the way out and the key that OpenRouter turns have."""
+    # Off by default, and in the deployed values: render_image draws without cost.
     model = ("bridge.openrouter.enabled=true", "bridge.policy.openrouter.model=m")
     assert "imageGen" not in _policy(_render(*model))["openrouter"]
+    off = _openrouter_wiring(_render(use_deploy_values=True))
+    assert "imageGen" not in off["policy"]
 
-    on = _openrouter_wiring(_render(use_deploy_values=True))
-    off = _openrouter_wiring(
-        _render("bridge.policy.openrouter.imageGen=null", use_deploy_values=True)
+    on = _openrouter_wiring(
+        _render("bridge.policy.openrouter.imageGen.model=m", use_deploy_values=True)
     )
-    assert on["policy"].pop("imageGen") == {
-        "model": "google/gemini-3.1-flash-lite-image"
-    }
-    # The bridge reads null as no image model.
-    assert off["policy"].pop("imageGen") is None
+    assert on["policy"].pop("imageGen") == {"model": "m"}
     assert on == off
 
 
@@ -2209,17 +2206,22 @@ def test_the_prompt_limits_the_web_tools() -> None:
         assert phrase in prompt, phrase
 
 
-def test_the_prompt_says_to_check_a_picture_first() -> None:
+def test_the_prompt_says_how_to_draw_a_picture() -> None:
     prompt = _prompt()
     for phrase in (
-        # A turn can lack this tool.
-        "When render_check is in your tool list, call it with each source before you answer",
-        "Repair a refused source and check it again, at most four checks for one answer",
-        "Put the source that passed in its fenced block, unchanged",
+        "Draw with render_image, at most four for one answer",
+        "Its kinds are svg, mermaid, vega-lite (inline data only) and table",
+        "so do not repeat the source there",
+        "Repair a refused source and call it again",
         "leave the picture out and give its content in text",
+        "load the code pack and call emit(kind, source) in a code_run script",
+        # A turn can lack this tool.
+        "Without render_image, put a mermaid or vega-lite source in a fenced code block",
         "every Mermaid flowchart goes top to bottom (flowchart TD)",
     ):
         assert phrase in prompt, phrase
+    # A research run has this tool, and a turn does not.
+    assert "render_check" not in prompt
 
 
 def test_the_prompt_says_how_to_use_attachments() -> None:

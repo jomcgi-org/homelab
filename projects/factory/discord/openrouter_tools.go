@@ -27,8 +27,8 @@ import (
 //	web_search                 one search of the web (web_search.go)
 //	web_fetch                  a summary of one named web page or PDF (web_fetch.go)
 //	pdf_read                   a summary of one attached PDF (pdf_tool.go)
-//	render_check               a trial render of one chart or diagram (render_tool.go)
-//	image_generate             a picture for the answer (image_gen.go)
+//	render_image               a drawn picture for the answer (render_tool.go)
+//	image_generate             a picture of an image model for the answer (image_gen.go)
 //	research_start             a report that comes later (research.go)
 //	code_run                   a script in a sandbox without network (code_run.go)
 //	peers_list, peer_ask/post  linked servers (peers.go)
@@ -222,12 +222,11 @@ func (b *Bridge) turnTools(ctx context.Context) turnTools {
 	if c := b.Config.OpenRouter; c.readsPDFs() && b.Images != nil && len(turn.pdfs) > 0 {
 		addPDFTool(&t, b.Images, c.PDF, c.ExternalInspect, turn.pdfs, maxTurnPDFReads)
 	}
-	if b.Render != nil {
-		addRenderCheckTool(&t, b.Render, maxRenderChecks)
-	}
+	pictures := replyImagesOf(ctx)
+	addRenderImageTool(&t, b.Render, pictures)
 	b.addImageTool(ctx, &t, turn)
 	if c := b.Config.OpenRouter; c != nil && c.CodeRun != nil {
-		addCodeRunTool(&t, c.CodeRun, maxTurnCodeRuns, textFiles, images)
+		addCodeRunTool(&t, c.CodeRun, maxTurnCodeRuns, textFiles, images, b.Render, pictures)
 	}
 	b.addPeerTools(ctx, &t)
 	b.addAppTools(ctx, &t, turn)

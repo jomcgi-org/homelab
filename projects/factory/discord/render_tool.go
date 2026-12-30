@@ -9,22 +9,26 @@ import (
 	"fmt"
 	"hash/crc32"
 	"image/png"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 )
 
-// render_check lets a turn or a research run try a chart or a diagram before it puts
-// it in its answer:
+// Two tools draw a source with factory-discord-render, which has no egress:
 //
-//	model -> render_check(kind, source) -> factory-discord-render (no egress) -> PNG
+//	turn         -> render_image(kind, source) -> PNG -> replyImages -> the answer
+//	research run -> render_check(kind, source) -> PNG, which nobody keeps
 //	  model <- its size, or a fixed reason and what to repair
 //
-// Visuals draws the block of the answer again. The model gets no picture and no text
-// of the renderer.
+// A report comes in posts of its own, so Visuals draws the blocks of its text, and a
+// run only checks them. The model gets no picture and no text of the renderer.
 
 const (
-	// maxRenderChecks bounds the checks of one turn or one research run.
+	// maxRenderChecks bounds the checks of one research run.
 	maxRenderChecks = 4
+	// maxRenderCalls bounds the calls of render_image in one turn. It leaves room to
+	// repair a refused source beside maxImages pictures.
+	maxRenderCalls = 6
 	// maxRenderSource is LIMIT of factory-discord-render (render/src/main.rs), in bytes.
 	maxRenderSource = 65536
 	// A PNG over one of these sides is hard to read on a phone. The renderer makes a
@@ -40,24 +44,45 @@ var renderAdvice = map[string]string{
 		"no url or href key and no image mark, and width and height at most 4096.",
 	"mermaid": "The renderer refused the diagram. Check the Mermaid syntax. Use no %%{ init, no YAML frontmatter (---), " +
 		"no link, URL, href or click, and no HTML tag, and keep the picture under 4096 pixels on each side.",
+	"svg": "The renderer refused the SVG. Check that it is one complete and well-formed <svg> with the xmlns http://www.w3.org/2000/svg " +
+		"and a viewBox, or a width and height, of at most 4096 on each side. Escape & and < in text. " +
+		"Use no <script>, <image>, <foreignObject>, <!DOCTYPE>, entity or @import, and let each href and url() name only a #id of the same SVG.",
+	"table": "The renderer refused the table. Check that it is a JSON object with only columns (1 to 12 texts), rows (at most 100 lists, each with one text for each column) " +
+		"and, when needed, align (left, center or right for each column). Write each number as a text, and keep a cell under 1000 characters.",
 }
 
-var errRenderArguments = &toolError{"bad_arguments", fmt.Sprintf(
-	"Invalid arguments: pass a JSON object with kind (vega-lite or mermaid) and source (1 to %d bytes, without a NUL byte).", maxRenderSource)}
+// renderImageNote goes with each picture that render attached.
+const renderImageNote = "Attached to your reply automatically; do not repeat the source block in your reply."
 
-// renderChecked is the result of a check that gave a picture.
+var (
+	errRenderArguments = &toolError{"bad_arguments", fmt.Sprintf(
+		"Invalid arguments: pass a JSON object with kind (vega-lite or mermaid) and source (1 to %d bytes, without a NUL byte).", maxRenderSource)}
+	errRenderImageArguments = &toolError{"bad_arguments", fmt.Sprintf(
+		"Invalid arguments: pass a JSON object with kind (svg, mermaid, vega-lite or table) and source (a string of 1 to %d bytes, without a NUL byte).", maxRenderSource)}
+)
+
+// renderSource reports whether the renderer can take source.
+func renderSource(source string) bool {
+	return source != "" && len(source) <= maxRenderSource && !strings.Contains(source, "\x00")
+}
+
+// renderChecked is the result of a render that gave a picture. Filename is set when
+// the picture goes out with the answer.
 type renderChecked struct {
 	OK       bool   `json:"ok"`
 	Kind     string `json:"kind"`
+	Filename string `json:"filename,omitempty"`
 	WidthPX  int    `json:"width_px"`
 	HeightPX int    `json:"height_px"`
 	Bytes    int    `json:"bytes"`
 	Note     string `json:"note,omitempty"`
 }
 
-// renderRefusal is the result of a check that gave none.
+// renderRefusal is the result of a render that gave none. Kind is set for a picture
+// of code_run.
 type renderRefusal struct {
 	OK      bool   `json:"ok"`
+	Kind    string `json:"kind,omitempty"`
 	Reason  string `json:"reason"`
 	Message string `json:"message"`
 }
@@ -65,6 +90,10 @@ type renderRefusal struct {
 // refusedRender is the result for err, a fixed text that holds nothing of err.
 func refusedRender(ctx context.Context, kind string, err error) renderRefusal {
 	switch {
+	case errors.Is(err, errReplyFull):
+		return renderRefusal{Reason: "limit", Message: fmt.Sprintf("Not attached: the reply has %d pictures already, which is the limit.", maxImages)}
+	case errors.Is(err, errRenderSource):
+		return renderRefusal{Reason: "bad_source", Message: "The picture has an unknown kind or no usable source."}
 	case errors.Is(err, ErrRenderTooLarge):
 		return renderRefusal{Reason: "too_large", Message: "The spec or rendered image exceeds the size limit; simplify it."}
 	case ctx.Err() != nil || errors.Is(err, ErrRenderTimeout):
@@ -120,18 +149,18 @@ func completePNG(data []byte) bool {
 	return false
 }
 
-// checkRender draws source once and returns the size of its picture.
-func checkRender(ctx context.Context, r Renderer, kind, source string) (renderChecked, error) {
+// drawPicture draws source once and returns a complete PNG and its size.
+func drawPicture(ctx context.Context, r Renderer, kind, source string) ([]byte, renderChecked, error) {
 	data, err := r.Render(ctx, kind, []byte(source))
 	if err != nil {
-		return renderChecked{}, err
+		return nil, renderChecked{}, err
 	}
 	if len(data) > maxImageBytes {
-		return renderChecked{}, ErrRenderTooLarge
+		return nil, renderChecked{}, ErrRenderTooLarge
 	}
 	size, err := png.DecodeConfig(bytes.NewReader(data)) // An empty picture is an error too.
 	if err != nil || size.Width <= 0 || size.Height <= 0 || !completePNG(data) {
-		return renderChecked{}, ErrRenderFailed
+		return nil, renderChecked{}, ErrRenderFailed
 	}
 	out := renderChecked{OK: true, Kind: kind, WidthPX: size.Width, HeightPX: size.Height, Bytes: len(data)}
 	switch {
@@ -140,10 +169,10 @@ func checkRender(ctx context.Context, r Renderer, kind, source string) (renderCh
 	case size.Width > wideRender:
 		out.Note = "This picture is very wide. Most people read it on a phone, so keep it compact."
 	}
-	return out, nil
+	return data, out, nil
 }
 
-// decodeRenderArgs decodes render_check arguments with exact case-sensitive keys
+// decodeRenderArgs decodes the arguments of both tools with exact case-sensitive keys
 // ("kind" and "source" only), matching the JSON schema.
 func decodeRenderArgs(args string) (kind, source string, ok bool) {
 	var raw map[string]json.RawMessage
@@ -161,9 +190,55 @@ func decodeRenderArgs(args string) (kind, source string, ok bool) {
 	return kind, source, true
 }
 
-// addRenderCheckTool lets a turn or a research run try a picture, at most limit times.
-// The turn that answers a peer ask has no tools, so it never gets this one. The log
-// gets the kind, the reason and the size, and no text of the source.
+// logRender logs what a tool drew: the kind, the reason and the size, and no text of
+// the source.
+func logRender(ctx context.Context, log *slog.Logger, kind string, out renderChecked, refused *renderRefusal) {
+	if refused != nil {
+		log.InfoContext(ctx, "render checked", "kind", kind, "ok", false, "reason", refused.Reason)
+		return
+	}
+	log.InfoContext(ctx, "render checked", "kind", kind, "ok", true, "width_px", out.WidthPX, "height_px", out.HeightPX, "bytes", out.Bytes)
+}
+
+// addRenderImageTool lets a turn draw pictures for its answer. Only Bridge.Turn gives
+// an OpenRouter turn a collector, so no other turn gets the tool.
+// invariant: HOME-2791-2
+func addRenderImageTool(t *turnTools, r Renderer, pictures *replyImages) {
+	if r == nil || pictures == nil {
+		return
+	}
+	var used atomic.Int64
+	log := t.log.With("tool", "render_image")
+	t.addWithin(renderTimeout, "render_image",
+		fmt.Sprintf("Draw a picture and attach it to your answer. On a refusal, it says what to repair. "+
+			"Kinds: mermaid (a diagram); vega-lite (a chart, a JSON spec with inline data only); "+
+			"table (JSON {\"columns\":[...],\"rows\":[[...]]}, each cell a string); "+
+			"svg (any other drawing: one <svg> with xmlns and viewBox, a background rect first, no script, image or outside link). "+
+			"At most %d pictures and %d calls for each answer.", maxImages, maxRenderCalls),
+		json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{`+
+			`"kind":{"type":"string","enum":["svg","mermaid","vega-lite","table"]},`+
+			`"source":{"type":"string","minLength":1,"maxLength":%d,"description":"The source as text, without a code fence."}},`+
+			`"required":["kind","source"],"additionalProperties":false}`, maxRenderSource)),
+		func(ctx context.Context, args string) (any, error) {
+			kind, source, ok := decodeRenderArgs(args)
+			if !ok || renderAdvice[kind] == "" || !renderSource(source) {
+				return nil, errRenderImageArguments
+			}
+			if used.Add(1) > maxRenderCalls {
+				return nil, &toolError{"limit", fmt.Sprintf("Not run: at most %d calls of render_image here. Answer with what you have.", maxRenderCalls)}
+			}
+			out, err := pictures.render(ctx, r, kind, source)
+			if err != nil {
+				refused := refusedRender(ctx, kind, err)
+				logRender(ctx, log, kind, out, &refused)
+				return refused, nil
+			}
+			logRender(ctx, log, kind, out, nil)
+			return out, nil
+		})
+}
+
+// addRenderCheckTool lets a research run try a picture, at most limit times.
 // invariant: HOME-2791-2
 // invariant: HOME-2799-4
 func addRenderCheckTool(t *turnTools, r Renderer, limit int64) {
@@ -178,19 +253,19 @@ func addRenderCheckTool(t *turnTools, r Renderer, limit int64) {
 			`"required":["kind","source"],"additionalProperties":false}`, maxRenderSource)),
 		func(ctx context.Context, args string) (any, error) {
 			kind, source, ok := decodeRenderArgs(args)
-			if !ok || renderAdvice[kind] == "" || source == "" || len(source) > maxRenderSource || strings.Contains(source, "\x00") {
+			if !ok || kind != "vega-lite" && kind != "mermaid" || !renderSource(source) {
 				return nil, errRenderArguments
 			}
 			if used.Add(1) > limit {
 				return nil, &toolError{"limit", fmt.Sprintf("Not run: at most %d calls of render_check here. Answer with what you have.", limit)}
 			}
-			out, err := checkRender(ctx, r, kind, source)
+			_, out, err := drawPicture(ctx, r, kind, source)
 			if err != nil {
 				refused := refusedRender(ctx, kind, err)
-				log.InfoContext(ctx, "render checked", "kind", kind, "ok", false, "reason", refused.Reason)
+				logRender(ctx, log, kind, out, &refused)
 				return refused, nil
 			}
-			log.InfoContext(ctx, "render checked", "kind", kind, "ok", true, "width_px", out.WidthPX, "height_px", out.HeightPX, "bytes", out.Bytes)
+			logRender(ctx, log, kind, out, nil)
 			return out, nil
 		})
 }

@@ -211,7 +211,7 @@ invariants:
   test: //projects/factory/discord:discord_test
   state: live
 - id: HOME-2799-5
-  statement: Only an OpenRouter turn of the bridge itself gets `code_run`, and the turn that answers a peer ask never does. A script goes only to the `/eval` endpoint of factory-run, which admits the ServiceAccount of the bridge and runs the script without egress (HOME-928-2). The token of the bridge follows no redirect and stays out of errors and logs, and no log line holds a script or its output. A turn runs at most 3 scripts of at most 16 KiB each, and the model reads at most 16 KiB of each output, marked as untrusted data.
+  statement: Only an OpenRouter turn of the bridge itself gets `code_run`, and the turn that answers a peer ask never does. A script goes only to the `/eval` endpoint of factory-run, which admits the ServiceAccount of the bridge and runs the script without egress (HOME-928-2). The token of the bridge follows no redirect and stays out of errors and logs, and no log line holds a script or its output. A turn runs at most 3 scripts of at most 16 KiB each, and the model reads at most 16 KiB of each output, marked as untrusted data. The bridge sends the pictures that a script emits, at most 4 for each run, only to `factory-discord-render`, and no log line holds their source.
   mechanism:
   - projects/bosun/chart/templates/bridge.yaml
   - projects/bosun/deploy/values.yaml
@@ -287,12 +287,13 @@ invariants:
   test: //projects/factory/discord:discord_test
   state: live
 - id: HOME-2832-1
-  statement: Only an OpenRouter turn of the bridge itself gets `image_generate`. A turn that answers a peer ask, a research run and a gloves-off turn never do, and in an operator channel each call is refused. The request holds the prompt that the model wrote, at most 1,000 characters, and no message, memory, name or ID that the bridge adds. A turn makes one call at most, and a user except Joe at most 3 an hour. The bridge posts only a PNG, JPEG or WebP picture of at most 8 MiB, checked by its first bytes, and only with the answer of its own turn, so a failed turn posts none. A message has at most 4 images. No log line, error or memory holds the prompt or the response.
+  statement: Only an OpenRouter turn of the bridge itself gets `image_generate`. A turn that answers a peer ask, a research run and a gloves-off turn never do, and in an operator channel each call is refused. The request holds the prompt that the model wrote, at most 1,000 characters, and no message, memory, name or ID that the bridge adds. A turn makes one call at most, and a user except Joe at most 3 an hour. The bridge posts only a PNG, JPEG or WebP picture of at most 8 MiB, checked by its first bytes, and only with the answer of its own turn, so a failed turn posts none. A message has at most 4 images, those of `render_image` and `code_run` included. No log line, error or memory holds the prompt or the response.
   mechanism:
   - projects/factory/discord/bridge.go
   - projects/factory/discord/cmd/discord-bridge/operator.go
   - projects/factory/discord/image_gen.go
   - projects/factory/discord/openrouter.go
   - projects/factory/discord/openrouter_tools.go
+  - projects/factory/discord/reply_images.go
   test: //projects/factory/discord:discord_test
   state: live
