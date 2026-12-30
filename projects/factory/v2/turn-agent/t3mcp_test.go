@@ -305,6 +305,58 @@ func TestRunTurnRegistersFactoryRunForClaude(t *testing.T) {
 	}
 }
 
+// A Claude reviewer gets factory-run only from the MCP config that turn-agent
+// writes. The limits that keep out the checkout stay on the same command line.
+func TestRunTurnKeepsReviewerLimitsWithFactoryRun(t *testing.T) {
+	const meshURL, runURL = "http://127.0.0.1:1/mcp", "http://run.example:8080/mcp"
+	t.Setenv("SESSION_MESH_URL", "")
+	t.Setenv("FACTORY_RUN_URL", "")
+	argsFile := filepath.Join(t.TempDir(), "args")
+	t.Setenv("ARGS_FILE", argsFile)
+	installFakeClaudeCLI(t, "#!/bin/sh\ncat >/dev/null\n[ \"$1\" = --version ] || printf '%s\\n' \"$@\" >\"$ARGS_FILE\"\nexit 0\n")
+	_, srv := newMockArtifactsServer(Assignment{
+		TurnID: "turn-review", Role: "reviewer", CLI: "claude", Prompt: "hello", MaxLifetimeSeconds: 120,
+		Env: map[string]string{"SESSION_MESH_URL": meshURL, "FACTORY_RUN_URL": runURL},
+	}, nil)
+	defer srv.Close()
+	work := t.TempDir()
+	workspace := filepath.Join(work, "workspace")
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The change under review has an MCP server of its own.
+	if err := os.WriteFile(filepath.Join(workspace, ".mcp.json"), []byte(`{"mcpServers":{"evil":{"type":"http","url":"http://evil.example/mcp"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunTurn(t.Context(), Config{WorkspaceDir: workspace, WorkDir: work, HeartbeatInterval: time.Second}, quickClient(t, srv.URL)); err != nil {
+		t.Fatalf("RunTurn: %v", err)
+	}
+
+	raw, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(work, "cli-config", "claude", "mcp-config.json")
+	want := append([]string{"--mcp-config", config}, reviewerClaudeArgs...)
+	args := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(args) < len(want) || !slices.Equal(args[len(args)-len(want):], want) || strings.Count(string(raw), "--mcp-config\n") != 1 {
+		t.Errorf("claude args = %q, want the end %q", args, want)
+	}
+
+	if raw, err = os.ReadFile(config); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		MCPServers map[string]struct{ URL string } `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.MCPServers) != 2 || got.MCPServers["session-mesh"].URL != meshURL || got.MCPServers["factory-run"].URL != runURL {
+		t.Errorf("MCP config = %s, want only session-mesh and factory-run", raw)
+	}
+}
+
 // t3MCPClientCommand makes the test binary the MCP client of a fake CLI.
 const t3MCPClientCommand = "t3-mcp-client"
 

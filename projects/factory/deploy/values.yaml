@@ -152,7 +152,8 @@ factoryRun:
   callers:
     coders:
       - homelab
-    reviewers: []
+    reviewers:
+      - homelab
     planner: true
     zeroMCPAtespaces:
       - discord-explorer
@@ -183,14 +184,14 @@ v2:
       - factory-r-homelab-review
       - factory-r-homelab-orchestrator
       - factory-r-homelab-factory-orchestrator
-  # Coders only (HOME-2512). They also get a route to factory-observe, because
-  # observe.repositoryReads is on for their repository. A reviewer has no entry
-  # in factoryRun.callers, and the planner's factory_sql waits for a writer of
-  # the withheld flags.
+  # Coders and reviewers only (HOME-2512). They also get a route to
+  # factory-observe, because observe.repositoryReads is on for their repository.
+  # The planner's factory_sql waits for a writer of the withheld flags.
   factoryRun:
     enabled: true
     allowedAtespaces:
       - factory-r-homelab
+      - factory-r-homelab-review
   artifacts:
     otlpEndpoint: http://otel-collector.otel-collector.svc:4318/v1/traces
     ownedPools:

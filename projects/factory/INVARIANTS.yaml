@@ -518,7 +518,7 @@ invariants:
   test: //projects/factory/v2/worker/activities:activities_test
   state: live
 - id: HOME-2512-1
-  statement: A v2 runner gives an actor a token for factory-run only when its atespace is on the runner's factory-run list, and a token for factory-observe only when its atespace is also on the factory-observe list. It never gives one of them to an evaluator actor or an actor of factory-intsec.
+  statement: A v2 runner gives an actor, such as a coder or a reviewer, a token for factory-run only when its atespace is on the runner's factory-run list, and a token for factory-observe only when its atespace is also on the factory-observe list. It never gives one of them to an evaluator actor or an actor of factory-intsec.
   mechanism:
   - projects/factory/v2/worker/activities/activities.go
   test: //projects/factory/v2/worker/activities:activities_test
