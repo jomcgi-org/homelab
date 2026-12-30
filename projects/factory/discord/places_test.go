@@ -223,3 +223,52 @@ func TestPlacesHoldEachChannel(t *testing.T) {
 		t.Errorf("%d channels and threads, the new channel is %q", len(got), got["c"])
 	}
 }
+
+// Discord sends no THREAD_DELETE for the threads of a deleted channel, so they go
+// with the channel. The channels of a deleted category stay.
+// invariant: HOME-2798-2
+func TestADeletedChannelTakesItsThreads(t *testing.T) {
+	for name, remove := range map[string]func(p *Places, id string){
+		"event": func(p *Places, id string) {
+			p.Apply("CHANNEL_DELETE", json.RawMessage(`{"id":"`+id+`","guild_id":"g"}`))
+		},
+		"REST": func(p *Places, id string) { p.markChannelDeleted("g", id) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := &Places{}
+			check := func(step string, want map[string]channelState) {
+				t.Helper()
+				for id, state := range want {
+					if got := p.channelStateOf("g", id); got != state {
+						t.Errorf("%s: channel %s has state %d, want %d", step, id, got, state)
+					}
+				}
+			}
+			p.Apply("READY", json.RawMessage(`{}`))
+			p.Apply("GUILD_CREATE", json.RawMessage(`{"id":"g","name":"lab","roles":[{"id":"g","permissions":"66560"}],"channels":[
+				{"id":"5","type":4,"permission_overwrites":[]},
+				{"id":"8","type":0,"parent_id":"5","permission_overwrites":[]},
+				{"id":"9","type":0,"parent_id":"5","permission_overwrites":[]}],
+				"threads":[{"id":"30","type":11,"parent_id":"8"},{"id":"31","type":12,"parent_id":"8"},{"id":"32","type":11,"parent_id":"9"}]}`))
+			remove(p, "8")
+			check("channel", map[string]channelState{
+				"8": channelStateDeleted, "30": channelStateDeleted, "31": channelStateDeleted,
+				"9": channelStateOpen, "32": channelStateOpen, "33": channelStateUncached,
+			})
+			if _, _, known := p.channelIn("g", "30"); known {
+				t.Error("the thread is still cached")
+			}
+
+			// A list of archived threads that comes late does not bring one back.
+			p.AddThreads("g", []Channel{{ID: "30", Type: 11, ParentID: "8"}, {ID: "33", Type: 11, ParentID: "8"}})
+			check("late threads", map[string]channelState{"30": channelStateDeleted, "33": channelStateDeleted})
+
+			remove(p, "5")
+			check("category", map[string]channelState{"5": channelStateDeleted, "9": channelStateOpen, "32": channelStateOpen})
+
+			p.Apply("CHANNEL_CREATE", json.RawMessage(`{"id":"8","guild_id":"g","type":0,"permission_overwrites":[]}`))
+			p.Apply("THREAD_CREATE", json.RawMessage(`{"id":"30","guild_id":"g","type":11,"parent_id":"8"}`))
+			check("created again", map[string]channelState{"8": channelStateOpen, "30": channelStateOpen, "31": channelStateDeleted})
+		})
+	}
+}

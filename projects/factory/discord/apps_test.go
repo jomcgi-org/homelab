@@ -733,6 +733,25 @@ func TestAnAppOfALostChannelCanBeDeleted(t *testing.T) {
 	}
 }
 
+// The app of a thread is orphaned as soon as the thread's channel is deleted.
+// invariant: HOME-2798-2
+func TestAnAppOfAThreadIsLostWithTheChannel(t *testing.T) {
+	f := newApps(t)
+	f.b.Config.Operator.UserID = "u1"
+	f.b.Channels = nil // The event is enough.
+	f.add("thread", privThreadA, true)
+	if got := f.call(t, closedA, "app_delete", appArgs("route_id", "thread")); !strings.Contains(got, errAppNotFound.text) {
+		t.Fatalf("an active thread: %s", got)
+	}
+	f.b.Places.Apply("CHANNEL_DELETE", json.RawMessage(`{"id":"`+openA+`","guild_id":"`+placeGuildA+`","type":0}`))
+	if got := f.call(t, closedA, "app_list", `{}`); !strings.Contains(got, `"orphaned":true`) {
+		t.Errorf("list: %s", got)
+	}
+	if got := f.call(t, closedA, "app_delete", appArgs("route_id", "thread")); !strings.Contains(got, `"deleted":true`) {
+		t.Errorf("delete: %s", got)
+	}
+}
+
 // The right to delete a lost app gives no right to read or change it.
 // invariant: HOME-2798-2
 func TestALostAppIsNotReadOrChanged(t *testing.T) {
@@ -852,6 +871,11 @@ func TestAReadGivesThePageAsItWasStored(t *testing.T) {
 	}
 	if got := stripAppRuntime(appPageA); got != appPageA {
 		t.Errorf("no tag: %q", got)
+	}
+	// The answer of injectRuntime for a page with characters that get longer in
+	// lower case (server.test.mjs).
+	if got, want := stripAppRuntime("<body>İİ"+appRuntimeTag+"\n</BoDy></html>\n"), "<body>İİ</BoDy></html>\n"; got != want {
+		t.Errorf("İ before the tag: %q, want %q", got, want)
 	}
 	// A tag after </body> without an injected runtime tag stays untouched.
 	trailing := "<body>x</body>\n" + appRuntimeTag + "\n</html>\n"

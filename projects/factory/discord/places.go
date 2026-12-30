@@ -54,7 +54,8 @@ type placeGuild struct {
 	server   Server
 	channels map[string]placeChannel
 	// deleted holds channel and thread IDs whose deletion was confirmed by
-	// CHANNEL_DELETE, THREAD_DELETE or Discord REST 404 Unknown Channel.
+	// CHANNEL_DELETE, THREAD_DELETE or Discord REST 404 Unknown Channel, for the
+	// ID or for the parent channel of a thread.
 	deleted map[string]struct{}
 	// everyone is the permissions of @everyone, the role of each member.
 	everyone string
@@ -211,8 +212,7 @@ func (p *Places) Apply(event string, data json.RawMessage) {
 			return // Not cached, or not kept.
 		}
 		if event == "CHANNEL_DELETE" || event == "THREAD_DELETE" {
-			delete(pg.channels, c.ID)
-			pg.markDeleted(c.ID)
+			pg.drop(c.ID)
 			return
 		}
 		delete(pg.deleted, c.ID)
@@ -457,6 +457,23 @@ func (pg *placeGuild) markDeleted(channelID string) {
 	pg.deleted[channelID] = struct{}{}
 }
 
+// drop removes a deleted channel or thread from the cache. The threads of a
+// deleted channel go with it: Discord sends no THREAD_DELETE for them. The
+// channels of a deleted category stay. p.mu is held.
+func (pg *placeGuild) drop(channelID string) {
+	if channelID == "" {
+		return
+	}
+	delete(pg.channels, channelID)
+	pg.markDeleted(channelID)
+	for id, c := range pg.channels {
+		if threadTypes[c.Type] && c.ParentID == channelID {
+			delete(pg.channels, id)
+			pg.markDeleted(id)
+		}
+	}
+}
+
 // markChannelDeleted records a REST-confirmed deletion of channelID in guildID.
 func (p *Places) markChannelDeleted(guildID, channelID string) {
 	if p == nil || guildID == "" || channelID == "" {
@@ -465,8 +482,7 @@ func (p *Places) markChannelDeleted(guildID, channelID string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if pg, ok := p.guilds[guildID]; ok {
-		delete(pg.channels, channelID)
-		pg.markDeleted(channelID)
+		pg.drop(channelID)
 	}
 }
 
@@ -504,6 +520,10 @@ func (p *Places) channelStateOf(guildID, channelID string) channelState {
 	c, ok := pg.channels[channelID]
 	if !ok {
 		return channelStateUncached
+	}
+	// A late event or AddThreads can cache a thread after its channel is gone.
+	if _, gone := pg.deleted[c.ParentID]; gone && threadTypes[c.Type] {
+		return channelStateDeleted
 	}
 	switch pg.readers(guildID, c) {
 	case allMembers:

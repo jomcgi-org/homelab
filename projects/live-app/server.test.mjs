@@ -404,6 +404,24 @@ test("the kit, the runtime and the starter page load", async (t) => {
   assert.equal(injectRuntime("<p>x"), `<p>x\n${RUNTIME_TAG}\n`);
 });
 
+test("the last closing tag is found in any case and after any character", () => {
+  // "\u0130".toLowerCase() has two code units, so it moves an index.
+  for (const text of ["x", "\u0130", "\u0130stanbul ".repeat(30)])
+    for (const close of ["</body>", "</BODY>", "</BoDy>"]) {
+      const before = `<body><script>f("</body>")</script>${text}`;
+      assert.equal(
+        injectRuntime(`${before}${close}</html>\n`),
+        `${before}${RUNTIME_TAG}\n${close}</html>\n`,
+      );
+      for (const end of ["</html>", "</HTML>", "</HtMl>"]) {
+        const page = `<html><!-- </html> -->${text}${close}${end}`;
+        assert.equal(extractHtml(`\u0130: ${page}\nDone.`), `${page}\n`);
+      }
+    }
+  assert.equal(injectRuntime("\u0130"), `\u0130\n${RUNTIME_TAG}\n`);
+  assert.equal(extractHtml("</html> \u0130 <html>"), "");
+});
+
 test("the starter page has only token colours", () => {
   const starter = readFileSync(
     new URL("starter/public/index.html", import.meta.url),
