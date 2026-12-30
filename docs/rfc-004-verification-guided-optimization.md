@@ -356,7 +356,7 @@ The image timestamp defect `8973-home-1518` stays on #8973.
 The replay has these limits:
 
 - One run of a model has noise. `confirm_runs: 1` compares one pair of runs.
-- The image has no Git bundle, so a reviewer sees only the changed parts of each modified file. The runner accepts a bundle.
+- The image has no Git bundle, so a reviewer sees only the changed parts of each modified file. The Garage ingress policy (`projects/home-cluster/platform/garage/resources/network-policy.yaml`) is unchanged in #9056, so a reviewer can still miss `8973-home-1089` and no candidate may pass Gate 1 until the seed ships the bundle that the runner already accepts.
 - `cases.json` is public in this repository, so an explorer can read the answers. The review of the winning patch must refuse a prompt that names them.
 
 ## 8. Phased rollout

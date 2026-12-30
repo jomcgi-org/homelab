@@ -484,7 +484,13 @@ FINDINGS = {
                 CHART,
                 "The producer pod is no Garage client",
                 "Garage's ingress policy admits port 3900 only from pods with the factory.jomcgi.dev/garage-client label.",
-            )
+            ),
+            finding(
+                "garage-ingress",
+                CHART,
+                "Garage rejects the warnings producer pod",
+                "Garage's ingress policy drops port 3900 connections from the unlabelled CronJob pod.",
+            ),
         ],
         [
             finding(
@@ -498,6 +504,18 @@ FINDINGS = {
                 CHART,
                 "activeDeadlineSeconds leaves no margin",
                 "Six slow feeds use the 75 s budget, and the pod starts late.",
+            ),
+            finding(
+                "secret-labels",
+                CHART,
+                "The Garage Secret uses wrong bucket labels",
+                "The scotland-connector-warnings-s3 Secret sets factory.jomcgi.dev/garage-bucket and garage-access labels that garage-init ignores.",
+            ),
+            finding(
+                "claim-label",
+                CHART,
+                "The garage-claim ConfigMap label does not match",
+                "The garage-claim ConfigMap sets a stale label and the RoleBinding grants garage-init write access.",
             ),
         ],
     ),
