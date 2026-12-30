@@ -50,7 +50,7 @@ Start a performance fork only if it meets all four conditions.
 3. An independent Gate 1 gives a pass or fail for every candidate. Any mismatch blocks Gate 2.
 4. Open an upstream PR for each verified win before pinning a fork. Remove any temporary pin when upstream releases the patch.
 
-[Upstream everystate](https://github.com/mattzcarey/everystate) checks TLA+ specs in CI and in the [Envoy pilot](../projects/session-mesh/envoy-module/evaluator/gate).
+[Upstream everystate](https://github.com/mattzcarey/everystate) checks TLA+ specs in CI.
 Gate 1 must pass [upstream conformance](https://github.com/mattzcarey/everystate/blob/main/CONFORMANCE.md) and match TLC exactly on homelab state counts and counterexamples.
 **CI stays on upstream `v0.4.14` until a verified win passes TLC parity.**
 [RFC 4](rfc-004-verification-guided-optimization.md#external-forks) specifies the pilot.

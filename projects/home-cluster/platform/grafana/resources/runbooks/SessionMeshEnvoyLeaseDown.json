@@ -7,7 +7,7 @@
   "links": [
     {
       "label": "session-mesh Envoy dynamic module",
-      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/session-mesh/envoy-module/README.md"
+      "url": "https://github.com/jomcgi-org/ate-mesh/blob/main/envoy-module/README.md"
     }
   ]
 }

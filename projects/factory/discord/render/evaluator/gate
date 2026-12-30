@@ -1,8 +1,8 @@
 #!/bin/sh
-# Run from the candidate repository root. The seed shares one Rust toolchain.
+# Run from the candidate repository root.
 set -eu
 oracle=$(cd "$(dirname "$0")" && pwd)
-rust=$oracle/../envoy-oracle/rust
+rust=$oracle/rust
 area=projects/factory/discord/render
 work=$(mktemp -d "${TMPDIR:-/tmp}/render.XXXXXX")
 trap 'rm -rf "$work"' EXIT

@@ -115,7 +115,6 @@ py_test(
         "//projects/roam/broker/chart",
         "//projects/roam/chart",
         "//projects/scotland-connector/deploy:manifests/all.yaml",
-        "//projects/session-mesh/chart",
         "//projects/stars-forecast/chart",
         "@multitool//tools/helm",
     ],

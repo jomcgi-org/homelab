@@ -141,7 +141,7 @@ func (f *fakeExperimentClient) call(t *testing.T, stdin string, command func(exp
 
 func pilotContract(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile("../../../../projects/session-mesh/envoy-module/experiment.yaml")
+	raw, err := os.ReadFile("../../../../projects/factory/discord/render/experiment.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func pilotContract(t *testing.T) string {
 
 func startArgs(more ...string) []string {
 	return append([]string{
-		"start", "--contract=-", "--contract-path=projects/session-mesh/envoy-module/experiment.yaml",
+		"start", "--contract=-", "--contract-path=projects/factory/discord/render/experiment.yaml",
 		"--baseline-sha=" + strings.Repeat("a", 40), "--issue-id=7", "--evaluator-template=evaluator-v2",
 	}, more...)
 }
@@ -171,7 +171,7 @@ func TestExperimentStart(t *testing.T) {
 	if !ok || len(f.started) != 1 || f.started[0] != id || f.lastStartOpts.TaskQueue != "author-runner" || !f.lastStartOpts.WorkflowExecutionErrorWhenAlreadyStarted {
 		t.Fatalf("started %v with %+v", f.started, f.lastStartOpts)
 	}
-	if in.IssueKey != "HOME-2806" || in.Project != "HOME" || in.IssueID != 7 || in.EvaluatorTemplate != "evaluator-v2" || in.BaselineSHA != strings.Repeat("a", 40) {
+	if in.IssueKey != "HOME-2827" || in.Project != "HOME" || in.IssueID != 7 || in.EvaluatorTemplate != "evaluator-v2" || in.BaselineSHA != strings.Repeat("a", 40) {
 		t.Fatalf("input = %+v", in)
 	}
 	if f.query != runningExperiments {

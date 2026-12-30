@@ -29,7 +29,7 @@ The look comes from the [Survey kit](../shared/design-system/kit/README.md). The
 
 | Boundary | Control |
 | --- | --- |
-| Caller | The ingress removes each `x-mesh-*` header of the browser and sets its own ([headers.ex](../session-mesh/control/lib/mesh/ingress/headers.ex)). The server answers 401 without `x-mesh-user`. |
+| Caller | The ingress removes each `x-mesh-*` header of the browser and sets its own ([headers.ex](https://github.com/jomcgi-org/ate-mesh/blob/main/control/lib/mesh/ingress/headers.ex)). The server answers 401 without `x-mesh-user`. |
 | Network | The server cannot check that a header came from the ingress. `atenet-router` answers 403 when a client other than `session-mesh` names an actor in `live-apps/*` or `bosun-apps/*` ([rule](../home-cluster/platform/substrate/resources/atenet-router.yaml)). Its pod template carries the SHA-256 of `config.yaml`, so ArgoCD rolls it out at wave 0 before wave 5 creates `live-app-r2`. On rollback, disable `LIVE_APP_ALLOW_ALL_ADMIN` and retire `live-app-r2` before relaxing the router rule. |
 | Admin | A caller is an admin when one of their groups is in the admin list. The actor template sets `LIVE_APP_ALLOW_ALL_ADMIN=true`, which makes each caller an admin. This is safe only behind the network control and the zone rule: `session-mesh` lets only `human_operator` route to `coder`. A [Bosun app](#bosun-apps) has an admin list instead. |
 | Model | `roam-broker` accepts an actor JWT with audience `roam-broker` and atespace `live-apps`, on `:8081` only. That listener has the Messages API and nothing else. It gives the OpenRouter key to no actor. |

@@ -388,46 +388,5 @@
     ],
     "spec": "projects/factory/v2/worker/specs/work_item_stop/work_item_stop.tla",
     "simulation": "projects/factory/v2/worker/workflows/work_item_stop_replay_test.go"
-  },
-  {
-    "name": "Session mesh ownership and reply handoff",
-    "owner_paths": [
-      "projects/session-mesh/control/lib/mesh/session.ex",
-      "projects/session-mesh/control/lib/mesh/session_sup.ex",
-      "projects/session-mesh/control/lib/mesh/reply_token.ex",
-      "projects/session-mesh/control/lib/mesh/cluster/drain.ex"
-    ],
-    "spec": "projects/session-mesh/specs/session_lifecycle/session_lifecycle.tla",
-    "simulation": "projects/session-mesh/control/test/mesh/cluster_3node_test.exs"
-  },
-  {
-    "name": "Session mesh spend conservation",
-    "owner_paths": [
-      "projects/session-mesh/control/lib/mesh/meter/broker.ex",
-      "projects/session-mesh/control/lib/mesh/meter/outbox.ex",
-      "projects/session-mesh/adapters/meter/ledger.go",
-      "projects/session-mesh/adapters/meter/postgres.go"
-    ],
-    "spec": "projects/session-mesh/specs/spend_conservation/spend_conservation.tla",
-    "simulation": "projects/session-mesh/control/test/mesh/meter_budget_race_test.exs"
-  },
-  {
-    "name": "Session mesh stream admission and cuts",
-    "owner_paths": [
-      "projects/session-mesh/control/lib/mesh/stream_proxy.ex",
-      "projects/session-mesh/envoy-module/src/state.rs"
-    ],
-    "spec": "projects/session-mesh/specs/stream_cut/stream_cut.tla",
-    "simulation": "projects/session-mesh/envoy-module/src/state_test.rs"
-  },
-  {
-    "name": "Session mesh warm path and policy reload",
-    "owner_paths": [
-      "projects/session-mesh/control/lib/mesh/ingress/envoy_control.ex",
-      "projects/session-mesh/envoy-module/src/fast_path.rs",
-      "projects/session-mesh/envoy-module/src/state.rs"
-    ],
-    "spec": "projects/session-mesh/specs/stream_cut/warm_fast_path.tla",
-    "simulation": "projects/session-mesh/envoy-module/src/state_loom_test.rs"
   }
 ]

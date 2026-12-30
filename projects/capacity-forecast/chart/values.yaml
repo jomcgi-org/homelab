@@ -111,5 +111,5 @@ recommender:
       container: session-mesh
       min: 128Mi
       max: 512Mi
-      source: projects/session-mesh/chart/values.yaml
-      key: resources
+      source: projects/session-mesh/deploy/application.yaml
+      key: spec.sources.0.helm.valuesObject.resources

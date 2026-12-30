@@ -85,13 +85,10 @@ def test_actor_directories_belong_to_the_user(members) -> None:
         "/usr/local/bin/factory-model",
         "/usr/local/bin/turn-agent",
         "/opt/discord-render-oracle/gate",
+        "/opt/discord-render-oracle/rust/bin/rustc",
         "/opt/egress-scan-oracle/gate",
         "/opt/egress-scan-oracle/tool/compile",
         "/opt/egress-scan-oracle/tool/link",
-        "/opt/envoy-oracle/envoy",
-        "/opt/envoy-oracle/envoy_test",
-        "/opt/envoy-oracle/loopback_test",
-        "/opt/envoy-oracle/rust/bin/rustc",
         "/opt/factory-eval/gate",
         "/opt/factory-eval/go/bin/go",
         "/opt/factory-eval/go/pkg/tool/linux_amd64/compile",
@@ -109,7 +106,6 @@ def test_each_area_has_its_contract() -> None:
         "render",
         "review",
         "egress-scan",
-        "envoy-module",
     ]
 
 

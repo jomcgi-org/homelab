@@ -87,7 +87,7 @@ run_test() {
 }
 
 # count_instructions prints the cost of one session in a model of a CPU, as the
-# gate of envoy-module does. The model has fixed caches.
+# gate of discord/render does. The model has fixed caches.
 count_instructions() {
 	env -i PATH="$PATH" TMPDIR="$work" EGRESS_SCAN_ORACLE=count GODEBUG=asyncpreemptoff=1 \
 		${VALGRIND_LIB:+"VALGRIND_LIB=$VALGRIND_LIB"} \

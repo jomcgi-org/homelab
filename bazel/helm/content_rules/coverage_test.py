@@ -13,6 +13,10 @@ import yaml
 # restricted `apps` applications.
 NOT_APPLICATIONS = {"bosun", "factory", "live-app"}
 
+# Applications whose chart comes from another repository, so no build here can
+# render it.
+REGISTRY_CHARTS = {"session-mesh"}
+
 
 def applications(kustomization):
     out = set()
@@ -25,7 +29,7 @@ def applications(kustomization):
             and all(p == ".." for p in parts[:-2])
         ):
             out.add(parts[-2])
-    return out - NOT_APPLICATIONS
+    return out - NOT_APPLICATIONS - REGISTRY_CHARTS
 
 
 def test_applications_parses_deploy_entries():

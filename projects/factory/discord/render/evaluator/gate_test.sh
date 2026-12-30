@@ -3,11 +3,10 @@ set -euo pipefail
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-stat -Lc "%n %s bytes" "$1" "$2"
+stat -Lc "%n %s bytes" "$1"
 tar -xzf "$1" -C "$work"
-tar -xzf "$2" -C "$work"
 mkdir "$work/tree" "$work/valgrind"
-tar --warning=no-unknown-keyword -xzf "$3" -C "$work/valgrind" usr/bin/valgrind usr/libexec/valgrind
+tar --warning=no-unknown-keyword -xzf "$2" -C "$work/valgrind" usr/bin/valgrind usr/libexec/valgrind
 export VALGRIND_LIB="$work/valgrind/usr/libexec/valgrind"
 export PATH="$work/valgrind/usr/bin:$PATH" TMPDIR="$work"
 gate=$work/opt/discord-render-oracle/gate

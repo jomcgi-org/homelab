@@ -95,7 +95,7 @@ PATTERNS = (
     r"rules_buf\+\+buf\+rules_buf_toolchains",
     r"rules_apko\+\+apko\+apko_linux_amd64",
     r"rules_oci\+\+oci\+"
-    r"(codex_harness|envoy_distroless|pgvector_pg16|python_base)_linux_amd64",
+    r"(codex_harness|pgvector_pg16|python_base)_linux_amd64",
     r"\+codex_binary\+factory_codex_binary",
     r"\+postgres\+postgres_test",
     r"\+itsaplan_fixture\+itsaplan_test",
@@ -103,8 +103,7 @@ PATTERNS = (
     r"\+multiarch_http_file\+"
     r"(promtool_\w+_linux_amd64|envoy_gateway_egctl|envoy_proxy_test_bin)",
     r"\+http_archive\+"
-    r"(discord_lib_mermaid|discord_render_vl_convert|envtest_\w+_linux_amd64|libclang_linux_amd64)",
-    r"\+erlang\+otp_ubuntu2204_amd64",
+    r"(discord_lib_mermaid|discord_render_vl_convert|envtest_\w+_linux_amd64)",
     r"\+tla\+temurin21_jre_linux_amd64",
     r"aspect_rules_js\+\+npm\+npm__at_sparticuz_chromium__[\d.]+",
     r"aspect_rules_js\+\+npm\+npm__at_cloudflare_workerd-linux-64__[\d.]+",

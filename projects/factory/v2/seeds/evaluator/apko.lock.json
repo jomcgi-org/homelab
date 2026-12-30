@@ -2,7 +2,7 @@
   "version": "v1",
   "config": {
     "name": "projects/factory/v2/seeds/evaluator/apko.yaml",
-    "checksum": "sha256-E96U4FUB02pqKo7jeK4qo3vQ+sgEKDlwL7Df801EyVo="
+    "checksum": "sha256-U7LiwpsPqhIsSc0J5Rh39UFgQ3EWOmgHPIkKrCMjUNw="
   },
   "contents": {
     "keyring": [
@@ -572,44 +572,6 @@
           "checksum": "sha256-8kn0JG9fY9JwVq7AUuw+fNjVB4Xh1ikfzvJ75vd3c64="
         },
         "checksum": "Q1DLtqwoDyfSo16JEZfg3cc7WZobk="
-      },
-      {
-        "name": "openssl-3.6-libcrypto",
-        "url": "https://packages.wolfi.dev/os/x86_64/openssl-3.6-libcrypto-3.6.5-r10.apk",
-        "version": "3.6.5-r10",
-        "architecture": "x86_64",
-        "signature": {
-          "range": "",
-          "checksum": ""
-        },
-        "control": {
-          "range": "bytes=0-27044",
-          "checksum": "sha1-qTDbrocvKZz253m9Bs1FqZaUnbA="
-        },
-        "data": {
-          "range": "bytes=27045-2451974",
-          "checksum": "sha256-liViBzd12QxAyse7XfJ8DOZ1fwhL/XVwPjzw8pwpB4g="
-        },
-        "checksum": "Q1qTDbrocvKZz253m9Bs1FqZaUnbA="
-      },
-      {
-        "name": "erlang-27",
-        "url": "https://packages.wolfi.dev/os/x86_64/erlang-27-27.3.4.16-r0.apk",
-        "version": "27.3.4.16-r0",
-        "architecture": "x86_64",
-        "signature": {
-          "range": "",
-          "checksum": ""
-        },
-        "control": {
-          "range": "bytes=0-7586",
-          "checksum": "sha1-L7QhYZS6oQ3RYSJDDYrFVIbGe+Y="
-        },
-        "data": {
-          "range": "bytes=7587-55439421",
-          "checksum": "sha256-gHg5iJEK0/3K6a9loGBX46EdUQCc4SNc4WtCl9HRUGk="
-        },
-        "checksum": "Q1L7QhYZS6oQ3RYSJDDYrFVIbGe+Y="
       },
       {
         "name": "libxcrypt-dev",

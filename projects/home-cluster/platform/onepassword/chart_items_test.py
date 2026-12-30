@@ -20,8 +20,9 @@ NAMESPACES = {
     "corpus": ["grimoire"],
     "factory-storyboard": ["factory"],
     "jomcgi-site": ["jomcgi-site-dev", "jomcgi-site-prod"],
-    # A registry chart. Its deploy_test checks its one item.
+    # Registry charts. Their deploy_test checks their one item.
     "scaleset-bridge": [],
+    "session-mesh": [],
 }
 
 

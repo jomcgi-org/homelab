@@ -20,7 +20,7 @@ go_library(
     deps = [
         "//projects/factory/broker/actorjwt",
         "//projects/factory/broker/v2grants",
-        "//projects/session-mesh/proto/mesh/v1:meshv1",
+        "@com_github_jomcgi_org_ate_mesh//proto/mesh/v1:mesh",
         "@com_github_lib_pq//:pq",
         "@com_github_prometheus_client_golang//prometheus",
         "@com_github_prometheus_client_golang//prometheus/promhttp",
@@ -57,7 +57,7 @@ go_test(
     deps = [
         "//projects/factory/broker/actorjwt",
         "//projects/factory/v2/artifacts/pgtest",
-        "//projects/session-mesh/proto/mesh/v1:meshv1",
+        "@com_github_jomcgi_org_ate_mesh//proto/mesh/v1:mesh",
         "@com_github_lib_pq//:pq",
         "@com_github_prometheus_client_golang//prometheus/testutil",
         "@org_golang_google_grpc//:grpc",

@@ -10,10 +10,7 @@ contents:
     - busybox
     - ca-certificates-bundle
     - coreutils
-    # The loopback benchmark runs the release of projects/session-mesh. Match the
-    # pin of its image.
-    - erlang-27=27.3.4.16-r0
-    # The linker of the Rust module and of its tests.
+    # The linker of the Discord renderer and of its tests.
     - gcc
     - git
     - glibc-dev

@@ -64,7 +64,7 @@ current state, its direction and the reasons.
 - [**Personal MCP**](projects/personal-mcp/): cluster-internal, read-only Go MCP service for Home Assistant, staged off with zero external ingress.
 - [**Roam**](projects/roam/): isolated Stage R1 Pi Roam host at `roam.jomcgi.dev` behind Authentik admins-only sign-in, backed by the cluster-internal `roam-broker` with zero raw keys and zero internet egress in the `roam` pod.
 - [**Live app**](projects/live-app/): Node runtime for one page that admins can change while it runs in an `ate` sandbox, with shared state and version restore; its worker pool is deployed, but no app runs yet.
-- [**Session mesh**](projects/session-mesh/): Stage 3 runs three MCP coordination replicas with `ate-bridge` and FACT-12 metering through `broker-meter`. Envoy serves `mesh-auth.jomcgi.dev` and `*.jomcgi.dev` behind `edge`.
+- [**Session mesh**](projects/session-mesh/): homelab deployment of [`jomcgi-org/ate-mesh`](https://github.com/jomcgi-org/ate-mesh), with the bridges `ate-bridge` (Agent Substrate) and `broker-meter` (FACT-12 metering). Envoy serves `mesh-auth.jomcgi.dev` and `*.jomcgi.app` behind `edge`.
 - Three frontends (public site, factory landing and Grimoire friends app) use Astryx with local styles. See the [public site palette](projects/jomcgi-site/web/src/palette.css), [factory landing palette](projects/factory-landing/web/src/palette.css) and [Grimoire sheet styles](projects/grimoire/web/friends/src/theme/sheet.css).
 - [**Build system**](bazel/): Bazel rules for Helm and OCI images. Builds run remotely on BuildBuddy.
 - **Retired hub code**: the monolith (knowledge graph, Discord bot, private apps) and its public tier, EmberVM, the Firecracker guests, oom-inference, the OCI Model Cache operator, Sextant, model-bench and the GKE hub overlays were deleted with the hub (HOME-262). Tag [`hub-final`](https://github.com/jomcgi-org/homelab/tree/hub-final) keeps them; [docs/archive.md](docs/archive.md) indexes each one.
@@ -121,7 +121,7 @@ projects/               # Services, operators and sites, each with its deploy co
 ├── jomcgi-site/        #   Public jomcgi.dev: static Astryx pages on a Cloudflare Worker
 ├── personal-mcp/       #   Cluster-internal read-only MCP service for Home Assistant (staged off)
 ├── roam/               #   Isolated Stage R0 Pi Roam host at roam.jomcgi.dev behind Authentik
-├── session-mesh/       #   Live session mesh control plane, adapters and homelab bridges (Stage 3 live)
+├── session-mesh/       #   Homelab deployment and bridges of jomcgi-org/ate-mesh (Stage 3 live)
 └── scotland-connector/ #   Scottish dark-sky and walk-weather service
 bazel/                  # Build rules, tools and images
 docs/                   # Cross-domain documentation and runbooks

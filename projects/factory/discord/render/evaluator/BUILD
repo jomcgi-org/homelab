@@ -1,7 +1,7 @@
 # gazelle:ignore
 
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
-load("//projects/session-mesh/envoy-module/evaluator:oracle.bzl", "locked_package", "oracle_layer")
+load("//projects/factory/v2/seeds/evaluator:oracle.bzl", "locked_package", "oracle_layer")
 
 LINUX_AMD64 = [
     "@platforms//os:linux",
@@ -47,17 +47,9 @@ oracle_layer(
         ":input_test_list": "input_test.list",
         ":oracle_sha256": "oracle.sha256",
     },
-    include_rust = False,
     sources = ["//projects/factory/discord/render:oracle_sources"],
     target_compatible_with = LINUX_AMD64,
     visibility = ["//projects/factory/v2/seeds/evaluator:__pkg__"],
-)
-
-# The seed already has /opt/envoy-oracle/rust. Supply only that part for the test.
-oracle_layer(
-    name = "compiler",
-    testonly = True,
-    target_compatible_with = LINUX_AMD64,
 )
 
 locked_package(
@@ -72,11 +64,9 @@ sh_test(
     srcs = ["gate_test.sh"],
     args = [
         "$(rootpath :layer)",
-        "$(rootpath :compiler)",
         "$(rootpath :valgrind)",
     ],
     data = ORACLE_INPUTS + [
-        ":compiler",
         ":layer",
         ":valgrind",
         "//projects/factory/discord/render:editable",

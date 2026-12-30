@@ -56,14 +56,6 @@ render_crates.from_cargo(
 )
 use_repo(render_crates, "discord_render_crates")
 
-mesh_envoy_crates = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
-mesh_envoy_crates.from_cargo(
-    name = "mesh_envoy_crates",
-    cargo_lockfile = "//projects/session-mesh/envoy-module:Cargo.lock",
-    manifests = ["//projects/session-mesh/envoy-module:Cargo.toml"],
-)
-use_repo(mesh_envoy_crates, "mesh_envoy_crates")
-
 bazel_dep(name = "rules_shell", version = "0.6.1")
 bazel_dep(name = "rules_oci", version = "2.2.6")
 bazel_dep(name = "rules_apko", version = "1.5.52")
@@ -436,13 +428,12 @@ go_deps.gazelle_override(
     path = "k8s.io/apiextensions-api",
 )
 
-# Fix for konnectivity-client proto generation issue
-# Use the upstream BUILD files instead of gazelle-generated ones
+# ate-mesh ships its generated mesh.v1 .pb.go files beside the .proto sources.
 go_deps.gazelle_override(
     directives = [
         "gazelle:proto disable",
     ],
-    path = "sigs.k8s.io/apiserver-network-proxy/konnectivity-client",
+    path = "github.com/jomcgi-org/ate-mesh",
 )
 
 # go-spiffe ships pre-generated .pb.go files for proto/spiffe/workload; gazelle
@@ -499,7 +490,7 @@ go_deps.module_override(
 # Run 'bazel mod tidy' to update this.
 # org_golang_google_grpc_cmd_protoc_gen_go_grpc pins the plugin that
 # regenerates the checked-in ateapi .pb.go files (go.mod; tools/setup-local-tests.sh).
-use_repo(go_deps, "com_github_actions_scaleset", "com_github_batchatco_go_native_netcdf", "com_github_bazelbuild_buildtools", "com_github_betterleaks_betterleaks_v2", "com_github_dslipak_pdf", "com_github_envoyproxy_go_control_plane", "com_github_envoyproxy_go_control_plane_envoy", "com_github_go_logr_logr", "com_github_google_cel_go", "com_github_google_uuid", "com_github_klauspost_compress", "com_github_lib_pq", "com_github_parquet_go_parquet_go", "com_github_prometheus_client_golang", "com_github_prometheus_client_model", "com_github_spf13_viper", "com_github_spiffe_go_spiffe_v2", "com_github_stretchr_testify", "com_github_yuin_goldmark_v2", "com_github_zricethezav_gitleaks_v8", "in_gopkg_yaml_v3", "io_k8s_api", "io_k8s_apimachinery", "io_k8s_client_go", "io_k8s_sigs_controller_runtime", "io_k8s_sigs_yaml", "io_k8s_utils", "io_nhooyr_websocket", "io_opentelemetry_go_otel", "io_opentelemetry_go_otel_exporters_otlp_otlptrace_otlptracegrpc", "io_opentelemetry_go_otel_sdk", "io_opentelemetry_go_otel_trace", "io_temporal_go_api", "io_temporal_go_sdk", "io_temporal_go_server", "org_golang_google_genproto_googleapis_rpc", "org_golang_google_grpc", "org_golang_google_grpc_cmd_protoc_gen_go_grpc", "org_golang_google_protobuf", "org_golang_x_net", "org_golang_x_sync", "org_golang_x_sys", "org_golang_x_time")
+use_repo(go_deps, "com_github_batchatco_go_native_netcdf", "com_github_bazelbuild_buildtools", "com_github_betterleaks_betterleaks_v2", "com_github_dslipak_pdf", "com_github_envoyproxy_go_control_plane_envoy", "com_github_google_cel_go", "com_github_google_uuid", "com_github_jomcgi_org_ate_mesh", "com_github_klauspost_compress", "com_github_lib_pq", "com_github_parquet_go_parquet_go", "com_github_prometheus_client_golang", "com_github_prometheus_client_model", "com_github_spf13_viper", "com_github_stretchr_testify", "com_github_yuin_goldmark_v2", "com_github_zricethezav_gitleaks_v8", "in_gopkg_yaml_v3", "io_k8s_api", "io_k8s_apimachinery", "io_k8s_client_go", "io_k8s_sigs_controller_runtime", "io_k8s_sigs_yaml", "io_nhooyr_websocket", "io_opentelemetry_go_otel", "io_opentelemetry_go_otel_exporters_otlp_otlptrace_otlptracegrpc", "io_opentelemetry_go_otel_sdk", "io_opentelemetry_go_otel_trace", "io_temporal_go_api", "io_temporal_go_sdk", "io_temporal_go_server", "org_golang_google_genproto_googleapis_rpc", "org_golang_google_grpc", "org_golang_google_grpc_cmd_protoc_gen_go_grpc", "org_golang_google_protobuf", "org_golang_x_net", "org_golang_x_sync", "org_golang_x_time")
 
 #########################
 # JavaScript and pnpm package manager
@@ -649,17 +640,6 @@ oci.pull(
     tag = "pg16",
 )
 use_repo(oci, "pgvector_pg16", "pgvector_pg16_linux_amd64")
-
-# Base of the ate-mesh-envoy image. Keep it equal to the SDK of the module
-# (envoy_dynamic_modules_sdk) and to the sidecar image of the session-mesh chart.
-oci.pull(
-    name = "envoy_distroless",
-    digest = "sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded",
-    image = "docker.io/envoyproxy/envoy",
-    platforms = ["linux/amd64"],
-    tag = "distroless-v1.40.2",
-)
-use_repo(oci, "envoy_distroless", "envoy_distroless_linux_amd64")
 
 # Private Semgrep mandoline CLI: the one layer of ghcr.io/jomcgi/mandoline:0.27.1,
 # pinned by image digest. The package stays private; CI authenticates with its
@@ -822,61 +802,7 @@ multiarch_http_file(
     binary_name = "envoy",
 )
 
-# Rust SDK for Envoy dynamic modules (projects/session-mesh/envoy-module). Keep
-# this version equal to envoy_proxy_test_bin: the ABI has no stability promise
-# across Envoy versions.
-http_archive(
-    name = "envoy_dynamic_modules_sdk",
-    build_file = "//projects/session-mesh/envoy-module:envoy_sdk.BUILD",
-    # The upstream BUILD files load macros of the Envoy workspace.
-    patch_cmds = ["find . -name BUILD -delete"],
-    sha256 = "5238e7c8accea26de78c89169945fd47478555852e4e1ae043ab7d13575ffa81",
-    strip_prefix = "envoy-1.40.2/source/extensions/dynamic_modules",
-    urls = ["https://github.com/envoyproxy/envoy/archive/refs/tags/v1.40.2.tar.gz"],
-)
-
-# libclang for the bindgen step of that SDK, from the PyPI wheel. It has no
-# clang program and no headers.
-http_archive(
-    name = "libclang_linux_amd64",
-    build_file_content = 'exports_files(["libclang.so"])',
-    sha256 = "c533091d8a3bbf7460a00cb6c1a71da93bffe148f172c7d03b1c31fbf8aa2a0b",
-    strip_prefix = "libclang-18.1.1.data/platlib/clang/native",
-    type = "zip",
-    urls = ["https://files.pythonhosted.org/packages/1d/fc/716c1e62e512ef1c160e7984a73a5fc7df45166f2ff3f254e71c58076f7c/libclang-18.1.1-py2.py3-none-manylinux2010_x86_64.whl"],
-)
-
 bazel_dep(name = "rules_pkg", version = "1.1.0")
-
-erlang = use_extension("//bazel/erlang:repositories.bzl", "erlang")
-use_repo(
-    erlang,
-    "elixir_1_18_4",
-    "hex_archive",
-    "hex_bandit",
-    "hex_finch",
-    "hex_googleapis",
-    "hex_grpc",
-    "hex_grpc_core",
-    "hex_hpax",
-    "hex_jason",
-    "hex_jose",
-    "hex_mime",
-    "hex_mint",
-    "hex_nimble_options",
-    "hex_nimble_pool",
-    "hex_plug",
-    "hex_plug_crypto",
-    "hex_protobuf",
-    "hex_telemetry",
-    "hex_thousand_island",
-    "hex_websock",
-    "hex_yamerl",
-    "hex_yaml_elixir",
-    "otp_ubuntu2204_amd64",
-    "protoc_linux_x86_64",
-    "rebar3",
-)
 
 # Prebuilt TLC model checker (bazel/tla): the jar plus a vendored Temurin 21 JRE
 # run natively on the amd64 executor. The connector specs in
