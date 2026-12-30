@@ -1,7 +1,7 @@
 # gazelle:ignore
 
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
-load(":oracle.bzl", "oracle_layer")
+load(":oracle.bzl", "locked_package", "oracle_layer")
 
 # The evaluator of projects/factory/v2 has no network, so it cannot run Bazel. CI
 # builds what the gates need, and //projects/factory/v2/seeds/evaluator carries it.
@@ -28,6 +28,7 @@ LINUX_AMD64 = [
 ]
 
 ORACLE_INPUTS = [
+    "microbench.rs",
     "//projects/session-mesh/benchmarks:oracle_inputs",
     "//projects/session-mesh/control:test/support/fast_path_conformance.json",
     "//projects/session-mesh/envoy-module:oracle_inputs",
@@ -54,6 +55,7 @@ oracle_layer(
     ],
     files = {
         "gate": "gate",
+        "microbench.rs": "microbench.rs",
         ":core_test_list": "core_test.list",
         ":loom_test_list": "loom_test.list",
         ":oracle_sha256": "oracle.sha256",
@@ -73,6 +75,13 @@ oracle_layer(
     visibility = ["//projects/factory/v2/seeds/evaluator:__pkg__"],
 )
 
+# Valgrind as the image has it, so gate_test counts with the same version.
+locked_package(
+    name = "valgrind",
+    contents = "@evaluator_seed_lock//:contents",
+    package = "valgrind",
+)
+
 # Runs the gates of experiment.yaml on the sources of this commit.
 sh_test(
     name = "gate_test",
@@ -82,9 +91,11 @@ sh_test(
         "$(rootpath :layer)",
         "$(rootpath @everystate_linux_amd64//:everystate)",
         "$(rootpath @otp_ubuntu2204_amd64//:Install)",
+        "$(rootpath :valgrind)",
     ],
     data = ORACLE_INPUTS + [
         ":layer",
+        ":valgrind",
         "//projects/session-mesh/envoy-module:module_srcs",
         "@everystate_linux_amd64//:everystate",
         "@otp_ubuntu2204_amd64//:Install",

@@ -2,6 +2,7 @@ package experiment
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -21,6 +22,11 @@ func TestEnvoyModuleContract(t *testing.T) {
 	if c.IssueKey != "HOME-2806" || c.TargetArea+"/" != envoyModule {
 		t.Fatalf("issue %s, area %s", c.IssueKey, c.TargetArea)
 	}
+	// The count of instructions decides. The time and the allocations only guard it.
+	want := []string{"fast_path_est_cycles", "fast_path_ns", "fast_path_allocs"}
+	if got := c.BenchmarkGate.metricNames(); !slices.Equal(got, want) {
+		t.Errorf("metrics %v, want %v", got, want)
+	}
 	for _, name := range []string{"control", "fast_path", "grant", "headers", "lib", "protocol", "state"} {
 		if err := ValidatePatchPaths(c, []string{envoyModule + "src/" + name + ".rs"}); err != nil {
 			t.Error(err)
@@ -29,6 +35,7 @@ func TestEnvoyModuleContract(t *testing.T) {
 	for _, p := range []string{
 		envoyModule + "experiment.yaml",
 		envoyModule + "evaluator/gate",
+		envoyModule + "evaluator/microbench.rs",
 		envoyModule + "BUILD",
 		envoyModule + "Cargo.toml",
 		envoyModule + "Cargo.lock",

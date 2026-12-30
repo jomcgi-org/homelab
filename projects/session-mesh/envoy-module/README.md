@@ -341,6 +341,7 @@ Run `ci test -- //projects/session-mesh/envoy-module/... //projects/session-mesh
 | `envoy_test`                                                                            | The library in the real Envoy, with a control plane and signer in Go                                                     |
 | [`envoy_module_e2e_test.exs`](../control/test/mesh/envoy_module_e2e_test.exs)           | The real control plane, the real Envoy and the library                                                                   |
 | [`loopback_test`](../benchmarks/loopback_test.go)                                       | Latency of the published release with and without the library                                                            |
+| [`gate_test`](evaluator/gate_test.sh)                                                   | The gates of [`experiment.yaml`](experiment.yaml), with the instruction count of the warm path in [`microbench.rs`](evaluator/microbench.rs) |
 | [`stream_cut`](../specs/stream_cut/README.md)                                           | TLA+ model of the admission order and the cuts                                                                           |
 
 `ci test` hides the log of a passing test. To read the measured numbers, add

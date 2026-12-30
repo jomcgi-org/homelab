@@ -87,3 +87,19 @@ oracle_layer = rule(
     },
     toolchains = [_RUST],
 )
+
+def _locked_package_impl(ctx):
+    prefix = ctx.attr.package + "-"
+    found = [f for f in ctx.files.contents if f.basename.startswith(prefix) and f.extension == "apk"]
+    if len(found) != 1:
+        fail("want one package %s in the lock, found %s" % (ctx.attr.package, found))
+    return [DefaultInfo(files = depset(found))]
+
+locked_package = rule(
+    implementation = _locked_package_impl,
+    doc = "The .apk file of one package of an apko lock. It is a tar.gz.",
+    attrs = {
+        "contents": attr.label(allow_files = True, mandatory = True, doc = "The target contents of the lock"),
+        "package": attr.string(mandatory = True),
+    },
+)
