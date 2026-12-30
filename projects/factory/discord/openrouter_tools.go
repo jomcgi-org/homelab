@@ -26,6 +26,7 @@ import (
 //	web_search                 one search of the web (web_search.go)
 //	web_fetch                  a summary of one named web page or PDF (web_fetch.go)
 //	pdf_read                   a summary of one attached PDF (pdf_tool.go)
+//	render_check               a trial render of one chart or diagram (render_tool.go)
 //	research_start             a report that comes later (research.go)
 //	code_run                   a script in a sandbox without network (code_run.go)
 //	peers_list, peer_ask/post  linked servers (peers.go)
@@ -114,6 +115,13 @@ type turnTools struct {
 	list []turnTool
 	// budget bounds a whole turn with these tools; zero for openRouterToolTimeout.
 	budget time.Duration
+	// steps bounds the model calls; zero for maxOpenRouterToolSteps.
+	steps int
+}
+
+// has reports whether the turn has a tool with this name.
+func (t turnTools) has(name string) bool {
+	return slices.ContainsFunc(t.list, func(tool turnTool) bool { return tool.spec.Function.Name == name })
 }
 
 // call runs a tool of the turn. A tool that the turn does not have is refused,
@@ -193,6 +201,9 @@ func (b *Bridge) turnTools(ctx context.Context) turnTools {
 	}
 	if c := b.Config.OpenRouter; c.readsPDFs() && b.Images != nil {
 		addPDFTool(&t, b.Images, c.PDF, c.ExternalInspect, turn.pdfs, maxTurnPDFReads)
+	}
+	if b.Render != nil {
+		addRenderCheckTool(&t, b.Render, maxRenderChecks)
 	}
 	if c := b.Config.OpenRouter; c != nil && c.CodeRun != nil {
 		addCodeRunTool(&t, c.CodeRun, maxTurnCodeRuns)

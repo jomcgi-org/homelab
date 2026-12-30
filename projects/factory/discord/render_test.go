@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type fakeRenderer struct {
@@ -142,6 +144,116 @@ func TestHTTPRendererAcceptsOnlyAPNG(t *testing.T) {
 	}
 	if _, err := h.Render(context.Background(), "mermaid", []byte("x")); !errors.Is(err, ErrRenderRefused) {
 		t.Errorf("refused render error = %v", err)
+	}
+}
+
+func TestTheRendererClientGivesFixedErrors(t *testing.T) {
+	const secret = "SECRET-TEXT"
+	var status, requests int
+	var mediaType string
+	var body []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.Header().Set("Location", "/elsewhere")
+		w.Header().Set("Content-Type", mediaType)
+		w.WriteHeader(status)
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+	h := &HTTPRenderer{BaseURL: srv.URL + "/"}
+	largest := make([]byte, maxImageBytes)
+	for name, c := range map[string]struct {
+		status    int
+		mediaType string
+		body      []byte
+		want      error
+		refused   bool // Visuals goes on with the next picture.
+	}{
+		"largest":   {200, "image/png", largest, nil, false},
+		"too large": {200, "image/png", append(largest, 0), ErrRenderTooLarge, true},
+		"no PNG":    {200, "text/html", []byte(secret), ErrRenderFailed, true},
+		"long spec": {413, "text/plain", []byte(secret), ErrRenderTooLarge, true},
+		"refused":   {422, "text/plain", []byte(secret), ErrRenderRefused, true},
+		"deadline":  {504, "text/plain", []byte(secret), ErrRenderTimeout, true},
+		"error":     {500, "text/plain", []byte(secret), ErrRenderFailed, true},
+		"redirect":  {307, "text/plain", []byte(secret), ErrRenderFailed, true},
+	} {
+		requests, status, mediaType, body = 0, c.status, c.mediaType, c.body
+		data, err := h.Render(t.Context(), "mermaid", []byte("x"))
+		if !errors.Is(err, c.want) || errors.Is(err, ErrRenderRefused) != c.refused || requests != 1 {
+			t.Errorf("%s: %v after %d requests, want %v", name, err, requests, c.want)
+		}
+		if err != nil && (data != nil || strings.Contains(err.Error(), secret)) {
+			t.Errorf("%s: %d bytes, %v", name, len(data), err)
+		}
+	}
+	if err := ErrRenderRefused; errors.Is(err, ErrRenderTooLarge) || errors.Is(err, ErrRenderFailed) {
+		t.Error("a plain refusal is another error too")
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := h.Render(ctx, "mermaid", nil); !errors.Is(err, ErrRenderTimeout) {
+		t.Errorf("no time: %v", err)
+	}
+	srv.Close()
+	if _, err := h.Render(t.Context(), "mermaid", nil); err != errRenderDown {
+		t.Errorf("down: %v", err)
+	}
+}
+
+func TestTheRendererClientUsesNoProxyUnlessItGetsAClient(t *testing.T) {
+	if webFetchTransport.(*http.Transport).Proxy != nil {
+		t.Error("the transport has a proxy")
+	}
+	var used []string
+	answer := func(name string) roundTrip {
+		return func(*http.Request) (*http.Response, error) {
+			used = append(used, name)
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"image/png"}}, Body: io.NopCloser(strings.NewReader("png"))}, nil
+		}
+	}
+	old := webFetchTransport
+	defer func() { webFetchTransport = old }()
+	webFetchTransport = answer("default")
+	for _, h := range []*HTTPRenderer{{BaseURL: "http://render"}, {BaseURL: "http://render", HTTP: &http.Client{Transport: answer("own")}}} {
+		if data, err := h.Render(t.Context(), "mermaid", nil); err != nil || string(data) != "png" {
+			t.Errorf("%q, %v", data, err)
+		}
+	}
+	if strings.Join(used, " ") != "default own" {
+		t.Errorf("used %q", used)
+	}
+}
+
+// A refused picture (including a per-spec HTTP 504 converter timeout) does not
+// stop the next one, but a transport error or transport timeout does.
+func TestVisualsAsksAgainOnlyAfterARefusal(t *testing.T) {
+	var status, requests int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.WriteHeader(status)
+	}))
+	defer srv.Close()
+	const answer = "```mermaid\na\n```\n```mermaid\nb\n```"
+	for code, want := range map[int]int{413: 2, 422: 2, 500: 2, 504: 2} {
+		status, requests = code, 0
+		if text, _, files := Visuals(t.Context(), &HTTPRenderer{BaseURL: srv.URL}, answer); requests != want || text != answer || len(files) != 0 {
+			t.Errorf("HTTP %d: %d requests, want %d; text %q", code, requests, want, text)
+		}
+	}
+	// A transport timeout stops later pictures.
+	release := make(chan struct{})
+	var slowReqs atomic.Int32
+	slow := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+		slowReqs.Add(1)
+		<-release
+	}))
+	defer slow.Close()
+	defer close(release)
+	r := &HTTPRenderer{BaseURL: slow.URL, HTTP: &http.Client{Timeout: 30 * time.Millisecond}}
+	if text, _, files := Visuals(t.Context(), r, answer); slowReqs.Load() != 1 || text != answer || len(files) != 0 {
+		t.Errorf("transport timeout: %d requests, want 1; text %q", slowReqs.Load(), text)
 	}
 }
 

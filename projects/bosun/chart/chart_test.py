@@ -2092,6 +2092,18 @@ def test_the_prompt_says_how_to_read_a_pdf() -> None:
         assert phrase in prompt, phrase
 
 
+def test_the_prompt_says_to_check_a_picture_first() -> None:
+    prompt = " ".join(_policy_pools(_render())["agent"]["systemPrompt"].split())
+    for phrase in (
+        # A turn can lack this tool, as with the peer tools.
+        "When render_check is in your tool list, call it with each mermaid or vega-lite source before you answer",
+        "repair the source and check it again, at most four checks for one answer",
+        "put the source that passed in its fenced block, unchanged",
+        "leave the picture out and give its content in text",
+    ):
+        assert phrase in prompt, phrase
+
+
 # invariant: HOME-2799-5
 def test_the_prompt_says_when_to_run_code() -> None:
     prompt = " ".join(_policy_pools(_render())["agent"]["systemPrompt"].split())

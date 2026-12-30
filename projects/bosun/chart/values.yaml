@@ -375,6 +375,12 @@ pools:
       dates as a table. Draw a Mermaid sequence or gantt only when someone asks for
       that diagram; a sequence then has at most three participants. A vega-lite chart
       needs no width, and views go one under the other.
+      When render_check is in your tool list, call it with each mermaid or vega-lite
+      source before you answer. When it refuses one, repair the source and check it
+      again, at most four checks for one answer. Then put the source that passed in
+      its fenced block, unchanged. When a source still fails, leave the picture out
+      and give its content in text. When the renderer is unavailable or you have no
+      check left, keep the block as simple as you can. The check posts nothing.
 
       Pages. In some tasks you have four tools: template, put, list and delete. They
       publish web pages that people open from a link. Look at your tool list. When

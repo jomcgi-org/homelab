@@ -9,14 +9,33 @@ import (
 	lib "github.com/dslipak/pdf"
 )
 
-// object is the PDF object that source spells.
-func object(t *testing.T, source string) lib.Value {
+// document is a PDF of objects, whose numbers start at 1. The first one is the root.
+func document(objects ...string) []byte {
+	var b strings.Builder
+	var at []int
+	b.WriteString("%PDF-1.7\n")
+	for i, o := range objects {
+		at = append(at, b.Len())
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
+	}
+	start := b.Len()
+	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(objects)+1)
+	for _, offset := range at {
+		fmt.Fprintf(&b, "%010d 00000 n \n", offset)
+	}
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF", len(objects)+1, start)
+	return []byte(b.String())
+}
+
+func stream(data string) string {
+	return fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(data), data)
+}
+
+// object is the PDF object that source spells. It may name the others, from 2.
+func object(t *testing.T, source string, others ...string) lib.Value {
 	t.Helper()
-	head := "%PDF-1.7\n1 0 obj\n"
-	body := head + "<< /V " + source + " >>\nendobj\n"
-	data := fmt.Sprintf("%sxref\n0 2\n0000000000 65535 f \n%010d 00000 n \ntrailer\n<< /Size 2 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF",
-		body, strings.Index(head, "1 0 obj"), len(body))
-	r, err := lib.NewReader(bytes.NewReader([]byte(data)), int64(len(data)))
+	data := document(append([]string{"<< /V " + source + " >>"}, others...)...)
+	r, err := lib.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,27 +92,42 @@ func TestDecodeStopsWhenItsRoomIsFull(t *testing.T) {
 	}
 }
 
+// What goes between two texts counts in the limit too.
+func TestATextWriterCountsItsSeparators(t *testing.T) {
+	for name, c := range map[string]struct {
+		room      int
+		gap, text string
+		want      string
+		full      bool
+	}{
+		"a line fits":            {3, "", "0 -20 Td (bb) Tj", "\nbb", false},
+		"one too many":           {2, "", "0 -20 Td (bb) Tj", "\nb", true},
+		"room for the line only": {1, "", "0 -20 Td (bb) Tj", "", true},
+		"no room":                {0, "", "0 -20 Td (bb) Tj", "", true},
+		"a page fits":            {3, "\n\n", "(b) Tj", "\n\nb", false},
+		"half of the page mark":  {1, "\n\n", "(b) Tj", "", true},
+		"no text":                {0, "", "0 -20 Td () Tj", "", false},
+	} {
+		var w textWriter
+		start := strings.Repeat("a", maxRawText-c.room)
+		w.add("", start, 0, 0)
+		w.gap = c.gap
+		contents := object(t, "2 0 R", stream("BT "+c.text+" ET"))
+		if contents.Kind() != lib.Stream {
+			t.Fatalf("%s: the contents are no stream", name)
+		}
+		try(func() { page{contents: contents}.write(&w) })
+		if got := strings.TrimPrefix(w.String(), start); got != c.want || w.full != c.full || w.Len() > maxRawText {
+			t.Errorf("%s: %d bytes, the end %q, full %t", name, w.Len(), got[:min(len(got), 9)], w.full)
+		}
+	}
+}
+
 // A page whose one string is over the limit keeps the start of it.
 func TestAFullTextWriterKeepsTheStart(t *testing.T) {
-	content := "BT (" + strings.Repeat("a", maxRawText+5) + ") Tj ET"
-	head := "%PDF-1.7\n"
-	var b strings.Builder
-	var at []int
-	b.WriteString(head)
-	for i, o := range []string{
+	doc, err := Extract(document(
 		"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R 3 0 R] /Count 2 >>", "<< /Type /Page /Contents 4 0 R >>",
-		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content),
-	} {
-		at = append(at, b.Len())
-		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
-	}
-	start := b.Len()
-	b.WriteString("xref\n0 5\n0000000000 65535 f \n")
-	for _, offset := range at {
-		fmt.Fprintf(&b, "%010d 00000 n \n", offset)
-	}
-	fmt.Fprintf(&b, "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF", start)
-	doc, err := Extract([]byte(b.String()))
+		stream("BT ("+strings.Repeat("a", maxRawText+5)+") Tj ET")))
 	if err != nil || !doc.Truncated || doc.PagesRead != 1 || doc.Pages != 2 || strings.Trim(doc.Text, "a") != "" || len(doc.Text) != 32<<10 {
 		t.Errorf("%d bytes, %d of %d pages, %t, %v", len(doc.Text), doc.PagesRead, doc.Pages, doc.Truncated, err)
 	}

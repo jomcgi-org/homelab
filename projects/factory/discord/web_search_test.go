@@ -13,8 +13,9 @@ import (
 	"unicode/utf8"
 )
 
-// fakeWeb answers each search and keeps its query.
+// fakeWeb answers each search with sources, or with one page, and keeps its query.
 type fakeWeb struct {
+	sources []WebSource
 	queries []string
 	results []int
 	err     error
@@ -25,7 +26,11 @@ func (w *fakeWeb) Search(_ context.Context, query string, maxResults int) (WebSe
 	if w.err != nil {
 		return WebSearchResult{}, w.err
 	}
-	return WebSearchResult{Summary: "Herons nest in spring.", Sources: []WebSource{{Title: "Herons", URL: "https://example.test/heron"}}}, nil
+	sources := w.sources
+	if sources == nil {
+		sources = []WebSource{{Title: "Herons", URL: "https://example.test/heron"}}
+	}
+	return WebSearchResult{Summary: "Herons nest in spring.", Sources: sources}, nil
 }
 
 // citation is one annotation of a response.

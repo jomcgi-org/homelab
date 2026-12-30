@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"regexp"
 	"sort"
@@ -471,33 +472,85 @@ func WithImages(r Reply, text string, files []File) Reply {
 // HTTPRenderer calls factory-discord-render.
 type HTTPRenderer struct {
 	BaseURL string
-	HTTP    *http.Client
+	// HTTP replaces the default client, which uses no proxy and follows no redirect.
+	HTTP *http.Client
 }
 
-// ErrRenderRefused is a renderer answer other than a PNG.
-var ErrRenderRefused = errors.New("discord: renderer refused the spec")
+// The errors of a render. Those that wrap ErrRenderRefused concern one spec or one
+// answer, so Visuals goes on with the next picture. After any other error, Visuals
+// stops asking the renderer.
+var (
+	// ErrRenderRefused is a renderer answer other than a PNG.
+	ErrRenderRefused = errors.New("discord: renderer refused the spec")
+	// ErrRenderTooLarge is a spec or a PNG over its size limit.
+	ErrRenderTooLarge = fmt.Errorf("%w: too large", ErrRenderRefused)
+	// ErrRenderFailed is an answer that says nothing about the spec, such as HTTP 500.
+	ErrRenderFailed = fmt.Errorf("%w: no usable answer", ErrRenderRefused)
+	// ErrRenderTimeout is a render that took too long, in the renderer or on the way.
+	ErrRenderTimeout = errors.New("discord: renderer timed out")
+	// ErrRenderSpecTimeout is HTTP 504 from the renderer for one spec's deadline:
+	// it wraps ErrRenderRefused so Visuals still tries later pictures, and
+	// ErrRenderTimeout so render_check reports a timeout.
+	ErrRenderSpecTimeout = fmt.Errorf("%w: %w", ErrRenderRefused, ErrRenderTimeout)
+	// errRenderDown is a renderer that gave no answer.
+	errRenderDown = errors.New("discord: no response from the renderer")
+)
 
-// Render posts spec to the kind's route and returns the PNG.
+// renderCallError is a fixed error for err, whose text can hold the address.
+func renderCallError(ctx context.Context, err error) error {
+	var late net.Error
+	if ctx.Err() != nil || errors.As(err, &late) && late.Timeout() {
+		return ErrRenderTimeout
+	}
+	return errRenderDown
+}
+
+// Render posts spec to the kind's route and returns the PNG. Its errors are the
+// fixed ones above, with an HTTP status at most.
 func (h *HTTPRenderer) Render(ctx context.Context, kind string, spec []byte) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(h.BaseURL, "/")+"/"+kind, bytes.NewReader(spec))
 	if err != nil {
-		return nil, err
+		return nil, errors.New("discord: render request not made")
 	}
-	client := h.HTTP
-	if client == nil {
-		client = &http.Client{Timeout: renderTimeout}
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	var client http.Client
+	if h.HTTP != nil {
+		client = *h.HTTP
+		if client.CheckRedirect == nil {
+			client.CheckRedirect = noRedirect
+		}
+	} else {
+		client = http.Client{
+			Transport:     webFetchTransport,
+			Timeout:       renderTimeout,
+			CheckRedirect: noRedirect,
+		}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, renderCallError(ctx, err)
 	}
 	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusRequestEntityTooLarge:
+		return nil, ErrRenderTooLarge
+	case http.StatusUnprocessableEntity:
+		return nil, ErrRenderRefused
+	case http.StatusGatewayTimeout:
+		return nil, ErrRenderSpecTimeout
+	default:
+		return nil, fmt.Errorf("%w: HTTP %d", ErrRenderFailed, resp.StatusCode)
+	}
+	if resp.Header.Get("Content-Type") != "image/png" {
+		return nil, ErrRenderFailed
+	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxImageBytes+1))
 	if err != nil {
-		return nil, err
+		return nil, renderCallError(ctx, err)
 	}
-	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/png" {
-		return nil, fmt.Errorf("%w: HTTP %d", ErrRenderRefused, resp.StatusCode)
+	if len(data) > maxImageBytes {
+		return nil, ErrRenderTooLarge
 	}
 	return data, nil
 }
