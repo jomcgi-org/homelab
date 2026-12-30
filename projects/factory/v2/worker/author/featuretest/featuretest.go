@@ -428,6 +428,9 @@ type Meter struct {
 	mu       sync.Mutex
 	accounts map[string]*meshv1.AccountBalance
 	requests map[string]string
+
+	// Read can fail a read of a balance.
+	Read func(path string) error
 }
 
 // NewMeter opens a ledger with the units in the factory pool.
@@ -518,6 +521,11 @@ func (m *Meter) Reclaim(_ context.Context, q *meshv1.ReclaimRequest, _ ...grpc.C
 }
 
 func (m *Meter) GetBalance(_ context.Context, q *meshv1.GetBalanceRequest, _ ...grpc.CallOption) (*meshv1.GetBalanceResponse, error) {
+	if m.Read != nil {
+		if err := m.Read(q.Path); err != nil {
+			return nil, err
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a := m.accounts[q.Path]
@@ -538,6 +546,10 @@ type Artifacts struct {
 	Blobs  map[string][]byte
 	Zones  map[string]string // the role in the grant of each turn
 	Flows  map[string]string // the workflow ID in the grant of each turn
+	spent  map[string]int64  // the settled spend in the grant of each turn
+
+	// ReadGrant can change the grant that a reader of a turn gets.
+	ReadGrant func(turnID string, grant *author.TurnGrant)
 
 	Turns    map[string]author.ChildTurn // the active turn of each workflow
 	OneShot  bool                        // the actors do not stay between turns
@@ -545,7 +557,14 @@ type Artifacts struct {
 }
 
 func NewArtifacts() *Artifacts {
-	return &Artifacts{Inputs: map[string][]byte{}, Blobs: map[string][]byte{}, Zones: map[string]string{}, Flows: map[string]string{}, Turns: map[string]author.ChildTurn{}}
+	return &Artifacts{Inputs: map[string][]byte{}, Blobs: map[string][]byte{}, Zones: map[string]string{}, Flows: map[string]string{}, Turns: map[string]author.ChildTurn{}, spent: map[string]int64{}}
+}
+
+// Settle adds the cost of a call to the grant of its turn.
+func (a *Artifacts) Settle(turnID string, units uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.spent[turnID] += int64(units)
 }
 
 func digest(data []byte) string {
@@ -585,11 +604,14 @@ func (a *Artifacts) TurnGrant(_ context.Context, turnID string) (author.TurnGran
 	if !ok {
 		return author.TurnGrant{}, conflict.WrapHTTPStatus(http.StatusNotFound, "factory-artifacts", "grant_not_found")
 	}
-	grant := author.TurnGrant{Role: zone, WorkflowID: a.Flows[turnID]}
+	grant := author.TurnGrant{Role: zone, WorkflowID: a.Flows[turnID], SettledSpendMicros: a.spent[turnID]}
 	for key, data := range a.Blobs {
 		if name, ok := strings.CutPrefix(key, turnID+"/"); ok {
 			grant.Blobs = append(grant.Blobs, activities.TurnBlob{Name: name, SHA256: digest(data)})
 		}
+	}
+	if a.ReadGrant != nil {
+		a.ReadGrant(turnID, &grant)
 	}
 	return grant, nil
 }

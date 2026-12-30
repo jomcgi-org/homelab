@@ -20,6 +20,7 @@ import argparse
 import hashlib
 import json
 import os
+import posixpath
 import re
 import shutil
 import signal
@@ -45,6 +46,20 @@ ANSWERS = PurePosixPath("projects/factory/reviewer/eval")
 SEVERITIES = ("critical", "high", "medium", "low")
 BLOCKING = ("critical", "high", "medium")
 MAX_FINDING_ID_BYTES = 100
+WORKSPACE = PurePosixPath("/workspace")  # replayWorkspace in turn-agent/replay.go
+# The other fields of review.Finding. A finding can leave them out or set them to null.
+OPTIONAL_FIELDS = {
+    "line": int,
+    "start_line": int,
+    "defer": bool,
+    "earlier": bool,
+    "live_only": bool,
+    "cause": str,
+    "kind": str,
+    "rollout_evidence": str,
+    "rollout_check": str,
+    "decision_option": str,
+}
 _FENCED_OBJECT = re.compile(r"```(?:json\w*)?\s*\{", re.IGNORECASE | re.ASCII)
 _HUNK = re.compile(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
@@ -218,14 +233,16 @@ def stage(workspace, fixture, repository=None):
 # --- One review. ---------------------------------------------------------------
 
 
-def last_message(stream):
+def stream_events(stream):
+    events = [json.loads(line) for line in stream.splitlines() if line.strip()]
+    return [event for event in events if isinstance(event, dict)]
+
+
+def last_message(events):
     """The final text of the stream-json output of the CLI."""
     result = None
-    for line in stream.splitlines():
-        if not line.strip():
-            continue
-        event = json.loads(line)
-        if isinstance(event, dict) and event.get("type") == "result":
+    for event in events:
+        if event.get("type") == "result":
             result = event
     if result is None:
         raise Incomplete("the reviewer gave no result")
@@ -239,12 +256,65 @@ def last_message(stream):
     return result["result"]
 
 
+def read_files(events):
+    """The file of each Read call, as turn-agent/runner.go counts the coverage."""
+    paths = set()
+    for event in events:
+        message = event.get("message")
+        if event.get("type") != "assistant" or not isinstance(message, dict):
+            continue
+        blocks = message.get("content")
+        for block in blocks if isinstance(blocks, list) else ():
+            if (
+                isinstance(block, dict)
+                and block.get("type") == "tool_use"
+                and block.get("name") == "Read"
+                and isinstance(block.get("input"), dict)
+                and isinstance(block["input"].get("file_path"), str)
+            ):
+                paths.add(block["input"]["file_path"])
+    return paths
+
+
+def check_coverage(paths, files):
+    """FACT-10: the reviewer opened each changed file that still exists."""
+    inspected = set()
+    for path in paths:
+        path = PurePosixPath(posixpath.normpath(WORKSPACE / path.strip()))
+        if path.is_relative_to(WORKSPACE):
+            inspected.add(str(path.relative_to(WORKSPACE)))
+    targets = {posixpath.normpath(f["path"]) for f in files if f["status"] != "removed"}
+    if skipped := sorted(targets - inspected):
+        raise Incomplete(
+            f"the reviewer did not read {len(skipped)} of {len(targets)} changed files,"
+            f" such as {skipped[0]}"
+        )
+
+
+def adapter_report(stream):
+    """The report of a test adapter without a stream: one object with inspected_files."""
+    try:
+        value = json.loads(stream, parse_constant=_constant)
+    except ValueError:
+        return None
+    if not isinstance(value, dict) or "findings" not in value:
+        return None
+    paths = value.get("inspected_files", [])
+    if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+        raise Incomplete("the inspected_files are not a list of paths")
+    return stream, paths
+
+
 def _constant(name):
     raise ValueError(name)
 
 
 def parse_report(text):
-    """The findings of a report, as review.ParseReviewReport reads it."""
+    """The findings of a report, as review.ParseReviewReport reads it.
+
+    This is stricter in two points: a finding has a path, a title and a detail, and no
+    two findings have one ID, because blocking_ids and the score name a finding by it.
+    """
     decoder = json.JSONDecoder(parse_constant=_constant)
     rest = text.strip()
     objects = []
@@ -267,29 +337,47 @@ def parse_report(text):
         raise Incomplete("the report has no summary")
     if not isinstance(findings, list):
         raise Incomplete("the findings are not a list")
-    out = []
+    previous = report.get("previous")
+    if not isinstance(previous, list | None):
+        raise Incomplete("the previous findings are not a list")
+    for account in previous or ():
+        if not isinstance(account, dict) or not all(
+            isinstance(account.get(field, ""), str)
+            for field in ("id", "status", "note")
+        ):
+            raise Incomplete("an account of a previous finding is not valid")
+    out = {}
     for finding in findings:
-        if not isinstance(finding, dict):
-            raise Incomplete("a finding is not an object")
-        row = {}
-        for field in ("id", "severity", "path", "title", "detail", "cause"):
-            value = finding.get(field)
-            if value is not None and not isinstance(value, str):
-                raise Incomplete(f"the {field} of a finding is not text")
-            row[field] = value or ""
-        deferred = finding.get("defer")
-        if deferred is not None and not isinstance(deferred, bool):
-            raise Incomplete("the defer of a finding is not a boolean")
-        row["defer"] = bool(deferred)
-        name = row["id"].strip().encode("utf-8")[:MAX_FINDING_ID_BYTES]
-        row["id"] = name.decode("utf-8", "ignore")
-        row["severity"] = row["severity"].strip().lower()
-        if not row["id"]:
-            raise Incomplete("a finding has no ID")
-        if row["severity"] not in SEVERITIES:
-            raise Incomplete("a finding has an unknown severity")
-        out.append(row)
-    return out
+        row = parse_finding(finding)
+        if row["id"] in out:
+            raise Incomplete("two findings have the same ID")
+        out[row["id"]] = row
+    return list(out.values())
+
+
+def parse_finding(finding):
+    if not isinstance(finding, dict):
+        raise Incomplete("a finding is not an object")
+    row = {}
+    for field in ("id", "severity", "path", "title", "detail"):
+        value = finding.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise Incomplete(f"the {field} of a finding is not text")
+        row[field] = value
+    for field, kind in OPTIONAL_FIELDS.items():
+        value = finding.get(field)
+        value = kind() if value is None else value
+        # A bool is an int in Python, but not in the Go parser.
+        if type(value) is not kind or (kind is int and value < 0):
+            raise Incomplete(f"the {field} of a finding has the wrong type or value")
+        if field in ("line", "defer", "cause"):
+            row[field] = value
+    name = row["id"].strip().encode("utf-8")[:MAX_FINDING_ID_BYTES]
+    row["id"] = name.decode("utf-8", "ignore")
+    row["severity"] = row["severity"].strip().lower()
+    if row["severity"] not in SEVERITIES:
+        raise Incomplete("a finding has an unknown severity")
+    return row
 
 
 def is_human_gate(finding_id):
@@ -390,7 +478,14 @@ def replay(args, fixtures, prompts):
         (case / "prompt.md").write_text(prompts[fixture["head"]], encoding="utf-8")
         stage(case / "workspace", fixture, repository)
         try:
-            findings = parse_report(last_message(reviews.review(case)))
+            stream = reviews.review(case)
+            direct = adapter_report(stream) if args.adapter else None
+            if direct is None:
+                events = stream_events(stream)
+                direct = last_message(events), read_files(events)
+            text, paths = direct
+            check_coverage(paths, fixture["files"])
+            findings = parse_report(text)
         except (ValueError, AttributeError, RecursionError) as err:
             # No text of the reviewer: the log goes back to the explorer.
             raise Incomplete(

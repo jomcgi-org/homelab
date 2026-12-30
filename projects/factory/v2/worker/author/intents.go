@@ -452,6 +452,12 @@ type TurnGrant struct {
 	Role       string `json:"role"`
 	Atespace   string `json:"atespace"`
 	WorkflowID string `json:"workflow_id"`
+	// broker-meter writes these counters in the transaction that debits its
+	// accounts. An uncertain call has no slot, and keeps its estimate in
+	// ReservedSpendMicros until its real cost is known.
+	ActiveCalls         int   `json:"active_calls"`
+	ReservedSpendMicros int64 `json:"reserved_spend_micros"`
+	SettledSpendMicros  int64 `json:"settled_spend_micros"`
 	// Blobs are the blobs of the turn, which the actor uploads.
 	Blobs []activities.TurnBlob `json:"-"`
 }

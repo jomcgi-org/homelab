@@ -80,7 +80,14 @@ files = sorted(str(p.relative_to(workspace)) for p in workspace.rglob("*") if p.
 with open(Path(__file__).with_name("calls.jsonl"), "a") as log:
     log.write(json.dumps({"head": head, "model": model, "files": files, "root": os.listdir(root)}) + "\\n")
 row = plan[head]
+if "json" in row:
+    print(json.dumps(row["json"]))
+    sys.exit(0)
 print(json.dumps({"type": "system", "subtype": "init"}))
+reads = row.get("reads", [f"/workspace/{f}" for f in files if not f.startswith(".factory-review/")])
+for path in reads:
+    block = {"type": "tool_use", "name": row.get("tool", "Read"), "input": {"file_path": path}}
+    print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "I read."}, block]}}))
 if "raw" in row:
     print(row["raw"])
 else:
@@ -95,9 +102,12 @@ sys.exit(row.get("code", 0))
 
 
 def report(rows, **fields):
-    rows = [{"severity": "high", "detail": ""} | f for f in rows]
+    rows = [{"severity": "high", "line": 1, "detail": "It fails."} | f for f in rows]
     body = {"summary": "Done.", "findings": rows, "previous": []} | fields
     return "My report:\n```json\n" + json.dumps(body) + "\n```\n"
+
+
+FINDING = {"id": "a.go:x", "path": "a.go", "title": "A guess"}
 
 
 class Replay:
@@ -212,7 +222,10 @@ def test_missed_defect_rejects_the_candidate(replay, change):
         {"text": report([], summary="")},
         {"text": report([], findings=None)},
         {"text": report([]) + report([])},
-        {"text": report([{"id": "a", "title": "b", "severity": "urgent"}])},
+        {"text": report([FINDING | {"severity": "urgent"}])},
+        {"text": report([FINDING | {"line": "5"}])},
+        {"text": report([FINDING | {"line": True}])},
+        {"text": report([FINDING, FINDING | {"title": "Another defect"}])},
         {"text": report([])[:-8]},
         {"raw": "not JSON"},
         {"raw": json.dumps({"type": "assistant"})},
@@ -229,6 +242,62 @@ def test_incomplete_review_gives_no_decision(replay, row):
     assert "METRIC" not in result.stdout
     if status := row.get("event", {}).get("api_error_status"):
         assert f"HTTP {status}" in result.stderr
+
+
+def test_review_without_each_changed_file_gives_no_decision(replay):
+    """FACT-10: a clean report of a reviewer that skipped a file says nothing."""
+    head = replay.heads[8307]
+    paths = [f"/workspace/{f['path']}" for f in replay.fixtures[head]["files"]]
+    whole = json.loads(report([])[len("My report:\n```json\n") : -len("\n```\n")])
+    assert len(paths) == 4
+    skipped = {
+        "no read": {"reads": []},
+        "one file is missing": {"reads": paths[1:]},
+        "only the patch": {"reads": ["/workspace/.factory-review/pr.patch"]},
+        "another tool": {"tool": "Glob"},
+        "a tool of an MCP server": {"tool": "mcp__x__Read"},
+        "outside of the workspace": {"reads": [f"/work{p}" for p in paths]},
+        "no list of an adapter": {"json": whole},
+        "a short list of an adapter": {"json": whole | {"inspected_files": paths[1:]}},
+        "no paths of an adapter": {"json": whole | {"inspected_files": [1]}},
+    }
+    for name, row in skipped.items():
+        replay.plan[head] = {"text": report([])} | row
+        result = replay.run()
+        assert result.returncode == 1, (name, result.stderr)
+        assert "no decision: PR 8307" in result.stderr, name
+        if name != "no paths of an adapter":
+            assert "did not read" in result.stderr, (name, result.stderr)
+        assert "METRIC" not in result.stdout, name
+
+    relative = [p.removeprefix("/workspace/") for p in paths]
+    for row in (
+        {"text": report([]), "reads": relative},
+        {"json": whole | {"inspected_files": paths}},
+    ):
+        replay.plan[head] = row
+        result = replay.run()
+        assert result.returncode == 0, result.stderr
+
+
+def test_coverage_ignores_a_removed_file():
+    files = [{"path": "a.go", "status": "modified"}, {"path": "b", "status": "removed"}]
+    replay_runner.check_coverage({"/workspace/x/../a.go"}, files)
+    for paths in (set(), {"/workspace/b"}, {"/workspace/../a.go"}, {"/a.go"}):
+        with pytest.raises(Incomplete, match="1 of 1 changed files, such as a.go"):
+            replay_runner.check_coverage(paths, files)
+
+
+def test_low_finding_cannot_use_the_id_of_a_blocking_one(replay):
+    """The low finding names the defect, and another finding blocks."""
+    named = DEFECTS[8280][0] | {"severity": "low"}
+    other = FINDING | {"id": named["id"]}
+    for findings in ([named, other], [other, named]):
+        replay.plan[replay.heads[8280]] = {"text": report(findings)}
+        result = replay.run()
+        assert result.returncode == 1, result.stdout
+        assert "same ID" in result.stderr
+        assert "METRIC" not in result.stdout
 
 
 def test_timeout_ends_the_replay(replay):
@@ -331,7 +400,9 @@ def test_fixtures_are_the_scored_pull_requests_without_labels():
 
 def test_fixtures_of_another_manifest_are_refused(tmp_path):
     directory = tmp_path / "fixtures"
-    shutil.copytree(HERE / "fixtures", directory)
+    # The inputs of a remote test are read-only, and copytree would keep that mode.
+    shutil.copytree(HERE / "fixtures", directory, copy_function=shutil.copyfile)
+    directory.chmod(0o755)
     scored = replay_runner.scored_cases(HERE)
     with (directory / "8280.json").open("a") as f:
         f.write("\n")
@@ -426,19 +497,55 @@ def test_report_agrees_with_the_go_parser():
     assert parse("Text\n```JSON\n" + json.dumps(raw) + "\n```") == []
     example = '```json\n{"id": 1}\n```\n'
     assert parse(example + "```\n" + json.dumps(raw) + "\n```") == []
-    long = [{"id": " " + "a" * 99 + "é", "severity": " HIGH "}]
-    found = parse(json.dumps(raw | {"findings": long}))
+    finding = {"severity": "low", "detail": "It fails."} | FINDING
+
+    def findings(*changes):
+        return json.dumps(raw | {"findings": [finding | c for c in changes]})
+
+    long = {"id": " " + "a" * 99 + "é", "severity": " HIGH ", "line": 7, "defer": True}
+    found = parse(findings(long, {"cause": None}))
     assert (found[0]["id"], found[0]["severity"]) == ("a" * 99, "high")
+    assert (found[0]["line"], found[0]["defer"]) == (7, True)
+    assert (found[1]["line"], found[1]["defer"], found[1]["cause"]) == (0, False, "")
+    account = {"id": "a", "status": "fixed"}
+    for previous in (None, [], [account, account | {"note": "n"}]):
+        assert parse(json.dumps(raw | {"previous": previous})) == []
     for bad in (
         json.dumps(raw) + " text",
         "```json\n" + json.dumps(raw) + " text\n```",
         json.dumps(raw | {"findings": {}}),
-        json.dumps(raw | {"findings": [{"id": " ", "severity": "low"}]}),
-        json.dumps(raw | {"findings": [{"id": "a", "severity": "low", "defer": 1}]}),
+        json.dumps(raw | {"summary": 1}),
+        json.dumps(raw | {"previous": {}}),
+        json.dumps(raw | {"previous": ["a"]}),
+        json.dumps(raw | {"previous": [account | {"status": 1}]}),
+        json.dumps(raw | {"findings": ["a"]}),
+        findings({}, {}),
+        findings({"id": "a"}, {"id": " a "}),
+        # The service cuts both IDs to the same 100 bytes.
+        findings({"id": "a" * 100 + "b"}, {"id": "a" * 100 + "c"}),
         "",
     ):
         with pytest.raises((Incomplete, ValueError)):
             parse(bad)
+    for field, values in {
+        "id": (None, 1, "", " "),
+        "path": (None, 1, "", " "),
+        "title": (None, 1, "", " "),
+        "detail": (None, 1, "", " "),
+        "severity": (None, 1, "", "urgent"),
+        "line": ("5", True, 5.0, -1, [5]),
+        "start_line": ("5",),
+        "defer": (1, "true"),
+        "cause": (1, ["a"]),
+        "kind": (1,),
+    }.items():
+        for value in values:
+            with pytest.raises(Incomplete, match=f" {field} | severity"):
+                parse(findings({field: value}))
+        if values[0] is None:
+            missing = {k: v for k, v in finding.items() if k != field}
+            with pytest.raises(Incomplete, match=field):
+                parse(json.dumps(raw | {"findings": [missing]}))
 
 
 def test_answers_of_the_image_are_next_to_the_runner(tmp_path, replay):

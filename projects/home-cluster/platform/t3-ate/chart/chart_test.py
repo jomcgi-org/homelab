@@ -448,7 +448,14 @@ def test_remote_exec_flags_opt_in_and_enabled_in_deploy_values() -> None:
     assert policy == render("remoteExec.enabled=false", deploy=True)[1]
 
 
-@pytest.mark.parametrize("atespace", ["factory-intsec", "factory-r-homelab-evaluator"])
+@pytest.mark.parametrize(
+    "atespace",
+    [
+        "factory-intsec",
+        "factory-r-homelab-evaluator",
+        "factory-r-homelab-replay-evaluator",
+    ],
+)
 def test_remote_exec_forbids_atespace(atespace: str) -> None:
     with pytest.raises(
         AssertionError, match=f"remoteExec.allowedAtespaces forbids {atespace}"

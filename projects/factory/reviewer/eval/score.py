@@ -10,6 +10,7 @@ from pathlib import Path
 
 _HEX40 = re.compile(r"^[0-9a-f]{40}$")
 _VALID_SPLITS = ("scored", "tuning", "caught")
+_MAX_FINDING_ID_BYTES = 100  # maxFindingIDBytes in v2/worker/review/verify.go
 
 
 def rate(label, hits, total):
@@ -116,12 +117,33 @@ def check_rubrics(cases, rubrics):
     return None
 
 
+def duplicate_finding_id(findings):
+    """Return an ID that two findings have after the service cuts it, or None."""
+    seen = set()
+    for finding in findings:
+        name = str(finding["id"]).strip().encode("utf-8")[:_MAX_FINDING_ID_BYTES]
+        name = name.decode("utf-8", "ignore")
+        if name in seen:
+            return finding["id"]
+        seen.add(name)
+    return None
+
+
+def is_blocking(finding, blocking_ids):
+    """Tell whether this finding fails the check. A low or deferred one never does."""
+    return (
+        finding["id"] in blocking_ids
+        and str(finding.get("severity") or "").strip().lower() != "low"
+        and not finding.get("defer")
+    )
+
+
 def match_finding_rubric(case, findings, rubric, blocking_ids=None):
-    """Return the ID of the finding that names the defect of case, or None.
+    """Return the finding that names the defect of case, or None.
 
     The finding must name a file of path_patterns in its path or its text. The text
-    must match one pattern of each concept group. A finding in blocking_ids comes
-    before the others.
+    must match one pattern of each concept group. A finding that blocks comes before
+    the others. The caller must check this object, because an ID can name another one.
     """
     # invariant: HOME-2829-4
     if case["answer"] is None:
@@ -140,8 +162,8 @@ def match_finding_rubric(case, findings, rubric, blocking_ids=None):
         if found(rubric["path_patterns"], where) and all(
             found(group, text) for group in rubric["concept_groups"]
         ):
-            matched.append(finding["id"])
-    blocking = [i for i in matched if i in set(blocking_ids or ())]
+            matched.append(finding)
+    blocking = [f for f in matched if is_blocking(f, blocking_ids or ())]
     return next(iter(blocking + matched), None)
 
 
@@ -243,17 +265,18 @@ def main():
                 isinstance(row.get(f), list) for f in ("findings", "blocking_ids")
             ):
                 incomplete(f"no findings list for {head}")
-            row = row | {
-                "matched_id": match_finding_rubric(
-                    case,
-                    row["findings"],
-                    rubrics.get(case_key(case)),
-                    row["blocking_ids"],
-                )
-            }
+        if duplicate := duplicate_finding_id(row["findings"]):
+            incomplete(f"two findings have the ID {duplicate!r} on {head}")
+        if rubric_mode:
+            finding = match_finding_rubric(
+                case,
+                row["findings"],
+                rubrics.get(case_key(case)),
+                row["blocking_ids"],
+            )
+            row = row | {"matched_id": finding and finding["id"]}
         matched = row["matched_id"]
-        findings = {f["id"] for f in row["findings"]}
-        blocking = set(row["blocking_ids"])
+        findings = {f["id"]: f for f in row["findings"]}
         if case["answer"] is None and matched is not None:
             parser.error(f"control case {head} cannot have matched_id")
         if matched is not None and (not matched or matched not in findings):
@@ -267,7 +290,11 @@ def main():
             defects += 1
             agent += matched is not None
             # invariant: HOME-171-1
-            check += failed and matched is not None and matched in blocking
+            check += (
+                failed
+                and matched is not None
+                and is_blocking(findings[matched], row["blocking_ids"])
+            )
     if args.reviewer:
         with output.open("x", encoding="utf-8") as evidence:
             json.dump(results, evidence, indent=2)

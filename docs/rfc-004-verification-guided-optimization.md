@@ -343,10 +343,10 @@ flowchart LR
 ```
 
 - **Access.** An actor gets tokens for `factory-artifacts` and `factory-broker` only (`HOME-2829-1`). The sandbox of a reviewer hides `/var` with the answers and `/work` with the results (`HOME-2829-2`).
-- **Spend.** `replay=eval` is an account below the experiment with its own cap, `replay_budget_microdollars`. The broker refuses a call beyond it. The controller reads the cost from `broker-meter`, and no output of the actor can set it (`HOME-2829-3`).
+- **Spend.** `replay=eval` is an account below the experiment with its own cap, `replay_budget_microdollars`. The broker refuses a call beyond it. The controller reads the cost from the turn grant after `broker-meter` settled each call, and no output of the actor can set it (`HOME-2829-3`). A call that stays open or uncertain gives no decision.
 - **Gate 1.** [`rubrics.json`](../projects/factory/reviewer/eval/rubrics.json) matches findings to known defects without a person (`HOME-2829-4`). Each scored defect needs a failed check with its finding in `blocking_ids`. One missed defect fails the gate.
 - **Gate 2.** The metric is microdollars for each of the 13 scored pull requests. #8973 has two defects and counts once. False blocks on controls are the guard metric. Each arm runs in a turn of its own.
-- **Incomplete replay.** A timeout, a refused call or an unreadable report gives no decision. A missed defect in Gate 2 also gives none.
+- **Incomplete replay.** A timeout, a refused call, an unreadable report, two findings with one ID or a changed file that the reviewer did not read (`FACT-10`) gives no decision. A missed defect in Gate 2 also gives none.
 - **Activation.** The pool and the actor template `replay-evaluator-v2` do not exist yet. Without a template, `PerfOrchestratorWorkflow` lets the contract wait.
 
 The replay has these limits:

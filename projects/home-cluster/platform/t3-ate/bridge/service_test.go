@@ -661,7 +661,7 @@ func TestRemoteExecEgressPolicyAllowlist(t *testing.T) {
 			RemoteExecActorHost: host,
 			RemoteExecAudience:  " " + audience + " ",
 			// The last two stay closed also when the list has them.
-			RemoteExecAtespaces: []string{"factory-r-homelab", "factory-r-homelab-review", intsecAtespace, evaluatorAtespace},
+			RemoteExecAtespaces: []string{"factory-r-homelab", "factory-r-homelab-review", intsecAtespace, evaluatorAtespace, replayEvaluatorAtespace},
 			ClusterDomain:       "example.test",
 		}
 	}
@@ -677,6 +677,7 @@ func TestRemoteExecEgressPolicyAllowlist(t *testing.T) {
 		{"operator", "t3-operator", nil, 0},
 		{"intsec", "factory-intsec", nil, 0},
 		{"evaluator", " factory-r-homelab-evaluator ", nil, 0},
+		{"replay evaluator", " factory-r-homelab-replay-evaluator ", nil, 0},
 		{"no atespace", " ", func(r *DirectATETurnRunner) { r.RemoteExecAtespaces = []string{""} }, 0},
 		{"no host", "factory-r-homelab", func(r *DirectATETurnRunner) { r.RemoteExecActorHost = " " }, 0},
 		{"no audience", "factory-r-homelab", func(r *DirectATETurnRunner) { r.RemoteExecAudience = " " }, 0},

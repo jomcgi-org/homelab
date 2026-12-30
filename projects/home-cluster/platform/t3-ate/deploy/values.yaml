@@ -43,7 +43,8 @@ sessionMesh:
 
 # factory-bazel-remote admits the same atespaces (substrate/scaleset-bridge/deploy/
 # factory-remote-values.yaml). factory-intsec, factory-r-homelab-evaluator,
-# factory-r-homelab-planner, t3-operator and the Discord atespaces stay excluded.
+# factory-r-homelab-replay-evaluator, factory-r-homelab-planner, t3-operator and the
+# Discord atespaces stay excluded.
 remoteExec:
   enabled: true
   allowedAtespaces:

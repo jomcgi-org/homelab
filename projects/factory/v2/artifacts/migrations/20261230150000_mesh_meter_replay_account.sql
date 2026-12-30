@@ -3,6 +3,13 @@
 --
 --   tenant=T/factory-pool[/perf]/exp=HOME-N/replay=eval
 --
+-- A call of the replay evaluator also debits the account of its atespace, and an
+-- atespace without an account fails closed. The daily budget is the one of the
+-- other atespaces: without it, the account would end for good after its first funds.
+INSERT INTO factory_v2.mesh_meter_accounts (path, funded, daily_budget) VALUES
+    ('tenant=homelab/atespace=factory-r-homelab-replay-evaluator', 100000000, 100000000)
+ON CONFLICT (path) DO NOTHING;
+
 -- In the function, only v_path changes. CREATE OR REPLACE keeps the EXECUTE
 -- grant of factory_mesh_meter, and broker-meter holds the same text in its
 -- schema.sql.

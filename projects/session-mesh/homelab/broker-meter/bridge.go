@@ -69,7 +69,9 @@ type claim struct {
 	ExplicitCap      bool
 	// The grant can bind an envelope when the signed token names only the actor.
 	envelopeKeys
-	// Envelope is the path that pays for incurred work. See payer.
+	// Envelope is the path that pays for incurred work (see payer), and the path of
+	// a replay. A replica from before the Replay key drops that key when it settles,
+	// and then it debits this path.
 	Envelope string `json:",omitempty"`
 }
 
@@ -384,6 +386,14 @@ func payer(tx ledgerTx, tenant string, keys envelopeKeys, units uint64) (string,
 	return path, nil
 }
 
+// envelope is the path that the claim debits besides its prefixes, or empty.
+func (c *claim) envelope() string {
+	if c.Envelope != "" || c.envelopeKeys == (envelopeKeys{}) {
+		return c.Envelope
+	}
+	return c.path(c.Token.TenantID)
+}
+
 // Include outstanding holds in Used. A late debit first consumes its own
 // existing hold. It cannot borrow another reservation's held units.
 func (c *claim) change(tx ledgerTx, release, debit uint64) error {
@@ -393,11 +403,8 @@ func (c *claim) change(tx ledgerTx, release, debit uint64) error {
 	delta := int64(debit) - int64(release)
 	if delta != 0 {
 		paths := prefixes(c.Token)
-		switch {
-		case c.Envelope != "":
-			paths = append(paths, c.Envelope)
-		case c.envelopeKeys != (envelopeKeys{}):
-			paths = append(paths, c.path(c.Token.TenantID))
+		if path := c.envelope(); path != "" {
+			paths = append(paths, path)
 		}
 		for _, path := range paths {
 			if err := tx.adjust(path, delta); err != nil {
@@ -532,10 +539,14 @@ func (b *bridge) Reserve(ctx context.Context, req *meshv1.ReserveRequest) (*mesh
 			}
 			switch {
 			case !req.Incurred:
-				if found && c.envelopeKeys != keys {
+				next := claim{Token: token, envelopeKeys: keys}
+				if keys.Replay != "" {
+					next.Envelope = keys.path(token.TenantID)
+				}
+				if found && c.envelope() != next.envelope() {
 					return conflict
 				}
-				c.envelopeKeys = keys
+				c.envelopeKeys, c.Envelope = next.envelopeKeys, next.Envelope
 			case !found:
 				if c.Envelope, err = payer(tx, token.TenantID, keys, grant); err != nil {
 					return err

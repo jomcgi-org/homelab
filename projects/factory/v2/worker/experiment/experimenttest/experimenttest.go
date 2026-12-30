@@ -102,7 +102,8 @@ type Lab struct {
 	// GateExit is the exit code of the first check of each Gate 1.
 	GateExit int
 
-	// Charge is broker-meter: it gets the cost of each replay.
+	// Charge is broker-meter: it gets the cost of each replay. Artifacts.Settle
+	// puts the cost in the grant of the turn.
 	Charge func(turnID string, units uint64)
 
 	// Fault can fail an evaluator turn.

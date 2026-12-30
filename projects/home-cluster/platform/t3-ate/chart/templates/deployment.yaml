@@ -96,7 +96,7 @@ spec:
             - {{ printf "--session-mesh-atespaces=%s" (join "," (.Values.sessionMesh.allowedAtespaces | default list)) | quote }}
             {{- end }}
             {{- if .Values.remoteExec.enabled }}
-            {{- range list "factory-intsec" "factory-r-homelab-evaluator" }}
+            {{- range list "factory-intsec" "factory-r-homelab-evaluator" "factory-r-homelab-replay-evaluator" }}
             {{- if has . ($.Values.remoteExec.allowedAtespaces | default list) }}
             {{- fail (printf "remoteExec.allowedAtespaces forbids %s" .) }}
             {{- end }}

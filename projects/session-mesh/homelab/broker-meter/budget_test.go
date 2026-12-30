@@ -900,6 +900,115 @@ func TestPostgresGrantChargesEnvelope(t *testing.T) {
 	}
 }
 
+// A call of the replay evaluator debits the seeded account of its atespace and the
+// replay account of the experiment. Another replica can settle it, also one from
+// before the Replay key, which drops the key from each claim that it writes.
+func TestPostgresReplayEvaluatorCall(t *testing.T) {
+	const (
+		atespace = "factory-r-homelab-replay-evaluator"
+		scope    = "tenant=homelab/atespace=" + atespace
+		pool     = "tenant=homelab/factory-pool"
+	)
+	for name, tc := range map[string]struct {
+		parent, suffix string
+		older          bool
+	}{
+		"factory pool":  {pool, ".exp.HOME-2829.replay", false},
+		"perf pool":     {pool + "/perf", ".perf.exp.HOME-2829.replay", false},
+		"older replica": {pool + "/perf", ".perf.exp.HOME-2829.replay", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newEnvelopeFixture(t)
+			exec := func(query string, args ...any) {
+				t.Helper()
+				if _, err := f.db.Exec(query, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			exec(`UPDATE factory_v2.turn_grant SET turn_id=$1,atespace=$2,max_spend_micros=6000000`, "HOME-2829-abc-t1-gate2-1"+tc.suffix, atespace)
+			exp := tc.parent + "/exp=HOME-2829"
+			account := exp + "/replay=eval"
+			b := f.replica()
+			if tc.parent != pool {
+				_, err := b.Allocate(t.Context(), allocate("perf", pool, tc.parent, 2000))
+				code(t, err, codes.OK)
+			}
+			for _, q := range []*meshv1.AllocateRequest{allocate("exp", tc.parent, exp, 1000), allocate("replay", exp, account, 500)} {
+				_, err := b.Allocate(t.Context(), q)
+				code(t, err, codes.OK)
+			}
+			used := func(want int64) {
+				t.Helper()
+				for _, path := range []string{"tenant=homelab", scope, account} {
+					var got int64
+					if err := f.db.QueryRow(`SELECT used FROM factory_v2.mesh_meter_accounts WHERE path=$1`, path).Scan(&got); err != nil || got != want {
+						t.Errorf("%s used %d, want %d, %v", path, got, want, err)
+					}
+				}
+			}
+			var funded, daily int64
+			if err := f.db.QueryRow(`SELECT funded,daily_budget FROM factory_v2.mesh_meter_accounts WHERE path=$1`, scope).Scan(&funded, &daily); err != nil || funded != 100_000_000 || daily != 100_000_000 {
+				t.Fatalf("seed %s = %d, %d, %v", scope, funded, daily, err)
+			}
+
+			claims := testClaims()
+			claims.TenantID, claims.Limits = "homelab", []chargeLimit{{cash, 1000}}
+			claims.Subjects = []chargeSubject{{"tenant", "homelab"}, {"atespace", atespace}, {"actor", "worker"}, {"actor_uid", "uid1"}}
+			ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs("x-mesh-charge-token", signed(t, f.key, "k", "mesh-charge+jwt", "EdDSA", claims)))
+			reserve := func(id string, units uint64) *meshv1.ReserveRequest {
+				q := request()
+				q.RequestId, q.Jti, q.JtiCap, q.MinUnits, q.RequestedUnits, q.Subjects = id, nil, nil, units, units, nil
+				for _, s := range claims.Subjects {
+					q.Subjects = append(q.Subjects, &meshv1.Subject{Kind: s.Kind, Id: s.ID})
+				}
+				return q
+			}
+			dropKey := func() {
+				t.Helper()
+				if !tc.older {
+					return
+				}
+				res, err := f.db.Exec(`UPDATE factory_v2.mesh_meter_records SET body=body-'Replay' WHERE kind='claim' AND body ? 'Replay'`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n, err := res.RowsAffected(); err != nil || n != 1 {
+					t.Fatalf("%d claims had the key, %v", n, err)
+				}
+			}
+			settle := func(g *meshv1.ReserveResponse, q *meshv1.ReserveRequest, spent uint64) {
+				t.Helper()
+				register, final := settlement(g, q.Subjects, q.RequestId, spent)
+				for _, s := range []*meshv1.SettleRequest{register, final} {
+					_, err := f.replica().Settle(ctx, s)
+					code(t, err, codes.OK)
+				}
+			}
+
+			first := reserve("one", 40)
+			g, err := b.Reserve(ctx, first)
+			code(t, err, codes.OK)
+			used(40)
+			dropKey()
+			settle(g, first, 15)
+			used(15)
+			// The next call of the same token finds the claim without its key.
+			second := reserve("two", 30)
+			g, err = b.Reserve(ctx, second)
+			code(t, err, codes.OK)
+			used(45)
+			dropKey()
+			settle(g, second, 5)
+			used(20)
+
+			var active, held, spent int64
+			if err := f.db.QueryRow(`SELECT active_calls,reserved_spend_micros,settled_spend_micros FROM factory_v2.turn_grant`).Scan(&active, &held, &spent); err != nil || active != 0 || held != 0 || spent != 20 {
+				t.Errorf("grant = %d active, %d held, %d spent, %v", active, held, spent, err)
+			}
+		})
+	}
+}
+
 func wantRefusal(t *testing.T, err error, want refusal) {
 	t.Helper()
 	code(t, err, codes.ResourceExhausted)

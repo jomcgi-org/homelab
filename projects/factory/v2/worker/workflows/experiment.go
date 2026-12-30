@@ -721,9 +721,16 @@ func (x *experimentRun) replayable(ctx workflow.Context) (bool, error) {
 
 func (x *experimentRun) trial(ctx workflow.Context, c *submission) {
 	s, e := &x.state, c.explorer
-	if ok, err := x.replayable(ctx); err != nil {
+	ok, err := x.replayable(ctx)
+	switch {
+	case x.halted():
+		return
+	case err != nil:
+		// Without the balance, a replay could start that its account cannot pay for.
 		workflow.GetLogger(ctx).Error("the replay account has no answer", "error", err)
-	} else if !ok {
+		x.evaluationFailed(e, "The factory did not evaluate your last change, because it cannot read the replay account: ", err)
+		return
+	case !ok:
 		x.halt(ExperimentBudget)
 		return
 	}
@@ -738,7 +745,7 @@ func (x *experimentRun) trial(ctx workflow.Context, c *submission) {
 	if s.Limits.BrokerReplay {
 		in.ReplayEvaluatorTemplate, in.BudgetPool = s.ReplayEvaluatorTemplate, s.BudgetPool
 	}
-	err := x.evaluate(ctx, x.acts.RunTrial, in, &out)
+	err = x.evaluate(ctx, x.acts.RunTrial, in, &out)
 	x.evaluating = 0
 	if err != nil {
 		if x.halted() {
@@ -746,10 +753,7 @@ func (x *experimentRun) trial(ctx workflow.Context, c *submission) {
 		}
 		// A fault of the evaluator is no decision (FACT-10).
 		workflow.GetLogger(ctx).Error("the evaluation failed", "trial", s.Trials, "error", err)
-		e.Note = "The evaluation of your last change failed, and the factory has no result for it: " + author.CutText(author.OneLine(err.Error()), maxFeatureNote)
-		if s.EvaluationFails++; s.EvaluationFails >= experimentFailureLimit {
-			x.halt(ExperimentEvaluatorFailed)
-		}
+		x.evaluationFailed(e, "The evaluation of your last change failed, and the factory has no result for it: ", err)
 		x.checkTrials()
 		return
 	}
@@ -785,6 +789,15 @@ func (x *experimentRun) trial(ctx workflow.Context, c *submission) {
 		x.halt(ExperimentPlateau)
 	}
 	x.checkTrials()
+}
+
+// evaluationFailed tells the explorer that its change has no decision, and ends the
+// loop after consecutive failures.
+func (x *experimentRun) evaluationFailed(e *ExplorerState, note string, err error) {
+	e.Note = note + author.CutText(author.OneLine(err.Error()), maxFeatureNote)
+	if x.state.EvaluationFails++; x.state.EvaluationFails >= experimentFailureLimit {
+		x.halt(ExperimentEvaluatorFailed)
+	}
 }
 
 func (x *experimentRun) checkTrials() {

@@ -21,6 +21,9 @@ const (
 	// evaluatorAtespace holds no credential (OPT-1), so it never gets the Bazel session server.
 	evaluatorAtespace = "factory-r-homelab-evaluator"
 
+	// replayEvaluatorAtespace gets factory-artifacts and factory-broker only (HOME-2829-1).
+	replayEvaluatorAtespace = "factory-r-homelab-replay-evaluator"
+
 	defaultRemoteExecPort = 8080
 )
 
@@ -62,7 +65,7 @@ func ParseRemoteExecAtespaces(csv string) ([]string, error) {
 }
 
 func remoteExecForbidden(atespace string) bool {
-	return atespace == intsecAtespace || atespace == evaluatorAtespace
+	return atespace == intsecAtespace || atespace == evaluatorAtespace || atespace == replayEvaluatorAtespace
 }
 
 // Config defines the bridge's config-driven authorized agent registry of
