@@ -78,6 +78,8 @@ def test_actor_directories_belong_to_the_user(members) -> None:
         "/usr/bin/python3",
         "/usr/bin/sha256sum",
         "/usr/bin/tar",
+        "/usr/bin/valgrind",
+        "/usr/libexec/valgrind/cachegrind-amd64-linux",
         "/usr/local/bin/everystate",
         "/usr/local/bin/factory-model",
         "/usr/local/bin/turn-agent",

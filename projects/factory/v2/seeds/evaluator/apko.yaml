@@ -18,6 +18,9 @@ contents:
     - git
     - glibc-dev
     - python-3.13
+    # Cachegrind counts the instructions of a microbenchmark. It needs no hardware
+    # counter, which Systrap does not have.
+    - valgrind
 archs:
   - x86_64
 accounts:

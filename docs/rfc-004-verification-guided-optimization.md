@@ -229,10 +229,10 @@ The Rust Envoy dynamic module (`libmesh_envoy.so`) is the first pilot target bec
 | --- | --- | --- |
 | Editable surface | `projects/session-mesh/envoy-module/src/{fast_path,state,headers,grant,control,protocol,lib}.rs` | Bounded optimization target |
 | Gate 1 (correctness) | `projects/session-mesh/control/test/support/fast_path_conformance.json`, `src/conformance_test.rs`, `projects/session-mesh/specs/stream_cut/` | Hard binary oracle; any mismatch or spec violation discards the patch |
-| Gate 2 (benchmark) | `//projects/session-mesh/benchmarks:loopback_test` (`projects/session-mesh/benchmarks/README.md`) | Measures warm fast-path GET latency and `session_mesh_revocation_cut_ms` on loopback |
+| Gate 2 (benchmark) | [`microbench.rs`](../projects/session-mesh/envoy-module/evaluator/microbench.rs), and before it `//projects/session-mesh/benchmarks:loopback_test` | Counts the instructions of a warm request in `mesh_core`, and guards its time and its allocations |
 | Cost envelope | `tenant=homelab/factory-pool/exp=<HOME-N>` in `broker-meter` | Hard microdollar ceiling |
 
-The checked-in contract is [`experiment.yaml`](../projects/session-mesh/envoy-module/experiment.yaml). Its guard is the p99 of the browser path, because `loopback_test` measures no revocation.
+The checked-in contract is [`experiment.yaml`](../projects/session-mesh/envoy-module/experiment.yaml). `gate bench` still runs `loopback_test`, but no contract uses it.
 
 ### Live pilot result (`HOME-2806-d710619d8916`)
 
@@ -241,7 +241,31 @@ The first live run started on `b43db2af4aa9` (`2026-12-29`) and stopped cleanly 
 - **Baseline (3 runs):** `warm_fast_path_p99_us` = `[5198, 4854, 4505]` us (median `4854` us); `warm_cookie_path_p99_us` = `[5507, 5187, 4998]` us (median `5187` us).
 - **Trials 1 to 4:** Every explorer patch compiled and passed all 4 Gate 1 checks (`conformance`, `loom`, `envoy`, `stream_cut` TLA+) in isolated gVisor namespaces (`HOME-2806-7`).
 - **Paired A/B hygiene:** Trial 4 dipped to `3951` us (`-18.6%`) on its single Gate 2 run, triggered 3 paired A/B confirmation runs (`5458/5043`, `4842/5279`, `5003/5641`), and was rejected as `discarded_unconfirmed` (`+9.0%` paired median).
-- **Lesson:** Full Envoy+gVisor loopback `p99` (`~5 ms`, `+-7%` to `18%` jitter) drowns out single-digit microsecond gains inside `libmesh_envoy.so`. Next `envoy-module` runs should use an in-process hot-path microbenchmark or deterministic instruction count (Doppio/Cachegrind) as the primary metric and keep `loopback_test` as a regression guard.
+- **Lesson:** Full Envoy+gVisor loopback `p99` (`~5 ms`, `+-7%` to `18%` jitter) drowns out single-digit microsecond gains inside `libmesh_envoy.so`. The gate below replaces it.
+
+### Instruction-count gate (Slice 4b)
+
+`gate microbench` builds an immutable benchmark against the `mesh_core` of the candidate. Cachegrind needs no hardware counter, so it works in Systrap, also in the namespaces of `isolate.go`.
+
+| Metric | Role | Source |
+| --- | --- | --- |
+| `fast_path_est_cycles` | Primary, `min_delta_pct: 2` | Cachegrind: instructions + 10 for each L1 miss + 100 for each LL miss + 10,000 for each `getrandom` |
+| `fast_path_ns` | Guard, 5% | Median of 201 batches without Valgrind |
+| `fast_path_allocs` | Guard, 0% | The allocator of the benchmark |
+| `fast_path_ir`, `fast_path_alloc_bytes` | Information | As above |
+
+Measured on 2026-12-30 with the evaluator image in gVisor `20261207.3`, the release of the evaluator pool, on a BuildBuddy runner. The evaluator pool itself has not run it yet.
+
+| Tree | `fast_path_est_cycles` | `fast_path_ns` | `fast_path_allocs` |
+| --- | --- | --- | --- |
+| Unchanged, 6 runs | 152189.1 in each run | 9126 to 9454 | 85.8879 in each run |
+| One more function that nothing calls | 152330.4 (+0.09%) | 9146 | 85.8879 |
+| `hex()` without `format!` for each byte | 139753.0 (-8.2%) | 8534 | 60.8879 |
+| `getrandom` for 85 requests together | 142552.1 (-6.3%) | 9252 | 85.8879 |
+
+- **Scope:** The benchmark calls `mesh_core` as `lib.rs` does. A change of `lib.rs` alone does not move a metric. A change that breaks these calls fails the `conformance` check of Gate 1.
+- **Limits of the model:** Valgrind shows no SHA extension of the CPU, so SHA-256 weighs too much. `fast_path_ns` does not contain the time of `getrandom`.
+- **Slice 4c:** After CI publishes the seed, pin its digest in a new template `evaluator-v2-r2`. The `gate` of `evaluator-v2-r1` has no `microbench` command.
 
 ### Follow-on targets after the pilot
 
