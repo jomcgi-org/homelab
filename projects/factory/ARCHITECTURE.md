@@ -218,8 +218,9 @@ v2 coder seeds
 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2845#comment-42316))
 and running deterministic pre-bundle checks in `turn-agent`
 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2846#comment-42318)).
-Local checks catch format and lint errors inside the offline sandbox before
-`pr-checks` runs, without widening actor egress.
+These `designed` local checks ([Direction](#direction)) will catch format and
+lint errors inside the offline sandbox before `pr-checks` runs, without
+widening actor egress.
 
 ### Read tools for agents
 
