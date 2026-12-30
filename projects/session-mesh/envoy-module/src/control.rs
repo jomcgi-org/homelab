@@ -21,7 +21,8 @@ use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -411,32 +412,58 @@ pub fn own_uid() -> u32 {
 /// The bytes of one call to the kernel: 32 requests of 48 bytes.
 const RANDOM_BYTES: usize = 1536;
 
+/// Bumped in the child of any `fork`, so buffered bytes are never reused.
+static FORK_GEN: AtomicU64 = AtomicU64::new(1);
+static FORK_HOOK: Once = Once::new();
+static FORK_HOOK_OK: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn after_fork_child() {
+    FORK_GEN.fetch_add(1, Ordering::Relaxed);
+}
+
+fn ensure_fork_hook() -> bool {
+    FORK_HOOK.call_once(|| {
+        // Safety: `after_fork_child` only performs an async-signal-safe atomic add.
+        if unsafe { libc::pthread_atfork(None, None, Some(after_fork_child)) } == 0 {
+            FORK_HOOK_OK.store(true, Ordering::Release);
+        }
+    });
+    FORK_HOOK_OK.load(Ordering::Acquire)
+}
+
 struct Random {
-    pid: libc::pid_t,
+    fork_gen: u64,
     bytes: [u8; RANDOM_BYTES],
     /// The bytes before this place are fresh. The others are used.
     fresh: usize,
 }
 
 thread_local! {
-    static RANDOM: RefCell<Random> = const { RefCell::new(Random { pid: 0, bytes: [0; RANDOM_BYTES], fresh: 0 }) };
+    static RANDOM: RefCell<Random> = const { RefCell::new(Random { fork_gen: 0, bytes: [0; RANDOM_BYTES], fresh: 0 }) };
 }
 
 /// Fresh random bytes from the kernel. None if it has none.
 ///
 /// A system call for each request is slow, so each thread reads some bytes ahead.
-/// After a fork, the child discards the bytes it inherited from the parent.
+/// A `pthread_atfork` hook invalidates buffered bytes in any forked child without
+/// a hot-path system call.
 pub fn random<const N: usize>() -> Option<[u8; N]> {
     const { assert!(N <= RANDOM_BYTES) };
     RANDOM.with_borrow_mut(|random| {
-        // Safety: getpid has no arguments or preconditions.
-        let pid = unsafe { libc::getpid() };
-        if random.pid != pid || random.fresh < N {
+        let fork_gen = FORK_GEN.load(Ordering::Relaxed);
+        if random.fork_gen != fork_gen || random.fresh < N {
+            if !ensure_fork_hook() {
+                let mut bytes = [0; N];
+                // Safety: the pointer and the size name `bytes`.
+                let got = unsafe { libc::getrandom(bytes.as_mut_ptr().cast(), N, 0) };
+                return (got == N as isize).then_some(bytes);
+            }
+            let fork_gen = FORK_GEN.load(Ordering::Relaxed);
             // Safety: the pointer and the size name `random.bytes`.
             let got = unsafe { libc::getrandom(random.bytes.as_mut_ptr().cast(), RANDOM_BYTES, 0) };
             // An error is negative, and a signal can make the read short.
             random.fresh = usize::try_from(got).unwrap_or(0);
-            random.pid = pid;
+            random.fork_gen = fork_gen;
         }
         let start = random.fresh.checked_sub(N)?;
         let bytes: [u8; N] = random.bytes[start..random.fresh].try_into().ok()?;
@@ -450,15 +477,17 @@ mod random_tests {
     use super::*;
 
     #[test]
-    fn a_new_pid_discards_buffered_bytes() {
-        RANDOM.with_borrow_mut(|random| {
-            random.pid = 0;
-            random.fresh = 24;
-        });
+    fn a_fork_discards_buffered_bytes() {
         let _: [u8; 24] = random().expect("charge handle");
-        RANDOM.with_borrow(|random| {
-            assert_eq!(random.pid as u32, std::process::id());
+        let before = RANDOM.with_borrow(|random| {
             assert!(random.fresh > 0);
+            (random.fork_gen, random.fresh)
+        });
+        after_fork_child();
+        let _: [u8; 24] = random().expect("charge handle after fork");
+        RANDOM.with_borrow(|random| {
+            assert_ne!(random.fork_gen, before.0);
+            assert_eq!(random.fresh, RANDOM_BYTES - 24);
         });
     }
 
