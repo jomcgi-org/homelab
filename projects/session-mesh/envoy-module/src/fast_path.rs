@@ -7,13 +7,15 @@
 //!                                  -> FallbackToBeam  ask the control plane
 //! ```
 //!
-//! Each thread caches verified cookie signatures and short pseudonym inputs
-//! with their results. Each bearer request computes HMAC-SHA-256 from the
-//! snapshot's keyed state. The module may only allow or deny when `ExtAuthz`
-//! gives the same answer for the same facts. In each other case it falls back,
-//! also for a request that it cannot read. `conformance_test.rs` and
-//! `fast_path_conformance_test.exs` run the same vectors on both sides.
+//! Each thread caches verified cookie signatures, the digests of bearer tokens
+//! that had a caller, and short pseudonym inputs with their results. Each bearer
+//! request still looks for its caller in the snapshot. The module may only allow
+//! or deny when `ExtAuthz` gives the same answer for the same facts. In each other
+//! case it falls back, also for a request that it cannot read.
+//! `conformance_test.rs` and `fast_path_conformance_test.exs` run the same vectors
+//! on both sides.
 
+use crate::control::random;
 use crate::headers::{identity_headers, private_request_header, request_path, valid_value, visible_ascii};
 use crate::state::{Cut, Identity, Policy, Tombstones, DISCOVER, ROUTE};
 use base64::alphabet;
@@ -25,6 +27,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasher, DefaultHasher, Hasher, RandomState};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -33,6 +36,8 @@ use std::sync::Arc;
 pub const MAX_CALLERS: usize = 10_000;
 /// Above it, a thread forgets its good signatures and checks each one again.
 const MAX_VERIFIED: usize = 4_096;
+/// Above it, a thread forgets its digests of tokens and computes each one again.
+const MAX_DIGESTS: usize = 4_096;
 /// Above it, a thread forgets its pseudonyms and computes each one again.
 const MAX_PSEUDONYMS: usize = 4_096;
 /// Longer encoded terms get a pseudonym without a cache entry.
@@ -847,8 +852,95 @@ fn cached_caller(token: &str, config: &Config, snapshot: &Snapshot, now_ms: u64)
     if config.caller_cache_ttl_ms == 0 || config.caller_cache_key.0.is_empty() {
         return None;
     }
-    let digest = snapshot.caller_mac.start(&config.caller_cache_key).chain_update(token).finalize().into_bytes().into();
-    live_caller(&snapshot.callers, &digest, now_ms).map(|caller| caller.principal.clone())
+    let (mac, key) = (&snapshot.caller_mac, &config.caller_cache_key);
+    let caller = DIGESTS.with_borrow_mut(|digests| {
+        if digests.is_none() {
+            *digests = Digests::new();
+        }
+        match (mac.id(key), digests) {
+            (Some(id), Some(digests)) => digests.caller(id, mac, key, token, &snapshot.callers, now_ms),
+            _ => live_caller(&snapshot.callers, &caller_digest(mac, key, token), now_ms),
+        }
+    });
+    caller.map(|caller| caller.principal.clone())
+}
+
+fn caller_digest(mac: &Keyed, key: &Hidden, token: &str) -> [u8; 32] {
+    mac.start(key).chain_update(token).finalize().into_bytes().into()
+}
+
+/// The digests that a thread computed with one MAC of a snapshot. An agent sends
+/// the same token with each request, and SHA-256 is much of the cost of one.
+///
+/// ```text
+/// token -> tag -> digest -> caller in the snapshot
+///          \_ here _/
+/// ```
+///
+/// A digest gives no access: each request looks for its caller in the snapshot,
+/// so a caller that the snapshot lost or that expired fails as before. Only a
+/// token with a live caller takes a place, and the memory has no token.
+struct Digests {
+    /// The number of the MAC. The key itself ends with the lease.
+    mac: Option<u64>,
+    /// Two SipHash states, each after 16 secret random bytes of this thread. No
+    /// tag leaves the thread, so a sender cannot look for a token with the tag of
+    /// another one and can only guess 128 bits.
+    keyed: [DefaultHasher; 2],
+    /// By the tag of the token.
+    known: HashMap<[u64; 2], [u8; 32]>,
+}
+
+thread_local! {
+    static DIGESTS: RefCell<Option<Digests>> = const { RefCell::new(None) };
+}
+
+impl Digests {
+    /// None without random bytes.
+    fn new() -> Option<Self> {
+        let secrets: [[u8; 16]; 2] = [random()?, random()?];
+        let keyed = secrets.map(|secret| {
+            let mut hasher = RandomState::new().build_hasher();
+            hasher.write(&secret);
+            hasher
+        });
+        Some(Digests { mac: None, keyed, known: HashMap::new() })
+    }
+
+    fn tag(&self, token: &str) -> [u64; 2] {
+        self.keyed.each_ref().map(|keyed| {
+            let mut hasher = keyed.clone();
+            hasher.write(token.as_bytes());
+            hasher.finish()
+        })
+    }
+
+    /// `id` is the number of `mac`, which has `key`.
+    fn caller<'a>(
+        &mut self,
+        id: u64,
+        mac: &Keyed,
+        key: &Hidden,
+        token: &str,
+        callers: &'a Callers,
+        now_ms: u64,
+    ) -> Option<&'a Caller> {
+        if self.mac != Some(id) {
+            self.known.clear();
+            self.mac = Some(id);
+        }
+        let tag = self.tag(token);
+        if let Some(digest) = self.known.get(&tag) {
+            return live_caller(callers, digest, now_ms);
+        }
+        let digest = caller_digest(mac, key, token);
+        let caller = live_caller(callers, &digest, now_ms)?;
+        if self.known.len() >= MAX_DIGESTS {
+            self.known.clear();
+        }
+        self.known.insert(tag, digest);
+        Some(caller)
+    }
 }
 
 type Callers = HashMap<[u8; 32], Caller>;
@@ -1045,6 +1137,87 @@ mod repeated_cookie_tests {
             assert!(!verify(&format!("{good}A"), &key, 99_999), "another signature");
             assert!(verify_cookie(&good, &Jwks::new(), "mesh", 99_999).is_none(), "a removed key");
         }
+    }
+}
+
+#[cfg(test)]
+mod known_digest_tests {
+    use super::*;
+
+    const NOW: u64 = 1_000;
+
+    fn caller(actor: &str) -> Caller {
+        let principal = Principal {
+            tenant_id: "t".into(),
+            actor_id: actor.into(),
+            actor_uid: actor.into(),
+            zone: "z".into(),
+            groups: vec![],
+            expires_at_ms: NOW + 20,
+        };
+        Caller { principal, until_ms: NOW + 10 }
+    }
+
+    fn known() -> usize {
+        DIGESTS.with_borrow(|digests| digests.as_ref().map_or(0, |digests| digests.known.len()))
+    }
+
+    #[test]
+    fn a_known_digest_is_the_one_of_its_key_and_token() {
+        let keys = [&b"one"[..], b"two"].map(|key| Hidden(key.to_vec()));
+        let macs = keys.each_ref().map(Keyed::new);
+        // Neighbours of one, two and many words of the hash.
+        let tokens: Vec<String> = [1, 7, 8, 9, 16, 500]
+            .into_iter()
+            .flat_map(|size| ["a", "b"].map(|end| format!("{}{end}", "x".repeat(size))))
+            .collect();
+        for _ in 0..2 {
+            for (key, mac) in keys.iter().zip(&macs) {
+                // A default MAC has no key, so these digests come from `key` alone.
+                let digest = |token: &str| caller_digest(&Keyed::default(), key, token);
+                let callers: Callers = tokens.iter().map(|token| (digest(token), caller(token))).collect();
+                DIGESTS.with_borrow_mut(|digests| {
+                    let digests = digests.get_or_insert_with(|| Digests::new().expect("random bytes"));
+                    let id = mac.id(key).expect("the key of this MAC");
+                    for token in tokens.iter().chain(&tokens) {
+                        let found = digests.caller(id, mac, key, token, &callers, NOW).expect("a live caller");
+                        assert_eq!(found.principal.actor_id, *token);
+                        let other = format!("{token}x");
+                        assert!(digests.caller(id, mac, key, &other, &callers, NOW).is_none(), "{other}");
+                    }
+                });
+                assert_eq!(known(), tokens.len(), "only the tokens with a caller");
+            }
+        }
+    }
+
+    #[test]
+    fn a_known_digest_gives_no_access() {
+        let key = Hidden(b"key".to_vec());
+        let mac = Keyed::new(&key);
+        let id = mac.id(&key).expect("the key of this MAC");
+        let mut digests = Digests::new().expect("random bytes");
+        let mut callers = Callers::from([(caller_digest(&mac, &key, "token"), caller("a"))]);
+        let mut live = |callers: &Callers, now_ms| digests.caller(id, &mac, &key, "token", callers, now_ms).is_some();
+        assert!(live(&callers, NOW) && live(&callers, NOW + 9));
+        assert!(!live(&callers, NOW + 10), "expired");
+        callers.clear();
+        assert!(!live(&callers, NOW), "removed");
+    }
+
+    #[test]
+    fn the_memory_of_digests_has_a_limit() {
+        let key = Hidden(b"key".to_vec());
+        let mac = Keyed::new(&key);
+        let id = mac.id(&key).expect("the key of this MAC");
+        let mut digests = Digests::new().expect("random bytes");
+        for n in 0..=MAX_DIGESTS {
+            let token = n.to_string();
+            let callers = Callers::from([(caller_digest(&mac, &key, &token), caller("a"))]);
+            assert!(digests.caller(id, &mac, &key, &token, &callers, NOW).is_some());
+            assert!(digests.known.len() <= MAX_DIGESTS);
+        }
+        assert_eq!(digests.known.len(), 1);
     }
 }
 
