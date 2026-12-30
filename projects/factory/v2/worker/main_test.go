@@ -113,6 +113,14 @@ func TestBuildReviewApplyActivitiesWiring(t *testing.T) {
 	if !buildReviewApplyActivities(cfg).FullCheckout {
 		t.Fatal("FullCheckout is off, but the config has it on")
 	}
+	cfg.ReviewResidentPool, cfg.ReviewResidentTemplate = "reviewer-v2-systrap", "reviewer-v2-systrap-claude"
+	if r := buildReviewApplyActivities(cfg).Resident; r != nil {
+		t.Fatalf("Resident = %+v, want none until the config says so", r)
+	}
+	cfg.ReviewResidentEnabled = true
+	if r := buildReviewApplyActivities(cfg).Resident; r == nil || r.Pool != "reviewer-v2-systrap" || r.Template != "reviewer-v2-systrap-claude" {
+		t.Fatalf("Resident = %+v, want the pool and the template of the config", r)
+	}
 	if acts.CodeReviewerModel != "" {
 		t.Fatalf("CodeReviewerModel = %q for a Codex reviewer, want none", acts.CodeReviewerModel)
 	}

@@ -803,7 +803,12 @@ func buildReviewApplyActivities(cfg roles.Config) *review.ReviewApplyActivities 
 			CheckName: cfg.SemgrepCheckName,
 		}
 	}
+	var resident *review.ResidentReviewer
+	if cfg.ReviewResidentEnabled {
+		resident = &review.ResidentReviewer{Pool: cfg.ReviewResidentPool, Template: cfg.ReviewResidentTemplate}
+	}
 	return &review.ReviewApplyActivities{
+		Resident:          resident,
 		GitHubReader:      ghClient,
 		GitHubWriter:      ghClient,
 		Artifacts:         artifactsStore,

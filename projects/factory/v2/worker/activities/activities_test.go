@@ -616,6 +616,51 @@ func TestAwaitTurnCommitWakesAParkedActorForItsRequest(t *testing.T) {
 	}
 }
 
+// An actor in its grace window is still in memory, and turn-agent hears of the
+// request itself. So the activity starts no actor and only waits for the answer.
+func TestAwaitTurnCommitLeavesARunningActorAlone(t *testing.T) {
+	ate := &parkedATE{}
+	ate.actorState = ateapi.ActorState_ACTOR_STATE_RUNNING
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	grpcSrv := grpc.NewServer()
+	ateapi.RegisterControlServer(grpcSrv, ate)
+	go func() { _ = grpcSrv.Serve(lis) }()
+	defer grpcSrv.Stop()
+	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	var reads atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		blobs := []map[string]any{{"name": "wakes/0001/request-0001", "sha256": "a"}, {"name": "wakes/0001/manifest.json", "sha256": "b"}}
+		if reads.Add(1) > 5 {
+			blobs = append(blobs, map[string]any{"name": "wakes/0002/request-0002", "sha256": "c"}, map[string]any{"name": "wakes/0002/manifest.json", "sha256": "d"})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"committed": false, "blobs": blobs, "grant": map[string]any{
+			"turn_id": "t", "state": "active", "output_prefix": "turns/t",
+			"assignment": map[string]any{"env": map[string]string{"TURN_AGENT_RESIDENT": "true"}},
+		}})
+	}))
+	defer srv.Close()
+	acts := &activities.RunnerActivities{ArtifactsURL: srv.URL, HTTPClient: srv.Client(), ATEClient: ateapi.NewControlClient(conn)}
+	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	res, err := acts.AwaitTurnCommit(ctx, activities.AwaitTurnCommitInput{
+		TurnID: "t", Atespace: "a", ActorName: "n", PollInterval: 5 * time.Millisecond, Request: 2,
+	})
+	if err != nil || !res.Resident || res.ManifestKey != "turns/t/wakes/0002/manifest.json" {
+		t.Fatalf("AwaitTurnCommit = %+v, %v", res, err)
+	}
+	if n := ate.wakes.Load(); n != 0 {
+		t.Errorf("%d wake calls for an actor that runs", n)
+	}
+}
+
 // The first request also gets an answer from a turn-agent without markers, and
 // its actor then takes no other request.
 func TestAwaitTurnCommitKnowsWhichActorStaysResident(t *testing.T) {
@@ -676,6 +721,8 @@ func TestReserveGrantTurnsOnTheResidentMode(t *testing.T) {
 		"no mesh":                  {"orchestrator", "other", "", ""},
 		"coder":                    {"coder", "mesh", "", ""},
 		"reviewer":                 {"reviewer", "mesh", "", ""},
+		"reviewer that opts in":    {"reviewer", "mesh", "true", "true"},
+		"coder that opts in":       {"coder", "mesh", "true", "true"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			in := activities.ReserveGrantInput{TurnID: "t", Atespace: tc.atespace, Role: tc.role, Assignment: &activities.TurnAssignment{CLI: "codex"}}
@@ -687,6 +734,13 @@ func TestReserveGrantTurnsOnTheResidentMode(t *testing.T) {
 			}
 			if _, err := acts.ReserveGrant(t.Context(), in); err != nil || env["TURN_AGENT_RESIDENT"] != tc.want {
 				t.Fatalf("TURN_AGENT_RESIDENT = %q, %v, want %q", env["TURN_AGENT_RESIDENT"], err, tc.want)
+			}
+			grace := ""
+			if tc.role == "reviewer" && tc.want == "true" {
+				grace = "120000"
+			}
+			if got := env["TURN_AGENT_PARK_GRACE_MS"]; got != grace {
+				t.Errorf("TURN_AGENT_PARK_GRACE_MS = %q, want %q", got, grace)
 			}
 		})
 	}

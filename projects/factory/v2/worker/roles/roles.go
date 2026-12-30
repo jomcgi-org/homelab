@@ -177,30 +177,35 @@ type Config struct {
 
 	// Optional Slice 2 review-apply and reviewer-runner configuration.
 	// All service endpoints must be supplied explicitly (no hardcoded cluster DNS).
-	ReviewBrokerURL       string   `yaml:"reviewBrokerUrl"`
-	ReviewBrokerTokenFile string   `yaml:"reviewBrokerTokenFile"`
-	BrokerURL             string   `yaml:"brokerUrl"`
-	BrokerTokenFile       string   `yaml:"brokerTokenFile"`
-	GitHubAPIBaseURL      string   `yaml:"githubApiBaseUrl"`
-	ModelVerifierURL      string   `yaml:"modelVerifierUrl"`
-	ReviewShadowMode      bool     `yaml:"reviewShadowMode"`
-	ReviewCheckName       string   `yaml:"reviewCheckName"`
-	ReviewQuotaPause      bool     `yaml:"reviewQuotaPauseEnabled"`
-	ReviewFullCheckout    bool     `yaml:"reviewFullCheckout"`
-	ReviewerTemplate      string   `yaml:"reviewerTemplate"`
-	ReviewerAtespace      string   `yaml:"reviewerAtespace"`
-	ReviewerPool          string   `yaml:"reviewerPool"`
-	ReviewerModel         string   `yaml:"reviewerModel"`
-	ReviewerCLI           string   `yaml:"reviewerCli"`
-	SemgrepAPIKeyFile     string   `yaml:"semgrepApiKeyFile"`
-	SemgrepCheckName      string   `yaml:"semgrepCheckName"`
-	SemgrepAppID          int64    `yaml:"semgrepAppId"`
-	HumanApprovers        []string `yaml:"humanApprovers"`
-	HumanGatePaths        []string `yaml:"humanGatePaths"`
-	HumanGateLabels       []string `yaml:"humanGateLabels"`
-	TrustedCommenters     []string `yaml:"trustedCommenters"`
-	RequiredChecks        []string `yaml:"requiredChecks"`
-	AuthorApproved        bool     `yaml:"authorApproved"`
+	ReviewBrokerURL       string `yaml:"reviewBrokerUrl"`
+	ReviewBrokerTokenFile string `yaml:"reviewBrokerTokenFile"`
+	BrokerURL             string `yaml:"brokerUrl"`
+	BrokerTokenFile       string `yaml:"brokerTokenFile"`
+	GitHubAPIBaseURL      string `yaml:"githubApiBaseUrl"`
+	ModelVerifierURL      string `yaml:"modelVerifierUrl"`
+	ReviewShadowMode      bool   `yaml:"reviewShadowMode"`
+	ReviewCheckName       string `yaml:"reviewCheckName"`
+	ReviewQuotaPause      bool   `yaml:"reviewQuotaPauseEnabled"`
+	ReviewFullCheckout    bool   `yaml:"reviewFullCheckout"`
+	// A Claude reviewer stays for the next head of its PR, in an actor of this pool
+	// and template (RFC 5).
+	ReviewResidentEnabled  bool     `yaml:"reviewResidentEnabled"`
+	ReviewResidentPool     string   `yaml:"reviewResidentPool"`
+	ReviewResidentTemplate string   `yaml:"reviewResidentTemplate"`
+	ReviewerTemplate       string   `yaml:"reviewerTemplate"`
+	ReviewerAtespace       string   `yaml:"reviewerAtespace"`
+	ReviewerPool           string   `yaml:"reviewerPool"`
+	ReviewerModel          string   `yaml:"reviewerModel"`
+	ReviewerCLI            string   `yaml:"reviewerCli"`
+	SemgrepAPIKeyFile      string   `yaml:"semgrepApiKeyFile"`
+	SemgrepCheckName       string   `yaml:"semgrepCheckName"`
+	SemgrepAppID           int64    `yaml:"semgrepAppId"`
+	HumanApprovers         []string `yaml:"humanApprovers"`
+	HumanGatePaths         []string `yaml:"humanGatePaths"`
+	HumanGateLabels        []string `yaml:"humanGateLabels"`
+	TrustedCommenters      []string `yaml:"trustedCommenters"`
+	RequiredChecks         []string `yaml:"requiredChecks"`
+	AuthorApproved         bool     `yaml:"authorApproved"`
 
 	// Optional Slice 3 author-apply configuration.
 	// All service endpoints must be supplied explicitly (no hardcoded cluster DNS).

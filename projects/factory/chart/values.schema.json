@@ -302,7 +302,10 @@
           "type": "object",
           "properties": {
             "quotaPauseEnabled": { "type": "boolean" },
-            "fullCheckout": { "type": "boolean" }
+            "fullCheckout": { "type": "boolean" },
+            "residentEnabled": { "type": "boolean" },
+            "residentPool": { "type": "string", "minLength": 1 },
+            "residentTemplate": { "type": "string", "minLength": 1 }
           }
         },
         "remoteExec": {
