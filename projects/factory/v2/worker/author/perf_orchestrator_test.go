@@ -34,6 +34,9 @@ type fakeExperiments struct {
 	first   *author.ExperimentRun // starts just before the next start
 	lost    bool                  // the next start works, and its reply is lost
 	stops   []string
+	end     *author.ExperimentEnd // of each closed run
+	endErr  error
+	ends    []string // the runs whose end was read
 }
 
 type fakeDelivery struct {
@@ -78,6 +81,11 @@ func (r *fakeExperiments) LatestExperiment(context.Context, string) (*author.Exp
 	return r.latest, nil
 }
 
+func (r *fakeExperiments) ExperimentEnd(_ context.Context, _, runID string) (*author.ExperimentEnd, error) {
+	r.ends = append(r.ends, runID)
+	return r.end, r.endErr
+}
+
 func (r *fakeExperiments) RunningExperiments(context.Context) (int64, error) {
 	return r.running, nil
 }
@@ -120,7 +128,7 @@ func (p *perfWorld) fund(units uint64) {
 }
 
 func (p *perfWorld) input() author.PerfInput {
-	return author.PerfInput{Binding: "homelab", Project: "HOME", Repository: "o/r", BaseRef: "main"}
+	return author.PerfInput{Binding: "homelab", Project: "HOME", Repository: "o/r", BaseRef: "main", EvaluatorTemplate: "evaluator"}
 }
 
 func (p *perfWorld) inspect(in author.PerfInput) author.PerfState {
@@ -134,7 +142,7 @@ func (p *perfWorld) inspect(in author.PerfInput) author.PerfState {
 
 func (p *perfWorld) begin(edit func(*author.StartPerfExperimentInput)) (author.StartPerfExperimentResult, error) {
 	in := author.StartPerfExperimentInput{
-		PerfInput: p.input(), ContractPath: experimenttest.ContractPath, EvaluatorTemplate: "evaluator", PerfWorkflowID: perfWorkflow, RunKey: "run-1",
+		PerfInput: p.input(), ContractPath: experimenttest.ContractPath, PerfWorkflowID: perfWorkflow, RunKey: "run-1",
 	}
 	if edit != nil {
 		edit(&in)
@@ -265,6 +273,36 @@ func TestPerfGates(t *testing.T) {
 			func(p *perfWorld, in *author.PerfInput) { in.Targets = []author.PerfTarget{p.target("operator_stop")} },
 			author.PerfMetrics{Waiting: 1},
 			"steer",
+		},
+		"a stale evaluator": {
+			func(p *perfWorld, in *author.PerfInput) {
+				// Neither the time nor a change of the area lifts it.
+				target := p.target("evaluator_stale")
+				target.EvaluatorTemplate, target.CooldownUntil = "evaluator", now.Add(-time.Hour)
+				in.Targets = []author.PerfTarget{target}
+				p.lab.Push(map[string]string{experimenttest.SpeedFile: "90\n"})
+			}, author.PerfMetrics{Waiting: 1}, "evaluator template evaluator does not match the oracle; update --evaluator-template",
+		},
+		"a stale evaluator without a name": {
+			func(p *perfWorld, in *author.PerfInput) {
+				in.Targets = []author.PerfTarget{p.target("evaluator_stale")}
+			},
+			author.PerfMetrics{Waiting: 1},
+			"does not match the oracle",
+		},
+		"a stale evaluator before another template": {
+			func(p *perfWorld, in *author.PerfInput) {
+				target := p.target("evaluator_stale")
+				target.EvaluatorTemplate, target.CooldownUntil = "evaluator-old", now.Add(time.Hour)
+				in.Targets = []author.PerfTarget{target}
+			}, author.PerfMetrics{Ready: 1}, "",
+		},
+		"a steered stale evaluator": {
+			func(p *perfWorld, in *author.PerfInput) {
+				target := p.target("evaluator_stale")
+				target.EvaluatorTemplate, target.Rerun = "evaluator", true
+				in.Targets = []author.PerfTarget{target}
+			}, author.PerfMetrics{Ready: 1}, "",
 		},
 		"a done issue": {
 			func(p *perfWorld, _ *author.PerfInput) {
@@ -440,7 +478,7 @@ func TestStartPerfExperiment(t *testing.T) {
 	if p.exps.started[0] != want {
 		t.Fatalf("start = %+v, want %+v", p.exps.started[0], want)
 	}
-	if run := res.Run; run.BaselineSHA != first || run.Tree != p.lab.Tree(first, experimenttest.Area) || run.Tree == p.lab.Tree("main", experimenttest.Area) || run.TargetArea != experimenttest.Area || run.IssueID != featureID {
+	if run := res.Run; run.BaselineSHA != first || run.Tree != p.lab.Tree(first, experimenttest.Area) || run.Tree == p.lab.Tree("main", experimenttest.Area) || run.TargetArea != experimenttest.Area || run.IssueID != featureID || run.EvaluatorTemplate != "evaluator" {
 		t.Fatalf("run = %+v", run)
 	}
 	_, err = p.begin(func(in *author.StartPerfExperimentInput) { in.RunKey = "run-2" })
@@ -493,7 +531,7 @@ func TestStagePerf(t *testing.T) {
 	in := p.input()
 	in.TurnID, in.Notes = "turn", "The operator says:\nfaster"
 	in.Targets = []author.PerfTarget{p.target("plateau")}
-	in.Targets[0].Rerun = true
+	in.Targets[0].Rerun, in.Targets[0].Detail = true, "no gain"
 	res, err := p.StagePerf(t.Context(), in)
 	if err != nil || !reflect.DeepEqual(res.State, p.inspect(in)) || res.State.BaseSHA != p.lab.Baseline() {
 		t.Fatalf("state = %+v, %v", res.State, err)
@@ -504,7 +542,7 @@ func TestStagePerf(t *testing.T) {
 	prompt := string(p.artifacts.Inputs["turn/prompt.md"])
 	for _, want := range []string{
 		"`projects/a/experiment.yaml`: ready", "issue: HOME-100 A feature", "speed (min, at least 5%), target 10", "budget: 30000000 units",
-		"last run: plateau, 1 plateaus in sequence", "Free in the perf pool: 40000000 units", "faster", author.PerfIntentsSchema, "Base commit: " + p.lab.Baseline(),
+		"last run: plateau, 1 plateaus in sequence", "why it failed: no gain", "Free in the perf pool: 40000000 units", "faster", author.PerfIntentsSchema, "Base commit: " + p.lab.Baseline(),
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the prompt has no %q:\n%s", want, prompt)
@@ -551,6 +589,35 @@ func TestPerfSnapshotOfWhatIsMissing(t *testing.T) {
 	}
 	if prompt := string(p.artifacts.Inputs["turn/prompt.md"]); !strings.Contains(prompt, "nothing can start: the list of the open runs failed: no visibility") {
 		t.Fatalf("the prompt does not say why:\n%s", prompt)
+	}
+}
+
+// A closed run of the perf orchestrator gives its end. An open run, a run of an
+// operator and another run do not.
+func TestPerfReadsTheEndOfAClosedRun(t *testing.T) {
+	p := newPerf(t)
+	run := author.ExperimentRun{RunID: "run-1", RunKey: "k", IssueKey: featureKey, ContractPath: experimenttest.ContractPath, BaselineSHA: p.lab.Baseline()}
+	in := p.input()
+	in.Active = &author.PerfRun{IssueKey: run.IssueKey, ContractPath: run.ContractPath, BaselineSHA: run.BaselineSHA}
+	p.exps.end = &author.ExperimentEnd{Outcome: "plateau", Trials: 3}
+	for name, edit := range map[string]func(*author.ExperimentRun){
+		"open": func(r *author.ExperimentRun) { r.Open = true }, "of an operator": func(r *author.ExperimentRun) { r.RunKey = "" },
+		"of another issue": func(r *author.ExperimentRun) { r.IssueKey = "HOME-7" }, "of another baseline": func(r *author.ExperimentRun) { r.BaselineSHA = "b" },
+	} {
+		other := run
+		edit(&other)
+		p.exps.latest = &other
+		if st := p.inspect(in); st.Ended != nil || len(p.exps.ends) != 0 {
+			t.Errorf("a run %s has the end %+v", name, st.Ended)
+		}
+	}
+	p.exps.latest = &run
+	if st := p.inspect(in); st.Open || st.Ended == nil || *st.Ended != *p.exps.end || !slices.Equal(p.exps.ends, []string{"run-1"}) {
+		t.Fatalf("state = %+v, read %v", st, p.exps.ends)
+	}
+	p.exps.endErr = errors.New("no worker")
+	if _, err := p.InspectPerf(t.Context(), in); err == nil {
+		t.Fatal("an end that cannot be read now is lost")
 	}
 }
 

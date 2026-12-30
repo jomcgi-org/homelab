@@ -35,6 +35,9 @@ const (
 	InvalidContract = "InvalidExperimentContract"
 	// BaselineFailed reports that the baseline does not pass its own gates.
 	BaselineFailed = "ExperimentBaselineFailed"
+	// EvaluatorStale reports that the image of the evaluator does not belong to the
+	// commit, so only another evaluator template helps.
+	EvaluatorStale = "ExperimentEvaluatorStale"
 
 	// ExplorerResultSchema is the last message of an explorer turn.
 	ExplorerResultSchema = "explorer_result_v1"
@@ -254,6 +257,10 @@ func (a *Activities) MeasureBaseline(ctx context.Context, in MeasureBaselineInpu
 	failed, err := failedCheck(c.CorrectnessGate, in.BaselineSHA, report)
 	if err != nil {
 		return none, badReport("gate 1", err)
+	}
+	if mismatched(report, failed) {
+		return none, fault(EvaluatorStale, fmt.Errorf("evaluator template %q does not match baseline %s (check %q exited %d): update evaluator_template",
+			in.EvaluatorTemplate, in.BaselineSHA, failed, evaluation.EvaluatorMismatchExitCode))
 	}
 	if failed != "" {
 		return none, fault(BaselineFailed, fmt.Errorf("the baseline %s fails the check %q", in.BaselineSHA, failed))

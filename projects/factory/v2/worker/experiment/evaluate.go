@@ -85,6 +85,12 @@ func EvaluateCandidate(ctx context.Context, c Contract, t Trial, ev Evaluator) (
 	if err != nil {
 		return Result{}, badReport("gate 1", err)
 	}
+	if mismatched(report, failed) {
+		// The baseline of an experiment fails first, and a patch cannot change a file
+		// that the evaluator pins. So this says nothing about the candidate.
+		return Result{}, fault(EvaluatorStale, fmt.Errorf("the evaluator template does not match candidate %s (check %q exited %d): update evaluator_template",
+			t.CandidateSHA, failed, evaluation.EvaluatorMismatchExitCode))
+	}
 	if failed != "" {
 		return result(DecisionGate1, func(r *Result) {
 			r.FailedCheck = failed
@@ -182,6 +188,11 @@ func failedCheck(g CorrectnessGate, sha string, r Gate1Report) (string, error) {
 		return "", fmt.Errorf("each check passed, but the report is %q", r.Status)
 	}
 	return "", nil
+}
+
+// mismatched reports whether the failed check blames the image of the evaluator.
+func mismatched(r Gate1Report, failed string) bool {
+	return slices.ContainsFunc(r.Checks, func(c evaluation.CheckResult) bool { return c.Name == failed && c.EvaluatorMismatch() })
 }
 
 // measure runs the benchmark in the given order. It returns the metrics of each

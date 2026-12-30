@@ -3,6 +3,7 @@
 package workflows_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,6 +45,11 @@ type perfWorld struct {
 
 	delivery    []author.PortfolioRun
 	deliveryErr error
+
+	evaluator string // of the next start, or the default
+	agent     string // the template of the next actor, or the default
+	end       *author.ExperimentEnd
+	updates   int
 }
 
 type perfRunner struct {
@@ -74,7 +80,7 @@ func newPerfWorld(t *testing.T) *perfWorld {
 	p.begin = func(in activities.ReserveGrantInput) {
 		p.artifacts.Flows[in.TurnID], p.artifacts.Zones[in.TurnID] = in.WorkflowID, in.Role
 		if in.Role != author.PerfOrchestratorRole || in.WorkflowID != perfWorkflowID || in.Atespace != "factory-r-homelab-orchestrator" ||
-			in.ActorTemplate != "orchestrator-v2-r5" || in.Pool != "orchestrator-v2" || !in.Assignment.Interactive || !strings.HasPrefix(in.TurnID, "perf-HOME-") {
+			in.ActorTemplate != cmp.Or(p.agent, "orchestrator-v2-r5") || in.Pool != "orchestrator-v2" || !in.Assignment.Interactive || !strings.HasPrefix(in.TurnID, "perf-HOME-") {
 			p.broken("the grant is %+v", in)
 		}
 	}
@@ -94,7 +100,7 @@ func (p *perfWorld) StartExperiment(_ context.Context, in author.ExperimentStart
 	if len(p.open) != 0 {
 		p.broken("%s starts next to %v", in.IssueKey, p.open)
 	}
-	if in.BudgetPool != author.PerfPool || in.PerfWorkflowID != perfWorkflowID || in.EvaluatorTemplate != "evaluator-v2-r2" || in.BaselineSHA != p.lab.Baseline() {
+	if in.BudgetPool != author.PerfPool || in.PerfWorkflowID != perfWorkflowID || in.EvaluatorTemplate != cmp.Or(p.evaluator, "evaluator-v2-r2") || in.BaselineSHA != p.lab.Baseline() {
 		p.broken("the start is %+v", in)
 	}
 	p.open[in.IssueKey] = in
@@ -119,6 +125,10 @@ func (p *perfWorld) LatestExperiment(context.Context, string) (*author.Experimen
 	}, nil
 }
 
+func (p *perfWorld) ExperimentEnd(context.Context, string, string) (*author.ExperimentEnd, error) {
+	return p.end, nil
+}
+
 func (p *perfWorld) OpenRuns(_ context.Context, id string) ([]author.PortfolioRun, error) {
 	if id != factoryID {
 		p.broken("the factory orchestrator is %q", id)
@@ -131,11 +141,13 @@ func (p *perfWorld) RunningExperiments(context.Context) (int64, error) {
 }
 
 // ends is the end of the open experiment.
-func (p *perfWorld) ends(outcome string) {
+func (p *perfWorld) ends(outcome string) { p.endsWith(outcome, "") }
+
+func (p *perfWorld) endsWith(outcome, detail string) {
 	for key, in := range p.open {
 		delete(p.open, key)
 		p.env.SignalWorkflow(workflows.SignalPerfExperimentCompleted, workflows.PerfExperimentCompletedSignal{
-			IssueKey: key, ContractPath: in.ContractPath, BaselineSHA: in.BaselineSHA, Outcome: outcome, Trials: 3,
+			IssueKey: key, ContractPath: in.ContractPath, BaselineSHA: in.BaselineSHA, Outcome: outcome, Detail: detail, Trials: 3,
 		})
 	}
 }
@@ -173,6 +185,11 @@ func (p *perfWorld) stop() {
 // play runs the singleton until the stop signal at the time end.
 func (p *perfWorld) play(t *testing.T, end time.Duration, setup func()) {
 	t.Helper()
+	p.playFrom(t, workflows.PerfOrchestratorInput{}, end, setup)
+}
+
+func (p *perfWorld) playFrom(t *testing.T, in workflows.PerfOrchestratorInput, end time.Duration, setup func()) {
+	t.Helper()
 	defer p.check(t)
 	first := true
 	p.onStart = func(string, int, int) {
@@ -185,7 +202,7 @@ func (p *perfWorld) play(t *testing.T, end time.Duration, setup func()) {
 			setup()
 		}
 	}
-	if err := p.start(workflows.PerfOrchestratorInput{}); err != nil {
+	if err := p.start(in); err != nil {
 		t.Fatalf("the singleton failed: %v\n%s", err, strings.Join(p.trace, "\n"))
 	}
 	var res workflows.PerfOrchestratorResult
@@ -548,5 +565,176 @@ func TestPerfKeepsItsActor(t *testing.T) {
 	})
 	if got := p.lifecycle(); got != oneActor || p.turns != 2 || len(p.requests) != 2 {
 		t.Fatalf("%s, %d turns, requests = %v", got, p.turns, p.requests)
+	}
+}
+
+// configure gives each call its own update ID, so only the workflow can find a
+// repeated key.
+func (p *perfWorld) configure(in workflows.PerfConfigUpdate) *updateAnswer {
+	u := &updateAnswer{}
+	in.Operator = cmp.Or(in.Operator, "jomcgi")
+	p.updates++
+	p.env.UpdateWorkflow(workflows.UpdatePerfConfig, fmt.Sprint("config-", p.updates), u, in)
+	return u
+}
+
+// A stale evaluator holds its contract for more than the cooldown, and a new
+// evaluator template starts it again at once.
+func TestPerfWaitsForAnotherEvaluator(t *testing.T) {
+	p := newPerfWorld(t)
+	p.brain = func(int, string) string { return startPerf }
+	const detail = `evaluator template "evaluator-v2-r2" does not match baseline`
+	p.play(t, 90*time.Hour, func() {
+		p.at(time.Hour, func() { p.endsWith(workflows.ExperimentEvaluatorStale, detail) })
+		p.at(time.Hour+time.Second, func() {
+			if s := p.status(); !strings.Contains(s.LastDecision, "evaluator_stale. "+detail) {
+				p.broken("decision = %q", s.LastDecision)
+			}
+		})
+		p.at(80*time.Hour, func() {
+			s := p.status()
+			if len(p.runs) != 1 || p.turns != 1 || s.Metrics.Waiting != 1 || len(s.Targets) != 1 || s.Targets[0].Outcome != workflows.ExperimentEvaluatorStale ||
+				s.Targets[0].EvaluatorTemplate != "evaluator-v2-r2" || s.Targets[0].Detail != detail || !s.Targets[0].CooldownUntil.IsZero() {
+				p.broken("%d turns, runs = %+v, status = %+v", p.turns, p.runs, s)
+			}
+			p.configure(workflows.PerfConfigUpdate{IdempotencyKey: "same", EvaluatorTemplate: "evaluator-v2-r2"})
+		})
+		p.at(82*time.Hour, func() {
+			if len(p.runs) != 1 {
+				p.broken("the same template lifted the hold")
+			}
+			p.evaluator = "evaluator-v2-r3"
+			p.configure(workflows.PerfConfigUpdate{IdempotencyKey: "new", EvaluatorTemplate: p.evaluator})
+		})
+		p.at(82*time.Hour+10*time.Minute, func() {
+			if s := p.status(); len(p.runs) != 2 || s.Active == nil || s.Active.EvaluatorTemplate != p.evaluator || s.EvaluatorTemplate != p.evaluator {
+				p.broken("after the update: runs = %+v, status = %+v", p.runs, s)
+			}
+		})
+	})
+}
+
+// An update changes the settings one time, and only an operator can send it.
+func TestPerfTakesNewSettings(t *testing.T) {
+	p := newPerfWorld(t)
+	p.brain = func(int, string) string { return idlePerf }
+	stale := 7
+	var denied []*updateAnswer
+	var first, again *updateAnswer
+	p.playFrom(t, workflows.PerfOrchestratorInput{Heartbeat: 10 * time.Hour}, 6*time.Hour, func() {
+		p.at(time.Hour, func() {
+			if s := p.status(); s.Heartbeat != 10*time.Hour || s.OrchestratorTemplate != "orchestrator-v2-r5" || s.EvaluatorTemplate != "evaluator-v2-r2" {
+				p.broken("settings = %+v", s)
+			}
+			for _, in := range []workflows.PerfConfigUpdate{
+				{IdempotencyKey: "a", Operator: "mallory", Heartbeat: time.Hour},
+				{Heartbeat: time.Hour},
+				{IdempotencyKey: "b"},
+				{IdempotencyKey: "c", Heartbeat: time.Second},
+				{IdempotencyKey: "d", Heartbeat: -time.Hour},
+				{IdempotencyKey: "e", EvaluatorTemplate: strings.Repeat("x", 129)},
+				{IdempotencyKey: "f", Heartbeat: time.Hour, ExpectedRevision: &stale},
+			} {
+				denied = append(denied, p.configure(in))
+			}
+			first = p.configure(workflows.PerfConfigUpdate{IdempotencyKey: "one", Heartbeat: 30 * time.Minute})
+		})
+		p.at(time.Hour+time.Minute, func() {
+			s := p.status()
+			if s.Revision != 1 || s.Heartbeat != 30*time.Minute || s.NextWake.Sub(p.env.Now()) > 30*time.Minute || s.Wakes != 1 {
+				p.broken("after the update: %+v", s)
+			}
+			again = p.configure(workflows.PerfConfigUpdate{IdempotencyKey: "one", Heartbeat: 5 * time.Hour})
+		})
+		p.at(3*time.Hour, func() {
+			if s := p.status(); s.Wakes < 4 || s.Heartbeat != 30*time.Minute || s.Revision != 1 || p.turns != 1 {
+				p.broken("the heartbeat is not shorter: %+v, %d turns", s, p.turns)
+			}
+			// The parked actor has the old template, so the next turn gets a new one.
+			p.agent = "orchestrator-v2-r6"
+			p.configure(workflows.PerfConfigUpdate{IdempotencyKey: "two", OrchestratorTemplate: p.agent})
+			p.steer("three", workflows.HumanSteerUpdate{Operator: "jomcgi", IdempotencyKey: "three", Instructions: "Look again."})
+		})
+	})
+	for i, u := range denied {
+		if u.refused == nil {
+			t.Errorf("update %d passed", i)
+		}
+	}
+	if ack, ok := first.ack.(workflows.FeatureUpdateAck); !ok || !ack.Accepted || ack.Replayed || ack.Revision != 1 {
+		t.Errorf("ack = %+v", first)
+	}
+	if ack, ok := again.ack.(workflows.FeatureUpdateAck); !ok || !ack.Replayed || ack.Revision != 1 {
+		t.Errorf("second ack = %+v", again)
+	}
+	if p.turns != 2 || p.started["ReserveGrant"] != 2 || p.status().OrchestratorTemplate != p.agent {
+		t.Errorf("%d turns, activities = %v", p.turns, p.started)
+	}
+}
+
+// stoppedPerf runs the singleton until it has an open experiment, and gives what
+// "worker perf start" takes from the closed run.
+func stoppedPerf(t *testing.T) (workflows.PerfOrchestratorInput, author.ExperimentStart) {
+	t.Helper()
+	p := newPerfWorld(t)
+	p.brain = func(int, string) string { return startPerf }
+	p.play(t, time.Hour, nil)
+	s := p.status()
+	if s.Active == nil || len(p.runs) != 1 {
+		t.Fatalf("status = %+v", s)
+	}
+	return workflows.PerfOrchestratorInput{Targets: s.Targets, Active: s.Active}, p.runs[0]
+}
+
+// An experiment goes on through a stop and a start, and its end keeps its hold:
+// from the signal, or from the closed run when nothing took the signal.
+func TestPerfKeepsAnExperimentAcrossARestart(t *testing.T) {
+	for name, tc := range map[string]struct {
+		outcome string
+		missed  bool
+		end     *author.ExperimentEnd
+		want    string
+	}{
+		"a late plateau":        {outcome: workflows.ExperimentPlateau, want: workflows.ExperimentPlateau},
+		"a late stop":           {outcome: workflows.ExperimentStopped, want: workflows.ExperimentStopped},
+		"a missed plateau":      {missed: true, end: &author.ExperimentEnd{Outcome: workflows.ExperimentPlateau, Trials: 3}, want: workflows.ExperimentPlateau},
+		"a missed stop":         {missed: true, end: &author.ExperimentEnd{Outcome: workflows.ExperimentStopped}, want: workflows.ExperimentStopped},
+		"a missed stale image":  {missed: true, end: &author.ExperimentEnd{Outcome: workflows.ExperimentEvaluatorStale, Detail: "d"}, want: workflows.ExperimentEvaluatorStale},
+		"an end without a word": {missed: true, end: &author.ExperimentEnd{Detail: "d"}, want: workflows.ExperimentUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in, run := stoppedPerf(t)
+			p := newPerfWorld(t)
+			// The repository of the second world has other commits.
+			in.Active.BaselineSHA, in.Active.Tree = p.lab.Baseline(), p.lab.Tree("main", experimenttest.Area)
+			run.BaselineSHA = in.Active.BaselineSHA
+			p.runs, p.end = append(p.runs, run), tc.end
+			if !tc.missed {
+				p.open[run.IssueKey] = run
+			}
+			p.brain = func(int, string) string { return idlePerf }
+			p.playFrom(t, in, 23*time.Hour, func() {
+				if !tc.missed {
+					p.at(2*time.Hour, func() {
+						if s := p.status(); s.Active == nil || *s.Active != *in.Active {
+							p.broken("the experiment is lost: %+v", s)
+						}
+						p.ends(tc.outcome)
+					})
+				}
+				p.at(22*time.Hour, func() {
+					s := p.status()
+					if s.Active != nil || len(s.Targets) != 1 || s.Targets[0].Outcome != tc.want || s.Metrics.Ready != 0 || (tc.want == workflows.ExperimentPlateau) != (s.Targets[0].Plateaus == 1) {
+						p.broken("status = %+v", s)
+					}
+					if tc.end != nil && s.Targets[0].Detail != tc.end.Detail {
+						p.broken("detail = %q", s.Targets[0].Detail)
+					}
+				})
+			})
+			if p.turns != 0 || len(p.runs) != 1 {
+				t.Fatalf("%d turns, runs = %+v", p.turns, p.runs)
+			}
+		})
 	}
 }

@@ -355,7 +355,9 @@ flowchart LR
 - **Saturated target:** after a plateau or a met target, the contract waits until its target area changes on `main`. Each new run of a contract also waits 24 hours after the last one, and twice as long for each more plateau in sequence, 7 days at most.
 - **Intents:** `start_experiment`, `stop_experiment`, `request_budget` and `idle`. The same contracts give no second turn for 24 hours.
 - **Budget:** `tenant=homelab/factory-pool/perf` starts empty, and only the factory orchestrator fills it. An experiment returns its free units to it.
-- **Operator:** `worker perf status`, `steer` and `stop`. A steer that names an issue lets its contract run again. After an operator stop of an experiment, only such a steer starts it again.
+- **Stale evaluator:** a Gate 1 check that exits with 70 says that the evaluator image does not belong to the tree. On the baseline, the experiment ends with `evaluator_stale`, and its contract waits without a retry until the evaluator template changes. On a candidate, it is a fault of the evaluator and no decision.
+- **Operator:** `worker perf status`, `update`, `steer` and `stop`. `update` changes the templates and the heartbeat while the workflow runs. A steer that names an issue lets its contract run again. After an operator stop of an experiment, only such a steer starts it again.
+- **Restart:** `worker perf start` takes the holds and the open experiment from the last closed run. The templates and the heartbeat come from its flags. When it cannot read that run, it starts nothing, and `--fresh` starts without that state. The first snapshot reads the end of an experiment that closed in the meantime.
 
 ### `ScheduledPassWorkflow`
 

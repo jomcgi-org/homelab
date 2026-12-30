@@ -1,12 +1,15 @@
 package main
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	commonpb "go.temporal.io/api/common/v1"
 	enumspb "go.temporal.io/api/enums/v1"
+	"go.temporal.io/api/serviceerror"
 	workflowpb "go.temporal.io/api/workflow/v1"
 	"go.temporal.io/sdk/client"
 
@@ -43,8 +46,73 @@ func TestPerfStart(t *testing.T) {
 	}
 }
 
+// A start keeps the holds and the open experiment of the last run.
+func TestPerfStartAfterAClosedRun(t *testing.T) {
+	last := workflows.PerfOrchestratorStatus{
+		Revision: 4, EvaluatorTemplate: "old",
+		Targets: []author.PerfTarget{{IssueKey: "HOME-7", ContractPath: "p/experiment.yaml", Outcome: workflows.ExperimentStopped}, {IssueKey: "HOME-8", Outcome: workflows.ExperimentPlateau, Plateaus: 2}},
+		Active:  &author.PerfRun{IssueKey: "HOME-9", ContractPath: "q/experiment.yaml"},
+	}
+	closed := func() *fakeExperimentClient {
+		f := &fakeExperimentClient{perf: last}
+		f.info = &workflowpb.WorkflowExecutionInfo{Execution: &commonpb.WorkflowExecution{RunId: "run-1"}, Status: enumspb.WORKFLOW_EXECUTION_STATUS_COMPLETED}
+		return f
+	}
+	f := closed()
+	if _, err := f.perfCommand(t, "start"); err != nil {
+		t.Fatal(err)
+	}
+	in := f.lastIn.(workflows.PerfOrchestratorInput)
+	if !slices.Equal(in.Targets, last.Targets) || in.Active == nil || *in.Active != *last.Active || in.EvaluatorTemplate != "" || in.Revision != 0 {
+		t.Fatalf("input = %+v", in)
+	}
+
+	// A run that ended before its first workflow task cannot answer. It can have had
+	// holds of the run before it, so only --fresh starts without them.
+	for _, cause := range []error{serviceerror.NewWorkflowNotReady("no task yet"), errors.New("no worker")} {
+		f = closed()
+		f.queryErr = cause
+		if _, err := f.perfCommand(t, "start"); err == nil || !strings.Contains(err.Error(), cause.Error()) || !strings.Contains(err.Error(), "--fresh") || len(f.started) != 0 {
+			t.Fatalf("started = %v, err = %v", f.started, err)
+		}
+	}
+	if _, err := f.perfCommand(t, "start", "--fresh"); err != nil {
+		t.Fatal(err)
+	}
+	if in := f.lastIn.(workflows.PerfOrchestratorInput); in.Targets != nil || in.Active != nil {
+		t.Fatalf("input = %+v", in)
+	}
+
+	// An open run needs no query, because Temporal refuses the start.
+	f = closed()
+	f.info.Status, f.queryErr, f.already = enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING, errors.New("queried"), map[string]bool{perfID: true}
+	if _, err := f.perfCommand(t, "start"); err == nil || !strings.Contains(err.Error(), "already started") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestPerfUpdate(t *testing.T) {
+	f := &fakeExperimentClient{}
+	args := []string{"update", "--by=jomcgi", "--evaluator-template=e3", "--orchestrator-template=o6", "--heartbeat=30m", "--key=k"}
+	if _, err := f.perfCommand(t, args...); err == nil {
+		t.Fatal("updated a perf orchestrator that does not run")
+	}
+	f.info = &workflowpb.WorkflowExecutionInfo{}
+	out, err := f.perfCommand(t, args...)
+	if err != nil || !strings.Contains(out, `"accepted": true`) {
+		t.Fatalf("out = %s, err = %v", out, err)
+	}
+	want := workflows.PerfConfigUpdate{Operator: "jomcgi", IdempotencyKey: "k", EvaluatorTemplate: "e3", OrchestratorTemplate: "o6", Heartbeat: 30 * time.Minute}
+	if f.update.WorkflowID != perfID || f.update.UpdateName != workflows.UpdatePerfConfig || f.update.WaitForStage != client.WorkflowUpdateStageCompleted || f.update.Args[0] != want {
+		t.Fatalf("update = %+v", f.update)
+	}
+	if _, err := f.perfCommand(t, "update", "--by=jomcgi", "--heartbeat=1m"); err != nil || f.update.Args[0].(workflows.PerfConfigUpdate).IdempotencyKey == "" {
+		t.Fatalf("update = %+v, %v", f.update, err)
+	}
+}
+
 func TestPerfStatus(t *testing.T) {
-	f := &fakeExperimentClient{perf: workflows.PerfOrchestratorStatus{Wakes: 4, Metrics: author.PerfMetrics{PoolAvailable: 5}}}
+	f := &fakeExperimentClient{perf: workflows.PerfOrchestratorStatus{Wakes: 4, EvaluatorTemplate: "e3", Metrics: author.PerfMetrics{PoolAvailable: 5}}}
 	if _, err := f.perfCommand(t, "status"); err == nil {
 		t.Fatal("a perf orchestrator that does not run has a status")
 	}
@@ -52,7 +120,7 @@ func TestPerfStatus(t *testing.T) {
 		Execution: &commonpb.WorkflowExecution{RunId: "run-1"}, Status: enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING,
 	}
 	out, err := f.perfCommand(t, "status")
-	if err != nil || !strings.Contains(out, `"status": "Running"`) || !strings.Contains(out, `"wakes": 4`) || !strings.Contains(out, `"perf_pool_available": 5`) {
+	if err != nil || !strings.Contains(out, `"status": "Running"`) || !strings.Contains(out, `"wakes": 4`) || !strings.Contains(out, `"evaluator_template": "e3"`) || !strings.Contains(out, `"perf_pool_available": 5`) {
 		t.Fatalf("out = %s, err = %v", out, err)
 	}
 }
@@ -100,6 +168,8 @@ func TestPerfStop(t *testing.T) {
 func TestPerfCommandRefuses(t *testing.T) {
 	for want, args := range map[string][]string{
 		"no command": nil, "unknown command": {"pause"}, "one minute": {"start", "--heartbeat=5s"},
+		"--by and --evaluator-template": {"update", "--by=jomcgi"}, "are required": {"update", "--heartbeat=1h"}, "must be one minute": {"update", "--by=jomcgi", "--heartbeat=5s"},
+		"is not a name":           {"update", "--by=jomcgi", "--evaluator-template=a b"},
 		"--by and --instructions": {"steer", "--by=jomcgi"}, "--by and --reason": {"stop"}, "unexpected argument": {"status", "now"},
 	} {
 		f := &fakeExperimentClient{}

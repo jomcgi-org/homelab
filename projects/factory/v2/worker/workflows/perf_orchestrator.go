@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"go.temporal.io/sdk/workflow"
 
@@ -21,6 +22,7 @@ const (
 	SignalPerfExperimentCompleted = "perf-orchestrator-experiment-completed"
 	SignalPerfStop                = "perf-orchestrator-stop"
 	UpdatePerfSteer               = "perf-orchestrator-human-steer"
+	UpdatePerfConfig              = "perf-orchestrator-config"
 	QueryPerfStatus               = "perf-orchestrator-status"
 
 	// The outcomes of an experiment that are no reason of its loop: the run failed,
@@ -28,24 +30,29 @@ const (
 	ExperimentFailed  = "failed"
 	ExperimentUnknown = "unknown"
 
-	defaultPerfHeartbeat = 60 * time.Minute
-	defaultPerfEvaluator = "evaluator-v2-r2"
-	maxPerfTargets       = 24
-	perfStateReserve     = 1500 // the most that one more target and one decision add to the state
-	perfCooldown         = 24 * time.Hour
-	maxPerfCooldown      = 7 * 24 * time.Hour
-	perfAfterExperiment  = 2 * time.Minute // Temporal then shows the run as closed
-	perfDecisionLasts    = 24 * time.Hour
+	defaultPerfHeartbeat    = 60 * time.Minute
+	defaultPerfEvaluator    = "evaluator-v2-r2"
+	defaultPerfOrchestrator = "orchestrator-v2-r5"
+	maxPerfTemplate         = 128 // bytes of the name of an actor template
+	maxPerfDetail           = 200
+	maxPerfTargets          = 24
+	perfStateReserve        = 2200 // the most that one more target and one decision add to the state
+	perfCooldown            = 24 * time.Hour
+	maxPerfCooldown         = 7 * 24 * time.Hour
+	perfAfterExperiment     = 2 * time.Minute // Temporal then shows the run as closed
+	perfDecisionLasts       = 24 * time.Hour
 )
 
 // PerfExperimentCompletedSignal reports the end of an experiment. Outcome is the
-// reason that ended its loop, or ExperimentFailed.
+// reason that ended its loop, ExperimentEvaluatorStale or ExperimentFailed. Detail
+// says why the run failed.
 type PerfExperimentCompletedSignal struct {
 	IssueKey     string `json:"issue_key"`
 	ContractPath string `json:"contract_path"`
 	BaselineSHA  string `json:"baseline_sha,omitempty"`
 	BestSHA      string `json:"best_sha,omitempty"`
 	Outcome      string `json:"outcome"`
+	Detail       string `json:"detail,omitempty"`
 	Trials       int    `json:"trials,omitempty"`
 	PRNumber     int    `json:"pr_number,omitempty"`
 }
@@ -54,6 +61,30 @@ type PerfExperimentCompletedSignal struct {
 type PerfStopSignal struct {
 	RequestedBy string `json:"requested_by"`
 	Reason      string `json:"reason,omitempty"`
+}
+
+// PerfConfigUpdate changes the settings of the singleton that runs. An empty field
+// changes nothing.
+type PerfConfigUpdate struct {
+	Operator             string        `json:"operator"`
+	ExpectedRevision     *int          `json:"expected_revision,omitempty"` // no check when nil
+	IdempotencyKey       string        `json:"idempotency_key"`
+	EvaluatorTemplate    string        `json:"evaluator_template,omitempty"`
+	OrchestratorTemplate string        `json:"orchestrator_template,omitempty"`
+	Heartbeat            time.Duration `json:"heartbeat_interval,omitempty"`
+}
+
+// ValidatePerfConfig checks the settings of a start or an update.
+func ValidatePerfConfig(evaluatorTemplate, orchestratorTemplate string, heartbeat time.Duration) error {
+	for _, name := range []string{evaluatorTemplate, orchestratorTemplate} {
+		if len(name) > maxPerfTemplate || strings.ContainsFunc(name, unicode.IsSpace) {
+			return fmt.Errorf("the template %q is not a name of at most %d bytes", author.CutText(name, 64), maxPerfTemplate)
+		}
+	}
+	if heartbeat != 0 && heartbeat < time.Minute {
+		return errors.New("the heartbeat must be one minute or more")
+	}
+	return nil
 }
 
 // PerfOrchestratorInput is the compact state carried across runs.
@@ -75,7 +106,8 @@ type PerfOrchestratorInput struct {
 	OrchestratorModel    string `json:"orchestrator_model,omitempty"`
 	MaxTurnSeconds       int    `json:"max_turn_seconds,omitempty"`
 
-	// The fields below are the state of the run. A caller leaves them empty.
+	// The fields below are the state of the run. A caller leaves them empty, but a
+	// start after a closed run gives its Targets and its Active.
 	RunID         string              `json:"run_id,omitempty"` // the first run, which names the requests
 	Wakes         int                 `json:"wakes,omitempty"`
 	TurnSequence  int                 `json:"turn_sequence,omitempty"`
@@ -94,6 +126,7 @@ type PerfOrchestratorInput struct {
 	LastDecision  string              `json:"last_decision,omitempty"`
 	Metrics       author.PerfMetrics  `json:"metrics,omitzero"`
 	Resident      *ResidentActor      `json:"resident,omitempty"` // the orchestrator, parked between turns
+	Replace       bool                `json:"replace,omitempty"`  // Resident has an old template
 }
 
 // PerfOrchestratorStatus answers the perf-orchestrator-status query.
@@ -107,6 +140,10 @@ type PerfOrchestratorStatus struct {
 	Targets      []author.PerfTarget `json:"targets,omitempty"`
 	LastDecision string              `json:"last_decision,omitempty"`
 	Metrics      author.PerfMetrics  `json:"metrics"`
+
+	EvaluatorTemplate    string        `json:"evaluator_template"`
+	OrchestratorTemplate string        `json:"orchestrator_template"`
+	Heartbeat            time.Duration `json:"heartbeat_interval"`
 }
 
 // PerfOrchestratorResult is the receipt of an operator stop.
@@ -179,8 +216,16 @@ func (p *perfRun) handlers() error {
 		return PerfOrchestratorStatus{
 			Wakes: s.Wakes, TurnSequence: s.TurnSequence, Revision: s.Revision, NextWake: s.NextWake, Failures: s.Failures,
 			Active: s.Active, Targets: s.Targets, LastDecision: s.LastDecision, Metrics: s.Metrics,
+			EvaluatorTemplate: s.EvaluatorTemplate, OrchestratorTemplate: p.orchestratorTemplate(), Heartbeat: s.Heartbeat,
 		}, nil
 	}); err != nil {
+		return err
+	}
+	if err := workflow.SetUpdateHandlerWithOptions(p.ctx, UpdatePerfConfig, p.configure,
+		workflow.UpdateHandlerOptions{Validator: func(_ workflow.Context, req PerfConfigUpdate) error {
+			return req.validate(p.state)
+		}},
+	); err != nil {
 		return err
 	}
 	return workflow.SetUpdateHandlerWithOptions(p.ctx, UpdatePerfSteer, p.steer,
@@ -218,15 +263,68 @@ func (p *perfRun) steer(_ workflow.Context, req HumanSteerUpdate) (FeatureUpdate
 	return FeatureUpdateAck{Accepted: true, IdempotencyKey: req.IdempotencyKey, Revision: s.Revision}, nil
 }
 
+func (p *perfRun) orchestratorTemplate() string {
+	return cmp.Or(p.state.OrchestratorTemplate, defaultPerfOrchestrator)
+}
+
+func (req PerfConfigUpdate) validate(s PerfOrchestratorInput) error {
+	if req.EvaluatorTemplate == "" && req.OrchestratorTemplate == "" && req.Heartbeat == 0 {
+		return errors.New("an evaluator template, an orchestrator template or a heartbeat is required")
+	}
+	if err := ValidatePerfConfig(req.EvaluatorTemplate, req.OrchestratorTemplate, req.Heartbeat); err != nil {
+		return err
+	}
+	expected := s.Revision
+	if req.ExpectedRevision != nil && req.IdempotencyKey != s.LastSteerKey {
+		expected = *req.ExpectedRevision
+	}
+	return author.ValidateOperatorUpdate(author.OperatorUpdateValidationInput{
+		Operator: req.Operator, AllowedOperators: s.AllowedOperators, IdempotencyKey: req.IdempotencyKey,
+		ExpectedRevision: expected, CurrentRevision: s.Revision,
+	})
+}
+
+// configure takes valid settings. An experiment that runs keeps the evaluator of
+// its start. It does not block.
+func (p *perfRun) configure(_ workflow.Context, req PerfConfigUpdate) (FeatureUpdateAck, error) {
+	p.activeUpdates++
+	defer func() { p.activeUpdates-- }()
+	s := &p.state
+	if req.IdempotencyKey == s.LastSteerKey {
+		return FeatureUpdateAck{Accepted: true, IdempotencyKey: req.IdempotencyKey, Revision: s.Revision, Replayed: true}, nil
+	}
+	s.Revision++
+	s.LastSteerKey = req.IdempotencyKey
+	if req.EvaluatorTemplate != "" && req.EvaluatorTemplate != s.EvaluatorTemplate {
+		// A stale target names its template, so the new one lifts its hold.
+		s.EvaluatorTemplate, s.DecidedDigest, s.Due = req.EvaluatorTemplate, "", true
+	}
+	if req.OrchestratorTemplate != "" && req.OrchestratorTemplate != p.orchestratorTemplate() {
+		s.OrchestratorTemplate, s.Replace = req.OrchestratorTemplate, true
+	}
+	if req.Heartbeat != 0 {
+		s.Heartbeat = req.Heartbeat
+		if at := workflow.Now(p.ctx).Add(s.Heartbeat); at.Before(s.NextWake) {
+			s.NextWake = at
+		}
+	}
+	p.steerCh.SendAsync(true)
+	return FeatureUpdateAck{Accepted: true, IdempotencyKey: req.IdempotencyKey, Revision: s.Revision}, nil
+}
+
 // ended records the end of the open experiment.
-func (p *perfRun) ended(outcome, baselineSHA string) {
+func (p *perfRun) ended(outcome, detail, baselineSHA string) {
 	s := &p.state
 	now := workflow.Now(p.ctx)
 	run := *s.Active
 	s.Active = nil
 	t := author.PerfTarget{
 		IssueKey: run.IssueKey, ContractPath: run.ContractPath, TargetArea: run.TargetArea, BaselineSHA: run.BaselineSHA, Tree: run.Tree,
-		Outcome: outcome, CooldownUntil: now.Add(perfCooldown),
+		Outcome: outcome, CooldownUntil: now.Add(perfCooldown), Detail: detail,
+		EvaluatorTemplate: cmp.Or(run.EvaluatorTemplate, s.EvaluatorTemplate),
+	}
+	if outcome == ExperimentEvaluatorStale {
+		t.CooldownUntil = time.Time{} // it waits for another template, and not for a time
 	}
 	if baselineSHA != "" && baselineSHA != run.BaselineSHA {
 		t.BaselineSHA, t.Tree = baselineSHA, "" // the tree is of another commit
@@ -250,6 +348,19 @@ func (p *perfRun) ended(outcome, baselineSHA string) {
 	s.Targets = append(s.Targets, t)
 }
 
+// report records the end of the open experiment for the next turn and the status.
+func (p *perfRun) report(end author.ExperimentEnd, baselineSHA string) {
+	s := &p.state
+	issue, outcome, detail := s.Active.IssueKey, author.CutText(end.Outcome, 64), author.CutText(author.OneLine(end.Detail), maxPerfDetail)
+	p.ended(outcome, detail, baselineSHA)
+	note := fmt.Sprintf("The experiment of %s ended: %s after %d trials, pull request %d (0 is none).", issue, outcome, end.Trials, end.PRNumber)
+	if detail != "" {
+		note += " " + detail
+		s.LastDecision = author.CutText(fmt.Sprintf("The experiment of %s ended: %s. %s", issue, outcome, detail), 500)
+	}
+	s.Notes = addNote(s.Notes, note)
+}
+
 // The receive functions take one signal each, and report whether there was one.
 
 func (p *perfRun) receiveEnd() bool {
@@ -262,8 +373,7 @@ func (p *perfRun) receiveEnd() bool {
 		workflow.GetLogger(p.ctx).Warn("ignored the end of an experiment that is not the open one", "issue", sig.IssueKey)
 		return true
 	}
-	p.ended(cmp.Or(author.CutText(sig.Outcome, 64), ExperimentFailed), sig.BaselineSHA)
-	s.Notes = addNote(s.Notes, fmt.Sprintf("The experiment of %s ended: %s after %d trials, pull request %d (0 is none).", sig.IssueKey, author.CutText(sig.Outcome, 64), sig.Trials, sig.PRNumber))
+	p.report(author.ExperimentEnd{Outcome: cmp.Or(sig.Outcome, ExperimentFailed), Detail: sig.Detail, Trials: sig.Trials, PRNumber: sig.PRNumber}, sig.BaselineSHA)
 	if at := workflow.Now(p.ctx).Add(perfAfterExperiment); at.Before(s.NextWake) {
 		s.NextWake = at
 	}
@@ -387,8 +497,8 @@ func (p *perfRun) input() author.PerfInput {
 	p.trim()
 	s := &p.state
 	return author.PerfInput{
-		FactoryWorkflowID: s.FactoryWorkflowID,
-		Binding:           s.Binding, Project: s.Project, Repository: s.Repository, BaseRef: s.BaseRef, Active: s.Active, Targets: s.Targets, Notes: s.Notes,
+		FactoryWorkflowID: s.FactoryWorkflowID, EvaluatorTemplate: s.EvaluatorTemplate,
+		Binding: s.Binding, Project: s.Project, Repository: s.Repository, BaseRef: s.BaseRef, Active: s.Active, Targets: s.Targets, Notes: s.Notes,
 	}
 }
 
@@ -409,7 +519,12 @@ func (p *perfRun) wake() error {
 	}
 	if s.Active != nil && !st.Open {
 		// The snapshot does not have this end, so take another one.
-		p.ended(ExperimentUnknown, "")
+		if end := st.Ended; end != nil {
+			end.Outcome = cmp.Or(end.Outcome, ExperimentUnknown)
+			p.report(*end, "")
+		} else {
+			p.ended(ExperimentUnknown, "", "")
+		}
 		s.Due = true
 		return nil
 	}
@@ -458,7 +573,10 @@ func (p *perfRun) turn() error {
 	if s.Failures > 1 {
 		// The session of the actor can be the cause of the failures.
 		releaseResidentActor(p.ctx, p.runner, &s.Resident, "failed")
+	} else if s.Replace {
+		releaseResidentActor(p.ctx, p.runner, &s.Resident, "replaced")
 	}
+	s.Replace = false
 	var staged author.StagePerfResult
 	commit, err := orchestratorTurn(p.ctx, p.runner, &s.Resident, activities.ReserveGrantInput{
 		TurnID:         ref.TurnID,
@@ -466,7 +584,7 @@ func (p *perfRun) turn() error {
 		TurnSeq:        s.TurnSequence,
 		Generation:     s.TurnSequence,
 		Atespace:       cmp.Or(s.OrchestratorAtespace, defaultFeatureAtespace),
-		ActorTemplate:  cmp.Or(s.OrchestratorTemplate, "orchestrator-v2-r5"),
+		ActorTemplate:  p.orchestratorTemplate(),
 		Pool:           pool,
 		PoolName:       pool,
 		Role:           author.PerfOrchestratorRole,
@@ -562,7 +680,7 @@ func (p *perfRun) start(in author.PerfIntent) error {
 	}
 	var res author.StartPerfExperimentResult
 	if err := p.do(p.apply.StartPerfExperiment, author.StartPerfExperimentInput{
-		PerfInput: p.input(), ContractPath: in.ContractPath, EvaluatorTemplate: s.EvaluatorTemplate, PerfWorkflowID: p.workflowID, RunKey: p.request("exp"),
+		PerfInput: p.input(), ContractPath: in.ContractPath, PerfWorkflowID: p.workflowID, RunKey: p.request("exp"),
 	}, &res); err != nil {
 		return err
 	}

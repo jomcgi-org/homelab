@@ -36,6 +36,10 @@ const (
 	CheckPassed = "passed"
 	CheckFailed = "failed"
 
+	// EvaluatorMismatchExitCode (EX_SOFTWARE) is how a check reports that the image
+	// of the evaluator does not belong to the tree that it must judge.
+	EvaluatorMismatchExitCode = 70
+
 	StageGate1 = "gate1"
 	StageGate2 = "gate2"
 
@@ -168,6 +172,12 @@ type CheckResult struct {
 	ExitCode   int    `json:"exit_code"`
 	DurationMS int64  `json:"duration_ms"`
 	TimedOut   bool   `json:"timed_out,omitempty"`
+}
+
+// EvaluatorMismatch reports a failure that is of the evaluator image, and not of
+// the commit.
+func (r CheckResult) EvaluatorMismatch() bool {
+	return r.Status == CheckFailed && r.ExitCode == EvaluatorMismatchExitCode && !r.TimedOut
 }
 
 // Gate1Report is coverage.json of an evaluator turn. A failed check stops the
