@@ -696,8 +696,11 @@ A human gate applies to a head when one of these is true:
 - The commit is also the head of another open PR that is not a draft.
 - A changed path is on the gated list. The list is in
   [`roles.go`](v2/worker/roles/roles.go), and
-  [`gate_config.json`](chart/gate/gate_config.json) pins what the chart renders
-  (HOME-1769).
+  [`gate_config.json`](chart/gate/gate_config.json) pins the gate, verdict,
+  credential and trust-endpoint fields that the chart renders (HOME-1769).
+  Operational plumbing of `review-apply` gets normal review, and a new field
+  fails the test until [`gate_config_test.py`](chart/gate/gate_config_test.py)
+  classifies it.
 - The change removes or weakens a rule in an `INVARIANTS.yaml` file.
 - The PR has the label `human`, `needs-human` or `hold`.
 - The review reports a gate finding.

@@ -195,6 +195,7 @@ func BuildReviewPrompt(in PromptInput) string {
 	b.WriteString("After you opened every non-removed changed file under `/workspace/<path>`, output a single JSON findings report matching:\n")
 	b.WriteString("```json\n{\"summary\": \"...\", \"findings\": [{\"id\": \"<path>:<rule>\", \"severity\": \"critical|high|medium|low\", \"path\": \"...\", \"line\": 1, \"title\": \"...\", \"detail\": \"...\"}], \"previous\": []}\n```\n")
 	b.WriteString("When the change does not touch the line of a finding, add `\"cause\"` to it: the changed file, and how that change introduced or exposed the failure.\n")
+	b.WriteString("People read each `detail` as Markdown in a PR comment. Write 2 or 3 short sentences, or a few short bullets: the cause with the input or state that fails, its effect, and the fix or the decision that resolves it. Do not repeat the title. When the detail has more than one point, put a blank line (`\\n\\n` in the JSON string) between paragraphs and before a list.\n")
 	// Claude Code's own ReportFindings tool tells the model not to print its
 	// findings as text, and a turn result holds only the last message.
 	b.WriteString("Your last message must be this JSON report, also when it has no findings: the harness reads only that message. Do not call the `ReportFindings` tool, because nothing reads its input.\n")

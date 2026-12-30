@@ -91,10 +91,12 @@ func lineComments(findings []Finding, files []PullRequestFile) ([]LineComment, m
 	return out, from
 }
 
+// lineBody is the title, the detail as normal Markdown and the ID in small text.
 func lineBody(f Finding) string {
-	return boundFindings([]Finding{f}, maxLineBodyBytes, maxSummaryDetailBytes, "\n> ", func(f Finding) string {
-		return fmt.Sprintf("**[%s]** %s\n\n`%s`", f.Severity, oneLine(f.Title, maxTitleBytes), codeSpan(f.ID, maxFindingIDBytes))
+	text := boundFindings([]Finding{f}, maxLineBodyBytes, maxSummaryDetailBytes, "\n", "\n", func(f Finding) string {
+		return fmt.Sprintf("**[%s]** %s", f.Severity, oneLine(f.Title, maxTitleBytes))
 	})[0]
+	return closeFence(text) + "\n\n<sub>`" + codeSpan(f.ID, maxFindingIDBytes) + "`</sub>"
 }
 
 // publishLineComments writes the findings on lines of the diff, and gives the
@@ -178,8 +180,14 @@ func (r reviewText) format(room int) string {
 			blocking = append(blocking, f)
 		}
 	}
+	var cleared []Finding
 	for _, f := range r.findings {
-		if !blocks[keyOf(f)] {
+		switch {
+		case blocks[keyOf(f)]:
+		case IsHumanGateFinding(f):
+			// It blocks until an approval or the authorship clears the gate.
+			cleared = append(cleared, f)
+		default:
 			advisory = append(advisory, f)
 		}
 	}
@@ -202,6 +210,10 @@ func (r reviewText) format(room int) string {
 			status += fmt.Sprintf(" **Closed without a fix:** %d.", n)
 		}
 	}
+	for _, f := range cleared {
+		how[f.ID], f.Detail = "Human gate cleared", ""
+		closed = append(closed, f)
+	}
 	parts := []string{status}
 	if r.verdict.Lead != "" {
 		parts = append(parts, r.verdict.Lead)
@@ -212,7 +224,7 @@ func (r reviewText) format(room int) string {
 		if len(findings) == 0 {
 			return ""
 		}
-		return title + "\n\n- " + strings.Join(boundFindings(findings, room, maxSummaryDetailBytes, "\n  > ", headline), "\n- ")
+		return title + "\n\n- " + strings.Join(boundFindings(findings, room, maxSummaryDetailBytes, "\n", "\n  ", headline), "\n- ")
 	}
 	open := func(title string, findings []Finding, room int) string {
 		// The findings that are only here come first, so that they fit.
