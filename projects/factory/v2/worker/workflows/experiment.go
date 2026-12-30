@@ -126,8 +126,10 @@ type ExplorerState struct {
 	aborted string // why the orchestrator aborted the turn that runs now
 }
 
-// ExperimentStopSignal is an operator stop.
+// ExperimentStopSignal is an operator stop. An experiment of another issue ignores
+// it, because all experiments have one workflow ID.
 type ExperimentStopSignal struct {
+	IssueKey    string `json:"issue_key,omitempty"` // each issue when empty
 	RequestedBy string `json:"requested_by"`
 	Reason      string `json:"reason"`
 }
@@ -268,6 +270,10 @@ func (x *experimentRun) drain() {
 		var sig ExperimentStopSignal
 		if !x.stopCh.ReceiveAsync(&sig) {
 			return
+		}
+		if sig.IssueKey != "" && sig.IssueKey != x.state.IssueKey {
+			workflow.GetLogger(x.ctx).Warn("ignored the stop of another experiment", "issue", sig.IssueKey)
+			continue
 		}
 		x.halt(ExperimentStopped)
 	}

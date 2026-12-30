@@ -722,7 +722,7 @@ func (f *factoryRun) applyIntents(ref author.FactoryTurnRef, turn author.ReadFac
 				reserved += cmp.Or(in.AmountUnits, author.FeatureBudgetMicros)
 			}
 		case author.IntentTransferBudget:
-			err = f.transfer(in)
+			err = f.transfer(in, reserved)
 		case author.IntentCancelWorkItem:
 			err = f.cancelRun(in)
 		case author.IntentRequestHumanChoice:
@@ -778,13 +778,19 @@ func (f *factoryRun) start(in author.FactoryIntentSummary, reserved uint64) (boo
 
 // transfer moves units and answers the escalation of the feature. When the pool
 // cannot pay, a person decides (VAL-3). The perf orchestrator reads its pool at
-// each wake, so a move between the two pools needs no answer.
-func (f *factoryRun) transfer(in author.FactoryIntentSummary) error {
+// each wake, so a move between the two pools needs no answer. The perf pool cannot
+// get the units that a feature of this turn takes a little later.
+func (f *factoryRun) transfer(in author.FactoryIntentSummary, reserved uint64) error {
 	s := &f.state
 	if !s.BudgetEnabled {
 		return errors.New("the factory runs without a budget")
 	}
 	if in.IssueKey == author.PerfPoolKey || in.IssueKey == author.PoolKey {
+		if in.IssueKey == author.PerfPoolKey && reserved > 0 {
+			if err := f.do(f.apply.CheckPoolReserve, author.PoolReserveInput{AmountUnits: in.AmountUnits, ReservedUnits: reserved}, nil); err != nil {
+				return err
+			}
+		}
 		return f.do(f.apply.TransferPortfolioBudget, author.TransferPortfolioBudgetInput{
 			Binding: s.Binding, Project: s.Project, FromKey: in.FromKey, ToKey: in.IssueKey,
 			RequestKey: f.request(in.IssueKey), AmountUnits: in.AmountUnits, Reason: in.Reason,

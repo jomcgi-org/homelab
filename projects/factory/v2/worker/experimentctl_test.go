@@ -17,6 +17,7 @@ import (
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
 
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
 )
@@ -32,7 +33,13 @@ type fakeExperimentClient struct {
 	query  string
 	status workflows.ExperimentStatus
 	perf   workflows.PerfOrchestratorStatus
-	update client.UpdateWorkflowOptions
+
+	factory  workflows.FactoryOrchestratorStatus
+	queryErr error
+	pages    [][]string // the workflow IDs of ListWorkflow
+	lists    []string   // its queries
+	endless  bool       // ListWorkflow always has one more page
+	update   client.UpdateWorkflowOptions
 }
 
 type fakeUpdate struct {
@@ -58,15 +65,54 @@ func (f *fakeExperimentClient) CountWorkflow(_ context.Context, req *workflowser
 	return &workflowservice.CountWorkflowExecutionsResponse{Count: f.runs}, nil
 }
 
+func (f *fakeExperimentClient) ListWorkflow(_ context.Context, req *workflowservice.ListWorkflowExecutionsRequest) (*workflowservice.ListWorkflowExecutionsResponse, error) {
+	if f.countErr != nil {
+		return nil, f.countErr
+	}
+	f.lists = append(f.lists, req.Query)
+	res := &workflowservice.ListWorkflowExecutionsResponse{}
+	page := len(req.NextPageToken) // the token of page n has n bytes
+	if page < len(f.pages) {
+		for _, id := range f.pages[page] {
+			res.Executions = append(res.Executions, &workflowpb.WorkflowExecutionInfo{Execution: &commonpb.WorkflowExecution{WorkflowId: id}})
+		}
+	}
+	if f.endless || page+1 < len(f.pages) {
+		res.NextPageToken = make([]byte, page+1)
+	}
+	return res, nil
+}
+
+// experimentInfo is what Temporal keeps of the start of an experiment.
+func experimentInfo(t *testing.T, status enumspb.WorkflowExecutionStatus, runKey string, run author.ExperimentRun) *workflowpb.WorkflowExecutionInfo {
+	t.Helper()
+	info := &workflowpb.WorkflowExecutionInfo{
+		Execution: &commonpb.WorkflowExecution{RunId: "run-1"}, Status: status, Memo: &commonpb.Memo{Fields: map[string]*commonpb.Payload{}},
+	}
+	for name, value := range map[string]any{memoBudgetRun: runKey, memoExperiment: run} {
+		payload, err := converter.GetDefaultDataConverter().ToPayload(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info.Memo.Fields[name] = payload
+	}
+	return info
+}
+
 func (f *fakeExperimentClient) ExecuteWorkflow(ctx context.Context, opts client.StartWorkflowOptions, workflow any, args ...any) (client.WorkflowRun, error) {
 	_, err := f.fakeRunReader.ExecuteWorkflow(ctx, opts, workflow, args...)
 	return fakeRun{}, err
 }
 
 func (f *fakeExperimentClient) QueryWorkflow(_ context.Context, _, runID, queryType string, _ ...any) (converter.EncodedValue, error) {
+	if f.queryErr != nil {
+		return nil, f.queryErr
+	}
 	var status any = f.status
 	if queryType == workflows.QueryPerfStatus {
 		status = f.perf
+	} else if queryType == workflows.QueryFactoryStatus {
+		status = f.factory
 	} else if queryType != workflows.QueryExperimentStatus {
 		return nil, serviceerror.NewInvalidArgument(queryType)
 	}
@@ -120,7 +166,7 @@ func TestExperimentStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const id = "exp/homelab/HOME/HOME-2806"
+	const id = "exp/homelab"
 	in, ok := f.lastIn.(workflows.ExperimentInput)
 	if !ok || len(f.started) != 1 || f.started[0] != id || f.lastStartOpts.TaskQueue != "author-runner" || !f.lastStartOpts.WorkflowExecutionErrorWhenAlreadyStarted {
 		t.Fatalf("started %v with %+v", f.started, f.lastStartOpts)
@@ -151,9 +197,9 @@ func TestExperimentStartRefuses(t *testing.T) {
 		dials    bool
 	}{
 		"a running experiment": {client: fakeExperimentClient{runs: 1}, contract: good, args: startArgs(), want: "run already", dials: true},
-		"the same issue": {
-			client:   fakeExperimentClient{fakeRunReader: fakeRunReader{fakeWorkflowStarter: fakeWorkflowStarter{already: map[string]bool{"exp/homelab/HOME/HOME-2806": true}}}},
-			contract: good, args: startArgs(), want: "already started", dials: true,
+		"an experiment that Temporal does not list yet": {
+			client:   fakeExperimentClient{fakeRunReader: fakeRunReader{fakeWorkflowStarter: fakeWorkflowStarter{already: map[string]bool{"exp/homelab": true}}}},
+			contract: good, args: startArgs(), want: "another experiment runs already", dials: true,
 		},
 		"a bad contract":    {contract: strings.Replace(good, "confirm_runs: 3", "confirm_runs: 30", 1), args: startArgs(), want: "do not fit in one turn"},
 		"an unknown field":  {contract: good + "extra: 1\n", args: startArgs(), want: "extra"},
@@ -183,12 +229,13 @@ func TestExperimentStatus(t *testing.T) {
 	if _, err := f.command(t, "", "status", "--issue=HOME-2806"); err == nil {
 		t.Fatal("an unknown experiment has a status")
 	}
-	f.info = &workflowpb.WorkflowExecutionInfo{
-		Execution: &commonpb.WorkflowExecution{RunId: "run-1"}, Status: enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING,
-	}
+	f.info = experimentInfo(t, enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING, "", author.ExperimentRun{IssueKey: "HOME-2806"})
 	out, err := f.command(t, "", "status", "--issue=HOME-2806")
 	if err != nil || !strings.Contains(out, `"status": "Running"`) || !strings.Contains(out, `"trials": 4`) {
 		t.Fatalf("out = %s, err = %v", out, err)
+	}
+	if _, err := f.command(t, "", "status", "--issue=HOME-7"); err == nil || !strings.Contains(err.Error(), "the latest one is of HOME-2806") {
+		t.Fatalf("the status of another issue: %v", err)
 	}
 	if _, err := f.command(t, "", "status", "--issue=2806"); err == nil {
 		t.Fatal("2806 is not an issue key")
@@ -199,14 +246,22 @@ func TestExperimentStop(t *testing.T) {
 	t.Setenv("FACTORY_V2_TEMPORAL_ADDRESS", "temporal:7233")
 	f := &fakeExperimentClient{}
 	args := []string{"stop", "--issue=HOME-2806", "--by=operator", "--reason=enough"}
+	if _, err := f.command(t, "", args...); err == nil || !strings.Contains(err.Error(), "has no experiment") {
+		t.Fatalf("err = %v", err)
+	}
+	f.info = experimentInfo(t, enumspb.WORKFLOW_EXECUTION_STATUS_COMPLETED, "", author.ExperimentRun{IssueKey: "HOME-2806"})
 	if _, err := f.command(t, "", args...); err == nil || !strings.Contains(err.Error(), "does not run") {
 		t.Fatalf("err = %v", err)
 	}
-	f.info = &workflowpb.WorkflowExecutionInfo{}
+	f.info = experimentInfo(t, enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING, "", author.ExperimentRun{IssueKey: "HOME-7"})
+	if _, err := f.command(t, "", args...); err == nil || len(f.stops) != 0 {
+		t.Fatalf("stopped the experiment of another issue: %v", err)
+	}
+	f.info = experimentInfo(t, enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING, "", author.ExperimentRun{IssueKey: "HOME-2806"})
 	if _, err := f.command(t, "", args...); err != nil {
 		t.Fatal(err)
 	}
-	want := workflows.ExperimentStopSignal{RequestedBy: "operator", Reason: "enough"}
+	want := workflows.ExperimentStopSignal{IssueKey: "HOME-2806", RequestedBy: "operator", Reason: "enough"}
 	if len(f.stops) != 2 || f.stops[0] != workflows.SignalExperimentStop || f.stops[1] != want {
 		t.Fatalf("signals = %v", f.stops)
 	}

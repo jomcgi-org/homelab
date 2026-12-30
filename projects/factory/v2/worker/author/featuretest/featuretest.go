@@ -87,6 +87,7 @@ func NewTracker(t testing.TB, feature Issue) *Tracker {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /projects/HOME", tr.project)
 	mux.HandleFunc("GET /projects/HOME/issues", tr.list)
+	mux.HandleFunc("GET /projects/HOME/issues/search", tr.search)
 	mux.HandleFunc("POST /projects/HOME/labels", tr.createLabel)
 	mux.HandleFunc("PUT /projects/HOME/factory-human-gates/{key}", tr.createIssue)
 	mux.HandleFunc("GET /issues/{id}", tr.issue)
@@ -214,6 +215,19 @@ func (tr *Tracker) list(w http.ResponseWriter, r *http.Request) {
 	for id := int64(1); id <= tr.next; id++ {
 		if i := tr.issues[id]; i != nil && i.Column == column {
 			rows = append(rows, tr.row(i))
+		}
+	}
+	reply(w, 200, rows)
+}
+
+// search finds text in the keys of all columns, as itsaplan does.
+func (tr *Tracker) search(w http.ResponseWriter, r *http.Request) {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	rows := []obj{}
+	for id := int64(1); id <= tr.next; id++ {
+		if i := tr.issues[id]; i != nil && strings.Contains(i.Key(), r.URL.Query().Get("q")) {
+			rows = append(rows, tr.ref(i))
 		}
 	}
 	reply(w, 200, rows)

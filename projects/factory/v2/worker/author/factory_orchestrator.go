@@ -1137,6 +1137,26 @@ func (a *AuthorApplyActivities) TransferPortfolioBudget(ctx context.Context, in 
 	return budgetError(err)
 }
 
+// PoolReserveInput asks if the factory pool can give units.
+type PoolReserveInput struct {
+	AmountUnits   uint64 `json:"amount_units"`
+	ReservedUnits uint64 `json:"reserved_units"` // features that this turn started take these
+}
+
+// CheckPoolReserve refuses a move that takes units of a feature that this turn
+// started, because that feature opens its envelope a little later. It is not part
+// of the move: a second attempt of a move that worked would see less units.
+func (a *AuthorApplyActivities) CheckPoolReserve(ctx context.Context, in PoolReserveInput) error {
+	pool, err := a.poolBalance(ctx)
+	if err != nil {
+		return err
+	}
+	if free := pool.AvailableUnits - min(pool.AvailableUnits, in.ReservedUnits); free < in.AmountUnits {
+		return refuse(RefusedBudgetEmpty, "the factory pool has %d free units after the features of this turn, and the move needs %d", free, in.AmountUnits)
+	}
+	return nil
+}
+
 func (a *AuthorApplyActivities) transferBetweenPools(ctx context.Context, in TransferPortfolioBudgetInput) error {
 	id := "portfolio-" + in.RequestKey
 	reason := CutText("Factory orchestrator for "+in.ToKey+": "+oneLine(cmp.Or(in.Reason, "more work")), 512)

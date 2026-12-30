@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -25,41 +26,60 @@ const (
 	perfPath     = featuretest.Pool + "/perf"
 )
 
+// fakeExperiments has one workflow ID for all experiments, as Temporal does.
 type fakeExperiments struct {
 	started []author.ExperimentStart
-	open    map[string]string // the run key of each open run, by issue
-	running int64             // runs of an operator
-	taken   bool
-	lost    bool // the next start works, and its reply is lost
+	latest  *author.ExperimentRun
+	running int64                 // what Temporal lists
+	first   *author.ExperimentRun // starts just before the next start
+	lost    bool                  // the next start works, and its reply is lost
 	stops   []string
 }
 
-func (r *fakeExperiments) StartExperiment(_ context.Context, in author.ExperimentStart) (bool, error) {
-	if r.taken {
-		return false, nil
-	}
-	r.started = append(r.started, in)
-	r.open[in.IssueKey] = in.RunKey
-	if r.lost {
-		r.lost = false
-		return false, errors.New("the reply is lost")
-	}
-	return true, nil
+type fakeDelivery struct {
+	runs    []author.PortfolioRun
+	err     error
+	factory string
 }
 
-func (r *fakeExperiments) StopExperiment(_ context.Context, _, _, issueKey, by, reason string) error {
+func (r *fakeDelivery) OpenRuns(_ context.Context, factoryWorkflowID string) ([]author.PortfolioRun, error) {
+	r.factory = factoryWorkflowID
+	return slices.Clone(r.runs), r.err
+}
+
+func (r *fakeExperiments) StartExperiment(_ context.Context, in author.ExperimentStart) (*author.ExperimentRun, error) {
+	if r.first != nil {
+		r.latest, r.first = r.first, nil
+	}
+	if r.latest != nil && r.latest.RunKey == in.RunKey {
+		return r.latest, nil
+	}
+	if r.latest != nil && r.latest.Open {
+		return nil, nil
+	}
+	r.started = append(r.started, in)
+	r.latest = &author.ExperimentRun{
+		Open: true, RunKey: in.RunKey, IssueKey: in.IssueKey, IssueID: in.IssueID, ContractPath: in.ContractPath, BaselineSHA: in.BaselineSHA,
+	}
+	if r.lost {
+		r.lost = false
+		return nil, errors.New("the reply is lost")
+	}
+	return r.latest, nil
+}
+
+func (r *fakeExperiments) StopExperiment(_ context.Context, _, issueKey, by, reason string) error {
 	r.stops = append(r.stops, issueKey+"|"+by+"|"+reason)
-	delete(r.open, issueKey)
+	r.latest.Open = false
 	return nil
 }
 
-func (r *fakeExperiments) ExperimentRun(_ context.Context, _, _, issueKey string) (bool, string, error) {
-	key, ok := r.open[issueKey]
-	return ok, key, nil
+func (r *fakeExperiments) LatestExperiment(context.Context, string) (*author.ExperimentRun, error) {
+	return r.latest, nil
 }
 
 func (r *fakeExperiments) RunningExperiments(context.Context) (int64, error) {
-	return r.running + int64(len(r.open)), nil
+	return r.running, nil
 }
 
 // parseContract is parsePerfContract of the worker binary.
@@ -80,11 +100,12 @@ type perfWorld struct {
 	*portfolioWorld
 	lab  *experimenttest.Lab
 	exps *fakeExperiments
+	runs *fakeDelivery
 }
 
 func newPerf(t *testing.T) *perfWorld {
-	p := &perfWorld{portfolioWorld: newPortfolio(t), lab: experimenttest.New(t), exps: &fakeExperiments{open: map[string]string{}}}
-	p.Experiments, p.Contracts, p.BaseRepoDir = p.exps, parseContract, p.lab.Dir
+	p := &perfWorld{portfolioWorld: newPortfolio(t), lab: experimenttest.New(t), exps: &fakeExperiments{}, runs: &fakeDelivery{}}
+	p.Experiments, p.Runs, p.Contracts, p.BaseRepoDir = p.exps, p.runs, parseContract, p.lab.Dir
 	p.fund(40 * usd)
 	return p
 }
@@ -198,9 +219,14 @@ func TestPerfGates(t *testing.T) {
 		"free": {want: author.PerfMetrics{Ready: 1}},
 		"an open experiment": {
 			func(p *perfWorld, in *author.PerfInput) {
-				p.exps.open["HOME-7"] = "other"
+				p.exps.latest = &author.ExperimentRun{Open: true, RunKey: "other", IssueKey: "HOME-7"}
 				in.Active = &author.PerfRun{IssueKey: "HOME-7"}
 			}, author.PerfMetrics{Waiting: 1}, "only one experiment runs",
+		},
+		"an experiment that Temporal does not list yet": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				p.exps.latest = &author.ExperimentRun{Open: true, IssueKey: "HOME-7"}
+			}, author.PerfMetrics{Waiting: 1}, "one at a time",
 		},
 		"an experiment of an operator": {
 			func(p *perfWorld, _ *author.PerfInput) { p.exps.running = 1 }, author.PerfMetrics{Waiting: 1}, "one at a time",
@@ -243,7 +269,45 @@ func TestPerfGates(t *testing.T) {
 		"a done issue": {
 			func(p *perfWorld, _ *author.PerfInput) {
 				p.tracker.Edit(featureID, func(i *featuretest.Issue) { i.Column = featuretest.Done })
-			}, author.PerfMetrics{Waiting: 1}, "not in Todo",
+			}, author.PerfMetrics{Ready: 1}, "",
+		},
+		"an issue in Backlog": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				p.tracker.Edit(featureID, func(i *featuretest.Issue) { i.Column = featuretest.Backlog })
+			}, author.PerfMetrics{Ready: 1}, "",
+		},
+		"a canceled issue": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				p.tracker.Edit(featureID, func(i *featuretest.Issue) { i.Column = featuretest.Canceled })
+			}, author.PerfMetrics{Waiting: 1}, "is canceled",
+		},
+		"a done issue with a label of a person": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				p.tracker.Edit(featureID, func(i *featuretest.Issue) {
+					i.Column, i.Labels = featuretest.Done, []int64{featuretest.LabelHuman}
+				})
+			}, author.PerfMetrics{Waiting: 1}, "is held: label human",
+		},
+		"a done issue of a person": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				p.tracker.Edit(featureID, func(i *featuretest.Issue) { i.Column, i.Assignee = featuretest.Done, featuretest.Joe })
+			}, author.PerfMetrics{Waiting: 1}, "is held: assigned to a person",
+		},
+		"an issue of an agent": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				p.tracker.Edit(featureID, func(i *featuretest.Issue) { i.Assignee = featuretest.Bot })
+			}, author.PerfMetrics{Ready: 1}, "",
+		},
+		"a contract without an issue": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				p.lab.Push(map[string]string{experimenttest.ContractPath: strings.Replace(experimenttest.Contract, "HOME-100", "HOME-10", 1)})
+			}, author.PerfMetrics{Waiting: 1}, "the tracker has no HOME-10",
+		},
+		"a done issue at the quota of the lowest priority": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				p.tracker.Edit(featureID, func(i *featuretest.Issue) { i.Column = featuretest.Done })
+				p.quota.used(65)
+			}, author.PerfMetrics{Waiting: 1}, "the limit of this priority is 65%",
 		},
 		"a held issue": {
 			func(p *perfWorld, _ *author.PerfInput) {
@@ -251,18 +315,56 @@ func TestPerfGates(t *testing.T) {
 			}, author.PerfMetrics{Waiting: 1}, "is held",
 		},
 		"a delivery run on the issue": {
-			func(p *perfWorld, _ *author.PerfInput) { p.features.running[featureKey] = true }, author.PerfMetrics{Waiting: 1}, "open delivery run",
+			func(p *perfWorld, _ *author.PerfInput) { p.runs.runs = []author.PortfolioRun{{IssueKey: featureKey}} }, author.PerfMetrics{Waiting: 1}, "open delivery run",
 		},
 		"a feature in the area": {
 			func(p *perfWorld, _ *author.PerfInput) {
 				other := p.tracker.Add(featuretest.Issue{Title: "Other", Description: "area:projects/a/src", Column: featuretest.Doing})
-				p.features.running[other.Key()] = true
+				p.runs.runs = []author.PortfolioRun{{IssueKey: other.Key()}}
 			}, author.PerfMetrics{Waiting: 1}, "projects/a/src",
+		},
+		"the last of many runs in the area, with a done issue": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				for i := range 90 {
+					other := p.tracker.Add(featuretest.Issue{Title: "Other", Description: fmt.Sprintf("area:projects/x%d", i)})
+					p.runs.runs = append(p.runs.runs, author.PortfolioRun{IssueKey: other.Key()})
+				}
+				last := p.tracker.Add(featuretest.Issue{
+					Title: "Last", Description: "area:b area:c area:d area:e area:projects/a/src", Priority: "low", Column: featuretest.Done,
+				})
+				p.runs.runs = append(p.runs.runs, author.PortfolioRun{IssueKey: last.Key()})
+			}, author.PerfMetrics{Waiting: 1}, "projects/a/src",
+		},
+		"a run whose area only the factory orchestrator knows": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				other := p.tracker.Add(featuretest.Issue{Title: "Other"})
+				p.runs.runs = []author.PortfolioRun{{IssueKey: other.Key(), Areas: []string{"projects/a"}}}
+			}, author.PerfMetrics{Waiting: 1}, "works on area:projects/a",
+		},
+		"a run without an area": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				other := p.tracker.Add(featuretest.Issue{Title: "Other"})
+				p.runs.runs = []author.PortfolioRun{{IssueKey: other.Key()}}
+			}, author.PerfMetrics{Waiting: 1}, "names no area",
+		},
+		"a sub-issue without an area next to its feature": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				parent := p.tracker.Add(featuretest.Issue{Title: "Parent"})
+				child := p.tracker.Add(featuretest.Issue{Title: "Child", Parent: parent.ID})
+				p.runs.runs = []author.PortfolioRun{{IssueKey: child.Key()}, {IssueKey: parent.Key(), Areas: []string{"projects/b"}}}
+			}, author.PerfMetrics{Ready: 1}, "",
+		},
+		"no list of the open runs": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				p.runs.err = errors.New("more than 500 delivery runs are open")
+			},
+			author.PerfMetrics{Waiting: 1},
+			"more than 500",
 		},
 		"a feature in another area": {
 			func(p *perfWorld, _ *author.PerfInput) {
 				other := p.tracker.Add(featuretest.Issue{Title: "Other", Description: "area:projects/ab", Column: featuretest.Doing})
-				p.features.running[other.Key()] = true
+				p.runs.runs = []author.PortfolioRun{{IssueKey: other.Key()}}
 			}, author.PerfMetrics{Ready: 1}, "",
 		},
 		"a live peer in the area": {
@@ -320,19 +422,25 @@ func TestStartPerfExperiment(t *testing.T) {
 	if _, err := p.begin(nil); err == nil {
 		t.Fatal("the lost reply is not an error")
 	}
-	// The next attempt finds its own run, although that run closes the gate.
+	first := p.lab.Baseline()
+	// The target area changes, and the contract moves to another area, before the
+	// next attempt. It finds its own run with the baseline and the tree of its start.
+	p.lab.Push(map[string]string{
+		experimenttest.SpeedFile: "90\n", "projects/b/src/speed": "1\n",
+		experimenttest.ContractPath: strings.ReplaceAll(experimenttest.Contract, "projects/a", "projects/b"),
+	})
 	res, err := p.begin(nil)
 	if err != nil || !res.Started || len(p.exps.started) != 1 {
 		t.Fatalf("result = %+v, %v, started = %+v", res, err, p.exps.started)
 	}
 	want := author.ExperimentStart{
 		Binding: "homelab", Project: "HOME", IssueKey: featureKey, IssueID: featureID, Repository: "o/r", BaseRef: "main", ContractPath: experimenttest.ContractPath,
-		BaselineSHA: p.lab.Baseline(), EvaluatorTemplate: "evaluator", BudgetPool: author.PerfPool, PerfWorkflowID: perfWorkflow, RunKey: "run-1",
+		BaselineSHA: first, EvaluatorTemplate: "evaluator", BudgetPool: author.PerfPool, PerfWorkflowID: perfWorkflow, RunKey: "run-1",
 	}
 	if p.exps.started[0] != want {
 		t.Fatalf("start = %+v, want %+v", p.exps.started[0], want)
 	}
-	if run := res.Run; run.BaselineSHA != want.BaselineSHA || run.Tree == "" || run.TargetArea != experimenttest.Area || run.IssueID != featureID {
+	if run := res.Run; run.BaselineSHA != first || run.Tree != p.lab.Tree(first, experimenttest.Area) || run.Tree == p.lab.Tree("main", experimenttest.Area) || run.TargetArea != experimenttest.Area || run.IssueID != featureID {
 		t.Fatalf("run = %+v", run)
 	}
 	_, err = p.begin(func(in *author.StartPerfExperimentInput) { in.RunKey = "run-2" })
@@ -343,9 +451,20 @@ func TestStartPerfExperiment(t *testing.T) {
 	refused(t, err, author.RefusedIntent)
 	_, err = p.begin(func(in *author.StartPerfExperimentInput) { in.PerfWorkflowID = "" })
 	refused(t, err, author.RefusedIntent)
-	p.exps.taken = true
+	p.exps.first = &author.ExperimentRun{Open: true, IssueKey: "HOME-7"}
 	if res, err := p.begin(nil); err != nil || res.Started {
-		t.Fatalf("a run of another has the issue: %+v, %v", res, err)
+		t.Fatalf("an operator was first: %+v, %v", res, err)
+	}
+
+	// Another attempt of the same start was first, on an older commit.
+	p = newPerf(t)
+	first = p.lab.Baseline()
+	p.lab.Push(map[string]string{experimenttest.SpeedFile: "90\n"})
+	p.exps.first = &author.ExperimentRun{
+		Open: true, RunKey: "run-1", IssueKey: featureKey, IssueID: featureID, ContractPath: experimenttest.ContractPath, BaselineSHA: first,
+	}
+	if res, err := p.begin(nil); err != nil || !res.Started || res.Run.BaselineSHA != first || res.Run.Tree != p.lab.Tree(first, experimenttest.Area) {
+		t.Fatalf("result = %+v, %v", res, err)
 	}
 }
 
@@ -355,7 +474,11 @@ func TestStopPerfExperiment(t *testing.T) {
 	if done, err := p.StopPerfExperiment(t.Context(), in); done || err != nil {
 		t.Fatalf("no open run: %t, %v", done, err)
 	}
-	p.exps.open[featureKey] = "run-1"
+	p.exps.latest = &author.ExperimentRun{Open: true, IssueKey: "HOME-7"}
+	if done, err := p.StopPerfExperiment(t.Context(), in); done || err != nil {
+		t.Fatalf("the run of another issue: %t, %v", done, err)
+	}
+	p.exps.latest = &author.ExperimentRun{Open: true, RunKey: "run-1", IssueKey: featureKey}
 	p.tracker.Edit(featureID, func(i *featuretest.Issue) { i.Labels = []int64{featuretest.LabelHold} })
 	_, err := p.StopPerfExperiment(t.Context(), in)
 	refused(t, err, author.RefusedIntent)
@@ -372,7 +495,7 @@ func TestStagePerf(t *testing.T) {
 	in.Targets = []author.PerfTarget{p.target("plateau")}
 	in.Targets[0].Rerun = true
 	res, err := p.StagePerf(t.Context(), in)
-	if err != nil || res.State != p.inspect(in) || res.State.BaseSHA != p.lab.Baseline() {
+	if err != nil || !reflect.DeepEqual(res.State, p.inspect(in)) || res.State.BaseSHA != p.lab.Baseline() {
 		t.Fatalf("state = %+v, %v", res.State, err)
 	}
 	if m := res.State.Metrics; m.Contracts != 1 || m.PoolAvailable != 40*usd || m.QuotaPercent != 10 || !m.PeersLive {
@@ -411,6 +534,32 @@ func TestStagePerf(t *testing.T) {
 	in.TurnID = ""
 	_, err = p.StagePerf(t.Context(), in)
 	refused(t, err, author.RefusedTurn)
+}
+
+// The snapshot says why nothing can start, and which targets have no contract.
+func TestPerfSnapshotOfWhatIsMissing(t *testing.T) {
+	p := newPerf(t)
+	in := p.input()
+	in.TurnID, in.FactoryWorkflowID = "turn", "factory-orchestrator/homelab"
+	gone := p.target("operator_stop")
+	gone.ContractPath = "projects/old/experiment.yaml"
+	in.Targets = []author.PerfTarget{gone, p.target("budget")}
+	p.runs.err = errors.New("no visibility")
+	res, err := p.StagePerf(t.Context(), in)
+	if err != nil || !strings.Contains(res.State.Blind, "no visibility") || !slices.Equal(res.State.Gone, []string{gone.ContractPath}) || p.runs.factory != in.FactoryWorkflowID {
+		t.Fatalf("state = %+v, %v", res.State, err)
+	}
+	if prompt := string(p.artifacts.Inputs["turn/prompt.md"]); !strings.Contains(prompt, "nothing can start: the list of the open runs failed: no visibility") {
+		t.Fatalf("the prompt does not say why:\n%s", prompt)
+	}
+}
+
+func TestCheckPoolReserve(t *testing.T) {
+	p := newPortfolio(t)
+	if err := p.CheckPoolReserve(t.Context(), author.PoolReserveInput{AmountUnits: 70 * usd, ReservedUnits: 30 * usd}); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, p.CheckPoolReserve(t.Context(), author.PoolReserveInput{AmountUnits: 71 * usd, ReservedUnits: 30 * usd}), author.RefusedBudgetEmpty)
 }
 
 // The digest is the same until the contracts that can start change.

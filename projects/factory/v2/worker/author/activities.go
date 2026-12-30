@@ -50,7 +50,8 @@ type AuthorApplyActivities struct {
 	Quota     QuotaReader     // the provider windows of factory-broker (VAL-4)
 	Peers     PeerLister      // nil without a session-mesh client
 	Outcomes  *OutcomeMetrics // nil counts nothing
-	// Experiments and Contracts are what the perf orchestrator needs.
+	// Runs, Experiments and Contracts are what the perf orchestrator needs.
+	Runs        RunLister
 	Experiments ExperimentRunner
 	Contracts   func(raw []byte) (PerfContract, error)
 	Tokens      TokenSource

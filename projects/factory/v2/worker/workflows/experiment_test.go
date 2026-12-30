@@ -500,6 +500,13 @@ func TestExperimentStopConditions(t *testing.T) {
 				}
 			}
 		}, workflows.ExperimentStopped, 2, 80},
+		"a stop of another issue": {nil, func(x *expWorld) {
+			x.onStart = func(name string, nth, _ int) {
+				if name == "RunTrial" && nth == 1 {
+					x.env.SignalWorkflow(workflows.SignalExperimentStop, workflows.ExperimentStopSignal{IssueKey: "HOME-7", RequestedBy: "jomcgi"})
+				}
+			}
+		}, workflows.ExperimentPlateau, 4, 100},
 		"operator in the baseline": {nil, func(x *expWorld) {
 			x.onStart = func(name string, _, _ int) {
 				if name == "AllocateExperimentBudget" {

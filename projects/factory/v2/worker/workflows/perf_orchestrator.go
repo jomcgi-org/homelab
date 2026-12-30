@@ -31,6 +31,7 @@ const (
 	defaultPerfHeartbeat = 60 * time.Minute
 	defaultPerfEvaluator = "evaluator-v2-r2"
 	maxPerfTargets       = 24
+	perfStateReserve     = 1500 // the most that one more target and one decision add to the state
 	perfCooldown         = 24 * time.Hour
 	maxPerfCooldown      = 7 * 24 * time.Hour
 	perfAfterExperiment  = 2 * time.Minute // Temporal then shows the run as closed
@@ -241,7 +242,10 @@ func (p *perfRun) ended(outcome, baselineSHA string) {
 		t.Plateaus = 0
 	}
 	if len(s.Targets) >= maxPerfTargets {
-		s.Targets = slices.Delete(s.Targets, 0, 1)
+		// A target with a contract stays: it can have a stop or a plateau.
+		if at := slices.IndexFunc(s.Targets, func(o author.PerfTarget) bool { return o.Gone }); at >= 0 {
+			s.Targets = slices.Delete(s.Targets, at, at+1)
+		}
 	}
 	s.Targets = append(s.Targets, t)
 }
@@ -345,23 +349,46 @@ func (p *perfRun) run() (PerfOrchestratorResult, error) {
 	}
 }
 
-// trim keeps the state inside one payload. The oldest runs go first, because their
-// targets had the most time to change.
+func perfStateSize(s PerfOrchestratorInput) int {
+	raw, _ := json.Marshal(s)
+	return len(raw)
+}
+
+// trim keeps the state inside one payload. Targets without a contract go first,
+// and then the older half of the notes. A target with a contract always stays,
+// because it can have a stop, a plateau or a cooldown: see room.
 func (p *perfRun) trim() {
 	s := &p.state
-	for len(s.Targets) > 0 {
-		if raw, _ := json.Marshal(s); len(raw) <= maxFactoryState {
+	for perfStateSize(*s) > maxFactoryState {
+		if at := slices.IndexFunc(s.Targets, func(t author.PerfTarget) bool { return t.Gone }); at >= 0 {
+			s.Targets = slices.Delete(s.Targets, at, at+1)
+			continue
+		}
+		if s.Notes == "" {
 			return
 		}
-		s.Targets = slices.Delete(s.Targets, 0, 1)
+		s.Notes = strings.ToValidUTF8(s.Notes[(len(s.Notes)+1)/2:], "")
 	}
+}
+
+// room reports whether the state can take one more target after a trim. Without
+// room nothing starts, so the state never grows over the limit.
+func (p *perfRun) room() error {
+	s := p.state
+	s.Notes, s.LastDecision = "", ""
+	s.Targets = slices.DeleteFunc(slices.Clone(s.Targets), func(t author.PerfTarget) bool { return t.Gone })
+	if size := perfStateSize(s); size+perfStateReserve > maxFactoryState {
+		return fmt.Errorf("the state of %d contracts has %d bytes, and it has no room for one more run", len(s.Targets), size)
+	}
+	return nil
 }
 
 func (p *perfRun) input() author.PerfInput {
 	p.trim()
 	s := &p.state
 	return author.PerfInput{
-		Binding: s.Binding, Project: s.Project, Repository: s.Repository, BaseRef: s.BaseRef, Active: s.Active, Targets: s.Targets, Notes: s.Notes,
+		FactoryWorkflowID: s.FactoryWorkflowID,
+		Binding:           s.Binding, Project: s.Project, Repository: s.Repository, BaseRef: s.BaseRef, Active: s.Active, Targets: s.Targets, Notes: s.Notes,
 	}
 }
 
@@ -373,6 +400,9 @@ func (p *perfRun) wake() error {
 		return err
 	}
 	s.Metrics = st.Metrics
+	for i := range s.Targets {
+		s.Targets[i].Gone = slices.Contains(st.Gone, s.Targets[i].ContractPath)
+	}
 	p.drain() // the end of the experiment can be here already
 	if p.stopped {
 		return nil
@@ -383,11 +413,17 @@ func (p *perfRun) wake() error {
 		s.Due = true
 		return nil
 	}
-	now := workflow.Now(p.ctx)
+	now, room := workflow.Now(p.ctx), p.room()
 	switch {
 	case s.Steered:
 	case s.Active != nil:
 		s.LastDecision = s.Active.IssueKey + " runs."
+		return nil
+	case room != nil:
+		s.LastDecision = "No contract can start: " + room.Error() + "."
+		return nil
+	case st.Blind != "":
+		s.LastDecision = author.CutText("No contract can start, because the busy areas are not known: "+st.Blind+".", 500)
 		return nil
 	case st.Metrics.Ready+st.Metrics.Short == 0:
 		s.LastDecision = "No contract can start."
@@ -415,10 +451,10 @@ func (p *perfRun) turn() error {
 	s := &p.state
 	s.TurnSequence++
 	ref := author.PerfTurnRef{TurnID: PerfTurnID(s.Project, s.RunID, s.TurnSequence), WorkflowID: p.workflowID}
+	in := p.input() // it can cut the notes
 	revision, notes := s.Revision, s.Notes
 	cli, model := orchestratorCLI(s.OrchestratorCLI, s.OrchestratorModel)
 	pool := cmp.Or(s.OrchestratorPool, "orchestrator-v2")
-	in := p.input()
 	if s.Failures > 1 {
 		// The session of the actor can be the cause of the failures.
 		releaseResidentActor(p.ctx, p.runner, &s.Resident, "failed")
@@ -463,6 +499,10 @@ func (p *perfRun) turn() error {
 		}
 		return err
 	}
+	p.drain() // a stop can arrive during the read
+	if p.stopped {
+		return nil
+	}
 	if s.Revision != revision {
 		// The operator steered the turn after its start. Run it again with that.
 		s.Due = true
@@ -478,10 +518,12 @@ func (p *perfRun) turn() error {
 
 // applyIntents applies the intents in order, and reports whether all of them
 // passed. A refusal stops only its own intent, and the next turn gets the reason.
+// A stop that arrived before an intent also stops that intent.
 func (p *perfRun) applyIntents(turn author.ReadPerfIntentsResult) bool {
 	s := &p.state
 	applied := 0
 	for _, in := range turn.Intents {
+		p.drain()
 		if p.stopped || p.ctx.Err() != nil {
 			return false
 		}
@@ -515,6 +557,9 @@ func (p *perfRun) start(in author.PerfIntent) error {
 	if s.Active != nil {
 		return fmt.Errorf("%s runs, and only one experiment runs at a time", s.Active.IssueKey)
 	}
+	if err := p.room(); err != nil {
+		return err
+	}
 	var res author.StartPerfExperimentResult
 	if err := p.do(p.apply.StartPerfExperiment, author.StartPerfExperimentInput{
 		PerfInput: p.input(), ContractPath: in.ContractPath, EvaluatorTemplate: s.EvaluatorTemplate, PerfWorkflowID: p.workflowID, RunKey: p.request("exp"),
@@ -522,7 +567,7 @@ func (p *perfRun) start(in author.PerfIntent) error {
 		return err
 	}
 	if !res.Started {
-		return errors.New("another run has the issue of the contract")
+		return errors.New("another experiment was first")
 	}
 	s.Active = &res.Run
 	return nil
