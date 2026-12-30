@@ -1698,20 +1698,14 @@ def test_v2_remote_exec_reaches_only_the_allowed_runners() -> None:
     def remote_exec(cfg: dict[str, Any]) -> dict[str, Any]:
         return {k: v for k, v in cfg.items() if k.startswith("remoteExec")}
 
-    # Chart default and current deploy values keep the Bazel session server closed
-    # until the published chart version carries v2.remoteExec.
-    for use_deploy in (False, True):
-        args = ("v2.enabled=true",) if use_deploy else ("v2.enabled=true", "broker.enabled=true")
-        off = _render(*args, use_deploy=use_deploy)
-        for role, cfg in _worker_configs(off).items():
-            assert remote_exec(cfg) == {}, (use_deploy, role)
+    # Chart default keeps the Bazel session server closed.
+    off = _render("v2.enabled=true", "broker.enabled=true", use_deploy=False)
+    for role, cfg in _worker_configs(off).items():
+        assert remote_exec(cfg) == {}, role
 
-    allowed = (
-        "v2.remoteExec.enabled=true",
-        "v2.remoteExec.allowedAtespaces={factory-r-homelab,factory-r-homelab-review,factory-r-homelab-orchestrator,factory-r-homelab-factory-orchestrator}",
-    )
+    # Homelab deploy enables remoteExec for author-runner and reviewer-runner only;
     # intsec-runner and the apply roles never get it.
-    for role, cfg in _worker_configs(_render("v2.enabled=true", *allowed)).items():
+    for role, cfg in _worker_configs(_render("v2.enabled=true")).items():
         if role not in ("author-runner", "reviewer-runner"):
             assert remote_exec(cfg) == {}, role
             continue
@@ -1728,9 +1722,7 @@ def test_v2_remote_exec_reaches_only_the_allowed_runners() -> None:
             ],
         }, role
 
-    custom = _worker_configs(
-        _render("v2.enabled=true", *allowed, "clusterDomain=homelab.local")
-    )
+    custom = _worker_configs(_render("v2.enabled=true", "clusterDomain=homelab.local"))
     assert (
         custom["author-runner"]["remoteExecActorHost"]
         == "factory-bazel-remote-ate-ci-runner.ate-system.svc.homelab.local"
