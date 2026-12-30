@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +48,7 @@ func TestACodeRunSendsOnlyTheScriptAndTheTokenOfNow(t *testing.T) {
 			t.Fatal(err)
 		}
 		out, err := client.RunCode(t.Context(), `print(1 < 2 && "é")`, nil)
-		if err != nil || out != (CodeRunResult{Output: "42\n", Truncated: true}) {
+		if err != nil || !reflect.DeepEqual(out, CodeRunResult{Output: "42\n", Truncated: true}) {
 			t.Fatalf("%+v, %v", out, err)
 		}
 		if auth[i] != "POST /eval Bearer "+token || bodies[i] != `{"script":"print(1 < 2 && \"é\")"}`+"\n" {
@@ -91,7 +93,7 @@ func TestAFailedCodeRunShowsNoTokenAndNoAddress(t *testing.T) {
 			c.change(client)
 		}
 		out, err := client.RunCode(t.Context(), "print(1)", nil)
-		if err == nil || err.Error() != c.want || out != (CodeRunResult{}) {
+		if err == nil || err.Error() != c.want || !reflect.DeepEqual(out, CodeRunResult{}) {
 			t.Errorf("%s: %+v, %v, want %s", name, out, err, c.want)
 		}
 	}
@@ -150,7 +152,7 @@ func TestATurnRunsAtMostThreeScripts(t *testing.T) {
 	if !strings.Contains(codeRunTool.Description, "ATTACHMENTS") || !strings.Contains(codeRunTool.Description, "QuickJS") || !strings.Contains(codeRunTool.Description, "no Node.js or Web APIs") {
 		t.Errorf("code_run description missing QuickJS boundary: %q", codeRunTool.Description)
 	}
-	if !strings.Contains(string(codeRunTool.Parameters), "uncaught error drops prior output") {
+	if !strings.Contains(string(codeRunTool.Parameters), "uncaught error drops prior output and pictures") {
 		t.Errorf("code_run parameters missing error output note: %s", codeRunTool.Parameters)
 	}
 	if got, want := sent[2].result(t, 5), `{"output":"42\n","truncated":false,"note":"`+codeRunNote+`"}`; got != want {
@@ -351,5 +353,92 @@ func TestCodeRunWebPDimensions(t *testing.T) {
 		if w != 7 || h != 3 {
 			t.Errorf("%q size %dx%d", header[:4], w, h)
 		}
+	}
+}
+
+// drawByKind is a renderer whose errors depend on the kind.
+type drawByKind struct {
+	png    []byte
+	errs   map[string]error
+	called []string
+}
+
+func (r *drawByKind) Render(_ context.Context, kind string, _ []byte) ([]byte, error) {
+	r.called = append(r.called, kind)
+	return r.png, r.errs[kind]
+}
+
+// The bridge draws what a script emits, and tells the model about each picture.
+// invariant: HOME-2799-5
+// invariant: HOME-2832-1
+func TestACodeRunAttachesWhatItsScriptEmits(t *testing.T) {
+	artifacts := []evalapi.Artifact{{Kind: "svg", Source: "<svg>heron</svg>"}, {Kind: "table", Source: "heron"}, {Kind: "../heron", Source: "x"}, {Kind: "mermaid", Source: "heron"}}
+	body, _ := json.Marshal(map[string]any{"output": "drawn\n", "truncated": false, "artifacts": artifacts})
+	client, _ := evalClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) })
+	const script = "emit('svg', heron)"
+	call := callsTools("", [2]string{"code_run", scriptArgs(script)})
+
+	f, rep, mem := newTools(t), &fakeReplies{}, &fakeMemory{}
+	r := &drawByKind{png: pngOf(t, 40, 30), errs: map[string]error{"table": ErrRenderRefused}}
+	f.b.Render, f.b.Replies, f.b.Memory, f.b.Config.OpenRouter.CodeRun = r, rep, mem, client
+	sent := f.turn(t, openA, loads("code"), call, says("Look."))
+	picture := func(kind string, n int) string {
+		return fmt.Sprintf(`{"ok":true,"kind":%q,"filename":"%s-%d.png","width_px":40,"height_px":30,"bytes":%d,"note":%q}`, kind, kind, n, len(r.png), renderImageNote)
+	}
+	want := `{"output":"drawn\n","truncated":false,"artifacts":[` + picture("svg", 1) + "," +
+		toolResult(renderRefusal{Kind: "table", Reason: "refused", Message: renderAdvice["table"]}) +
+		`,{"ok":false,"kind":"unknown","reason":"bad_source","message":"The picture has an unknown kind or no usable source."},` +
+		picture("mermaid", 2) + `],"note":"` + codeRunNote + `"}`
+	if got := sent[2].result(t, 5); got != want {
+		t.Errorf("result %s\nwant %s", got, want)
+	}
+	if strings.Join(r.called, " ") != "svg table mermaid" {
+		t.Errorf("rendered %q", r.called)
+	}
+	if len(rep.sent) != 1 || len(rep.sent[0].Files) != 2 || rep.sent[0].Files[1].Name != "mermaid-2.png" {
+		t.Errorf("replies %+v", rep.sent)
+	}
+	if len(mem.retained) != 1 || !strings.HasSuffix(mem.retained[0], "[image: svg-1.png]\n  [image: mermaid-2.png]") {
+		t.Errorf("memory %q", mem.retained)
+	}
+	if strings.Contains(f.log.String(), "heron") {
+		t.Errorf("log %s", f.log)
+	}
+
+	// The pictures of all runs and of render_image share the limit of one answer.
+	artifacts = []evalapi.Artifact{{Kind: "svg", Source: "a"}, {Kind: "svg", Source: "b"}, {Kind: "svg", Source: "c"}}
+	body, _ = json.Marshal(map[string]any{"artifacts": artifacts})
+	r.called = nil
+	sent = f.turn(t, openA, loads("code"), callsTools("", [2]string{"render_image", renderArgs("mermaid", "x")}, [2]string{"code_run", scriptArgs(script)}, [2]string{"code_run", scriptArgs(script)}), says("Look."))
+	if got := sent[2].result(t, 7); strings.Count(got, `"reason":"limit"`) != 3 || len(r.called) != 4 || len(rep.sent[1].Files) != 4 {
+		t.Errorf("%s after %d renders, %d files", got, len(r.called), len(rep.sent[1].Files))
+	}
+
+	// A renderer that gives no answer is asked once, and no renderer is no crash.
+	for _, down := range []Renderer{&drawByKind{errs: map[string]error{"svg": ErrRenderTimeout}}, nil} {
+		f.b.Render = down
+		sent = f.turn(t, openA, loads("code"), call, says("done"))
+		got := sent[2].result(t, 5)
+		if d, ok := down.(*drawByKind); ok && (len(d.called) != 1 || strings.Count(got, `"reason":"timeout"`) != 3) {
+			t.Errorf("a slow renderer: %s after %d calls", got, len(d.called))
+		} else if !ok && strings.Count(got, `"reason":"unavailable"`) != 3 {
+			t.Errorf("no renderer: %s", got)
+		}
+		if last := rep.sent[len(rep.sent)-1]; len(last.Files) != 0 {
+			t.Errorf("files %+v", last.Files)
+		}
+	}
+}
+
+// The largest answer of factory-run fits, also when JSON escapes each byte.
+func TestTheLargestCodeRunAnswerFits(t *testing.T) {
+	body, _ := json.Marshal(CodeRunResult{
+		Output:    strings.Repeat("\x01", maxCodeRunOutput),
+		Artifacts: []evalapi.Artifact{{Kind: "svg", Source: strings.Repeat("\x01", evalapi.MaxArtifactBytes)}},
+	})
+	client, _ := evalClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) })
+	out, err := client.RunCode(t.Context(), "1", nil)
+	if err != nil || len(out.Artifacts) != 1 || len(out.Artifacts[0].Source) != evalapi.MaxArtifactBytes {
+		t.Errorf("%d bytes: %v", len(body), err)
 	}
 }

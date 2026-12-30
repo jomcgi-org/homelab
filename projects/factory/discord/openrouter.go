@@ -29,7 +29,7 @@ import (
 //	bridge <- answer, tokens and cost <-
 //
 // The bridge gives each turn its tools (Bridge.turnTools, openrouter_tools.go):
-// memory, message history, reminders, web search, web_fetch, pdf_read, render_check,
+// memory, message history, reminders, web search, web_fetch, pdf_read, render_image,
 // image_generate, research, code_run, the peer tools and the tools of live apps.
 // The model starts with a few of them and loads the others with tools_enable
 // (tool_packs.go).
@@ -337,8 +337,8 @@ func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, e
 	}
 	ctx = withToolTurn(ctx, toolTurn{})
 	// The tools have the collector of this turn, and no call inside them gets it.
-	generated := generatedImagesOf(ctx)
-	ctx = withGeneratedImages(ctx, nil)
+	pictures := replyImagesOf(ctx)
+	ctx = withReplyImages(ctx, nil)
 	timeout := a.Timeout
 	if timeout <= 0 {
 		timeout = openRouterTimeout
@@ -349,7 +349,7 @@ func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, e
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	answer, err := a.converse(ctx, a.Config, prompt, tools, images...)
-	if errors.Is(err, errNoAnswer) && generated.any() {
+	if errors.Is(err, errNoAnswer) && pictures.any() {
 		return "", nil // The picture is the answer.
 	}
 	return answer, err

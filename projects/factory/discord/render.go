@@ -44,11 +44,11 @@ const imageMark = "\x00"
 const svgMark = "\x02"
 
 // The texts that take the place of an SVG. Discord shows no SVG, and the
-// bridge draws none.
+// bridge draws none of an answer. render_image draws one (render_tool.go).
 const (
 	svgMemo = "[svg omitted]"
 	svgNote = "-# SVG omitted"
-	svgOnly = "I cannot draw SVGs — ask for a Mermaid diagram or a Vega-Lite chart instead."
+	svgOnly = "I wrote an SVG as text, which Discord cannot show. Ask me to draw it as a picture."
 )
 
 var (
@@ -495,7 +495,7 @@ var (
 	ErrRenderTimeout = errors.New("discord: renderer timed out")
 	// ErrRenderSpecTimeout is HTTP 504 from the renderer for one spec's deadline:
 	// it wraps ErrRenderRefused so Visuals still tries later pictures, and
-	// ErrRenderTimeout so render_check reports a timeout.
+	// ErrRenderTimeout so the drawing tools report a timeout.
 	ErrRenderSpecTimeout = fmt.Errorf("%w: %w", ErrRenderRefused, ErrRenderTimeout)
 	// errRenderDown is a renderer that gave no answer.
 	errRenderDown = errors.New("discord: no response from the renderer")

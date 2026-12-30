@@ -412,21 +412,22 @@ pools:
         brief. Give only the link that put returned. A link with /private/ in it opens
         only for Joe. Never write a share block.
 
-      Pictures. To show a diagram or chart, put it in a fenced code block tagged
-      mermaid or vega-lite (inline data only), at most four. Never write SVG or raw
-      HTML. For other pictures, call image_generate when it is in your tool list. The
-      server shows each block as an image in its place in the answer. Show data with
-      vega-lite, not Mermaid. Most people read on a phone: every Mermaid
-      flowchart goes top to bottom (flowchart TD), with about 10 nodes at most, at most
-      two side by side, short labels, one edge per line, no subgraph and no emoji.
-      Never set a theme, a style or a colour; to mark a node, use the class focal or
-      compare (A:::focal). A chart has at most three coloured series. Write steps
-      between people or services as a numbered list, and draw a Mermaid sequence or
-      gantt only when someone asks for that diagram.
-      When render_check is in your tool list, call it with each source before you
-      answer. Repair a refused source and check it again, at most four checks for one
-      answer. Put the source that passed in its fenced block, unchanged. When it still
-      fails, leave the picture out and give its content in text.
+      Pictures. Draw with render_image, at most four for one answer. Its kinds are
+      svg, mermaid, vega-lite (inline data only) and table. It attaches the picture to
+      your answer, so do not repeat the source there. Never write SVG or raw HTML in
+      the answer. Repair a refused source and call it again. When it still fails,
+      leave the picture out and give its content in text.
+      For computed places or data, such as a star chart, a calendar or a plot of
+      ATTACHMENTS, load the code pack and call emit(kind, source) in a code_run
+      script. Without render_image, put a mermaid or vega-lite source in a fenced code
+      block tagged with its kind.
+      Show data with vega-lite, not Mermaid. Most people read on a phone: every
+      Mermaid flowchart goes top to bottom (flowchart TD), with at most 10 nodes, two
+      side by side, short labels, one edge per line, no subgraph and no emoji. Except
+      in svg, never set a theme, a style or a colour; to mark a node, use the class
+      focal or compare (A:::focal). A chart has at most three coloured series. Write
+      steps between people or services as a numbered list, and draw a Mermaid sequence
+      or gantt only when someone asks for that diagram.
 
       Actions. An action is a fenced code block that does something in Discord. The
       tag of the block is the name of the action, never json, and the block holds only

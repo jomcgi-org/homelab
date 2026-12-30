@@ -16,11 +16,11 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 )
 
-// image_generate lets a turn make one picture with an image model:
+// image_generate lets a turn make one picture with a paid image model. It is on only
+// with imageGen.model in the policy; render_image draws without cost (render_tool.go).
 //
 //	model -> image_generate(prompt) -> GenerateImage -> OpenRouter /images -> bytes
-//	  model <- file name                 bytes -> generatedImages of the turn
-//	Bridge.Turn: answer + generatedImages -> one Discord message
+//	  model <- file name                 bytes -> replyImages of the turn (reply_images.go)
 //
 // The request holds the prompt that the model wrote, and nothing that the bridge
 // adds. The model gets no bytes, and a turn that fails posts no picture. No log
@@ -208,55 +208,13 @@ func (r *turnRecord) imageCost(dollars float64) {
 	r.sumUsage()
 }
 
-// generatedImages collects the pictures of one turn until Bridge.Turn posts them.
-// The tools of a turn run one after the other, so it has no lock.
-type generatedImages struct{ files []File }
-
-type generatedImagesKey struct{}
-
-// withGeneratedImages lets the OpenRouter turn of ctx make pictures. A nil g takes
-// that away from a call inside an outer turn.
-func withGeneratedImages(ctx context.Context, g *generatedImages) context.Context {
-	return context.WithValue(ctx, generatedImagesKey{}, g)
-}
-
-func generatedImagesOf(ctx context.Context) *generatedImages {
-	g, _ := ctx.Value(generatedImagesKey{}).(*generatedImages)
-	return g
-}
-
-func (g *generatedImages) any() bool { return g != nil && len(g.files) > 0 }
-
-func (g *generatedImages) add(img GeneratedImage) (name string) {
-	name = fmt.Sprintf("generated-%d.%s", len(g.files)+1, img.Extension)
-	g.files = append(g.files, File{Name: name, Data: img.Data})
-	return name
-}
-
-// place puts the pictures after the text, the memo and the files of Visuals. The
-// memo names each picture and holds no prompt.
-func (g *generatedImages) place(text, memo string, files []File) (string, string, []File) {
-	if !g.any() {
-		return text, memo, files
-	}
-	if text == svgOnly {
-		text = svgNote // There is a picture after all.
-	}
-	text += "\n\n"
-	for _, f := range g.files {
-		text += imageMark
-		memo += "\n[image: " + f.Name + "]"
-	}
-	return strings.TrimSpace(text), strings.TrimSpace(memo), append(files, g.files...)
-}
-
 // addImageTool lets a turn make a picture for its answer. Only Bridge.Turn gives an
 // OpenRouter turn a collector, so a research run, a gloves-off turn and the turn that
 // answers a peer ask never get the tool.
 // invariant: HOME-2791-2
 // invariant: HOME-2832-1
 func (b *Bridge) addImageTool(ctx context.Context, t *turnTools, turn toolTurn) {
-	images := generatedImagesOf(ctx)
+	images := replyImagesOf(ctx)
 	if c := b.Config.OpenRouter; c == nil || c.ImageGen == nil || b.ImageGen == nil || images == nil ||
 		turn.guildID == "" || turn.channelID == "" || turn.authorID == "" {
 		return
@@ -266,7 +224,7 @@ func (b *Bridge) addImageTool(ctx context.Context, t *turnTools, turn toolTurn) 
 	ratios, _ := json.Marshal(imageAspectRatios)
 	t.addWithin(imageGenTimeout, "image_generate",
 		fmt.Sprintf("Make a picture with an image model, such as a drawing, a cartoon or a meme. It is attached to your answer. "+
-			"Use it only when the author asks for a picture; for a chart or a diagram, use a vega-lite or mermaid block. "+
+			"Use it only when the author asks for a picture; for a chart or a diagram, use render_image. "+
 			"The prompt goes to an outside image model: describe the scene in general words. Never put text of a private channel, a memory or a note, "+
 			"the real name or ID of a member, or other personal data in it. At most %d picture for each answer.", maxTurnImageGens),
 		json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{`+
@@ -291,6 +249,9 @@ func (b *Bridge) addImageTool(ctx context.Context, t *turnTools, turn toolTurn) 
 			if b.operatorChannel(ctx, turn.guildID, turn.channelID) {
 				return nil, &toolError{"operator_channel", "Pictures are off in this channel."}
 			}
+			if images.full() {
+				return nil, &toolError{"limit", fmt.Sprintf("Not run: the answer has %d pictures already, which is the limit.", maxImages)}
+			}
 			if used.Add(1) > maxTurnImageGens {
 				return nil, &toolError{"limit", fmt.Sprintf("Not run: at most %d call of image_generate for each answer. Answer with what you have.", maxTurnImageGens)}
 			}
@@ -301,7 +262,7 @@ func (b *Bridge) addImageTool(ctx context.Context, t *turnTools, turn toolTurn) 
 			if err != nil {
 				return nil, err
 			}
-			name := images.add(img)
+			name := images.add("generated", img.Extension, img.Data)
 			log.InfoContext(ctx, "image generated", "type", img.Extension, "bytes", len(img.Data))
 			return struct {
 				Generated bool   `json:"generated"`
