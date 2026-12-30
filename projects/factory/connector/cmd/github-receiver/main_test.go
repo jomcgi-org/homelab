@@ -385,3 +385,54 @@ func TestStatusLookupFailureIsLogged(t *testing.T) {
 		t.Fatalf("log does not name the delivery and the error: %q", logged.String())
 	}
 }
+
+// A merge group names the number of its PR, and the stored event of that PR has
+// its work item.
+func TestAMergeGroupWakesTheWorkItemOfItsPR(t *testing.T) {
+	owner, err := sql.Open("postgres", pgtest.NewDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	db := pgtest.AsRole(t, owner, "factory_webhook")
+	const head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	for i, pr := range []struct {
+		number, from int
+		branch       string
+	}{{12, 9, "factory/home-100"}, {13, 9, "t3/work"}, {14, 8, "factory/home-200"}} {
+		var p payload
+		if err := json.Unmarshal([]byte(fmt.Sprintf(`{"repository":{"id":9},"pull_request":{"number":%d,"state":"open",
+			"head":{"sha":%q,"ref":%q,"repo":{"id":%d}},"base":{"ref":"main"},"updated_at":"2026-12-23T02:00:00Z"}}`, pr.number, head, pr.branch, pr.from)), &p); err != nil {
+			t.Fatal(err)
+		}
+		f, ok := project("pull_request", p)
+		if !ok {
+			t.Fatal("the event is refused")
+		}
+		if err := store(db)(t.Context(), source, fmt.Sprintf("00000000-0000-0000-0000-%012d", i), 9, "pull_request", f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for number, want := range map[int]string{12: "wi/homelab/HOME/HOME-100", 13: "", 14: "", 15: ""} {
+		fake := &fakeSignalStarter{}
+		bridge := newBridge(fake, "", nil)
+		bridge.workItem = workItemOfPR(db)
+		var p payload
+		p.Repository.ID, p.Action, p.Group.Head = 9, "destroyed", head
+		p.Group.HeadRef = fmt.Sprintf("refs/heads/gh-readonly-queue/main/pr-%d-%s", number, head)
+		bridge.notify(t.Context(), "merge_group", "delivery", p)
+		bridge.Close()
+		got := ""
+		if len(fake.items) > 0 {
+			got = fake.items[0].WorkflowID
+		}
+		if got != want || len(fake.items) > 1 {
+			t.Errorf("the group of PR %d signals %+v, want %q", number, fake.items, want)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := workItemOfPR(db)(ctx, 9, 12); err == nil {
+		t.Error("a failed lookup looks like a PR without a work item")
+	}
+}

@@ -46,8 +46,17 @@ var (
 )
 
 type (
-	ref struct{ SHA, Ref string }
-	pr  struct {
+	ref struct {
+		SHA, Ref string
+		Repo     struct{ ID int64 }
+	}
+	// prRef is a PR in an event about something else. A status event names no
+	// PR, and openPRs then fills in only the number.
+	prRef struct {
+		Number int64
+		Head   ref
+	}
+	pr struct {
 		Number     int64
 		State      string
 		Merged     bool
@@ -61,10 +70,10 @@ type (
 		Head                     string `json:"head_sha"`
 		Status, Conclusion, Name string
 		App                      struct{ ID int64 }
-		PullRequests             []struct{ Number int64 } `json:"pull_requests"`
-		Updated                  time.Time                `json:"updated_at"`
-		Completed                time.Time                `json:"completed_at"`
-		Started                  time.Time                `json:"started_at"`
+		PullRequests             []prRef   `json:"pull_requests"`
+		Updated                  time.Time `json:"updated_at"`
+		Completed                time.Time `json:"completed_at"`
+		Started                  time.Time `json:"started_at"`
 	}
 	payload struct {
 		Repository struct {
@@ -83,7 +92,13 @@ type (
 		Suite check `json:"check_suite"`
 		// StatusPRs are the open PRs of a status event. The event names a
 		// commit and no PR, so notify fills them in.
-		StatusPRs           []prRef `json:"-"`
+		StatusPRs []prRef `json:"-"`
+		// Branches are the branches of this repository that contain the commit of
+		// a status event, at most ten.
+		Branches []struct {
+			Name   string
+			Commit struct{ SHA string }
+		}
 		ID                  int64
 		SHA, Context, State string
 		// A status event has no creator field; its sender is the status creator.
@@ -131,6 +146,10 @@ func project(kind string, p payload) (fact, bool) {
 		sort.Strings(labels)
 		// Labels and draft state gate reviews, so a change to either wakes consumers.
 		f = fact{key: []any{r.Number}, data: map[string]any{"head": r.Head.SHA, "base": r.Base.Ref, "state": r.State, "merged": r.Merged, "draft": r.Draft, "labels": labels}, version: r.Updated.UnixMicro()}
+		// A merge group names only the number of its PR (workItemOfPR).
+		if key := workItemOfHead(p.Repository.ID, r.Head); key != "" {
+			f.data["work_item"] = key
+		}
 	case "pull_request_review":
 		r := p.Review
 		if p.PR.Number <= 0 || r.ID <= 0 || !sha.MatchString(r.Commit) || r.State == "" || r.User.Login == "" || r.Submitted.IsZero() {
@@ -366,6 +385,22 @@ func openPRs(db *sql.DB) findPRs {
 	}
 }
 
+// workItemOfPR finds the issue key of a PR in its newest stored event. It is
+// empty for a PR that is not on the branch of a work item.
+func workItemOfPR(db *sql.DB) findWorkItem {
+	return func(ctx context.Context, repo, number int64) (string, error) {
+		var key string
+		err := db.QueryRowContext(ctx, `
+            SELECT coalesce(fact->>'work_item', '') FROM github_fact
+            WHERE repository = $1 AND kind = 'pull_request' AND object_key = jsonb_build_array($2::bigint)`,
+			repo, number).Scan(&key)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return key, err
+	}
+}
+
 func positive(s string) int64 {
 	v, e := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
 	if e != nil || v <= 0 {
@@ -438,6 +473,9 @@ func main() {
 	bridge, err := newTemporalBridgeFromEnv(openPRs(db))
 	if err != nil {
 		log.Fatalf("temporal bridge configuration failed: %v", err)
+	}
+	if bridge != nil {
+		bridge.workItem = workItemOfPR(db)
 	}
 	server := newServer(receiverWithBridge(secret, repos, store(db), bridge))
 	l, err := net.Listen("tcp", server.Addr)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -43,7 +44,9 @@ type recordedSignal struct {
 type fakeSignalStarter struct {
 	mu           sync.Mutex
 	calls        []recordedSignal
-	hangs        bool // a call gets no answer
+	items        []recordedSignal // signals that start no workflow
+	gone         error            // the answer to them
+	hangs        bool             // a call gets no answer
 	refuses      bool
 	closed       bool
 	calledClosed bool // a signal came after Close
@@ -77,6 +80,13 @@ func (f *fakeSignalStarter) SignalWithStartWorkflow(
 		<-ctx.Done()
 	}
 	return nil, ctx.Err()
+}
+
+func (f *fakeSignalStarter) SignalWorkflow(ctx context.Context, workflowID, runID, signalName string, arg any) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.items = append(f.items, recordedSignal{WorkflowID: workflowID + runID, SignalName: signalName, SignalArg: arg})
+	return cmp.Or(f.gone, ctx.Err())
 }
 
 func (f *fakeSignalStarter) Close() {
@@ -942,7 +952,7 @@ func TestBuildReviewSignalsFiltersSelfReviewEchoes(t *testing.T) {
 	pRun.Run.App.ID = 5758326
 	pRun.Run.Head = sha40
 	pRun.Run.Status = "completed"
-	pRun.Run.PullRequests = []struct{ Number int64 }{{Number: 42}}
+	pRun.Run.PullRequests = []prRef{{Number: 42}}
 	if got := buildReviewSignals("check_run", "del-1", pRun); len(got) != 0 {
 		t.Fatalf("expected 0 signals for self factory review check_run, got %+v", got)
 	}

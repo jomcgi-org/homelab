@@ -862,6 +862,12 @@ or repeated delivery costs one read, and at most one more turn of the review
   merge group. The events of the reviewer App itself wake nothing. A final
   `status` names no PR. The receiver finds the open PRs
   with that head in the stored facts, and wakes only a review that waits for CI.
+- **Wakeup of a work item.** A PR with the head branch `factory/<project>-<n>` in
+  this repository belongs to a work item. Its PR, review, final check, final
+  status and merge group events also signal `wi/homelab/{project}/{issue_key}`.
+  The receiver uses `SignalWorkflow` only, so an event never starts a work item.
+  A work item without an open run is no error. The receiver repeats a refused
+  signal for 5 minutes, because the work item also reads its PR on a timer.
 - **Repair.** The answer to GitHub does not wait for Temporal. The receiver
   repeats a refused signal for up to one hour, and a stopping pod does so for up
   to 4 minutes. A late signal costs one read of the PR. A late signal of a push
