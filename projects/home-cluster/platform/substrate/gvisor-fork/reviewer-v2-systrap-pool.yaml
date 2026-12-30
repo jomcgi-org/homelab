@@ -21,6 +21,37 @@ metadata:
   namespace: substrate-reviewer-v2-systrap
 automountServiceAccountToken: false
 ---
+# The same allowlist every binding namespace has: actor traffic arrives only
+# from the router and leaves only through the egress gateway.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: substrate-workers
+  namespace: substrate-reviewer-v2-systrap
+spec:
+  endpointSelector:
+    matchExpressions:
+      - key: ate.dev/worker-pool
+        operator: Exists
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-router
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+---
 # The HPA keeps one warm worker, so that a review does not wait for a node, and it
 # adds up to three on factory_worker_pool_workers_wanted. Two reviews run at a time,
 # and a reviewer in its grace window also holds a worker.
