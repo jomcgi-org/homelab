@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -100,9 +101,22 @@ func (e Endpoint) AllowsTool(toolName string) bool {
 
 // CallerPolicy defines the MCP endpoints and built-in helpers allowed for one
 // verified caller atespace.
+//
+// Flavors names catalog flavors to compose into the policy. Catalog.Validate
+// resolves them into WorkersAI and Endpoints, so readers need only those two.
 type CallerPolicy struct {
+	Flavors   []string   `yaml:"flavors,omitempty" json:"flavors,omitempty"`
 	WorkersAI bool       `yaml:"workers_ai" json:"workers_ai"`
 	Endpoints []Endpoint `yaml:"endpoints" json:"endpoints"`
+
+	flavorsResolved bool
+}
+
+// Flavor is a named, reusable set of MCP endpoints and built-in helpers.
+type Flavor struct {
+	Description string     `yaml:"description,omitempty" json:"description,omitempty"`
+	WorkersAI   bool       `yaml:"workers_ai" json:"workers_ai"`
+	Endpoints   []Endpoint `yaml:"endpoints" json:"endpoints"`
 }
 
 type RunEndpoint struct {
@@ -132,6 +146,7 @@ func (p *CallerPolicy) HasEndpoint(name string) bool {
 // Catalog maps each allowed caller atespace to its CallerPolicy. URLs always
 // come from this operator-owned config, never from model arguments.
 type Catalog struct {
+	Flavors map[string]*Flavor       `yaml:"flavors,omitempty" json:"flavors,omitempty"`
 	Callers map[string]*CallerPolicy `yaml:"callers" json:"callers"`
 }
 
@@ -159,10 +174,22 @@ func ParseCatalog(data []byte) (*Catalog, error) {
 	return &cat, nil
 }
 
-// Validate checks catalog invariants and builds fast lookup maps.
+// Validate checks catalog invariants, resolves caller flavors and builds fast
+// lookup maps. A second call does not resolve the flavors again.
 func (c *Catalog) Validate() error {
 	if c == nil || len(c.Callers) == 0 {
 		return errors.New("catalog must configure at least one caller atespace")
+	}
+	for name, flavor := range c.Flavors {
+		if strings.TrimSpace(name) == "" {
+			return errors.New("catalog contains an empty flavor name")
+		}
+		if flavor == nil {
+			return fmt.Errorf("flavor %q has nil definition", name)
+		}
+		if err := validateEndpoints(fmt.Sprintf("flavor %q", name), flavor.Endpoints); err != nil {
+			return err
+		}
 	}
 	for atespace, policy := range c.Callers {
 		if strings.TrimSpace(atespace) == "" {
@@ -171,50 +198,122 @@ func (c *Catalog) Validate() error {
 		if policy == nil {
 			return fmt.Errorf("caller %q has nil policy", atespace)
 		}
-		seen := make(map[string]bool, len(policy.Endpoints))
-		for i := range policy.Endpoints {
-			ep := &policy.Endpoints[i]
-			if strings.TrimSpace(ep.Name) == "" {
-				return fmt.Errorf("caller %q endpoint %d has empty name", atespace, i)
+		owner := fmt.Sprintf("caller %q", atespace)
+		if err := c.resolveFlavors(owner, policy); err != nil {
+			return err
+		}
+		if err := validateEndpoints(owner, policy.Endpoints); err != nil {
+			return err
+		}
+		if err := rejectAmbiguousTools(owner, policy.Endpoints); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// resolveFlavors puts copies of the flavor endpoints, in listed order, before
+// the caller's own endpoints. It changes the policy only when every name resolves.
+func (c *Catalog) resolveFlavors(owner string, policy *CallerPolicy) error {
+	if policy.flavorsResolved || len(policy.Flavors) == 0 {
+		return nil
+	}
+	workersAI := policy.WorkersAI
+	var endpoints []Endpoint
+	for i, name := range policy.Flavors {
+		if strings.TrimSpace(name) == "" {
+			return fmt.Errorf("%s flavor %d has empty name", owner, i)
+		}
+		flavor, ok := c.Flavors[name]
+		if !ok {
+			return fmt.Errorf("%s names unknown flavor %q", owner, name)
+		}
+		workersAI = workersAI || flavor.WorkersAI
+		for _, ep := range flavor.Endpoints {
+			endpoints = append(endpoints, ep.clone())
+		}
+	}
+	policy.WorkersAI = workersAI
+	policy.Endpoints = append(endpoints, policy.Endpoints...)
+	policy.flavorsResolved = true
+	return nil
+}
+
+// clone returns a copy that shares no mutable state with e. validateEndpoints
+// builds the copy's allowSet.
+func (e Endpoint) clone() Endpoint {
+	e.ToolsAllowlist = slices.Clone(e.ToolsAllowlist)
+	e.StaticTools = slices.Clone(e.StaticTools)
+	for i := range e.StaticTools {
+		e.StaticTools[i].InputSchema = slices.Clone(e.StaticTools[i].InputSchema)
+	}
+	e.allowSet = nil
+	return e
+}
+
+// rejectAmbiguousTools refuses a static tool that two endpoints both expose.
+// The code-runner worker refuses the same case with "ambiguous tool name", so
+// a tool outside an endpoint's allowlist does not count.
+func rejectAmbiguousTools(owner string, endpoints []Endpoint) error {
+	exposedBy := map[string]string{}
+	for _, ep := range endpoints {
+		for _, st := range ep.StaticTools {
+			if !ep.AllowsTool(st.Name) {
+				continue
 			}
-			if seen[ep.Name] {
-				return fmt.Errorf("caller %q duplicates endpoint name %q", atespace, ep.Name)
+			if other, ok := exposedBy[st.Name]; ok && other != ep.Name {
+				return fmt.Errorf("%s has ambiguous tool name %q on endpoints %q and %q", owner, st.Name, other, ep.Name)
 			}
-			seen[ep.Name] = true
-			u, err := url.Parse(ep.URL)
-			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
-				return fmt.Errorf("caller %q endpoint %q has invalid URL", atespace, ep.Name)
+			exposedBy[st.Name] = ep.Name
+		}
+	}
+	return nil
+}
+
+func validateEndpoints(owner string, endpoints []Endpoint) error {
+	seen := make(map[string]bool, len(endpoints))
+	for i := range endpoints {
+		ep := &endpoints[i]
+		if strings.TrimSpace(ep.Name) == "" {
+			return fmt.Errorf("%s endpoint %d has empty name", owner, i)
+		}
+		if seen[ep.Name] {
+			return fmt.Errorf("%s duplicates endpoint name %q", owner, ep.Name)
+		}
+		seen[ep.Name] = true
+		u, err := url.Parse(ep.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+			return fmt.Errorf("%s endpoint %q has invalid URL", owner, ep.Name)
+		}
+		switch ep.Auth {
+		case "", AuthNone:
+			ep.Auth = AuthNone
+			if ep.BearerFile != "" {
+				return fmt.Errorf("%s endpoint %q sets bearer_file without auth: bearer_file", owner, ep.Name)
 			}
-			switch ep.Auth {
-			case "", AuthNone:
-				ep.Auth = AuthNone
-				if ep.BearerFile != "" {
-					return fmt.Errorf("caller %q endpoint %q sets bearer_file without auth: bearer_file", atespace, ep.Name)
-				}
-			case AuthForwardBearer:
-				if ep.BearerFile != "" {
-					return fmt.Errorf("caller %q endpoint %q sets bearer_file with auth: forward_bearer", atespace, ep.Name)
-				}
-			case AuthBearerFile:
-				if strings.TrimSpace(ep.BearerFile) == "" {
-					return fmt.Errorf("caller %q endpoint %q requires bearer_file with auth: bearer_file", atespace, ep.Name)
-				}
-			default:
-				return fmt.Errorf("caller %q endpoint %q has unsupported auth mode %q", atespace, ep.Name, ep.Auth)
+		case AuthForwardBearer:
+			if ep.BearerFile != "" {
+				return fmt.Errorf("%s endpoint %q sets bearer_file with auth: forward_bearer", owner, ep.Name)
 			}
-			if len(ep.ToolsAllowlist) > 0 {
-				ep.allowSet = make(map[string]bool, len(ep.ToolsAllowlist))
-				for _, t := range ep.ToolsAllowlist {
-					if strings.TrimSpace(t) == "" {
-						return fmt.Errorf("caller %q endpoint %q has empty tool name in tools_allowlist", atespace, ep.Name)
-					}
-					ep.allowSet[t] = true
-				}
+		case AuthBearerFile:
+			if strings.TrimSpace(ep.BearerFile) == "" {
+				return fmt.Errorf("%s endpoint %q requires bearer_file with auth: bearer_file", owner, ep.Name)
 			}
-			for j, st := range ep.StaticTools {
-				if strings.TrimSpace(st.Name) == "" {
-					return fmt.Errorf("caller %q endpoint %q static tool %d has empty name", atespace, ep.Name, j)
+		default:
+			return fmt.Errorf("%s endpoint %q has unsupported auth mode %q", owner, ep.Name, ep.Auth)
+		}
+		if len(ep.ToolsAllowlist) > 0 {
+			ep.allowSet = make(map[string]bool, len(ep.ToolsAllowlist))
+			for _, t := range ep.ToolsAllowlist {
+				if strings.TrimSpace(t) == "" {
+					return fmt.Errorf("%s endpoint %q has empty tool name in tools_allowlist", owner, ep.Name)
 				}
+				ep.allowSet[t] = true
+			}
+		}
+		for j, st := range ep.StaticTools {
+			if strings.TrimSpace(st.Name) == "" {
+				return fmt.Errorf("%s endpoint %q static tool %d has empty name", owner, ep.Name, j)
 			}
 		}
 	}

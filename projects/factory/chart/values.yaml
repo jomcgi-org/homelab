@@ -320,6 +320,11 @@ factoryRun:
     plannerNamespace: factory-r-homelab-planner
     zeroMCPAtespaces: []
   catalog: {}
+  # Reusable tool flavours: <name>: {description, workers_ai, endpoints}. Each
+  # endpoint needs name, url and tools_allowlist (projects/factory/run/README.md).
+  flavors: {}
+  # <atespace>: [<flavor name>, ...]. Creates the caller, or adds to an existing one.
+  callerFlavors: {}
   excludeStaticSecretEndpoints: false
   # POST /eval runs one script in a code-runner child that has no parent and no
   # egress. Only the ServiceAccounts of allowedCallers (`namespace` and
