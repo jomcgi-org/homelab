@@ -29,8 +29,8 @@ import (
 //	bridge <- answer, tokens and cost <-
 //
 // The bridge gives each turn its tools (Bridge.turnTools, openrouter_tools.go):
-// memory, message history, reminders, web search, web_fetch, pdf_read, research,
-// code_run, the peer tools and the tools of live apps.
+// memory, message history, reminders, web search, web_fetch, pdf_read, render_check,
+// research, code_run, the peer tools and the tools of live apps.
 // Without a tool, the model gets text and returns text in one call.
 //
 //	call with tools -> tool calls -> turnTools.call -> results -> next call
@@ -80,7 +80,7 @@ type OpenRouterConfig struct {
 	// invariant: HOME-2799-5
 	CodeRun CodeRunner `json:"-"`
 	// WebFetch and ExternalInspect together give web_fetch (web_fetch.go) to the
-	// default agent's turns; without one of them, no turn has it. As with CodeRun,
+	// default agent's turns and their research; without one of them, neither has it. As with CodeRun,
 	// the bridge sets them, never the policy, and never for the agent that answers
 	// another server.
 	// invariant: HOME-2791-2
@@ -353,14 +353,14 @@ func (a *OpenRouterAgent) converse(ctx context.Context, c OpenRouterConfig, prom
 	if err != nil {
 		return "", err
 	}
-	hasTools := len(tools.list) > 0
+	hasTools, steps := len(tools.list) > 0, cmp.Or(tools.steps, maxOpenRouterToolSteps)
 	request := c.request(prompt, images...)
 	for _, t := range tools.list {
 		request.Tools = append(request.Tools, t.spec)
 	}
 	seenIDs := map[string]bool{}
 	for step := 1; ; step++ {
-		if hasTools && step == maxOpenRouterToolSteps {
+		if hasTools && step == steps {
 			request.ToolChoice = "none"
 		}
 		out, err := a.complete(ctx, key, request, record)
@@ -371,7 +371,7 @@ func (a *OpenRouterAgent) converse(ctx context.Context, c OpenRouterConfig, prom
 		if err != nil {
 			return "", err
 		}
-		if !hasTools || step == maxOpenRouterToolSteps || len(choice.Message.ToolCalls) == 0 {
+		if !hasTools || step == steps || len(choice.Message.ToolCalls) == 0 {
 			return choice.answer(request.MaxTokens)
 		}
 		msgs, err := runTools(ctx, tools, step, seenIDs, choice)

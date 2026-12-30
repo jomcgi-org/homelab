@@ -168,7 +168,8 @@ func (l *pageList) add(node, resources lib.Value, depth int) {
 // errFull ends a page when the textWriter is full.
 var errFull = errors.New("parse: enough text")
 
-// textWriter collects text. page.write bounds it by maxRawText bytes. It reads places, not only
+// textWriter collects text. page.write bounds it by maxRawText bytes, with what goes
+// between two texts. It reads places, not only
 // operators, because many programs give each word or each letter a place of its own
 // and write no space.
 type textWriter struct {
@@ -178,20 +179,27 @@ type textWriter struct {
 	x, y float64 // The end of the last text.
 }
 
-// add writes text that goes from x to end on the line y, in letters of height em.
-func (w *textWriter) add(text string, x, end, y, em float64) {
-	if text == "" {
-		return
-	}
-	gap := w.gap
+// before is what separates the text so far from text that starts at x on the line y,
+// in letters of height em.
+func (w *textWriter) before(x, y, em float64) string {
 	switch {
 	case w.Len() == 0:
-		gap = ""
-	case gap != "":
+		return ""
+	case w.gap != "":
+		return w.gap
 	case math.Abs(y-w.y) > lineGap*em:
-		gap = "\n"
+		return "\n"
 	case x-w.x > wordGap*em || x-w.x < -backGap*em:
-		gap = " "
+		return " "
+	}
+	return ""
+}
+
+// add writes gap and then text, which ends at end on the line y. Without text, it
+// writes nothing.
+func (w *textWriter) add(gap, text string, end, y float64) {
+	if text == "" {
+		return
 	}
 	w.WriteString(gap)
 	w.WriteString(text)
@@ -219,10 +227,11 @@ func (p page) write(w *textWriter) {
 	)
 	move := func(right, down float64) { x, y, pen = x+right*sx, y+down*sy, 0 }
 	show := func(raw string) {
-		text, codes, width, whole := f.decode(raw, maxRawText-w.Len())
-		start := x + pen*sx
+		em := math.Abs(size * sy)
+		gap := w.before(x+pen*sx, y, em)
+		text, codes, width, whole := f.decode(raw, maxRawText-w.Len()-len(gap))
 		pen += width*size + float64(codes)*letter + float64(strings.Count(raw, " "))*word
-		w.add(text, start, x+pen*sx, y, math.Abs(size*sy))
+		w.add(gap, text, x+pen*sx, y)
 		if !whole {
 			w.full = true
 			panic(errFull)

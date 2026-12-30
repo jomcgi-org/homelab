@@ -200,9 +200,10 @@ invariants:
   test: //projects/factory/discord:discord_test
   state: live
 - id: HOME-2799-4
-  statement: A web search request holds a fixed system prompt and the query that the calling model wrote. A research run gets the topic and the question that the model wrote and the date, and has no tool but web_search. The bridge adds no message, memory, name or ID of Discord to either. A turn makes at most 3 searches and a run at most 6. At most 2 runs go on at once, one for each channel, and a message starts one run at most. Except for Joe, a user starts at most 3 runs an hour. A run starts and posts in no operator channel, and its report pings nobody.
+  statement: A web search request holds a fixed system prompt and the query that the calling model wrote. A research run gets the topic and the question that the model wrote and the date, and has no tools but `web_search`, `web_fetch` and `render_check`. Its `web_fetch` opens only the sources of its own searches, at most 4 pages, and its `render_check` reaches only the renderer. The bridge adds no message, memory, name or ID of Discord to either. A turn makes at most 3 searches and a run at most 6. At most 2 runs go on at once, one for each channel, and a message starts one run at most. Except for Joe, a user starts at most 3 runs an hour. A run starts and posts in no operator channel, and its report pings nobody.
   mechanism:
   - projects/factory/discord/openrouter_tools.go
+  - projects/factory/discord/render_tool.go
   - projects/factory/discord/research.go
   - projects/factory/discord/web_search.go
   test: //projects/factory/discord:discord_test
@@ -219,7 +220,7 @@ invariants:
   test: //projects/factory/discord:discord_test
   state: live
 - id: HOME-2799-6
-  statement: Only an OpenRouter turn of the bridge itself gets `web_fetch`, and the turn that answers a peer ask never does. It opens only a URL that stands in the tagging message, in the message that it replies to, or in the sources of a web search of the same turn. The pod `bosun-fetch` opens the page. It holds no credential, admits only the bridge, and reaches only DNS and public addresses on ports 80 and 443. It checks each address that a name resolves to, also after a redirect, and connects to the checked address. It removes invisible characters and hidden elements. A model call without tools then reads the text, and the turn gets only the bounded verdict of that call, never the text of the page. A page with a high risk gives only the signals, a page with much hidden text is never a low risk, and a failed or invalid verdict gives a fixed error. No log line holds a page or a URL.
+  statement: Only an OpenRouter turn of the bridge itself and its research run get `web_fetch`, and the turn that answers a peer ask never does. In a turn, it opens only a URL that stands in the tagging message, in the message that it replies to, or in the sources of a web search of the same turn. In a research run, it opens only a URL that stands in the sources of a web search of the same run. The pod `bosun-fetch` opens the page. It holds no credential, admits only the bridge, and reaches only DNS and public addresses on ports 80 and 443. It checks each address that a name resolves to, also after a redirect, and connects to the checked address. It removes invisible characters and hidden elements. A model call without tools then reads the text, and the turn or the run gets only the bounded verdict of that call, never the text of the page. A page with a high risk gives only the signals, a page with much hidden text is never a low risk, and a failed or invalid verdict gives a fixed error. No log line holds a page or a URL.
   mechanism:
   - projects/bosun/chart/templates/bridge.yaml
   - projects/bosun/chart/templates/fetch.yaml
@@ -231,12 +232,13 @@ invariants:
   - projects/factory/discord/fetch/server.go
   - projects/factory/discord/openrouter.go
   - projects/factory/discord/openrouter_tools.go
+  - projects/factory/discord/research.go
   - projects/factory/discord/web_fetch.go
   - projects/factory/discord/web_search.go
   test: //projects/factory/discord:discord_test
   state: live
 - id: HOME-2799-7
-  statement: Only an OpenRouter turn of the bridge itself reads a PDF, and the turn that answers a peer ask never does. `pdf_read` takes only a PDF that is attached to the tagging message or to the message that it replies to, picked by its name and downloaded from Discord's attachment hosts. `web_fetch` takes a linked PDF under each limit of `HOME-2799-6`, and `bosun-fetch` returns its bytes and parses none of them. Only the pod `bosun-pdf` parses a PDF. It holds no credential, admits only the bridge, and its network policy denies all egress. It reads at most 25 pages of a PDF of at most 10 MiB, in a new process with a deadline and a memory limit of its own, so a hostile PDF ends that process and not the server. It removes invisible characters. A model call without tools then reads the text, and the turn gets only the bounded verdict of that call, never the text of the PDF. A PDF with a high risk gives only the signals, and a failed or invalid verdict gives a fixed error. No log line holds the text, the title, the filename or the URL of a PDF.
+  statement: Only an OpenRouter turn of the bridge itself and its research run read a PDF, and the turn that answers a peer ask never does. A research run has no `pdf_read`. `pdf_read` takes only a PDF that is attached to the tagging message or to the message that it replies to, picked by its name and downloaded from Discord's attachment hosts. `web_fetch` takes a linked PDF under each limit of `HOME-2799-6`, and `bosun-fetch` returns its bytes and parses none of them. Only the pod `bosun-pdf` parses a PDF. It holds no credential, admits only the bridge, and its network policy denies all egress. It reads at most 25 pages of a PDF of at most 10 MiB, in a new process with a deadline and a memory limit of its own, so a hostile PDF ends that process and not the server. It removes invisible characters. A model call without tools then reads the text, and the turn or the run gets only the bounded verdict of that call, never the text of the PDF. A PDF with a high risk gives only the signals, and a failed or invalid verdict gives a fixed error. No log line holds the text, the title, the filename or the URL of a PDF.
   mechanism:
   - projects/bosun/chart/templates/bridge.yaml
   - projects/bosun/chart/templates/pdf.yaml
@@ -253,6 +255,7 @@ invariants:
   - projects/factory/discord/pdf/parse/parse.go
   - projects/factory/discord/pdf/server.go
   - projects/factory/discord/pdf_tool.go
+  - projects/factory/discord/research.go
   - projects/factory/discord/web_fetch.go
   test: //projects/factory/discord:discord_test
   state: live

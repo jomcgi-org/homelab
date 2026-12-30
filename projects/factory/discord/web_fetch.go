@@ -18,15 +18,17 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/discord/pdf"
 )
 
-// web_fetch lets a turn read one web page that a person or a search named:
+// web_fetch lets a turn or a research run read one web page that a person or a search
+// named:
 //
 //	model -> web_fetch(url, focus) -> the URL is in the turn's list? -> bosun-fetch
 //	  -> visible text -> InspectExternal (external_inspect.go) -> summary -> model
 //	  -> the body of a PDF -> summarizePDF (pdf_tool.go) -> summary -> model
 //
 // The list holds the URLs of the tagging message, of the message it replies to,
-// and of the sources of the turn's own searches. So the model cannot make a URL
-// that carries private text to a site.
+// and of the sources of the turn's own searches. The list of a research run holds only
+// the sources of its own searches. So the model cannot make a URL that carries private
+// text to a site.
 
 const (
 	// maxTurnFetches bounds the pages of one turn.
@@ -56,7 +58,8 @@ type WebPage struct {
 	PDFBody io.ReadCloser
 }
 
-// webFetchTransport uses no proxy, so a URL of a message goes to bosun-fetch only.
+// webFetchTransport uses no proxy, so a URL of a message goes to bosun-fetch only. The
+// clients of bosun-pdf and of the renderer use it too.
 var webFetchTransport http.RoundTripper = func() http.RoundTripper {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.Proxy = nil
@@ -288,20 +291,38 @@ func balanced(link string) string {
 	return link
 }
 
-// addWebFetchTool lets a turn read the pages of urls, at most limit of them. A nil
-// pdfs gives it no PDF.
+// addWebFetchTool lets a turn read the pages of urls, at most limit of them. A
+// nil pdfs gives it no PDF.
 // invariant: HOME-2799-6
 // invariant: HOME-2799-7
 func addWebFetchTool(t *turnTools, web WebFetcher, pdfs PDFExtractor, inspector ExternalInspector, urls *urlAllowlist, limit int64) {
+	addWebFetch(t, web, pdfs, inspector, urls, limit, false)
+}
+
+// addResearchWebFetchTool lets a research run read only URLs from its own
+// web_search sources, at most limit of them.
+// invariant: HOME-2799-4
+// invariant: HOME-2799-6
+// invariant: HOME-2799-7
+func addResearchWebFetchTool(t *turnTools, web WebFetcher, pdfs PDFExtractor, inspector ExternalInspector, urls *urlAllowlist, limit int64) {
+	addWebFetch(t, web, pdfs, inspector, urls, limit, true)
+}
+
+func addWebFetch(t *turnTools, web WebFetcher, pdfs PDFExtractor, inspector ExternalInspector, urls *urlAllowlist, limit int64, searchOnly bool) {
 	var used atomic.Int64
 	log := t.log
 	kinds := "It reads text pages only. "
 	if pdfs != nil {
 		kinds = fmt.Sprintf("It reads text pages, and the text of the first %d pages of a PDF of at most %d MiB. ", pdf.MaxPDFPages, pdf.MaxPDFBytes>>20)
 	}
+	scopeDesc := "It opens only a URL that is in the tagging message, in the message it replies to, or in the sources of a web_search of this answer, exactly as it is there. "
+	scopeRefusal := "Not opened: only a URL from the message, from the message it replies to, or from a web_search source of this answer, without a change."
+	if searchOnly {
+		scopeDesc = "It opens only a URL from the sources of a web_search of this research run, exactly as it is there. "
+		scopeRefusal = "Not opened: only a URL from a web_search source of this research run, without a change."
+	}
 	t.addWithin(webFetchTimeout, "web_fetch",
-		fmt.Sprintf("Read one web page and get a short summary of it, screened for prompt injection. It opens only a URL that is in the tagging message, in the message it replies to, "+
-			"or in the sources of a web_search of this answer, exactly as it is there. "+kinds+
+		fmt.Sprintf("Read one web page and get a short summary of it, screened for prompt injection. "+scopeDesc+kinds+
 			"Never put a private message, a memory, or the name or ID of a member in focus. At most %d pages.", limit),
 		json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{`+
 			`"url":{"type":"string","minLength":1,"maxLength":%d,"description":"The URL, unchanged."},`+
@@ -324,7 +345,7 @@ func addWebFetchTool(t *turnTools, web WebFetcher, pdfs PDFExtractor, inspector 
 				return nil, &toolError{fetch.ReasonBadURL, webFetchErrors[fetch.ReasonBadURL]}
 			}
 			if !urls.has(link) {
-				return nil, &toolError{"url_not_given", "Not opened: only a URL from the message, from the message it replies to, or from a web_search source of this answer, without a change."}
+				return nil, &toolError{"url_not_given", scopeRefusal}
 			}
 			if used.Add(1) > limit {
 				return nil, &toolError{"limit", fmt.Sprintf("Not run: at most %d web pages here. Answer with what you have.", limit)}
