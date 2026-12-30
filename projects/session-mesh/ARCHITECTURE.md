@@ -92,7 +92,7 @@ Decided work not yet shipped.
 
 | Direction | Tracks | State |
 | --- | --- | --- |
-| Standalone extraction to `jomcgi-org/ate-mesh` | [RFC 1](../../docs/rfc-001-live-session-mesh.md) | `designed` |
+| Remove duplicate in-repo `session-mesh` source directories after verifying live `oci://ghcr.io/jomcgi-org/charts/ate-mesh:0.1.0` rollout | [RFC 1](../../docs/rfc-001-live-session-mesh.md) | `designed` |
 
 ## Decision history
 
@@ -105,3 +105,4 @@ Decided work not yet shipped.
 | Keep session mailboxes in Postgres (`session_mesh_mailboxes`), and let coders discover, ask, and notify each other | 2026-12-28 | [RFC 2](../../docs/rfc-002-wakeable-agents.md), [HOME-2781](https://factory-plan.jomcgi.dev/factory/issue/HOME-2781#comment-39264) |
 | Add the opt-in Envoy dynamic module in Rust, off by default (`wedges.ingress.envoySidecar.dynamicModule`) | 2026-12-29 | [HOME-2804](https://factory-plan.jomcgi.dev/factory/issue/HOME-2804#comment-40583) |
 | Let a service start apps for members of a Discord server through opt-in app routes, off by default (`wedges.ingress.appRoutes`) | 2026-12-29 | [HOME-2798](https://factory-plan.jomcgi.dev/factory/issue/HOME-2798) |
+| Extract portable runtime, adapters, Envoy module, and Helm chart to public `jomcgi-org/ate-mesh` (`v0.1.0`) and switch homelab `deploy/application.yaml` to `oci://ghcr.io/jomcgi-org/charts/ate-mesh` | 2026-12-30 | [jomcgi-org/ate-mesh v0.1.0](https://github.com/jomcgi-org/ate-mesh/releases/tag/v0.1.0) |

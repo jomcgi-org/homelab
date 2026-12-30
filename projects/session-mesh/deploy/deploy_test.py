@@ -45,7 +45,8 @@ def test_stage_3_live_applications_and_values():
     assert spec["destination"]["namespace"] == NAMESPACE
     assert "source" not in spec
     chart_src, resources_src, onepassword_src = spec["sources"]
-    assert chart_src["chart"] == "session-mesh"
+    assert chart_src["repoURL"] == "ghcr.io/jomcgi-org/charts"
+    assert chart_src["chart"] == "ate-mesh"
     assert resources_src == {
         "repoURL": "https://github.com/jomcgi-org/homelab.git",
         "targetRevision": "HEAD",
@@ -60,6 +61,8 @@ def test_stage_3_live_applications_and_values():
     helm = chart_src["helm"]
     assert set(helm) == {"releaseName", "valuesObject"}
     values = helm["valuesObject"]
+    assert values["nameOverride"] == "session-mesh"
+    assert values["fullnameOverride"] == "session-mesh-session-mesh"
     assert values["replicaCount"] == 3
     assert values["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
     assert values["podDisruptionBudget"] == {"enabled": True, "minAvailable": 2}
