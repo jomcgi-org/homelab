@@ -41,6 +41,17 @@ sessionMesh:
   serviceCaller:
     enabled: true
 
+# factory-bazel-remote admits the same atespaces (substrate/scaleset-bridge/deploy/
+# factory-remote-values.yaml). factory-intsec, factory-r-homelab-evaluator,
+# factory-r-homelab-planner, t3-operator and the Discord atespaces stay excluded.
+remoteExec:
+  enabled: true
+  allowedAtespaces:
+    - factory-r-homelab
+    - factory-r-homelab-review
+    - factory-r-homelab-orchestrator
+    - factory-r-homelab-factory-orchestrator
+
 operatorPool:
   enabled: true
   namespace: t3-operator
@@ -98,7 +109,7 @@ agents:
     description: Hot KVM seed-and-fork coding sandbox running Codex via Factory v2 WorkItemWorkflow.
     harness: codex
     model: gpt-6.3-astra
-    egressSummary: factory-artifacts + broker Codex relay + session-mesh MCP
+    egressSummary: factory-artifacts + broker Codex relay + session-mesh MCP + factory-bazel-remote
     repoPatterns:
       - github.com/jomcgi-org/homelab
       - github.com/jomcgi/homelab
@@ -117,7 +128,7 @@ agents:
     description: Hot KVM seed-and-fork PR reviewer running Claude Code via PRReviewWorkflow.
     harness: claude
     model: claude-sonnet-5-5
-    egressSummary: factory-artifacts + broker Claude relay + session-mesh MCP
+    egressSummary: factory-artifacts + broker Claude relay + session-mesh MCP + factory-bazel-remote
 
   - id: factory-r-homelab-planner/homelab-planner
     namespace: factory-r-homelab-planner

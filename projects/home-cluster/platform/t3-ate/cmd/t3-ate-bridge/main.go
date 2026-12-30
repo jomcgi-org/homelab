@@ -41,6 +41,10 @@ type options struct {
 	sessionMeshActorHost               string
 	meshURL, meshTokenFile, meshCAFile string
 	sessionMeshAtespaces               string
+	remoteExecActorHost                string
+	remoteExecPort                     int
+	remoteExecAudience                 string
+	remoteExecAtespaces                string
 	t3MCPAtespaces                     string
 	unixSocket                         string
 	unixSocketMode                     string
@@ -82,6 +86,11 @@ func run(args []string, logger *slog.Logger) error {
 	}
 	if opts.unixSocket == "" && opts.listen == "" {
 		return errors.New("at least one of --unix-socket or --listen must be set")
+	}
+
+	remoteExecAtespaces, err := opts.checkRemoteExec()
+	if err != nil {
+		return err
 	}
 
 	cfg, err := bridge.LoadConfig(opts.configPath)
@@ -151,6 +160,10 @@ func run(args []string, logger *slog.Logger) error {
 		ArtifactsURL:         opts.artifactsURL,
 		SessionMeshActorHost: opts.sessionMeshActorHost,
 		SessionMeshAtespaces: meshAtespaces,
+		RemoteExecActorHost:  opts.remoteExecActorHost,
+		RemoteExecPort:       int32(opts.remoteExecPort),
+		RemoteExecAudience:   opts.remoteExecAudience,
+		RemoteExecAtespaces:  remoteExecAtespaces,
 		T3MCPAtespaces:       t3MCPAtespaces,
 		Logger:               logger,
 	}
@@ -290,10 +303,31 @@ func run(args []string, logger *slog.Logger) error {
 	return serveErr
 }
 
+// checkRemoteExec returns the atespaces whose actors can call
+// factory-bazel-remote, and refuses a configuration that is not complete.
+func (o options) checkRemoteExec() ([]string, error) {
+	atespaces, err := bridge.ParseRemoteExecAtespaces(o.remoteExecAtespaces)
+	if err != nil {
+		return nil, err
+	}
+	host, audience := strings.TrimSpace(o.remoteExecActorHost), strings.TrimSpace(o.remoteExecAudience)
+	if len(atespaces) > 0 && (host == "" || audience == "") {
+		return nil, errors.New("--remote-exec-atespaces requires --remote-exec-actor-host and --remote-exec-audience")
+	}
+	if (host != "" || audience != "") && (o.remoteExecPort < 1 || o.remoteExecPort > 65535) {
+		return nil, fmt.Errorf("--remote-exec-port %d is not a port", o.remoteExecPort)
+	}
+	return atespaces, nil
+}
+
 func parseFlags(args []string) (options, error) {
 	fs := flag.NewFlagSet("t3-ate-bridge", flag.ContinueOnError)
 	var opts options
 	apiUnixOnly, err := envBool("T3_ATE_API_UNIX_ONLY")
+	if err != nil {
+		return options{}, err
+	}
+	remoteExecPort, err := envInt("T3_ATE_REMOTE_EXEC_PORT", 8080)
 	if err != nil {
 		return options{}, err
 	}
@@ -316,6 +350,10 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&opts.meshCAFile, "mesh-ca-file", "", "Operator mesh TLS CA bundle")
 	fs.StringVar(&opts.sessionMeshActorHost, "session-mesh-actor-host", firstEnv("T3_ATE_SESSION_MESH_ACTOR_HOST"), "Actor-facing host for session-mesh MCP egress policy (env: T3_ATE_SESSION_MESH_ACTOR_HOST)")
 	fs.StringVar(&opts.sessionMeshAtespaces, "session-mesh-atespaces", firstEnv("T3_ATE_SESSION_MESH_ATESPACES"), "Comma-separated atespaces allowed to access session-mesh (env: T3_ATE_SESSION_MESH_ATESPACES)")
+	fs.StringVar(&opts.remoteExecActorHost, "remote-exec-actor-host", firstEnv("T3_ATE_REMOTE_EXEC_ACTOR_HOST"), "Actor-facing host for factory-bazel-remote egress policy (env: T3_ATE_REMOTE_EXEC_ACTOR_HOST)")
+	fs.IntVar(&opts.remoteExecPort, "remote-exec-port", remoteExecPort, "Port of factory-bazel-remote for the egress policy (env: T3_ATE_REMOTE_EXEC_PORT)")
+	fs.StringVar(&opts.remoteExecAudience, "remote-exec-audience", firstEnv("T3_ATE_REMOTE_EXEC_AUDIENCE"), "Actor JWT audience for factory-bazel-remote (env: T3_ATE_REMOTE_EXEC_AUDIENCE)")
+	fs.StringVar(&opts.remoteExecAtespaces, "remote-exec-atespaces", firstEnv("T3_ATE_REMOTE_EXEC_ATESPACES"), "Comma-separated atespaces allowed to access factory-bazel-remote (env: T3_ATE_REMOTE_EXEC_ATESPACES)")
 	fs.StringVar(&opts.t3MCPAtespaces, "t3-mcp-atespaces", envOrDefault("T3_ATE_T3_MCP_ATESPACES", ""), "Comma-separated atespaces whose actors can call T3 Code tools, none by default (env: T3_ATE_T3_MCP_ATESPACES)")
 	fs.StringVar(&opts.unixSocket, "unix-socket", firstEnv("T3_ATE_UNIX_SOCKET"), "Unix domain socket path to serve the bridge API (env: T3_ATE_UNIX_SOCKET)")
 	fs.StringVar(&opts.unixSocketMode, "unix-socket-mode", envOrDefault("T3_ATE_UNIX_SOCKET_MODE", "0660"), "Octal file permissions for the Unix socket (env: T3_ATE_UNIX_SOCKET_MODE)")
@@ -379,6 +417,18 @@ func envOrDefault(key, def string) string {
 		return strings.TrimSpace(v)
 	}
 	return def
+}
+
+func envInt(key string, def int) (int, error) {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s=%q is not a number", key, v)
+	}
+	return n, nil
 }
 
 // envBool refuses a value that it cannot read. A guess would serve the API

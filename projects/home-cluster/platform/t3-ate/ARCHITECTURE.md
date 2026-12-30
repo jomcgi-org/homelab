@@ -79,6 +79,7 @@ flowchart TB
 
 - `t3-ate-bridge` holds zero Kubernetes API RBAC and zero `kube-apiserver` egress (replacing legacy CRD discovery and `TokenRequest` delegation).
 - Cilium egress is restricted strictly to `kube-system/kube-dns:53`, `factory/temporal-server:7233`, `factory/factory-artifacts:8080`, and `ate-system/ate-api-server:443`.
+- The bridge sets the egress policy of each actor that it starts: `factory-artifacts` and `factory-broker`, then `session-mesh` for `sessionMesh.allowedAtespaces` and the [Bazel session server](../substrate/scaleset-bridge/ARCHITECTURE.md#sessions-of-factory-actors) `factory-bazel-remote:8080` for `remoteExec.allowedAtespaces`. The gateway adds an actor JWT for each audience. The chart and the bridge refuse `factory-intsec` and `factory-r-homelab-evaluator` in `remoteExec.allowedAtespaces`.
 - Temporal RPCs authenticate with a `podidentity.podcert.ate.dev` projected `podCertificate` (`spiffe://cluster.local/ns/t3-ate/sa/t3-ate-bridge`) verified by Temporal's SPIFFE `ClaimMapper` and `Authorizer` for namespace `factory`.
 - `t3-operator` runs on a scale-to-zero Systrap `WorkerPool` scaled by `factory_worker_pool_workers_wanted` (`minReplicas: 0`, `stabilizationWindowSeconds: 600`).
 
