@@ -234,6 +234,15 @@ The Rust Envoy dynamic module (`libmesh_envoy.so`) is the first pilot target bec
 
 The checked-in contract is [`experiment.yaml`](../projects/session-mesh/envoy-module/experiment.yaml). Its guard is the p99 of the browser path, because `loopback_test` measures no revocation.
 
+### Live pilot result (`HOME-2806-d710619d8916`)
+
+The first live run started on `b43db2af4aa9` (`2026-12-29`) and stopped cleanly on `plateau` after 4 trials (`$6.86` spent of `$15.00`, `$8.14` reclaimed to `factory-pool`, all 14 turn grants revoked, 0 PRs opened):
+
+- **Baseline (3 runs):** `warm_fast_path_p99_us` = `[5198, 4854, 4505]` us (median `4854` us); `warm_cookie_path_p99_us` = `[5507, 5187, 4998]` us (median `5187` us).
+- **Trials 1 to 4:** Every explorer patch compiled and passed all 4 Gate 1 checks (`conformance`, `loom`, `envoy`, `stream_cut` TLA+) in isolated gVisor namespaces (`HOME-2806-7`).
+- **Paired A/B hygiene:** Trial 4 dipped to `3951` us (`-18.6%`) on its single Gate 2 run, triggered 3 paired A/B confirmation runs (`5458/5043`, `4842/5279`, `5003/5641`), and was rejected as `discarded_unconfirmed` (`+9.0%` paired median).
+- **Lesson:** Full Envoy+gVisor loopback `p99` (`~5 ms`, `+-7%` to `18%` jitter) drowns out single-digit microsecond gains inside `libmesh_envoy.so`. Next `envoy-module` runs should use an in-process hot-path microbenchmark or deterministic instruction count (Doppio/Cachegrind) as the primary metric and keep `loopback_test` as a regression guard.
+
 ### Follow-on targets after the pilot
 
 1. **Factory review and coder replay eval suite (`docs/agents/evolution.md`):** Pin 20 historical merged and rejected PRs as an immutable Gate 1/Gate 2 harness. Optimize reviewer prompts, context staging, and model routing against false-accept rate (Gate 1 hard bound = 0) and microdollars per merged PR (Gate 2 ratchet).

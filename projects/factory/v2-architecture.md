@@ -391,8 +391,8 @@ Delete a row when its work is live.
 | Model re-run | The prompt does not ask a reviewer to name TLA+ models, so `model-verifier` never runs. Its list of models ([`factory-model`](harness/codex/factory-model)) names no model of v2. `pr-checks` still checks each accepted config | HOME-2504 |
 | Deferred starts | Nothing starts an issue with the label `deferred` on its start date | HOME-2518 |
 | Factory orchestrator | No client lists the areas of mesh peers, so only the open runs show busy areas | HOME-2797 |
-| Resident orchestrators | The code keeps an orchestrator parked between turns, but no live park, suspend and wake was verified. The seeds of the orchestrator templates have an older `turn-agent` without request markers, so an actor still ends after its turn until a new seed rolls out | HOME-2784 |
-| Experiment evaluator | The pool `evaluator-v2` has no actor template yet, and no experiment ran live. The seeds of the explorers have no Rust compiler, so an explorer cannot build `envoy-module` before it submits a candidate | HOME-2806 |
+| Resident orchestrators | The code keeps an orchestrator parked between turns and `orchestrator-v2-r5` runs the seed with request markers, but no live park, suspend and wake cycle was verified yet | HOME-2784 |
+| Experiment evaluator | The `envoy-module` pilot ran live (`HOME-2806-d710619d8916`), but explorer seeds have no Rust compiler, and full-loopback `p99` jitter drowned out microsecond module gains until an in-process microbenchmark or instruction-count gate replaces it | HOME-2806 |
 | Agent passes | Ten passes have no effect, so no daily summary or drift finding reaches the tracker or Discord | HOME-2509 |
 | Old seeds | No seed in use has the retries of protocol rule 8. The templates of all Systrap pools except `pilot-systrap` pin the seed of 2026-12-14. Its CLIs keep their own sandbox and permission prompts, so a turn there cannot write files | HOME-2509 |
 | Control-plane passes | Three passes have no effect | HOME-2508 |
