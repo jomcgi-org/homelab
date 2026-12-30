@@ -272,7 +272,7 @@ invariants:
   test: //projects/factory/discord:discord_test
   state: live
 - id: HOME-2825-1
-  statement: Only ordinary OpenRouter turns can file requests. The bridge binds the Discord IDs and status scope to the turn. Follow-ups go only to the original conversation, suppress mentions and include only the issue key, status and a marked factory-coordinator summary.
+  statement: Only ordinary OpenRouter turns can file requests. The bridge binds the Discord IDs and status scope to the turn. It edits or cancels only a request that this scope shows, for the member who filed it or Joe, while its top-level unassigned unarchived `bosun-fr` issue is in Backlog with no hold, security or deferred label and no triage status. An edit changes only the title and the quoted description, and a cancel only the column. Follow-ups go only to the original conversation, suppress mentions and include only the issue key, status and a marked factory-coordinator summary.
   mechanism:
   - projects/factory/discord/feature_requests.go
   - projects/factory/discord/feature_requests_followups.go

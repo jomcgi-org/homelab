@@ -498,6 +498,7 @@ type portfolioIssue struct {
 	Areas       []string `json:"areas,omitempty"`
 	SubIssues   int      `json:"sub_issues,omitempty"`
 	Wait        string   `json:"wait,omitempty"` // why the factory does not start it now
+	TextSHA256  string   `json:"text_sha256,omitempty"`
 	Description string   `json:"-"`
 }
 
@@ -889,7 +890,7 @@ func (p *portfolio) fingerprint(busy []AreaPeer) (string, error) {
 		doc.Held = append(doc.Held, i.Key)
 	}
 	for _, i := range p.FeatureRequests {
-		doc.Requests = append(doc.Requests, i.Key)
+		doc.Requests = append(doc.Requests, i.Key+":"+i.TextSHA256)
 	}
 	doc.Busy = slices.Clone(busy)
 	doc.Escalations, doc.PerfAsk, doc.Pending = slices.Clone(p.Escalations), p.PerfAsk, p.state.Metrics.PendingRequests

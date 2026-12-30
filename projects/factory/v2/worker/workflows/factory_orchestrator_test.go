@@ -918,7 +918,6 @@ func TestFactoryKeepsTheCommandsOfAnOlderHistory(t *testing.T) {
 		t.Fatalf("%d turns, %d triages, request = %+v", p.turns, p.started["TriageFeatureRequest"], got)
 	}
 }
-
 // A feature that asks a person gives its area and its slot back at once.
 func TestFactoryUsesTheAreaOfAWaitingFeature(t *testing.T) {
 	const waiting, slots = "factory-orchestrator-feature-waiting", "factory-orchestrator-stalled-slots"
@@ -1027,4 +1026,34 @@ func TestFactoryDecidesAgainAfterAnIntent(t *testing.T) {
 
 func poolTransferToPerf(units uint64) string {
 	return fmt.Sprintf(`{"kind": "transfer_budget", "from_key": "factory-pool", "to_key": "perf-pool", "amount_units": %d, "reason": "r"}`, units)
+}
+
+// A request edited while triage runs is not admitted with unreviewed text; the
+// next triage pass sees the updated text and applies it.
+func TestFactoryRefusesTriageOfRequestEditedMidTurn(t *testing.T) {
+	p := newPortfolioWorld(t)
+	fr := p.fileRequests(1)
+	p.brain = func(turn int, prompt string) string {
+		if turn == 1 {
+			p.tracker.Edit(fr[0].ID, func(i *featuretest.Issue) { i.Description = "Edited mid-turn." })
+			return triageIntent(fr[0].Key(), author.RequestAdmit)
+		}
+		if turn == 2 {
+			if !strings.Contains(prompt, "Edited mid-turn.") {
+				p.broken("second triage did not see the updated text")
+			}
+			return triageIntent(fr[0].Key(), author.RequestAdmit)
+		}
+		return ""
+	}
+	p.play(t, 2*time.Hour, func() {
+		p.at(10*time.Minute, func() {
+			if got := p.tracker.Get(fr[0].ID); got.Column != featuretest.Backlog || len(got.Comments) != 0 {
+				p.broken("mid-turn edit was admitted on turn 1: %+v", got)
+			}
+		})
+	})
+	if got := p.tracker.Get(fr[0].ID); got.Column != featuretest.Todo || !strings.Contains(got.Description, "Edited mid-turn.") {
+		t.Fatalf("after second triage = %+v", got)
+	}
 }

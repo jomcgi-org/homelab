@@ -1021,7 +1021,7 @@ def test_grimoire_agent_name_is_reserved() -> None:
 _BOSUN = {
     "bosun-requests": (
         "Bosun feature requests",
-        ("read", "create"),
+        ("read", "create", "edit"),
         {"labels": ["bosun-fr"]},
     ),
     "bosun-operator": ("Bosun operator sessions", ("read", "create", "edit"), {}),
@@ -1075,6 +1075,24 @@ def test_bosun_agent_gets_its_home_grant_and_its_key_copy(
         ("GET", secret, None),
         ("PUT", secret, {"metadata": {"name": secret}, "data": {"apiKey": key}}),
     ]
+
+
+def test_bosun_requests_role_gains_edit_in_place(bootstrap):
+    # HOME-2838: the live role had only read and create.
+    api = ReviewerBootstrapAPI()
+    name, actions = bootstrap.BOSUN_REQUESTS_ROLE
+    bootstrap.ensure_scoped_role(api, 1, name, ("read", "create"))
+    api.writes.clear()
+    assert bootstrap.ensure_scoped_role(api, 1, name, actions) == 7
+    ((method, path, body),) = api.writes
+    assert (method, path, set(body)) == ("PATCH", "/teams/1/roles/7", {"permissions"})
+    assert _granted(api.role["permissions"]) == {
+        ("work_items", a) for a in ("read", "create", "edit")
+    }
+    # A role that is right gets no write.
+    api.writes.clear()
+    bootstrap.ensure_scoped_role(api, 1, name, actions)
+    assert api.writes == []
 
 
 @pytest.mark.parametrize("username", sorted(_BOSUN))

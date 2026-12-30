@@ -65,6 +65,13 @@ func (b *Bridge) followRequest(ctx context.Context, rest RequestDiscord, r archi
 	if err != nil || state == "pending" || state == r.LastState {
 		return err
 	}
+	// Re-check local state before posting: a concurrent request_cancel marks the
+	// row canceling/closed so the requester never receives a redundant "declined".
+	if cur, ok, err := f.Store.GetFeatureRequest(ctx, r.GuildID, []string{r.ChannelID}, r.IssueKey); err != nil {
+		return err
+	} else if ok && (cur.LastState == "canceling" || cur.LastState == "closed") {
+		return nil
+	}
 	if thread == "" {
 		ch, err := rest.Channel(ctx, r.ChannelID)
 		if channelGone(err) {
