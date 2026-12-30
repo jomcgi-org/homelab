@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -68,10 +69,21 @@ type ReplyAttachment struct {
 	Filename string `json:"filename"`
 }
 
-// File is a PNG the bridge uploads with a reply.
+// File is an image the bridge uploads with a reply, a PNG unless its name says
+// otherwise.
 type File struct {
 	Name string
 	Data []byte
+}
+
+func (f File) mediaType() string {
+	switch path.Ext(f.Name) {
+	case ".jpg":
+		return "image/jpeg"
+	case ".webp":
+		return "image/webp"
+	}
+	return "image/png"
 }
 
 // AllowedMentions is Discord's mention filter. An empty Parse list with no
@@ -177,7 +189,7 @@ func (r *REST) write(ctx context.Context, method, path string, reply Reply, out 
 	for n, f := range reply.Files {
 		h := textproto.MIMEHeader{}
 		h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="files[%d]"; filename=%q`, n, f.Name))
-		h.Set("Content-Type", "image/png")
+		h.Set("Content-Type", f.mediaType())
 		part, err := w.CreatePart(h)
 		if err != nil {
 			return err

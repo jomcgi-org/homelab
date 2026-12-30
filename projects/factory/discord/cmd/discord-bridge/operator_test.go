@@ -316,6 +316,7 @@ func TestAPlaceBoundServerOnAnotherPoolGivesAWarning(t *testing.T) {
 // invariant: HOME-2791-2
 // invariant: HOME-2799-6
 // invariant: HOME-2799-7
+// invariant: HOME-2832-1
 func TestThePolicyGivesOpenRouterTurnsThePeerTools(t *testing.T) {
 	var out bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&out, nil))
@@ -330,12 +331,12 @@ func TestThePolicyGivesOpenRouterTurnsThePeerTools(t *testing.T) {
 		if b.Agent.(*discord.OpenRouterAgent).Tools != b || b.PeerAgent != before || strings.Contains(out.String(), "peer tools on") {
 			t.Errorf("peers off: agent %T, peer agent %T, log %s", b.Agent, b.PeerAgent, out.String())
 		}
-		if b.WebSearch != nil || b.Researcher != nil {
-			t.Errorf("web search off: %T, %T", b.WebSearch, b.Researcher)
+		if b.WebSearch != nil || b.Researcher != nil || b.ImageGen != nil {
+			t.Errorf("web search and pictures off: %T, %T, %T", b.WebSearch, b.Researcher, b.ImageGen)
 		}
 	}
 
-	b := &discord.Bridge{PeerAgent: pool, Config: discord.Config{OpenRouter: &discord.OpenRouterConfig{Model: "m", SystemPrompt: "s", MaxTokens: 7, Peers: true, WebSearch: true, CodeRun: &discord.FactoryRunEvalClient{}, WebFetch: &discord.WebFetchClient{}, PDF: &discord.PDFClient{}}}}
+	b := &discord.Bridge{PeerAgent: pool, Config: discord.Config{OpenRouter: &discord.OpenRouterConfig{Model: "m", SystemPrompt: "s", MaxTokens: 7, Peers: true, WebSearch: true, CodeRun: &discord.FactoryRunEvalClient{}, WebFetch: &discord.WebFetchClient{}, PDF: &discord.PDFClient{}, ImageGen: &discord.OpenRouterImageConfig{Model: "i"}}}}
 	if err := wireOpenRouter(log, b); err != nil {
 		t.Fatal(err)
 	}
@@ -346,6 +347,9 @@ func TestThePolicyGivesOpenRouterTurnsThePeerTools(t *testing.T) {
 	if b.WebSearch != discord.WebSearcher(agent) || b.Researcher != discord.Researcher(agent) {
 		t.Errorf("web search on: %T, %T", b.WebSearch, b.Researcher)
 	}
+	if b.ImageGen != discord.ImageGenerator(agent) || agent.Config.ImageGen == nil {
+		t.Errorf("pictures on: %T, %+v", b.ImageGen, agent.Config.ImageGen)
+	}
 	if agent.Config.CodeRun == nil {
 		t.Error("the default agent has no code_run")
 	}
@@ -353,7 +357,7 @@ func TestThePolicyGivesOpenRouterTurnsThePeerTools(t *testing.T) {
 		t.Errorf("reader of web_fetch and pdf_read: %T", b.Config.OpenRouter.ExternalInspect)
 	}
 	// The agent for other servers has no tools, no web search, no code_run, no
-	// web_fetch and no pdf_read.
+	// web_fetch, no pdf_read and no image_generate.
 	want := &discord.OpenRouterAgent{
 		Config:  discord.OpenRouterConfig{Model: "m", SystemPrompt: peerOpenRouterSystemPrompt, MaxTokens: 7},
 		BaseURL: "https://example.test/v1", KeyFile: "/key", Timeout: 2 * time.Minute,

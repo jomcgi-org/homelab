@@ -30,7 +30,7 @@ import (
 //
 // The bridge gives each turn its tools (Bridge.turnTools, openrouter_tools.go):
 // memory, message history, reminders, web search, web_fetch, pdf_read, render_check,
-// research, code_run, the peer tools and the tools of live apps.
+// image_generate, research, code_run, the peer tools and the tools of live apps.
 // Without a tool, the model gets text and returns text in one call.
 //
 //	call with tools -> tool calls -> turnTools.call -> results -> next call
@@ -93,6 +93,11 @@ type OpenRouterConfig struct {
 	// invariant: HOME-2791-2
 	// invariant: HOME-2799-7
 	PDF PDFExtractor `json:"-"`
+	// ImageGen gives image_generate (image_gen.go) to the default agent's turns; nil
+	// gives it to none. The agent that answers another server never has it.
+	// invariant: HOME-2791-2
+	// invariant: HOME-2832-1
+	ImageGen *OpenRouterImageConfig `json:"imageGen,omitempty"`
 }
 
 // readsPDFs reports whether the default agent's turns can read a PDF.
@@ -107,6 +112,22 @@ type OpenRouterProvider struct {
 	AllowFallbacks *bool    `json:"allowFallbacks,omitempty"`
 }
 
+// validate checks the names of the providers; field is its name in the policy.
+func (p OpenRouterProvider) validate(field string) error {
+	for _, name := range p.Only {
+		if strings.TrimSpace(name) == "" {
+			return fmt.Errorf("openrouter: %s.only has an empty name", field)
+		}
+	}
+	return nil
+}
+
+// routing is the part of each request that names the providers.
+// invariant: HOME-2799-1
+func (p OpenRouterProvider) routing() openRouterRouting {
+	return openRouterRouting{Only: p.Only, AllowFallbacks: p.AllowFallbacks, DataCollection: "deny"}
+}
+
 func (c OpenRouterConfig) validate() error {
 	switch {
 	case strings.TrimSpace(c.Model) == "":
@@ -116,12 +137,7 @@ func (c OpenRouterConfig) validate() error {
 	case c.MaxTokens < 0:
 		return fmt.Errorf("openrouter: maxTokens %d is negative", c.MaxTokens)
 	}
-	for _, p := range c.Provider.Only {
-		if strings.TrimSpace(p) == "" {
-			return errors.New("openrouter: provider.only has an empty name")
-		}
-	}
-	return nil
+	return errors.Join(c.Provider.validate("provider"), c.ImageGen.validate())
 }
 
 func (c OpenRouterConfig) maxTokens() int {
@@ -243,12 +259,7 @@ func (c OpenRouterConfig) request(prompt string, images ...TurnImage) openRouter
 		Model:     c.Model,
 		Messages:  []openRouterMessage{{Role: "system", Content: c.SystemPrompt}, {Role: "user", Content: promptContent(prompt, images)}},
 		MaxTokens: c.maxTokens(),
-		Provider: openRouterRouting{
-			Only:           c.Provider.Only,
-			AllowFallbacks: c.Provider.AllowFallbacks,
-			// invariant: HOME-2799-1
-			DataCollection: "deny",
-		},
+		Provider:  c.Provider.routing(),
 	}
 	if c.Reasoning {
 		r.Reasoning = &openRouterReasoning{Enabled: true}
@@ -322,6 +333,9 @@ func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, e
 		tools = a.Tools.turnTools(ctx)
 	}
 	ctx = withToolTurn(ctx, toolTurn{})
+	// The tools have the collector of this turn, and no call inside them gets it.
+	generated := generatedImagesOf(ctx)
+	ctx = withGeneratedImages(ctx, nil)
 	timeout := a.Timeout
 	if timeout <= 0 {
 		timeout = openRouterTimeout
@@ -331,7 +345,11 @@ func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, e
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return a.converse(ctx, a.Config, prompt, tools, images...)
+	answer, err := a.converse(ctx, a.Config, prompt, tools, images...)
+	if errors.Is(err, errNoAnswer) && generated.any() {
+		return "", nil // The picture is the answer.
+	}
+	return answer, err
 }
 
 // start returns the record that the calls of ctx add their cost to, and the key.
@@ -481,30 +499,12 @@ func (a *OpenRouterAgent) complete(ctx context.Context, key string, r openRouter
 	if err != nil {
 		return out, err
 	}
-	// The transport can still call this after Do returns.
-	var sent atomic.Bool
-	traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		WroteRequest: func(i httptrace.WroteRequestInfo) { sent.Store(i.Err == nil) },
-	})
-	base := strings.TrimRight(a.BaseURL, "/")
-	if base == "" {
-		base = OpenRouterBase
-	}
-	req, err := http.NewRequestWithContext(traced, http.MethodPost, base+"/chat/completions", bytes.NewReader(body))
+	resp, sent, err := a.post(ctx, key, "/chat/completions", body)
 	if err != nil {
-		return out, &AgentUnavailable{Step: "model request not made", Err: err}
-	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("HTTP-Referer", "https://bosun.jomcgi.dev")
-	req.Header.Set("X-Title", "Homelab Bosun")
-
-	resp, err := a.client().Do(req)
-	if err != nil {
-		if sent.Load() {
+		if sent {
 			record.unknownCost(r, r.unknownInputTokens(len(body)))
 		}
-		return out, openRouterCallError(ctx, err)
+		return out, err
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxOpenRouterBody+1))
@@ -529,6 +529,32 @@ func (a *OpenRouterAgent) complete(ctx context.Context, key string, r openRouter
 		record.unknownCost(r, r.unknownInputTokens(len(body)))
 	}
 	return out, err
+}
+
+// post sends body to a path of the API. On an error, sent says that OpenRouter got
+// the whole request, which can then cost money.
+func (a *OpenRouterAgent) post(ctx context.Context, key, path string, body []byte) (resp *http.Response, sent bool, err error) {
+	// The transport can still call this after Do returns.
+	var wrote atomic.Bool
+	traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		WroteRequest: func(i httptrace.WroteRequestInfo) { wrote.Store(i.Err == nil) },
+	})
+	base := strings.TrimRight(a.BaseURL, "/")
+	if base == "" {
+		base = OpenRouterBase
+	}
+	req, err := http.NewRequestWithContext(traced, http.MethodPost, base+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, false, &AgentUnavailable{Step: "model request not made", Err: err}
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("HTTP-Referer", "https://bosun.jomcgi.dev")
+	req.Header.Set("X-Title", "Homelab Bosun")
+	if resp, err = a.client().Do(req); err != nil {
+		return nil, wrote.Load(), openRouterCallError(ctx, err)
+	}
+	return resp, true, nil
 }
 
 func (a *OpenRouterAgent) key() (string, error) {
@@ -584,6 +610,9 @@ func (r openRouterResponse) choice() (c openRouterChoice, err error) {
 	return c, nil
 }
 
+// errNoAnswer is a finished response without text.
+var errNoAnswer = &TurnFailure{State: kagent.StateFailed, Message: "no answer"}
+
 // answer is the text of a choice, or why there is none.
 func (c openRouterChoice) answer(maxTokens int) (string, error) {
 	if text := chatText(c.Message.Content); text != "" {
@@ -593,7 +622,7 @@ func (c openRouterChoice) answer(maxTokens int) (string, error) {
 		return "", &TurnFailure{State: kagent.StateFailed, Message: fmt.Sprintf(
 			"finish_reason length: reasoning used the output limit of %d tokens before an answer", maxTokens)}
 	}
-	return "", &TurnFailure{State: kagent.StateFailed, Message: "no answer"}
+	return "", errNoAnswer
 }
 
 // chatText reads a message's content: a string, or a list of parts.

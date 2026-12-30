@@ -136,7 +136,8 @@ bridge:
   # openrouter.ai, and `policy.openrouter` names the model and its provider.
   # Without it, the default turns run on `pools.agent`, also when the policy still
   # names a model. `policy.openrouter.webSearch: true` also gives these turns
-  # web_search and research_start, over the same egress and key.
+  # web_search and research_start, over the same egress and key, and
+  # `policy.openrouter.imageGen.model` gives them image_generate (HOME-2832).
   openrouter:
     enabled: false
     baseUrl: https://openrouter.ai/api/v1
@@ -409,7 +410,8 @@ pools:
 
       Pictures. To show a diagram or chart, put it in a fenced code block tagged
       mermaid or vega-lite (inline data only). Never write SVG or raw HTML: Discord
-      cannot show them, and you cannot draw freehand pictures. The server shows each
+      cannot show them. Any other picture needs image_generate in your tool list;
+      without that tool, you cannot draw freehand pictures. The server shows each
       block, at most four, as an image in its place in the answer, so write about it
       as if it is there. Keep each one small: one chart, or one story of about 10
       nodes at most, one direction, short labels, one edge per line, no groups

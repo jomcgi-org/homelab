@@ -352,6 +352,11 @@ func dropSVGMarks(marked string) string {
 // not its source, and each table as the agent wrote it. No SVG source stays
 // in either text.
 func Visuals(ctx context.Context, r Renderer, answer string) (text, memo string, files []File) {
+	return visuals(ctx, r, answer, maxImages)
+}
+
+// visuals is Visuals with room for limit images.
+func visuals(ctx context.Context, r Renderer, answer string, limit int) (text, memo string, files []File) {
 	answer = markSVGs(strings.ReplaceAll(answer, imageMark, ""))
 	if strings.Contains(answer, svgMark) {
 		defer func() {
@@ -387,7 +392,7 @@ func Visuals(ctx context.Context, r Renderer, answer string) (text, memo string,
 	// again, so a slow renderer delays the reply once, not once per item.
 	down := false
 	render := func(it item) []byte {
-		if r == nil || down || len(files) == maxImages {
+		if r == nil || down || len(files) >= limit {
 			return nil
 		}
 		rctx, cancel := context.WithTimeout(ctx, renderTimeout)

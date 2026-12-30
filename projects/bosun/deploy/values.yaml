@@ -118,6 +118,11 @@ bridge:
       reasoning: true
       # web_search and research_start (HOME-2799), through OpenRouter's web plugin.
       webSearch: true
+      # image_generate (HOME-2832), about 0.034 dollars a picture. The cost counts
+      # in the limits above.
+      # invariant: HOME-2832-1
+      imageGen:
+        model: google/gemini-3.1-flash-lite-image
       provider:
         only:
           - primeintellect/flex
