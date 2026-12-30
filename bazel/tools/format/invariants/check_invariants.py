@@ -120,6 +120,21 @@ MARKER = re.compile(
     rb"([A-Za-z][A-Za-z0-9-]*-[0-9]+)\s*(?:\*/(?:\s*-?\}\})?|-->)?\s*$"
 )
 
+# Deleted non-mechanism files whose invariant markers were retired while the
+# invariant stayed live. Each entry applies only when the file is deleted in
+# the diff, never while it still exists at HEAD.
+RETIRED_MARKERS: frozenset[tuple[Path, str]] = frozenset(
+    {
+        (
+            Path(
+                "projects/home-cluster/platform/substrate/gvisor-fork/"
+                "reviewer-v2-pool.yaml"
+            ),
+            "PLAT-6",
+        ),
+    }
+)
+
 
 def markers_at(revision):
     result = subprocess.run(
@@ -139,7 +154,7 @@ def markers_at(revision):
     return markers
 
 
-def check_markers(documents, base):
+def check_markers(documents, base, retired_markers=RETIRED_MARKERS):
     head = markers_at("HEAD")
     rows = {
         row["id"]: row
@@ -211,6 +226,8 @@ def check_markers(documents, base):
         ):
             continue
         if (renames.get(path, path), ident) in head:
+            continue
+        if path in deleted and (path, ident) in retired_markers:
             continue
         # A file split into new files is a deletion and additions: Git finds
         # no rename. Its marker may move to an added file when the change
