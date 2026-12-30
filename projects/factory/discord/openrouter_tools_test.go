@@ -81,7 +81,11 @@ func (f *toolFixture) call(t *testing.T, channel, tool, args string) string {
 		t.Fatalf("%s: %d calls of the model, want %d", tool, len(sent), len(responses))
 	}
 	last := sent[len(sent)-1]
-	return last.result(t, len(last.Messages)-1)
+	i := len(last.Messages) - 1
+	if last.Messages[i].Role == "user" {
+		i-- // The preview of a picture that the tool drew.
+	}
+	return last.result(t, i)
 }
 
 // loads is a response that loads packs.

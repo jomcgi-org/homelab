@@ -332,10 +332,10 @@ func TestATurnDrawsAtMostFourPictures(t *testing.T) {
 	f.b.Replies, f.b.ImageGen, f.b.Config.OpenRouter.ImageGen = rep, paid, &OpenRouterImageConfig{Model: "i"}
 	table := "| a | b |\\n|---|---|\\n| 1 | 2 |"
 	sent := f.turn(t, openA, callsTools("", draw, draw, draw, draw), callsTools("", draw, [2]string{"image_generate", imageArgs("a")}), says(table))
-	if got := sent[2].result(t, 8); !strings.Contains(got, `"ok":false,"reason":"limit"`) || len(r.kinds) != 4 {
+	if got := sent[2].result(t, 9); !strings.Contains(got, `"ok":false,"reason":"limit"`) || len(r.kinds) != 4 {
 		t.Errorf("the fifth picture: %s after %d renders", got, len(r.kinds))
 	}
-	if got := sent[2].result(t, 9); !strings.Contains(got, "4 pictures already") || len(paid.prompts) != 0 {
+	if got := sent[2].result(t, 10); !strings.Contains(got, "4 pictures already") || len(paid.prompts) != 0 {
 		t.Errorf("a paid picture past the limit: %s", got)
 	}
 	if len(rep.sent) != 1 || len(rep.sent[0].Files) != 4 || !strings.Contains(rep.sent[0].Components[0].Content, "```") {

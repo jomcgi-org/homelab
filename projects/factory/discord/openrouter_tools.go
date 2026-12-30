@@ -125,6 +125,8 @@ type turnTools struct {
 	steps int
 	// fetchable reports whether web_fetch has a URL to open.
 	fetchable func() bool
+	// pictures collects what these tools draw for the answer; nil when they draw none.
+	pictures *replyImages
 	// locked holds the tools that the model has to load first (staged); nil when
 	// list has them all.
 	locked *lockedTools
@@ -223,6 +225,7 @@ func (b *Bridge) turnTools(ctx context.Context) turnTools {
 		addPDFTool(&t, b.Images, c.PDF, c.ExternalInspect, turn.pdfs, maxTurnPDFReads)
 	}
 	pictures := replyImagesOf(ctx)
+	t.pictures = pictures
 	addRenderImageTool(&t, b.Render, pictures)
 	b.addImageTool(ctx, &t, turn)
 	if c := b.Config.OpenRouter; c != nil && c.CodeRun != nil {
