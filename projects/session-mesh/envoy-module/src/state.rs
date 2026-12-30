@@ -176,13 +176,28 @@ struct Tombstone {
     until_ms: Option<u64>,
 }
 
+impl Tombstone {
+    fn live(&self, now_ms: u64) -> bool {
+        self.until_ms.is_none_or(|until| now_ms < until)
+    }
+}
+
+/// The tombstones of each name. One with a tenant hits only that tenant.
+type Named = HashMap<String, Vec<(Option<String>, Tombstone)>>;
+
 /// The revocations that outlast their cut. The control plane sends no route that
 /// it denies. So a route that comes after the tombstone of its ID or its tenant
 /// is a new grant, and the tombstone does not hit it.
+///
+/// Each request looks here, so a lookup borrows its names and makes no `Cut`.
 #[derive(Debug, Default)]
 pub struct Tombstones {
     seq: u64,
-    entries: HashMap<Cut, Tombstone>,
+    tenants: Named,
+    routes: Named,
+    principals: Named,
+    /// The tombstones of the three maps.
+    len: usize,
     /// One did not fit, so no answer is certain.
     overflow: bool,
 }
@@ -196,14 +211,24 @@ impl Tombstones {
 
     pub fn put(&mut self, cut: Cut, until_ms: Option<u64>) {
         let seq = self.next();
-        if self.entries.len() >= MAX_CUTS && !self.entries.contains_key(&cut) {
+        let (named, name, tenant) = match cut {
+            Cut::Tenant(tenant) => (&mut self.tenants, tenant, None),
+            Cut::Route { tenant_id, route_id } => (&mut self.routes, route_id, tenant_id),
+            Cut::Principal { tenant_id, actor_uid } => (&mut self.principals, actor_uid, tenant_id),
+            // `protocol.rs` refuses a tombstone of these, and no request has one.
+            Cut::All | Cut::Stream(_) => return,
+        };
+        let old = named.get_mut(&name).and_then(|stones| stones.iter_mut().find(|(scope, _)| *scope == tenant));
+        if let Some((_, stone)) = old {
+            stone.seq = seq;
+            // The later expiry wins, and none is the latest.
+            stone.until_ms = stone.until_ms.zip(until_ms).map(|(a, b)| a.max(b));
+        } else if self.len >= MAX_CUTS {
             self.overflow = true;
-            return;
+        } else {
+            named.entry(name).or_default().push((tenant, Tombstone { seq, until_ms }));
+            self.len += 1;
         }
-        let entry = self.entries.entry(cut).or_insert(Tombstone { seq, until_ms });
-        entry.seq = seq;
-        // The later expiry wins, and none is the latest.
-        entry.until_ms = entry.until_ms.zip(until_ms).map(|(a, b)| a.max(b));
     }
 
     /// Whether a tombstone hits this request. None if that is not certain.
@@ -211,37 +236,41 @@ impl Tombstones {
         if self.overflow {
             return None;
         }
-        if self.entries.is_empty() {
-            return Some(false);
-        }
-        let live = |cut: &Cut| self.entries.get(cut).filter(|t| t.until_ms.is_none_or(|until| now_ms < until));
-        let (tenant, route, actor) = (tenant.to_owned(), route.to_owned(), actor_uid.to_owned());
-        let some = Some(tenant.clone());
-        let principal = [
-            Cut::Principal { tenant_id: None, actor_uid: actor.clone() },
-            Cut::Principal { tenant_id: some.clone(), actor_uid: actor },
-        ];
-        let owner = [
-            Cut::Tenant(tenant),
-            Cut::Route { tenant_id: None, route_id: route.clone() },
-            Cut::Route { tenant_id: some, route_id: route },
-        ];
+        // `after` is the place of the route. A principal has none.
+        let hits = |named: &Named, name: &str, after: Option<u64>| {
+            named.get(name).is_some_and(|stones| {
+                stones.iter().any(|(scope, stone)| {
+                    scope.as_deref().is_none_or(|scope| scope == tenant)
+                        && stone.live(now_ms)
+                        && after.is_none_or(|seq| stone.seq > seq)
+                })
+            })
+        };
         Some(
-            principal.iter().any(|cut| live(cut).is_some())
-                || owner.iter().any(|cut| live(cut).is_some_and(|t| t.seq > route_seq)),
+            hits(&self.principals, actor_uid, None)
+                || hits(&self.tenants, tenant, Some(route_seq))
+                || hits(&self.routes, route, Some(route_seq)),
         )
     }
 
     pub fn sweep(&mut self, now_ms: u64) {
-        self.entries.retain(|_, t| t.until_ms.is_none_or(|until| now_ms < until));
+        let mut len = 0;
+        for named in [&mut self.tenants, &mut self.routes, &mut self.principals] {
+            named.retain(|_, stones| {
+                stones.retain(|(_, stone)| stone.live(now_ms));
+                len += stones.len();
+                !stones.is_empty()
+            });
+        }
+        self.len = len;
     }
 
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.len
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.len == 0
     }
 }
 

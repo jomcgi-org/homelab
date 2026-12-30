@@ -64,9 +64,18 @@ pub fn forbidden_set_cookie(value: &[u8]) -> bool {
     let mut parts = value.split(';');
     // A browser stores "=name=value" as a cookie without a name and sends back
     // "name=value", so the text after the first "=" can also be a reserved name.
-    let name = parts.next().unwrap_or_default().trim_start().trim_start_matches('=').trim_start().to_ascii_lowercase();
-    RESERVED.iter().any(|prefix| name.starts_with(prefix))
-        || parts.any(|part| part.split('=').next().unwrap_or_default().trim().eq_ignore_ascii_case("domain"))
+    let name = parts.next().unwrap_or_default().trim_start().trim_start_matches('=').trim_start();
+    RESERVED.iter().any(|prefix| after_prefix(name, prefix).is_some())
+        || parts.any(|part| {
+            let rest = after_prefix(part.trim_start(), "domain").map(str::trim_start);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+        })
+}
+
+/// The text after an ASCII prefix in any case.
+fn after_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let (start, rest) = text.split_at_checked(prefix.len())?;
+    start.eq_ignore_ascii_case(prefix).then_some(rest)
 }
 
 /// The gRPC status of a local answer that refuses a request. Without it, Envoy
@@ -82,12 +91,15 @@ pub fn grpc_status(http: u16) -> &'static [u8] {
 
 /// What a sandbox may know about an admitted request, besides its user.
 pub fn identity_headers(identity: &Identity) -> Vec<(&'static str, String)> {
-    vec![
+    // `FastDecision::headers` adds up to four more.
+    let mut headers = Vec::with_capacity(8);
+    headers.extend([
         ("x-mesh-route-id", identity.route_id.clone()),
         ("x-mesh-target-actor-uid", identity.owner_actor_uid.clone()),
         ("x-mesh-target-activation-id", identity.activation_id.clone().unwrap_or_default()),
         ("x-mesh-charge-handle", identity.charge_handle.clone()),
-    ]
+    ]);
+    headers
 }
 
 #[cfg(test)]
