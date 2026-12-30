@@ -13,8 +13,10 @@
 //     but not in its keyword pass. So for a long text the slow rules go first
 //     (see eagerRules).
 //
-// The rules run on the standard regexp package. A DFA in front of it proves for
-// most long texts that a rule has no match (see engine).
+// One DFA for all rules first looks for a match, and a text without one needs no
+// scan by the library (see probe). For another text, the rules run on the standard
+// regexp package. A DFA in front of it proves for most long texts that a rule has
+// no match (see engine).
 package betterleaks
 
 import (
@@ -61,10 +63,15 @@ func New() (detect.Detector, error) {
 	if err != nil {
 		return nil, err
 	}
-	eager := map[string]*rule{}
+	eager := map[string]any{}
 	cache := &dfaCache{}
 	a := &adapter{}
+	var patterns []string // of the rules that can give a finding
 	for _, r := range cfg.Rules {
+		// A component alone gives no finding, and no input has a path.
+		if r.Regex != "" && !r.SkipReport && r.Path == "" {
+			patterns = append(patterns, r.Regex)
+		}
 		if slices.Contains(eagerRules, r.ID) && r.Regex != "" {
 			compiled, err := newRule(r.Regex, cache)
 			if err != nil {
@@ -81,6 +88,10 @@ func New() (detect.Detector, error) {
 		blscan.WithPrecompile(),
 		withEngine(blscan.WithRegexEngine, eager, cache),
 	)
+	if err != nil {
+		return nil, err
+	}
+	a.probe, err = newProbe(patterns, cache)
 	if err != nil {
 		return nil, err
 	}
@@ -107,6 +118,7 @@ func classOf(tags []string) detect.Class {
 type adapter struct {
 	s     *blscan.Scanner
 	eager []*rule
+	probe *probe
 }
 
 // whole yields the input as one fragment. sources.Reader cuts a stream into
@@ -129,10 +141,13 @@ var errFound = errors.New("finding")
 func (a *adapter) Detect(ctx context.Context, in detect.Input) ([]detect.Finding, error) {
 	var found []detect.Finding
 	text := string(in.Bytes)
+	if clean, err := a.probe.clean(ctx, text); clean || err != nil {
+		return nil, err
+	}
 	if len(text) >= minEagerText {
 		defer func() {
 			for _, r := range a.eager {
-				r.forget(text)
+				r.known.forget(text)
 			}
 		}()
 		for _, r := range a.eager {
@@ -140,7 +155,7 @@ func (a *adapter) Detect(ctx context.Context, in detect.Input) ([]detect.Finding
 			if err != nil {
 				return nil, err
 			}
-			r.remember(text, excluded)
+			r.known.add(text, excluded)
 		}
 	}
 	_, err := a.s.Scan(ctx, whole{text: text}, func(f report.Finding) error {
@@ -167,6 +182,79 @@ func (a *adapter) Detect(ctx context.Context, in detect.Input) ([]detect.Finding
 	return found, nil
 }
 
+// probe looks for the patterns of all rules at once, in a text and in the texts
+// that the library decodes from it. Most texts have no match. Then the keyword
+// pass of the library and the search of each rule are not necessary.
+//
+// The library decodes only inside a scan. So the probe has a scanner that decodes
+// as the scanner of the rules does, with one rule in place of all of them. The
+// probe is the regex of that rule.
+type probe struct {
+	*regexp.Regexp
+	s     *blscan.Scanner
+	dfa   *dfa
+	known knownTexts
+}
+
+func newProbe(patterns []string, cache *dfaCache) (*probe, error) {
+	const pattern = "()"
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, err
+	}
+	p := &probe{Regexp: re, dfa: &dfa{patterns: patterns, budget: probeMisses, cache: cache}}
+	p.dfa.prepare()
+	cfg := &blconfig.Config{Rules: []blconfig.Rule{
+		{ID: "probe", Regex: pattern, ValueGroup: 1},
+		// The keyword pass skips through a text when all keywords are rare. With
+		// no keyword at all, it reads each byte.
+		{ID: "rare", Regex: `\x00{3}`, Keywords: []string{"\x00\x00\x00"}},
+	}}
+	p.s, err = blscan.New(cfg,
+		blscan.WithMaxDecodeDepth(MaxDecodeDepth),
+		blscan.WithAllowSignatures(),
+		blscan.WithPrecompile(),
+		withEngine(blscan.WithRegexEngine, map[string]any{pattern: p}, cache),
+	)
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// clean says that no rule has a match in text or in a text decoded from it. False
+// says nothing. The error is that of the context.
+func (p *probe) clean(ctx context.Context, text string) (bool, error) {
+	excluded, err := p.dfa.excludes(ctx, text)
+	if !excluded || err != nil {
+		return false, err
+	}
+	p.known.add(text, true)
+	defer p.known.forget(text)
+	_, err = p.s.Scan(ctx, whole{text: text}, stopAtFinding)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return false, ctxErr
+	}
+	return err == nil, nil
+}
+
+// stopAtFinding makes Scan return an error when it has a finding.
+func stopAtFinding(report.Finding) error { return errFound }
+
+// FindAllStringSubmatchIndex returns the whole text as a match, because the
+// library drops a match that touches no decoded part. The group is empty, so the
+// library has no secret to hash.
+func (p *probe) FindAllStringSubmatchIndex(s string, _ int) [][]int {
+	excluded, ok := p.known.get(s)
+	if !ok {
+		excluded, _ = p.dfa.excludes(context.Background(), s)
+	}
+	if excluded {
+		return nil
+	}
+	return [][]int{{0, len(s), 0, 0}}
+}
+
 // eagerRules search a whole text, and the common words of their keywords select
 // them for most long texts. Detect runs their DFA before the library starts,
 // because the DFA stops when the context ends and the keyword pass of the
@@ -179,27 +267,37 @@ const (
 	minEagerText = 64 << 10
 	// contextInterval is the number of bytes between two looks at the context.
 	contextInterval = 32 << 10
-	// minDFAText is the shortest text that uses the DFA. The standard engine is
-	// fast enough below it.
+	// minDFAText is the shortest text that uses the DFA of one rule. The standard
+	// engine is fast enough below it.
 	minDFAText = 1 << 10
 	// maxDFABytes caps the states of all rules together (the pod has 256 MiB).
 	// The states of all rules go away when they reach it.
 	maxDFABytes = 24 << 20
-	// A search stops after len(text)/dfaMissRatio + dfaMinMisses new
-	// transitions. A text that finds no known states then costs little more
-	// than the standard engine alone.
-	dfaMissRatio = 32
-	dfaMinMisses = 256
+	// contextMisses is the number of new transitions that count as one interval.
+	contextMisses = 64
+)
+
+// missBudget is the number of new transitions after which a search gives up. A
+// text that finds no known states then costs little more than the library alone.
+type missBudget struct{ least, bytesPerMiss int }
+
+func (b missBudget) of(s string) int { return b.least + len(s)/b.bytesPerMiss }
+
+var (
+	ruleMisses = missBudget{least: 256, bytesPerMiss: 32}
+	// A new transition of the probe takes some microseconds. A first session of
+	// 512 KiB needs about 2,000 of them, and the next one needs few.
+	probeMisses = missBudget{least: 1024, bytesPerMiss: 256}
 )
 
 // withEngine gives a new engine to option, which is blscan.WithRegexEngine. The
-// engine uses the rules of eager for their patterns. The compiler infers the
+// engine uses the regexes of eager for their patterns. The compiler infers the
 // interface types E and R of the library from option, so this package needs no
 // import of the regexp package of the library.
 func withEngine[E interface {
 	Compile(string) (R, error)
 	Version() string
-}, R, O any](option func(E) O, eager map[string]*rule, cache *dfaCache) O {
+}, R, O any](option func(E) O, eager map[string]any, cache *dfaCache) O {
 	return option(any(&engine[R]{eager: eager, cache: cache}).(E))
 }
 
@@ -209,30 +307,34 @@ func withEngine[E interface {
 // match exists. When one does, or when the DFA gives up, the standard package
 // does the search, so the matches are always its matches.
 type engine[R any] struct {
-	eager map[string]*rule // by pattern
+	eager map[string]any // by pattern
 	cache *dfaCache
 }
 
 func (e *engine[R]) Version() string { return "stdlib-dfa" }
 
 func (e *engine[R]) Compile(pattern string) (R, error) {
-	compiled := e.eager[pattern]
-	if compiled == nil {
-		var err error
-		if compiled, err = newRule(pattern, e.cache); err != nil {
-			var none R
-			return none, err
-		}
+	if compiled := e.eager[pattern]; compiled != nil {
+		return compiled.(R), nil
+	}
+	compiled, err := newRule(pattern, e.cache)
+	if err != nil {
+		var none R
+		return none, err
 	}
 	return any(compiled).(R), nil
 }
 
 type rule struct {
 	*regexp.Regexp
-	dfa dfa
+	dfa   *dfa
+	known knownTexts
+}
 
+// knownTexts holds the results of the DFA for the texts of the calls that run.
+type knownTexts struct {
 	mu    sync.Mutex
-	known []knownText
+	texts []knownText
 }
 
 // knownText is a result of the DFA for a text that a call of Detect holds. The
@@ -252,7 +354,7 @@ func newRule(pattern string, cache *dfaCache) (*rule, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &rule{Regexp: re, dfa: dfa{pattern: pattern, literal: requiredLiteral(parsed), cache: cache}}, nil
+	return &rule{Regexp: re, dfa: &dfa{patterns: []string{pattern}, literal: requiredLiteral(parsed), budget: ruleMisses, cache: cache}}, nil
 }
 
 // requiredLiteral returns the longest ASCII text that this walk finds in each
@@ -281,29 +383,38 @@ func requiredLiteral(re *syntax.Regexp) string {
 	return longest
 }
 
-func (r *rule) remember(s string, excluded bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.known = append(r.known, knownText{unsafe.StringData(s), len(s), excluded})
+func (k *knownTexts) add(s string, excluded bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.texts = append(k.texts, knownText{unsafe.StringData(s), len(s), excluded})
 }
 
-func (r *rule) forget(s string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.known = slices.DeleteFunc(r.known, func(k knownText) bool { return k.data == unsafe.StringData(s) })
+func (k *knownTexts) forget(s string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.texts = slices.DeleteFunc(k.texts, func(t knownText) bool { return t.data == unsafe.StringData(s) })
+}
+
+func (k *knownTexts) get(s string) (excluded, ok bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for _, t := range k.texts {
+		if t.data == unsafe.StringData(s) && t.size == len(s) {
+			return t.excluded, true
+		}
+	}
+	return false, false
 }
 
 // excludes says that the rule has no match in s. False says nothing.
 func (r *rule) excludes(s string) bool {
 	if len(s) >= minEagerText {
-		r.mu.Lock()
-		for _, k := range r.known {
-			if k.data == unsafe.StringData(s) && k.size == len(s) {
-				r.mu.Unlock()
-				return k.excluded
-			}
+		if excluded, ok := r.known.get(s); ok {
+			return excluded
 		}
-		r.mu.Unlock()
+	}
+	if len(s) < minDFAText && strings.Contains(s, r.dfa.literal) {
+		return false
 	}
 	excluded, _ := r.dfa.excludes(context.Background(), s)
 	return excluded
@@ -331,15 +442,17 @@ type dfaCache struct {
 	dfas []*dfa // the rules that have states
 }
 
-// dfa is a lazy DFA for one pattern: a state is a set of NFA instructions, and a
-// search builds the states that its text needs. It reads runes, as the standard
-// package does, and groups the runes that no instruction tells apart.
+// dfa is a lazy DFA that searches for some patterns at once: a state is a set of
+// NFA instructions, and a search builds the states that its text needs. It reads
+// runes, as the standard package does, and groups the runes that no instruction
+// tells apart.
 type dfa struct {
-	pattern string
-	literal string // see requiredLiteral
-	cache   *dfaCache
-	ready   atomic.Bool
-	start   atomic.Pointer[dfaState]
+	patterns []string
+	literal  string // see requiredLiteral
+	budget   missBudget
+	cache    *dfaCache
+	ready    atomic.Bool
+	start    atomic.Pointer[dfaState]
 
 	// These fields do not change after ready.
 	prog    *syntax.Prog
@@ -348,12 +461,30 @@ type dfa struct {
 	ascii   [utf8.RuneSelf]uint8
 	sample  []rune   // a rune of each class, then -1 for the end of the text
 	matches [][]bool // [instruction][class], nil if it reads no rune
+	// A match can start at each position, so each state contains these
+	// instructions, and dfaState.insts leaves them out.
+	first      []uint32
+	isFirst    []bool
+	firstTests bool // one of them tests a position
 
 	// cache.mu guards these fields.
-	states  map[string]*dfaState
-	seen    []uint32 // the pass that last visited an instruction
-	pass    uint32
-	matched bool // the closure reached a match
+	states map[string]*dfaState
+	// firstSteps has the result of step for first, by the rune before the
+	// position and the class.
+	firstSteps map[firstStep]stepResult
+	seen       []uint32 // the pass that last visited an instruction
+	pass       uint32
+	matched    bool // the closure reached a match
+}
+
+type firstStep struct {
+	prev  rune
+	class int
+}
+
+type stepResult struct {
+	insts   []uint32
+	matched bool
 }
 
 type dfaState struct {
@@ -363,7 +494,8 @@ type dfaState struct {
 	// next has one entry for each class and one for the end of the text. It is
 	// nil until a search needs it.
 	next []atomic.Pointer[dfaState]
-	// insts are the instructions that read a rune or test a position, sorted.
+	// insts are the instructions that read a rune or test a position, sorted,
+	// without those of dfa.first.
 	insts []uint32
 	// prev stands for the rune before the position: -1, a newline, a word
 	// character or another one.
@@ -384,14 +516,11 @@ func (s *dfaState) forgetBytes(unknown *dfaState) {
 	}
 }
 
-// excludes says that the pattern has no match in s. False says nothing. The
+// excludes says that no pattern has a match in s. False says nothing. The
 // error is that of the context.
 func (d *dfa) excludes(ctx context.Context, s string) (bool, error) {
 	if !strings.Contains(s, d.literal) {
 		return true, nil
-	}
-	if len(s) < minDFAText {
-		return false, nil
 	}
 	if !d.ready.Load() {
 		d.prepare()
@@ -406,7 +535,7 @@ func (d *dfa) excludes(ctx context.Context, s string) (bool, error) {
 		}
 	}
 	unknown := unknown // a register in the loop, not a global
-	misses := len(s)/dfaMissRatio + dfaMinMisses
+	misses := d.budget.of(s)
 	for i := 0; i < len(s); {
 		if err := ctx.Err(); err != nil {
 			return false, err
@@ -452,6 +581,11 @@ func (d *dfa) excludes(ctx context.Context, s string) (bool, error) {
 				if misses--; misses < 0 {
 					return false, nil
 				}
+				if misses%contextMisses == 0 {
+					if err := ctx.Err(); err != nil {
+						return false, err
+					}
+				}
 				if next = d.build(state, int(class)); next == nil {
 					return false, nil
 				}
@@ -471,8 +605,8 @@ func (d *dfa) class(r rune) uint8 {
 	return d.classOf[i]
 }
 
-// prepare compiles the program and the rune classes at the first search. A
-// pattern with too many classes gets no program and no DFA.
+// prepare compiles the program and the rune classes at the first search.
+// Patterns with too many classes get no program and no DFA.
 func (d *dfa) prepare() {
 	d.cache.mu.Lock()
 	defer d.cache.mu.Unlock()
@@ -480,11 +614,15 @@ func (d *dfa) prepare() {
 		return
 	}
 	defer d.ready.Store(true)
-	parsed, err := syntax.Parse(d.pattern, syntax.Perl)
-	if err != nil {
-		return
+	union := &syntax.Regexp{Op: syntax.OpAlternate}
+	for _, pattern := range d.patterns {
+		parsed, err := syntax.Parse(pattern, syntax.Perl)
+		if err != nil {
+			return
+		}
+		union.Sub = append(union.Sub, parsed)
 	}
-	prog, err := syntax.Compile(parsed.Simplify())
+	prog, err := syntax.Compile(union.Simplify())
 	if err != nil {
 		return
 	}
@@ -569,7 +707,22 @@ func (d *dfa) prepare() {
 	}
 	d.seen = make([]uint32, len(prog.Inst))
 	d.prog = prog
+	d.firstSteps = map[firstStep]stepResult{}
+	d.newPass()
+	d.first = d.follow(nil, uint32(prog.Start))
+	if d.matched {
+		d.prog = nil // a pattern matches each text
+		return
+	}
+	d.isFirst = make([]bool, len(prog.Inst))
+	for _, pc := range d.first {
+		d.isFirst[pc] = true
+	}
+	d.firstTests = slices.ContainsFunc(d.first, d.isTest)
 }
+
+// isTest says that the instruction tests a position and reads no rune.
+func (d *dfa) isTest(pc uint32) bool { return d.prog.Inst[pc].Op == syntax.InstEmptyWidth }
 
 // runeKind reduces a rune to what a position test can see of it.
 func runeKind(r rune) rune {
@@ -582,8 +735,39 @@ func runeKind(r rune) rune {
 	return ' '
 }
 
+// step returns the instructions after insts read a rune of the class behind the
+// rune prev. It sets matched when a pattern matches between the two runes or
+// after the second one.
+func (d *dfa) step(insts []uint32, prev rune, class int) []uint32 {
+	d.matched = false
+	// Pass the position tests that hold between the two runes. Each can lead to
+	// more instructions of the same position.
+	now := slices.Clone(insts)
+	d.newPass()
+	for _, pc := range now {
+		d.seen[pc] = d.pass
+	}
+	holds := syntax.EmptyOpContext(prev, d.sample[class])
+	for i := 0; i < len(now); i++ {
+		inst := &d.prog.Inst[now[i]]
+		if inst.Op == syntax.InstEmptyWidth && syntax.EmptyOp(inst.Arg)&^holds == 0 {
+			now = d.follow(now, inst.Out)
+		}
+	}
+	d.newPass()
+	var next []uint32
+	if d.sample[class] >= 0 {
+		for _, pc := range now {
+			if m := d.matches[pc]; m != nil && m[class] {
+				next = d.follow(next, d.prog.Inst[pc].Out)
+			}
+		}
+	}
+	return next
+}
+
 // build returns the state after from reads a rune of the class, and the start
-// state when from is nil. It returns nil when the pattern matches there or when
+// state when from is nil. It returns nil when a pattern matches there or when
 // the cache was full.
 func (d *dfa) build(from *dfaState, class int) *dfaState {
 	d.cache.mu.Lock()
@@ -596,45 +780,32 @@ func (d *dfa) build(from *dfaState, class int) *dfaState {
 		return state // another search was first
 	}
 
-	d.matched = false
 	var insts []uint32
-	if from == nil {
-		d.newPass()
-	} else {
-		// Pass the position tests that hold between the two runes. Each can
-		// lead to more instructions of the same position.
-		now := slices.Clone(from.insts)
-		d.newPass()
-		for _, pc := range now {
-			d.seen[pc] = d.pass
+	if from != nil {
+		at := firstStep{from.prev, class}
+		first, ok := d.firstSteps[at]
+		if !ok {
+			first.insts = d.step(d.first, from.prev, class)
+			first.matched = d.matched
+			first.insts = slices.DeleteFunc(first.insts, func(pc uint32) bool { return d.isFirst[pc] })
+			d.firstSteps[at] = first
 		}
-		holds := syntax.EmptyOpContext(from.prev, d.sample[class])
-		for i := 0; i < len(now); i++ {
-			inst := &d.prog.Inst[now[i]]
-			if inst.Op == syntax.InstEmptyWidth && syntax.EmptyOp(inst.Arg)&^holds == 0 {
-				now = d.follow(now, inst.Out)
-			}
-		}
-		if d.matched {
+		insts = d.step(from.insts, from.prev, class)
+		if d.matched || first.matched {
 			return nil
 		}
-		d.newPass()
-		if d.sample[class] >= 0 {
-			for _, pc := range now {
-				if m := d.matches[pc]; m != nil && m[class] {
-					insts = d.follow(insts, d.prog.Inst[pc].Out)
-				}
+		insts = slices.DeleteFunc(insts, func(pc uint32) bool { return d.isFirst[pc] })
+		for _, pc := range first.insts {
+			if d.seen[pc] != d.pass {
+				insts = append(insts, pc)
 			}
+		}
+		if d.sample[class] >= 0 {
 			prev = runeKind(d.sample[class])
 		}
 	}
-	// A match can start at each position.
-	insts = d.follow(insts, uint32(d.prog.Start))
-	if d.matched {
-		return nil
-	}
 	slices.Sort(insts)
-	if !slices.ContainsFunc(insts, func(pc uint32) bool { return d.prog.Inst[pc].Op == syntax.InstEmptyWidth }) {
+	if !d.firstTests && !slices.ContainsFunc(insts, d.isTest) {
 		prev = ' ' // no test looks at it
 	}
 
