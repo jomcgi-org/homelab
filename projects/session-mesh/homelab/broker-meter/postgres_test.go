@@ -279,15 +279,17 @@ func TestPostgresDailyRefill(t *testing.T) {
 	}
 	const usd = 1_000_000
 
-	// The migrations gave each seeded account its daily budget.
+	// The migrations gave each seeded account its daily budget. The perf pool has
+	// none, so no refill touches it.
 	var seeded, wrong int
-	if err := db.QueryRow(`SELECT count(*), count(*) FILTER (WHERE daily_budget <> CASE path
+	if err := db.QueryRow(`SELECT count(*) FILTER (WHERE daily_budget > 0), count(*) FILTER (WHERE daily_budget <> CASE path
 		WHEN 'tenant=homelab' THEN 2500000000
 		WHEN 'tenant=homelab/zone=reviewer' THEN 1000000000
 		WHEN 'tenant=homelab/atespace=factory-r-homelab-review' THEN 1000000000
 		WHEN 'tenant=homelab/zone=coder' THEN 1000000000
 		WHEN 'tenant=homelab/atespace=factory-r-homelab' THEN 1000000000
 		WHEN 'tenant=homelab/factory-pool' THEN 1000000000
+		WHEN 'tenant=homelab/factory-pool/perf' THEN 0
 		WHEN 'tenant=homelab/zone=orchestrator' THEN 500000000
 		WHEN 'tenant=homelab/zone=factory_orchestrator' THEN 500000000
 		WHEN 'tenant=homelab/atespace=factory-r-homelab-orchestrator' THEN 500000000

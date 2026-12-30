@@ -261,7 +261,7 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 		}
 		outcome.ReviewRounds = res.ReviewRounds
 		settled := recordOutcome(ctx, *outcome)
-		tellFactory(ctx, in.FactoryWorkflowID, SignalFactoryWorkItemCompleted, WorkItemCompletedSignal{
+		tellOrchestrator(ctx, in.FactoryWorkflowID, SignalFactoryWorkItemCompleted, WorkItemCompletedSignal{
 			IssueKey: in.IssueKey, FeatureKey: in.FeatureKey, Outcome: outcome.Outcome, ReviewRounds: res.ReviewRounds, SettledUnits: settled,
 		})
 	}

@@ -4,6 +4,7 @@
 package workflows_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	meshv1 "github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
+	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/temporal"
@@ -42,6 +45,8 @@ type expWorld struct {
 	github  *experimenttest.GitHub
 	tracker *featuretest.Tracker
 	meter   *featuretest.Meter
+	pool    string // of the budget, or empty for the factory pool
+	ended   []workflows.PerfExperimentCompletedSignal
 
 	play  func(explorer string, nth int, prompt string) *move
 	brain func(nth int, prompt string) string
@@ -121,7 +126,7 @@ func (x *expWorld) checkGrant(in activities.ReserveGrantInput) {
 		x.broken("%s starts before the baseline has a value", in.TurnID)
 	}
 	explorer := explorerOf(in.WorkflowID)
-	if !strings.HasSuffix(in.TurnID, author.ExperimentTurnSuffix(featKey, explorer)) {
+	if !strings.HasSuffix(in.TurnID, author.ExperimentBudget{Pool: x.pool, IssueKey: featKey, Explorer: explorer}.TurnSuffix()) {
 		x.broken("the turn %s does not name the envelope of %q", in.TurnID, explorer)
 	}
 	want := map[string]string{
@@ -214,7 +219,7 @@ func (x *expWorld) ends(m *move) {
 	}
 	delete(x.open, m.explorer)
 	delete(x.lab.Artifacts.Turns, x.grantOf[m.turnID].WorkflowID)
-	path := expPath
+	path := x.path()
 	if m.explorer != "" {
 		path += "/explorer=" + m.explorer
 	}
@@ -247,6 +252,9 @@ func (x *expWorld) notify(from, text string) {
 	}
 }
 
+// path is the envelope of the experiment.
+func (x *expWorld) path() string { return cmp.Or(x.pool, featuretest.Pool) + "/exp=" + featKey }
+
 func expInput() workflows.ExperimentInput {
 	return workflows.ExperimentInput{
 		Binding: "homelab", Project: "HOME", IssueKey: featKey, IssueID: featID, ContractPath: experimenttest.ContractPath, EvaluatorTemplate: "evaluator-v2",
@@ -261,6 +269,14 @@ func (x *expWorld) start(in workflows.ExperimentInput) error {
 	}
 	env.RegisterActivity(x.lab.Activities(apply))
 	env.RegisterActivity(apply)
+	env.OnSignalExternalWorkflow(mock.Anything, perfWorkflowID, "", workflows.SignalPerfExperimentCompleted, mock.Anything).Return(
+		func(_, _, _, _ string, arg any) error {
+			x.ended = append(x.ended, arg.(workflows.PerfExperimentCompletedSignal))
+			if len(x.actors) != 0 {
+				x.broken("the perf orchestrator gets the end before the actors %v end", x.actors)
+			}
+			return nil
+		}).Maybe()
 	return x.runs(workflows.ExperimentWorkflow, in)
 }
 
@@ -270,10 +286,10 @@ func (x *expWorld) clean(t *testing.T) {
 	if len(x.actors) != 0 {
 		t.Errorf("actors = %v", x.actors)
 	}
-	if _, _, _, free := x.meter.Balance(featuretest.Pool); free != poolUnits-x.spent {
+	if _, _, _, free := x.meter.Balance(cmp.Or(x.pool, featuretest.Pool)); free != poolUnits-x.spent {
 		t.Errorf("the pool has %d free units, and the experiment used %d", free, x.spent)
 	}
-	for _, path := range []string{expPath, expPath + "/explorer=e1", expPath + "/explorer=e2"} {
+	for _, path := range []string{x.path(), x.path() + "/explorer=e1", x.path() + "/explorer=e2"} {
 		if _, _, _, free := x.meter.Balance(path); free != 0 {
 			t.Errorf("%s keeps %d units", path, free)
 		}
@@ -756,4 +772,47 @@ func TestExperimentHaltDuringBalanceDoesNotHang(t *testing.T) {
 	if res.BestMetrics["speed"] != 80 || x.github.PRs != 1 {
 		t.Fatalf("result = %+v, PRs = %d", res, x.github.PRs)
 	}
+}
+
+// An experiment of the perf orchestrator takes and returns the units of the perf
+// pool, and reports its end after the cleanup.
+func TestExperimentOfThePerfOrchestrator(t *testing.T) {
+	perf := func(t *testing.T) (*expWorld, workflows.ExperimentInput) {
+		x := newExpWorld(t)
+		x.pool = author.PerfPool
+		if _, err := x.meter.Allocate(t.Context(), &meshv1.AllocateRequest{RequestId: "fund", ParentPath: featuretest.Pool, ChildPath: x.pool, AmountUnits: poolUnits}); err != nil {
+			t.Fatal(err)
+		}
+		in := expInput()
+		in.BudgetPool, in.PerfWorkflowID = x.pool, perfWorkflowID
+		return x, in
+	}
+	t.Run("plateau", func(t *testing.T) {
+		x, in := perf(t)
+		x.play = func(explorer string, nth int, _ string) *move {
+			if explorer == "e1" && nth == 1 {
+				return gain("80")
+			}
+			return idea(explorer, nth)
+		}
+		res := x.finish(t, in, workflows.ExperimentPlateau)
+		want := workflows.PerfExperimentCompletedSignal{
+			IssueKey: featKey, ContractPath: experimenttest.ContractPath, BaselineSHA: res.BaselineSHA, BestSHA: res.BestSHA,
+			Outcome: workflows.ExperimentPlateau, Trials: res.Trials, PRNumber: res.PRNumber,
+		}
+		if len(x.ended) != 1 || x.ended[0] != want || want.PRNumber == 0 {
+			t.Fatalf("signals = %+v, want %+v", x.ended, want)
+		}
+	})
+	t.Run("failed", func(t *testing.T) {
+		x, in := perf(t)
+		x.lab.Push(map[string]string{experimenttest.BrokenFile: "x\n"})
+		if err := x.start(in); err == nil {
+			t.Fatal("the experiment ran")
+		}
+		if len(x.ended) != 1 || x.ended[0].Outcome != workflows.ExperimentFailed {
+			t.Fatalf("signals = %+v", x.ended)
+		}
+		x.clean(t)
+	})
 }

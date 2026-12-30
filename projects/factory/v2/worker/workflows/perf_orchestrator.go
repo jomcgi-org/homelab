@@ -1,0 +1,559 @@
+// invariant: HOME-2822-1
+
+package workflows
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"go.temporal.io/sdk/workflow"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
+)
+
+const (
+	SignalPerfExperimentCompleted = "perf-orchestrator-experiment-completed"
+	SignalPerfStop                = "perf-orchestrator-stop"
+	UpdatePerfSteer               = "perf-orchestrator-human-steer"
+	QueryPerfStatus               = "perf-orchestrator-status"
+
+	// The outcomes of an experiment that are no reason of its loop: the run failed,
+	// or the perf orchestrator did not get its end.
+	ExperimentFailed  = "failed"
+	ExperimentUnknown = "unknown"
+
+	defaultPerfHeartbeat = 60 * time.Minute
+	defaultPerfEvaluator = "evaluator-v2-r2"
+	maxPerfTargets       = 24
+	perfCooldown         = 24 * time.Hour
+	maxPerfCooldown      = 7 * 24 * time.Hour
+	perfAfterExperiment  = 2 * time.Minute // Temporal then shows the run as closed
+	perfDecisionLasts    = 24 * time.Hour
+)
+
+// PerfExperimentCompletedSignal reports the end of an experiment. Outcome is the
+// reason that ended its loop, or ExperimentFailed.
+type PerfExperimentCompletedSignal struct {
+	IssueKey     string `json:"issue_key"`
+	ContractPath string `json:"contract_path"`
+	BaselineSHA  string `json:"baseline_sha,omitempty"`
+	BestSHA      string `json:"best_sha,omitempty"`
+	Outcome      string `json:"outcome"`
+	Trials       int    `json:"trials,omitempty"`
+	PRNumber     int    `json:"pr_number,omitempty"`
+}
+
+// PerfStopSignal ends the perf orchestrator. An open experiment goes on.
+type PerfStopSignal struct {
+	RequestedBy string `json:"requested_by"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+// PerfOrchestratorInput is the compact state carried across runs.
+type PerfOrchestratorInput struct {
+	Binding           string        `json:"binding"`
+	Project           string        `json:"project"`
+	Repository        string        `json:"repository,omitempty"`
+	BaseRef           string        `json:"base_ref,omitempty"`
+	AllowedOperators  []string      `json:"allowed_operators,omitempty"`
+	FactoryWorkflowID string        `json:"factory_workflow_id,omitempty"` // gets the asks for budget
+	EvaluatorTemplate string        `json:"evaluator_template,omitempty"`
+	Heartbeat         time.Duration `json:"heartbeat_interval,omitempty"`
+	MaxHistoryEvents  int           `json:"max_history_events,omitempty"` // MaxHistoryLength when zero
+
+	OrchestratorAtespace string `json:"orchestrator_atespace,omitempty"`
+	OrchestratorTemplate string `json:"orchestrator_template,omitempty"`
+	OrchestratorPool     string `json:"orchestrator_pool,omitempty"`
+	OrchestratorCLI      string `json:"orchestrator_cli,omitempty"`
+	OrchestratorModel    string `json:"orchestrator_model,omitempty"`
+	MaxTurnSeconds       int    `json:"max_turn_seconds,omitempty"`
+
+	// The fields below are the state of the run. A caller leaves them empty.
+	RunID         string              `json:"run_id,omitempty"` // the first run, which names the requests
+	Wakes         int                 `json:"wakes,omitempty"`
+	TurnSequence  int                 `json:"turn_sequence,omitempty"`
+	RequestSeq    int                 `json:"request_seq,omitempty"`
+	Revision      int                 `json:"revision,omitempty"`
+	LastSteerKey  string              `json:"last_steer_key,omitempty"`
+	Notes         string              `json:"notes,omitempty"`    // for the next turn
+	Steered       bool                `json:"steered,omitempty"`  // an operator instruction waits for a turn
+	Due           bool                `json:"due,omitempty"`      // an event waits for a wake
+	NextWake      time.Time           `json:"next_wake,omitzero"` // the heartbeat, or the retry of a failed wake
+	Failures      int                 `json:"failures,omitempty"` // failed wakes in a row
+	Active        *author.PerfRun     `json:"active,omitempty"`   // the open experiment
+	Targets       []author.PerfTarget `json:"targets,omitempty"`  // the last run of each contract, the oldest first
+	DecidedDigest string              `json:"decided_digest,omitempty"`
+	DecidedUntil  time.Time           `json:"decided_until,omitzero"` // no new turn for the same contracts
+	LastDecision  string              `json:"last_decision,omitempty"`
+	Metrics       author.PerfMetrics  `json:"metrics,omitzero"`
+	Resident      *ResidentActor      `json:"resident,omitempty"` // the orchestrator, parked between turns
+}
+
+// PerfOrchestratorStatus answers the perf-orchestrator-status query.
+type PerfOrchestratorStatus struct {
+	Wakes        int                 `json:"wakes"`
+	TurnSequence int                 `json:"turn_sequence"`
+	Revision     int                 `json:"revision"`
+	NextWake     time.Time           `json:"next_wake"`
+	Failures     int                 `json:"failures,omitempty"`
+	Active       *author.PerfRun     `json:"active,omitempty"`
+	Targets      []author.PerfTarget `json:"targets,omitempty"`
+	LastDecision string              `json:"last_decision,omitempty"`
+	Metrics      author.PerfMetrics  `json:"metrics"`
+}
+
+// PerfOrchestratorResult is the receipt of an operator stop.
+type PerfOrchestratorResult struct {
+	Wakes  int    `json:"wakes"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// PerfOrchestratorWorkflow is the singleton that picks the next experiment from
+// the contracts on the base branch (RFC 4 section 9):
+//
+//	timer, signal or update -> snapshot -> bounded turn -> checked intents -> wait
+//
+// The actor only commits intents. author-apply checks each start against the
+// gates, and the perf pool pays for it. A wake that fails is tried again later, so
+// only a stop or a cancel ends the singleton.
+func PerfOrchestratorWorkflow(ctx workflow.Context, in PerfOrchestratorInput) (_ PerfOrchestratorResult, retErr error) {
+	p := &perfRun{ctx: ctx, state: in}
+	p.defaults()
+	if err := p.handlers(); err != nil {
+		return PerfOrchestratorResult{}, err
+	}
+	defer func() {
+		if !workflow.IsContinueAsNewError(retErr) {
+			releaseResidentActor(ctx, p.runner, &p.state.Resident, "completed")
+		}
+	}()
+	return p.run()
+}
+
+type perfRun struct {
+	ctx        workflow.Context
+	state      PerfOrchestratorInput
+	workflowID string
+	runner     *activities.RunnerActivities
+	apply      *author.AuthorApplyActivities
+
+	endCh, stopCh workflow.ReceiveChannel
+	steerCh       workflow.Channel // an accepted update wakes the selector
+
+	activeUpdates int
+	stopped       bool
+	stopReason    string
+}
+
+func (p *perfRun) defaults() {
+	s := &p.state
+	info := workflow.GetInfo(p.ctx)
+	p.workflowID = info.WorkflowExecution.ID
+	s.RunID = cmp.Or(s.RunID, info.WorkflowExecution.RunID)
+	s.Repository = cmp.Or(s.Repository, "jomcgi-org/homelab")
+	s.BaseRef = cmp.Or(s.BaseRef, "main")
+	s.EvaluatorTemplate = cmp.Or(s.EvaluatorTemplate, defaultPerfEvaluator)
+	s.Heartbeat = cmp.Or(max(s.Heartbeat, 0), defaultPerfHeartbeat)
+	s.MaxHistoryEvents = cmp.Or(max(s.MaxHistoryEvents, 0), MaxHistoryLength)
+	s.MaxTurnSeconds = cmp.Or(max(s.MaxTurnSeconds, 0), defaultFeatureTurnSeconds)
+	if s.NextWake.IsZero() {
+		s.NextWake = workflow.Now(p.ctx)
+	}
+	p.endCh = workflow.GetSignalChannel(p.ctx, SignalPerfExperimentCompleted)
+	p.stopCh = workflow.GetSignalChannel(p.ctx, SignalPerfStop)
+	p.steerCh = workflow.NewBufferedChannel(p.ctx, 1)
+}
+
+// --- Signals, the update and the query. --------------------------------------
+
+func (p *perfRun) handlers() error {
+	if err := workflow.SetQueryHandler(p.ctx, QueryPerfStatus, func() (PerfOrchestratorStatus, error) {
+		s := p.state
+		return PerfOrchestratorStatus{
+			Wakes: s.Wakes, TurnSequence: s.TurnSequence, Revision: s.Revision, NextWake: s.NextWake, Failures: s.Failures,
+			Active: s.Active, Targets: s.Targets, LastDecision: s.LastDecision, Metrics: s.Metrics,
+		}, nil
+	}); err != nil {
+		return err
+	}
+	return workflow.SetUpdateHandlerWithOptions(p.ctx, UpdatePerfSteer, p.steer,
+		workflow.UpdateHandlerOptions{Validator: func(_ workflow.Context, req HumanSteerUpdate) error {
+			return req.validate(p.state.AllowedOperators, p.state.LastSteerKey, p.state.Revision)
+		}},
+	)
+}
+
+// steer takes a valid operator update. An instruction that names the issue of a
+// contract also lets that contract run again. It does not block.
+func (p *perfRun) steer(_ workflow.Context, req HumanSteerUpdate) (FeatureUpdateAck, error) {
+	p.activeUpdates++
+	defer func() { p.activeUpdates-- }()
+	s := &p.state
+	if req.IdempotencyKey == s.LastSteerKey {
+		return FeatureUpdateAck{Accepted: true, IdempotencyKey: req.IdempotencyKey, Revision: s.Revision, Replayed: true}, nil
+	}
+	s.Revision++
+	s.LastSteerKey = req.IdempotencyKey
+	if strings.EqualFold(strings.TrimSpace(req.Action), "stop") {
+		p.stopped, p.stopReason = true, author.CutText(cmp.Or(strings.TrimSpace(req.Instructions), "operator stop"), 500)
+	} else {
+		s.Due, s.DecidedDigest = true, ""
+		if text := strings.TrimSpace(req.Instructions); text != "" {
+			s.Notes = addNote(s.Notes, "The operator says:\n"+text)
+			s.Steered = true
+			named := issueKeys.FindAllString(text, -1)
+			for i := range s.Targets {
+				s.Targets[i].Rerun = s.Targets[i].Rerun || slices.Contains(named, s.Targets[i].IssueKey)
+			}
+		}
+	}
+	p.steerCh.SendAsync(true)
+	return FeatureUpdateAck{Accepted: true, IdempotencyKey: req.IdempotencyKey, Revision: s.Revision}, nil
+}
+
+// ended records the end of the open experiment.
+func (p *perfRun) ended(outcome, baselineSHA string) {
+	s := &p.state
+	now := workflow.Now(p.ctx)
+	run := *s.Active
+	s.Active = nil
+	t := author.PerfTarget{
+		IssueKey: run.IssueKey, ContractPath: run.ContractPath, TargetArea: run.TargetArea, BaselineSHA: run.BaselineSHA, Tree: run.Tree,
+		Outcome: outcome, CooldownUntil: now.Add(perfCooldown),
+	}
+	if baselineSHA != "" && baselineSHA != run.BaselineSHA {
+		t.BaselineSHA, t.Tree = baselineSHA, "" // the tree is of another commit
+	}
+	if at := slices.IndexFunc(s.Targets, func(o author.PerfTarget) bool { return o.ContractPath == run.ContractPath }); at >= 0 {
+		t.Plateaus = s.Targets[at].Plateaus
+		s.Targets = slices.Delete(s.Targets, at, at+1)
+	}
+	if outcome == ExperimentPlateau {
+		t.Plateaus++
+		t.CooldownUntil = now.Add(min(perfCooldown<<min(t.Plateaus-1, 3), maxPerfCooldown))
+	} else {
+		t.Plateaus = 0
+	}
+	if len(s.Targets) >= maxPerfTargets {
+		s.Targets = slices.Delete(s.Targets, 0, 1)
+	}
+	s.Targets = append(s.Targets, t)
+}
+
+// The receive functions take one signal each, and report whether there was one.
+
+func (p *perfRun) receiveEnd() bool {
+	var sig PerfExperimentCompletedSignal
+	if !p.endCh.ReceiveAsync(&sig) {
+		return false
+	}
+	s := &p.state
+	if s.Active == nil || s.Active.IssueKey != sig.IssueKey || s.Active.ContractPath != sig.ContractPath {
+		workflow.GetLogger(p.ctx).Warn("ignored the end of an experiment that is not the open one", "issue", sig.IssueKey)
+		return true
+	}
+	p.ended(cmp.Or(author.CutText(sig.Outcome, 64), ExperimentFailed), sig.BaselineSHA)
+	s.Notes = addNote(s.Notes, fmt.Sprintf("The experiment of %s ended: %s after %d trials, pull request %d (0 is none).", sig.IssueKey, author.CutText(sig.Outcome, 64), sig.Trials, sig.PRNumber))
+	if at := workflow.Now(p.ctx).Add(perfAfterExperiment); at.Before(s.NextWake) {
+		s.NextWake = at
+	}
+	return true
+}
+
+func (p *perfRun) receiveStop() bool {
+	var sig PerfStopSignal
+	if !p.stopCh.ReceiveAsync(&sig) {
+		return false
+	}
+	p.stopped, p.stopReason = true, author.CutText(cmp.Or(sig.Reason, "stop signal"), 500)
+	return true
+}
+
+func (p *perfRun) drain() {
+	for p.receiveStop() || p.receiveEnd() || p.steerCh.ReceiveAsync(nil) {
+	}
+}
+
+// wait returns after d, or when a signal or an update arrives.
+func (p *perfRun) wait(d time.Duration) error {
+	ctx, cancel := workflow.WithCancel(p.ctx)
+	defer cancel()
+	sel := workflow.NewSelector(ctx)
+	sel.AddFuture(workflow.NewTimer(ctx, d), func(workflow.Future) {})
+	sel.AddReceive(p.stopCh, func(workflow.ReceiveChannel, bool) { p.receiveStop() })
+	sel.AddReceive(p.endCh, func(workflow.ReceiveChannel, bool) { p.receiveEnd() })
+	sel.AddReceive(p.steerCh, func(c workflow.ReceiveChannel, _ bool) { c.ReceiveAsync(nil) })
+	sel.AddReceive(p.ctx.Done(), func(workflow.ReceiveChannel, bool) {})
+	sel.Select(ctx)
+	p.drain()
+	return p.ctx.Err()
+}
+
+func (p *perfRun) do(act, in, out any) error {
+	return applyThroughOutage(p.ctx, act, in, out, p.wait, func() bool { return p.stopped })
+}
+
+// --- The loop. ---------------------------------------------------------------
+
+func (p *perfRun) run() (PerfOrchestratorResult, error) {
+	s := &p.state
+	for {
+		p.drain()
+		if p.stopped {
+			return PerfOrchestratorResult{Wakes: s.Wakes, Reason: p.stopReason}, nil
+		}
+		if ShouldContinueAsNew(p.ctx) || workflow.GetInfo(p.ctx).GetCurrentHistoryLength() >= s.MaxHistoryEvents {
+			if err := DrainHandlersAndSignals(p.ctx, &p.activeUpdates); err != nil {
+				return PerfOrchestratorResult{}, err
+			}
+			p.drain()
+			if p.stopped {
+				continue
+			}
+			p.trim()
+			return PerfOrchestratorResult{}, workflow.NewContinueAsNewError(p.ctx, PerfOrchestratorWorkflow, *s)
+		}
+		now := workflow.Now(p.ctx)
+		if !s.Due && now.Before(s.NextWake) {
+			if err := p.wait(s.NextWake.Sub(now)); err != nil {
+				return PerfOrchestratorResult{}, err
+			}
+			continue
+		}
+		s.Due = false
+		s.Wakes++
+		s.NextWake = now.Add(s.Heartbeat)
+		err := p.wake()
+		if p.ctx.Err() != nil {
+			return PerfOrchestratorResult{}, p.ctx.Err()
+		}
+		if err == nil || p.stopped {
+			s.Failures = 0
+			continue
+		}
+		s.Failures++
+		_, text := author.Refusal(err)
+		s.LastDecision = author.CutText("The wake failed: "+cmp.Or(text, err.Error()), 500)
+		s.NextWake = workflow.Now(p.ctx).Add(min(5*time.Minute<<min(s.Failures-1, 6), s.Heartbeat))
+		workflow.GetLogger(p.ctx).Warn("perf orchestrator wake failed", "wake", s.Wakes, "error", err)
+	}
+}
+
+// trim keeps the state inside one payload. The oldest runs go first, because their
+// targets had the most time to change.
+func (p *perfRun) trim() {
+	s := &p.state
+	for len(s.Targets) > 0 {
+		if raw, _ := json.Marshal(s); len(raw) <= maxFactoryState {
+			return
+		}
+		s.Targets = slices.Delete(s.Targets, 0, 1)
+	}
+}
+
+func (p *perfRun) input() author.PerfInput {
+	p.trim()
+	s := &p.state
+	return author.PerfInput{
+		Binding: s.Binding, Project: s.Project, Repository: s.Repository, BaseRef: s.BaseRef, Active: s.Active, Targets: s.Targets, Notes: s.Notes,
+	}
+}
+
+// wake is one pass of the pipeline.
+func (p *perfRun) wake() error {
+	s := &p.state
+	var st author.PerfState
+	if err := p.do(p.apply.InspectPerf, p.input(), &st); err != nil {
+		return err
+	}
+	s.Metrics = st.Metrics
+	p.drain() // the end of the experiment can be here already
+	if p.stopped {
+		return nil
+	}
+	if s.Active != nil && !st.Open {
+		// The snapshot does not have this end, so take another one.
+		p.ended(ExperimentUnknown, "")
+		s.Due = true
+		return nil
+	}
+	now := workflow.Now(p.ctx)
+	switch {
+	case s.Steered:
+	case s.Active != nil:
+		s.LastDecision = s.Active.IssueKey + " runs."
+		return nil
+	case st.Metrics.Ready+st.Metrics.Short == 0:
+		s.LastDecision = "No contract can start."
+		return nil
+	case st.Digest == s.DecidedDigest && now.Before(s.DecidedUntil):
+		return nil // the last decision stays
+	}
+	return p.turn()
+}
+
+func (p *perfRun) request(key string) string {
+	p.state.RequestSeq++
+	return fmt.Sprintf("%s-%s-%d", p.state.RunID, key, p.state.RequestSeq)
+}
+
+// --- The turn. ---------------------------------------------------------------
+
+// PerfTurnID derives the turn ID of a perf orchestrator turn. As with
+// FactoryTurnID, it names no envelope, so only the zone pays for the turn.
+func PerfTurnID(project, runID string, turnSeq int) string {
+	return fmt.Sprintf("perf-%s-%s-t%d", project, shortRunToken(runID), turnSeq)
+}
+
+func (p *perfRun) turn() error {
+	s := &p.state
+	s.TurnSequence++
+	ref := author.PerfTurnRef{TurnID: PerfTurnID(s.Project, s.RunID, s.TurnSequence), WorkflowID: p.workflowID}
+	revision, notes := s.Revision, s.Notes
+	cli, model := orchestratorCLI(s.OrchestratorCLI, s.OrchestratorModel)
+	pool := cmp.Or(s.OrchestratorPool, "orchestrator-v2")
+	in := p.input()
+	if s.Failures > 1 {
+		// The session of the actor can be the cause of the failures.
+		releaseResidentActor(p.ctx, p.runner, &s.Resident, "failed")
+	}
+	var staged author.StagePerfResult
+	commit, err := orchestratorTurn(p.ctx, p.runner, &s.Resident, activities.ReserveGrantInput{
+		TurnID:         ref.TurnID,
+		WorkflowID:     p.workflowID,
+		TurnSeq:        s.TurnSequence,
+		Generation:     s.TurnSequence,
+		Atespace:       cmp.Or(s.OrchestratorAtespace, defaultFeatureAtespace),
+		ActorTemplate:  cmp.Or(s.OrchestratorTemplate, "orchestrator-v2-r5"),
+		Pool:           pool,
+		PoolName:       pool,
+		Role:           author.PerfOrchestratorRole,
+		ModelAllowlist: modelAllowlist(model),
+		Assignment: &activities.TurnAssignment{
+			CLI:                cli,
+			Model:              model,
+			MaxLifetimeSeconds: s.MaxTurnSeconds,
+			Interactive:        true,
+		},
+	}, func(ctx workflow.Context, turnID string, request int) error {
+		in.TurnID, in.Request = turnID, request
+		return workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, featureApplyOptions), p.apply.StagePerf, in).Get(ctx, &staged)
+	}, stopWatch{
+		stopped: func() bool { return p.stopped },
+		pending: func() bool { return p.stopCh.Len() > 0 },
+		drain:   p.drain,
+	})
+	if p.stopped || p.ctx.Err() != nil {
+		return p.ctx.Err()
+	}
+	if err != nil {
+		return err
+	}
+	ref.TurnID, ref.ManifestSHA256 = commit.TurnID, commit.ManifestSHA256
+	var intents author.ReadPerfIntentsResult
+	if err := p.do(p.apply.ReadPerfIntents, ref, &intents); err != nil {
+		if kind, text := author.Refusal(err); kind != "" {
+			s.Notes = addNote(s.Notes, "The factory did not take your last result: "+text)
+		}
+		return err
+	}
+	if s.Revision != revision {
+		// The operator steered the turn after its start. Run it again with that.
+		s.Due = true
+		return nil
+	}
+	s.Notes, s.Steered = strings.TrimSpace(strings.TrimPrefix(s.Notes, notes)), false
+	if p.applyIntents(intents) {
+		// The same contracts give the same decision, so they need no turn each hour.
+		s.DecidedDigest, s.DecidedUntil = staged.State.Digest, workflow.Now(p.ctx).Add(perfDecisionLasts)
+	}
+	return p.ctx.Err()
+}
+
+// applyIntents applies the intents in order, and reports whether all of them
+// passed. A refusal stops only its own intent, and the next turn gets the reason.
+func (p *perfRun) applyIntents(turn author.ReadPerfIntentsResult) bool {
+	s := &p.state
+	applied := 0
+	for _, in := range turn.Intents {
+		if p.stopped || p.ctx.Err() != nil {
+			return false
+		}
+		var err error
+		switch in.Kind {
+		case author.IntentStartExperiment:
+			err = p.start(in)
+		case author.IntentStopExperiment:
+			err = p.stopExperiment(in)
+		case author.IntentRequestBudget:
+			err = p.requestBudget(in)
+		case author.IntentIdle:
+		}
+		if err == nil {
+			applied++
+			continue
+		}
+		kind, text := author.Refusal(err)
+		if kind == "" {
+			workflow.GetLogger(p.ctx).Warn("an intent failed", "kind", in.Kind, "error", err)
+			text = err.Error()
+		}
+		s.Notes = addNote(s.Notes, fmt.Sprintf("Not done, %s: %s", in.Kind, author.CutText(text, 300)))
+	}
+	s.LastDecision = author.CutText(fmt.Sprintf("%d of %d intents applied. %s", applied, len(turn.Intents), turn.Summary), 500)
+	return applied == len(turn.Intents)
+}
+
+func (p *perfRun) start(in author.PerfIntent) error {
+	s := &p.state
+	if s.Active != nil {
+		return fmt.Errorf("%s runs, and only one experiment runs at a time", s.Active.IssueKey)
+	}
+	var res author.StartPerfExperimentResult
+	if err := p.do(p.apply.StartPerfExperiment, author.StartPerfExperimentInput{
+		PerfInput: p.input(), ContractPath: in.ContractPath, EvaluatorTemplate: s.EvaluatorTemplate, PerfWorkflowID: p.workflowID, RunKey: p.request("exp"),
+	}, &res); err != nil {
+		return err
+	}
+	if !res.Started {
+		return errors.New("another run has the issue of the contract")
+	}
+	s.Active = &res.Run
+	return nil
+}
+
+// stopExperiment ends only the experiment that this workflow started. It stays
+// active until its end arrives.
+func (p *perfRun) stopExperiment(in author.PerfIntent) error {
+	s := &p.state
+	if s.Active == nil || s.Active.IssueKey != in.IssueKey {
+		return fmt.Errorf("%s is not the open experiment of the perf orchestrator", in.IssueKey)
+	}
+	done := false
+	if err := p.do(p.apply.StopPerfExperiment, author.StopPerfExperimentInput{
+		Binding: s.Binding, Project: s.Project, IssueKey: in.IssueKey, IssueID: s.Active.IssueID, Reason: in.Reason,
+	}, &done); err != nil {
+		return err
+	}
+	if !done {
+		return errors.New("it had nothing to stop")
+	}
+	return nil
+}
+
+// requestBudget asks the factory orchestrator, which owns the split of the pool.
+func (p *perfRun) requestBudget(in author.PerfIntent) error {
+	if p.state.FactoryWorkflowID == "" {
+		return errors.New("there is no factory orchestrator to ask")
+	}
+	return workflow.SignalExternalWorkflow(p.ctx, p.state.FactoryWorkflowID, "", SignalFactoryBudgetEscalation, BudgetEscalationSignal{
+		RequestKey: p.request("budget"), WorkflowID: p.workflowID, FeatureKey: author.PerfPoolKey, Kind: EscalatePerfPool,
+		AmountUnits: in.AmountUnits, Reason: in.Reason,
+	}).Get(p.ctx, nil)
+}

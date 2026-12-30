@@ -31,6 +31,26 @@ type fakeExperimentClient struct {
 	runs   int64
 	query  string
 	status workflows.ExperimentStatus
+	perf   workflows.PerfOrchestratorStatus
+	update client.UpdateWorkflowOptions
+}
+
+type fakeUpdate struct {
+	client.WorkflowUpdateHandle
+	ack workflows.FeatureUpdateAck
+}
+
+func (u fakeUpdate) Get(_ context.Context, out any) error {
+	*out.(*workflows.FeatureUpdateAck) = u.ack
+	return nil
+}
+
+func (f *fakeExperimentClient) UpdateWorkflow(_ context.Context, opts client.UpdateWorkflowOptions) (client.WorkflowUpdateHandle, error) {
+	if f.info == nil {
+		return nil, serviceerror.NewNotFound("no run")
+	}
+	f.update = opts
+	return fakeUpdate{ack: workflows.FeatureUpdateAck{Accepted: true, Revision: 1}}, nil
 }
 
 func (f *fakeExperimentClient) CountWorkflow(_ context.Context, req *workflowservice.CountWorkflowExecutionsRequest) (*workflowservice.CountWorkflowExecutionsResponse, error) {
@@ -44,21 +64,32 @@ func (f *fakeExperimentClient) ExecuteWorkflow(ctx context.Context, opts client.
 }
 
 func (f *fakeExperimentClient) QueryWorkflow(_ context.Context, _, runID, queryType string, _ ...any) (converter.EncodedValue, error) {
-	if queryType != workflows.QueryExperimentStatus || runID != "run-1" {
-		return nil, serviceerror.NewInvalidArgument(queryType + " of " + runID)
+	var status any = f.status
+	if queryType == workflows.QueryPerfStatus {
+		status = f.perf
+	} else if queryType != workflows.QueryExperimentStatus {
+		return nil, serviceerror.NewInvalidArgument(queryType)
 	}
-	payloads, err := converter.GetDefaultDataConverter().ToPayloads(f.status)
+	if runID != "run-1" {
+		return nil, serviceerror.NewInvalidArgument("the run " + runID)
+	}
+	payloads, err := converter.GetDefaultDataConverter().ToPayloads(status)
 	return client.NewValue(payloads), err
 }
 
 func (f *fakeExperimentClient) command(t *testing.T, stdin string, args ...string) (string, error) {
+	t.Helper()
+	return f.call(t, stdin, experimentCLI.run, args...)
+}
+
+func (f *fakeExperimentClient) call(t *testing.T, stdin string, command func(experimentCLI, context.Context, []string) error, args ...string) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
 	cli := experimentCLI{stdin: strings.NewReader(stdin), stdout: &out, stderr: t.Output(), dial: func(cfg roles.Config) (experimentClient, func(), error) {
 		f.dialed = cfg
 		return f, func() {}, nil
 	}}
-	err := cli.run(t.Context(), args)
+	err := command(cli, t.Context(), args)
 	return out.String(), err
 }
 

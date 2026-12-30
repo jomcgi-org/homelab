@@ -296,7 +296,8 @@ type reserveGrantRequest struct {
 // maxGrantTTL is the longest life of a grant. Only the roles that stay parked
 // between turns get more than a day.
 func maxGrantTTL(role string) int64 {
-	if role == "orchestrator" || role == "factory_orchestrator" {
+	switch role {
+	case "orchestrator", "factory_orchestrator", "perf_orchestrator":
 		return MaxResidentGrantTTLSeconds
 	}
 	return MaxGrantTTLSeconds

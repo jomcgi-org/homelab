@@ -149,7 +149,7 @@ sequenceDiagram
 
 ## Resident orchestrators
 
-`FeatureWorkflow` and `FactoryOrchestratorWorkflow` keep one actor between their turns.
+`FeatureWorkflow`, `FactoryOrchestratorWorkflow` and `PerfOrchestratorWorkflow` keep one actor between their turns.
 `ExperimentWorkflow` keeps one for its orchestrator and one for each explorer.
 The actor parks in session-mesh, and Agent Substrate suspends it.
 `ContinueAsNew` carries its name, UID, grant and request number.
@@ -168,7 +168,7 @@ stateDiagram-v2
 - **Request:** the workflow stages `requests/NNNN/base.bundle` and then `requests/NNNN/prompt.md` on the open grant. The files of the first turn are request 1.
 - **Wake:** `AwaitTurnCommit` reads the state of the actor at each poll, and calls `ResumeActor` while it is suspended. A call before the suspend has no effect, so one call is not enough.
 - **Answer:** each wake commits `wakes/NNNN/manifest.json`. The wake that carries a request also has the marker `wakes/NNNN/request-MMMM`, and the workflow takes only that wake. A wake for a mesh message changes no feature or portfolio state, and it charges the same grant.
-- **Grant:** `factory-artifacts` gives the roles `orchestrator` and `factory_orchestrator` a grant of up to 7 days, the parked time of their mesh zones. Other roles get at most 24 hours. A new request makes the grant pending demand again, so a pool at zero gets a worker.
+- **Grant:** `factory-artifacts` gives the roles `orchestrator`, `factory_orchestrator` and `perf_orchestrator` a grant of up to 7 days, the parked time of their mesh zones. Other roles get at most 24 hours. A new request makes the grant pending demand again, so a pool at zero gets a worker.
 - **New actor:** a turn gets a new grant and actor when the actor is gone or crashed, when the grant ends before the turn can, after 50 requests, or after two failed turns in a row.
 - **Without a mesh:** an actor that cannot park, or a seed without the marker, ends after its turn. The next turn starts another one.
 - **Lost workflow:** Temporal can terminate a run without its cleanup. The actor then stays until its grant expires, and `orphan-sweep` deletes it.
@@ -226,8 +226,9 @@ The seeds hold static `settings.json` and `config.toml` files. They turn off plu
 | `PRReviewWorkflow` | `pr-review/{owner}/{repo}/{pr}` | The webhook receiver, and `github-reconcile` | The `factory review` check on each head of a PR |
 | `WorkItemWorkflow` | `wi/{binding}/{project}/{issue_key}` | `itsaplan-reconcile` | A reviewed PR for a delegated `HOME` issue |
 | `FeatureWorkflow` | `feature/{binding}/{project}/{issue_key}` | `FactoryOrchestratorWorkflow` | A feature that its sub-issues deliver ([RFC 3](../../docs/rfc-003-value-delivery-orchestration.md)) |
-| `ExperimentWorkflow` | `exp/{binding}/{project}/{issue_key}` | An operator, because nothing starts it yet | An optimization loop with a measurable goal ([RFC 4](../../docs/rfc-004-verification-guided-optimization.md)) |
+| `ExperimentWorkflow` | `exp/{binding}/{project}/{issue_key}` | `PerfOrchestratorWorkflow`, or an operator | An optimization loop with a measurable goal ([RFC 4](../../docs/rfc-004-verification-guided-optimization.md)) |
 | `FactoryOrchestratorWorkflow` | `factory-orchestrator/{binding}` | `author-runner`, when `factoryOrchestratorEnabled` is on | The next feature or work item of the portfolio |
+| `PerfOrchestratorWorkflow` | `perf-orchestrator/{binding}/{project}` | An operator, with `worker perf start` | The next experiment |
 | `ScheduledPassWorkflow` | `pass/{name}-{start time}` | One Temporal schedule for each pass | One control-plane or agent pass |
 | `PilotTurnWorkflow` | `pilot-turn/{atespace}/{turn_id}` | A manual test | One turn |
 
@@ -328,9 +329,30 @@ stateDiagram-v2
 - **Candidates (`VAL-1`):** top-level `Todo` issues without a person, an open blocker or one of the labels `human`, `needs-human`, `hold`, `security` and `deferred`. `Backlog` issues and sub-issues never start here.
 - **Gates (`VAL-4`):** each provider window must be below 90% for `urgent`, 80% for `high` and 65% for each other priority. The factory pool must hold the envelope, and no open run or mesh peer can work on an overlapping area. No answer from `factory-broker` or the meter starts nothing.
 - **Intents (`VAL-2`):** the actor has no credentials. `author-apply` checks each intent again and applies it: `start_feature`, `start_work_item` for one PR, `transfer_budget`, `cancel_work_item` and `request_human_choice`.
+- **Perf pool:** `transfer_budget` also moves units between `factory-pool` and `perf-pool`. An ask of `PerfOrchestratorWorkflow` starts a turn, and the actor decides after the features.
 - **Escalations (`VAL-3`):** a transfer only moves units inside the pool. When the pool cannot pay, or after two wakes without an answer, Joe gets the question.
 - **Failures:** after three runs without a delivery, Joe gets the issue. The factory does not restart an issue that an operator stopped until a `factory-orchestrator-human-steer` names it.
 - **Outcomes:** each metered run exports `factory_v2_outcomes_total`, its settled microdollars and its review rounds. The snapshot has the last 14 days. A run ID counts once in a worker, so a restart between an attempt and its retry can count it twice.
+
+### `PerfOrchestratorWorkflow`
+
+One singleton picks the next experiment from each `experiment.yaml` on `main` ([RFC 4](../../docs/rfc-004-verification-guided-optimization.md) section 9).
+It uses the wait, snapshot, turn and apply loop of `FactoryOrchestratorWorkflow`, with the actor template of a feature orchestrator.
+
+```mermaid
+flowchart LR
+  FO[FactoryOrchestratorWorkflow] -->|transfer_budget| PP[(perf-pool)]
+  PO[PerfOrchestratorWorkflow] -->|request_budget| FO
+  PO -->|start_experiment| EX[ExperimentWorkflow]
+  PP -->|envelope| EX
+  EX -->|end and outcome| PO
+```
+
+- **Gates (`HOME-2822-1`):** `author-apply` checks each gate in the snapshot and again at the start. No other experiment can run. The issue of the contract must be in `Todo` or in progress, with no hold and no delivery run. No open run or mesh peer can work in the target area. The provider quota must have room for the priority of the issue, and the perf pool must hold the full budget of the contract.
+- **Saturated target:** after a plateau or a met target, the contract waits until its target area changes on `main`. Each new run of a contract also waits 24 hours after the last one, and twice as long for each more plateau in sequence, 7 days at most.
+- **Intents:** `start_experiment`, `stop_experiment`, `request_budget` and `idle`. The same contracts give no second turn for 24 hours.
+- **Budget:** `tenant=homelab/factory-pool/perf` starts empty, and only the factory orchestrator fills it. An experiment returns its free units to it.
+- **Operator:** `worker perf status`, `steer` and `stop`. A steer that names an issue lets its contract run again. After an operator stop of an experiment, only such a steer starts it again.
 
 ### `ScheduledPassWorkflow`
 
@@ -390,8 +412,9 @@ Delete a row when its work is live.
 | Goal check | No review compares a PR with the Done-when list of its issue | HOME-2511 |
 | Model re-run | The prompt does not ask a reviewer to name TLA+ models, so `model-verifier` never runs. Its list of models ([`factory-model`](harness/codex/factory-model)) names no model of v2. `pr-checks` still checks each accepted config | HOME-2504 |
 | Deferred starts | Nothing starts an issue with the label `deferred` on its start date | HOME-2518 |
-| Factory orchestrator | No client lists the areas of mesh peers, so only the open runs show busy areas | HOME-2797 |
+| Factory and perf orchestrator | No client lists the areas of mesh peers, so only the open runs show busy areas | HOME-2797 |
 | Resident orchestrators | The code keeps an orchestrator parked between turns and `orchestrator-v2-r5` runs the seed with request markers, but no live park, suspend and wake cycle was verified yet | HOME-2784 |
+| Perf orchestrator | Nothing started it yet. `broker-meter` must have the perf pool first | HOME-2822 |
 | Experiment evaluator | Explorer seeds have no Rust compiler, so an explorer cannot build or measure its patch | [RFC 4](../../docs/rfc-004-verification-guided-optimization.md) section 7, Slice 4c |
 | Agent passes | Ten passes have no effect, so no daily summary or drift finding reaches the tracker or Discord | HOME-2509 |
 | Old seeds | No seed in use has the retries of protocol rule 8. The templates of all Systrap pools except `pilot-systrap` pin the seed of 2026-12-14. Its CLIs keep their own sandbox and permission prompts, so a turn there cannot write files | HOME-2509 |

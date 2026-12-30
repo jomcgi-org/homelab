@@ -384,6 +384,7 @@ func TestReserveGrantLimitsTheLifeOfAGrantByRole(t *testing.T) {
 	}{
 		{"orchestrator", 7 * day, http.StatusCreated},
 		{"factory_orchestrator", 7 * day, http.StatusCreated},
+		{"perf_orchestrator", 7 * day, http.StatusCreated},
 		{"orchestrator", 7*day + 1, http.StatusBadRequest},
 		{"coder", day, http.StatusCreated},
 		{"coder", day + 1, http.StatusBadRequest},

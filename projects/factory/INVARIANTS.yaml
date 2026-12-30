@@ -543,6 +543,13 @@ invariants:
   - projects/factory/v2/turn-agent/evaluate.go
   test: //projects/factory/v2/turn-agent:turn-agent_isolate_test
   state: live
+- id: HOME-2822-1
+  statement: The perf orchestrator starts an experiment only when no other experiment runs, its target is not saturated, no open run or known peer works in its area, the provider quota has room and the perf pool holds the budget of its contract.
+  mechanism:
+  - projects/factory/v2/worker/author/perf_orchestrator.go
+  - projects/factory/v2/worker/workflows/perf_orchestrator.go
+  test: //projects/factory/v2/worker/author:author_test
+  state: live
 - id: KAGENT-PG-1
   statement: kagent-pg disables superuser access and provisions application roles through CNPG.
   mechanism: []

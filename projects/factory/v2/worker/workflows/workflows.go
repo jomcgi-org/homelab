@@ -52,6 +52,11 @@ func FactoryOrchestratorWorkflowID(binding string) string {
 	return "factory-orchestrator/" + binding
 }
 
+// PerfOrchestratorWorkflowID formats perf-orchestrator/{binding}/{project}.
+func PerfOrchestratorWorkflowID(binding, project string) string {
+	return fmt.Sprintf("perf-orchestrator/%s/%s", binding, project)
+}
+
 // ScheduledPassWorkflowID formats pass/{name}/{bucket}.
 func ScheduledPassWorkflowID(name, bucket string) string {
 	return fmt.Sprintf("pass/%s/%s", name, bucket)

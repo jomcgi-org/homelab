@@ -234,6 +234,12 @@ type RunnerActivities struct {
 	HTTPClient             *http.Client
 }
 
+// residentOrchestrator reports a role that decides for the factory and stays
+// parked between its turns.
+func residentOrchestrator(role string) bool {
+	return role == "orchestrator" || role == "factory_orchestrator" || role == "perf_orchestrator"
+}
+
 func (a *RunnerActivities) sessionMeshEnabledFor(atespace string) bool {
 	if strings.TrimSpace(a.SessionMeshActorHost) == "" {
 		return false
@@ -346,7 +352,7 @@ func (a *RunnerActivities) ReserveGrant(ctx context.Context, in ReserveGrantInpu
 		cp := *in.Assignment
 		// Scheduled planners use the pass name as the grant role.
 		cp.Interactive = in.Atespace != "factory-intsec" && role != "intsec" &&
-			(role == "coder" || role == "reviewer" || role == "planner" || role == "orchestrator" || role == "factory_orchestrator" || in.Atespace == "factory-r-homelab-planner")
+			(role == "coder" || role == "reviewer" || role == "planner" || residentOrchestrator(role) || in.Atespace == "factory-r-homelab-planner")
 		if len(in.Assignment.Env) > 0 {
 			cp.Env = make(map[string]string, len(in.Assignment.Env))
 			for k, v := range in.Assignment.Env {
@@ -370,7 +376,7 @@ func (a *RunnerActivities) ReserveGrant(ctx context.Context, in ReserveGrantInpu
 		}
 		// An orchestrator reads its inbox during the turn, and it cannot park
 		// without the mesh. Set here, the mode is not in a workflow history.
-		if a.sessionMeshEnabledFor(in.Atespace) && (role == "orchestrator" || role == "factory_orchestrator") && cp.Env[residentEnv] == "" {
+		if a.sessionMeshEnabledFor(in.Atespace) && residentOrchestrator(role) && cp.Env[residentEnv] == "" {
 			cp.Env[residentEnv] = "true"
 		}
 		assignmentCopy = &cp
