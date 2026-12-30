@@ -99,6 +99,16 @@ for (const method of ["log", "info", "warn", "error", "debug"]) {
   });
 }
 
+test("formatting survives guest changes to JSON.stringify and String", async () => {
+  const script = `
+    JSON.stringify = null;
+    print({ ok: true });
+    globalThis.String = null;
+    console.log(42n, undefined);
+  `;
+  assert.equal(await run({ script }), '{"ok":true}\n42 undefined\n');
+});
+
 test("print handles BigInts, undefined and circular objects", async () => {
   const script = `
     print(42n);

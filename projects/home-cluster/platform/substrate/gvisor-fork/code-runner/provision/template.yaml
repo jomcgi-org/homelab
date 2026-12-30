@@ -11,13 +11,13 @@
 # gateway MITM CA for Workers AI HTTPS calls via NODE_EXTRA_CA_CERTS.
 metadata:
   atespace: code-runner
-  name: code-runner-v5
+  name: code-runner-v6
 workerSelector:
   matchLabels:
     workload: code-runner
 containers:
   - name: code-runner
-    image: ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/gvisor-fork/code-runner@sha256:30bee92d35e5d3fde621eca386cb1db253a3db34e476019583a6736f4e8c1bf1 # ratchet-allow: image-digest (kustomize has no build pin; resources_test keeps it equal to the Bazel image digest)
+    image: ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/gvisor-fork/code-runner@sha256:26ba853866ffd86aae7c84a2da7492fca3dc2727663832066de4b85f18e7cab5 # ratchet-allow: image-digest (kustomize has no build pin; resources_test keeps it equal to the Bazel image digest)
     command:
       - /bin/sh
       - /runner/start.sh
