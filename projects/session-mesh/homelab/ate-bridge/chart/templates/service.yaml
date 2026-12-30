@@ -19,3 +19,9 @@ spec:
       targetPort: metrics
       protocol: TCP
     {{- end }}
+    {{- if .Values.computeIngest.enabled }}
+    - name: ingest
+      port: {{ .Values.computeIngest.port }}
+      targetPort: ingest
+      protocol: TCP
+    {{- end }}

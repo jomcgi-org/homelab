@@ -21,9 +21,25 @@ spec:
       valuesObject:
         accountOnlyAtespaces:
           - "live-apps"
+        metrics:
+          # The WorkerPools that the pool_class label may name.
+          infraPoolClasses:
+            - "bosun-apps"
+            - "coder-v2"
+            - "coder-v2-systrap"
+            - "evaluator-v2"
+            - "intsec-v2"
+            - "live-apps"
+            - "orchestrator-v2"
+            - "planner-v2"
+            - "replay-evaluator-v2"
+            - "reviewer-v2-systrap"
+            - "t3-operator"
         tokenReview:
           brokerCallers:
             - "factory/factory-broker"
+          infraCallers:
+            - "session-mesh/ate-bridge"
   destination:
     server: https://kubernetes.default.svc
     namespace: session-mesh

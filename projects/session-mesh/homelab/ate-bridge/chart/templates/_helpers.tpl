@@ -18,3 +18,10 @@ app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 {{- fail "image.digest or image.tag is required" -}}
 {{- end -}}
 {{- end }}
+
+{{- /* Not empty when a listener checks ServiceAccount tokens with TokenReview. */ -}}
+{{- define "ate-bridge.tokenReview" -}}
+{{- if or (and .Values.serviceCallers.enabled .Values.serviceCallers.callers) (and .Values.computeIngest.enabled .Values.computeIngest.callers) -}}
+true
+{{- end -}}
+{{- end }}

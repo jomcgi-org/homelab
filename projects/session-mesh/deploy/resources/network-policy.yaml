@@ -172,6 +172,15 @@ spec:
         - ports:
             - port: "9090"
               protocol: TCP
+    # The cgroup collectors send the compute samples of their nodes.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app.kubernetes.io/name: session-mesh-cgroup-collector
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
   egress:
     - toEndpoints:
         - matchLabels:
@@ -193,6 +202,14 @@ spec:
       toPorts:
         - ports:
             - port: "6443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: session-mesh
+            app.kubernetes.io/name: broker-meter
+      toPorts:
+        - ports:
+            - port: "50052"
               protocol: TCP
 ---
 apiVersion: cilium.io/v2
@@ -233,6 +250,15 @@ spec:
       toPorts:
         - ports:
             - port: "9090"
+              protocol: TCP
+    # ate-bridge sends the compute usage of the sandboxes.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: session-mesh
+            app.kubernetes.io/name: ate-bridge
+      toPorts:
+        - ports:
+            - port: "50052"
               protocol: TCP
   egress:
     - toEndpoints:

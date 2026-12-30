@@ -4,6 +4,7 @@ resources:
   - tls.yaml
   - secrets.yaml
   - bridge-trust-sync.yaml
+  - cgroup-collector.yaml
   - rbac.yaml
   - network-policy.yaml
   - reference-grant.yaml

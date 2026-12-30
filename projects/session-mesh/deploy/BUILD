@@ -39,6 +39,7 @@ py_test(
         "onepassword/values.yaml",
         "resources/bridge-trust-sync.yaml",
         "resources/bridge_trust_sync.py",
+        "resources/cgroup-collector.yaml",
         "resources/kustomization.yaml",
         "resources/network-policy.yaml",
         "resources/rbac.yaml",
