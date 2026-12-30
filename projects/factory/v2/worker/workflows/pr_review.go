@@ -112,6 +112,10 @@ type PRReviewInput struct {
 	// QuotaRetryAt is when the run looks again for the Claude quota that a turn
 	// needs. Zero: no turn waits for it.
 	QuotaRetryAt time.Time `json:"quota_retry_at,omitzero"`
+	// Reviewer is the actor that stays for the next head (RFC 5).
+	Reviewer *ResidentReviewActor `json:"reviewer,omitempty"`
+	// Coverage is what the last verified turn read. The next head can build on it.
+	Coverage *review.CoverageRef `json:"coverage,omitempty"`
 }
 
 // ReviewTurn is a committed turn of the reviewer's model.
@@ -124,6 +128,11 @@ type ReviewTurn struct {
 	ManifestKey         string `json:"manifest_key,omitempty"`
 	ManifestSHA256      string `json:"manifest_sha256,omitempty"`
 	Outcome             string `json:"outcome,omitempty"`
+
+	// Resident: the turn ran in resident mode. Coverage is the record that its
+	// prompt built on.
+	Resident bool                `json:"resident,omitempty"`
+	Coverage *review.CoverageRef `json:"coverage,omitempty"`
 }
 
 // NoReport is about the turns in a row that gave no report for Input.
@@ -324,7 +333,7 @@ func noReportReason(err error) string {
 	return strings.ToValidUTF8(reason[:min(len(reason), 300)], "")
 }
 
-func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, error) {
+func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (_ PRReviewResult, retErr error) {
 	state := in
 	headCh := workflow.GetSignalChannel(ctx, SignalPRHeadUpdated)
 
@@ -452,6 +461,19 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 		}
 	}
 
+	var reviewActs *review.ReviewApplyActivities
+	var runnerActs *activities.RunnerActivities
+
+	defer func() {
+		if !workflow.IsContinueAsNewError(retErr) {
+			reason := "completed"
+			if retErr != nil {
+				reason = "stopped"
+			}
+			releaseReviewer(ctx, runnerActs, &state.Reviewer, reason)
+		}
+	}()
+
 	// noReport notes that a turn gave no report for its input.
 	noReport := func(turn ReviewTurn, err error) {
 		if input := reviewInput(turn.HeadSHA, turn.BasisHash); input != state.NoReport.Input {
@@ -463,10 +485,16 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 		state.NoReport.RetryAt = workflow.Now(ctx).Add(reviewRetryWait(state.NoReport.Turns, failed))
 		state.NoReport.Refused = review.QuotaRefused(err)
 		state.Turn = nil
+		if state.NoReport.Refused {
+			return // the session is good
+		}
+		state.Coverage = nil // the next turn reads each file of the PR
+		if r := state.Reviewer; r != nil {
+			if r.Failed++; r.Failed >= maxReviewerFailures {
+				releaseReviewer(ctx, runnerActs, &state.Reviewer, "failed")
+			}
+		}
 	}
-
-	var reviewActs *review.ReviewApplyActivities
-	var runnerActs *activities.RunnerActivities
 
 	reviewApplyAO := workflow.ActivityOptions{
 		TaskQueue:           ReviewApplyTaskQueue,
@@ -507,7 +535,7 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 		doneCh := workflow.NewBufferedChannel(ctx, 1)
 		turnState := state
 		workflow.Go(turnCtx, func(gCtx workflow.Context) {
-			doneCh.Send(ctx, executeReviewTurn(gCtx, runnerActs, reviewActs, reviewApplyAO, turnState, workflowID, turnID, roundNum, prep))
+			doneCh.Send(ctx, executeReviewTurn(gCtx, runnerActs, reviewActs, reviewApplyAO, turnState, &state.Reviewer, workflowID, turnID, roundNum, prep))
 		})
 
 		var outcome reviewTurnOutcome
@@ -595,6 +623,7 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 			EarlierGroups:        state.EarlierGroups,
 			RejectedReviewID:     state.RejectedReviewID,
 			TurnBasisHash:        turnBasis,
+			Coverage:             state.Coverage,
 		}).Get(ctx, &prep); err != nil {
 			return roundDone, err
 		}
@@ -645,6 +674,12 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 			if input != state.NoReport.Input {
 				state.NoReport = NoReport{}
 			}
+			if !residentReview(ctx, prep) {
+				prep.Resident = nil
+			}
+			if state.Reviewer != nil && !state.Reviewer.fits(workflow.Now(ctx), reviewTurnLimit(state), state, prep) {
+				releaseReviewer(ctx, runnerActs, &state.Reviewer, "replaced")
+			}
 			hasTurn := recoveryV1 && prep.BasisHash != "" && state.Turn != nil && input == reviewInput(state.Turn.HeadSHA, state.Turn.BasisHash)
 			passes := recoveryV1 && prep.Passes
 			if passes && !hasTurn {
@@ -693,6 +728,7 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 				verify.ManifestKey = state.Turn.ManifestKey
 				verify.ManifestSHA256 = state.Turn.ManifestSHA256
 				verify.TurnOutcome = state.Turn.Outcome
+				verify.Resident, verify.Coverage = state.Turn.Resident, state.Turn.Coverage
 			}
 		}
 
@@ -724,6 +760,12 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 			return roundDone, nil
 		}
 		state.NoReport = NoReport{}
+		if pub.Coverage != nil || state.Coverage != nil && state.Coverage.HeadSHA != pub.HeadSHA {
+			state.Coverage = pub.Coverage // a review without a record leaves none for the next head
+		}
+		if state.Reviewer != nil && prep.Action == review.ActionReview {
+			state.Reviewer.Failed = 0
+		}
 		if state.LastReviewedHeadSHA != "" && state.LastReviewedHeadSHA != pub.HeadSHA {
 			curSet := make(map[string]bool, len(pub.BlockingIDs))
 			for _, id := range pub.BlockingIDs {
@@ -836,11 +878,12 @@ func executeReviewTurn(
 	reviewActs *review.ReviewApplyActivities,
 	reviewApplyAO workflow.ActivityOptions,
 	state PRReviewInput,
+	reviewer **ResidentReviewActor,
 	workflowID string,
 	turnID string,
 	roundNum int,
 	prep review.PrepareReviewResult,
-) (res reviewTurnOutcome) {
+) reviewTurnOutcome {
 	shortAO := workflow.ActivityOptions{
 		StartToCloseTimeout: 30 * time.Second,
 		RetryPolicy: &temporal.RetryPolicy{
@@ -851,7 +894,11 @@ func executeReviewTurn(
 		},
 	}
 
+	resident := prep.Resident
 	poolKey := firstNonEmpty(state.PoolKey, prep.ReviewerPool, "reviewer-v2")
+	if resident != nil {
+		poolKey = resident.Pool
+	}
 	atespace := firstNonEmpty(state.Atespace, prep.ReviewerAtespace, "factory-r-homelab-review")
 	actorTemplate := firstNonEmpty(state.ActorTemplate, prep.ReviewerTemplate, "reviewer-v2-claude-r14")
 	reviewerModel := firstNonEmpty(state.ReviewerModel, prep.ReviewerModel)
@@ -864,12 +911,54 @@ func executeReviewTurn(
 	if starveSec <= 0 {
 		starveSec = defaultReviewStarveSeconds
 	}
-	maxTurn := defaultReviewMaxTurnDuration
-	if state.MaxTurnSeconds > 0 {
-		maxTurn = min(time.Duration(state.MaxTurnSeconds)*time.Second, time.Hour)
+	maxTurn := reviewTurnLimit(state)
+	lease := maxTurn + reviewLeaseMargin
+	if resident != nil {
+		// A new actor can take the turn after the wait for a lost one.
+		lease += residentWakeWait(int(maxTurn / time.Second))
 	}
 
-	admissionID := fmt.Sprintf("adm-%s", turnID)
+	return withReviewSlot(ctx, acts, shortAO, activities.AcquireReviewSlotInput{
+		AdmissionID:        fmt.Sprintf("adm-%s", turnID),
+		PoolKey:            poolKey,
+		RepoKey:            state.Owner + "/" + state.Repo,
+		PRNumber:           state.PRNumber,
+		HeadSHA:            prep.HeadSHA,
+		Kind:               "post_push",
+		PriorityTier:       1,
+		StarveAfterSeconds: starveSec,
+		MaxConcurrency:     maxConc,
+		LeaseSeconds:       int(lease / time.Second),
+		WorkflowID:         workflowID,
+	}, func() reviewTurnOutcome {
+		turn := reviewerTurn{
+			acts: acts, reviewActs: reviewActs, reviewApplyAO: reviewApplyAO, shortAO: shortAO,
+			state: state, prep: prep, workflowID: workflowID, turnID: turnID, roundNum: roundNum,
+			pool: poolKey, atespace: atespace, template: actorTemplate, model: reviewerModel, cli: cli, maxTurn: maxTurn,
+		}
+		if resident != nil {
+			return turn.runResident(ctx, reviewer)
+		}
+		return turn.runOnce(ctx)
+	})
+}
+
+// reviewTurnLimit is the time that the model has for one turn.
+func reviewTurnLimit(state PRReviewInput) time.Duration {
+	if state.MaxTurnSeconds > 0 {
+		return min(time.Duration(state.MaxTurnSeconds)*time.Second, time.Hour)
+	}
+	return defaultReviewMaxTurnDuration
+}
+
+// withReviewSlot runs body while it holds a slot of the pool.
+func withReviewSlot(
+	ctx workflow.Context,
+	acts *activities.RunnerActivities,
+	shortAO workflow.ActivityOptions,
+	in activities.AcquireReviewSlotInput,
+	body func() reviewTurnOutcome,
+) (res reviewTurnOutcome) {
 	admitted := false
 	defer func() {
 		cleanupCtx, cancel := workflow.NewDisconnectedContext(ctx)
@@ -884,12 +973,12 @@ func executeReviewTurn(
 		}
 		if admitted {
 			_ = workflow.ExecuteActivity(cleanActCtx, acts.ReleaseReviewSlot, activities.ReleaseReviewSlotInput{
-				AdmissionID: admissionID,
+				AdmissionID: in.AdmissionID,
 				Reason:      reason,
 			}).Get(cleanupCtx, nil)
 		} else {
 			_ = workflow.ExecuteActivity(cleanActCtx, acts.CancelReviewSlot, activities.CancelReviewSlotInput{
-				AdmissionID: admissionID,
+				AdmissionID: in.AdmissionID,
 				Reason:      reason,
 			}).Get(cleanupCtx, nil)
 		}
@@ -907,23 +996,37 @@ func executeReviewTurn(
 		},
 	})
 	var slot activities.AcquireReviewSlotResult
-	if err := workflow.ExecuteActivity(admitCtx, acts.AcquireReviewSlot, activities.AcquireReviewSlotInput{
-		AdmissionID:        admissionID,
-		PoolKey:            poolKey,
-		RepoKey:            state.Owner + "/" + state.Repo,
-		PRNumber:           state.PRNumber,
-		HeadSHA:            prep.HeadSHA,
-		Kind:               "post_push",
-		PriorityTier:       1,
-		StarveAfterSeconds: starveSec,
-		MaxConcurrency:     maxConc,
-		LeaseSeconds:       int((maxTurn + reviewLeaseMargin) / time.Second),
-		WorkflowID:         workflowID,
-	}).Get(ctx, &slot); err != nil {
+	if err := workflow.ExecuteActivity(admitCtx, acts.AcquireReviewSlot, in).Get(ctx, &slot); err != nil {
 		return reviewTurnOutcome{err: err}
 	}
 	admitted = true
+	return body()
+}
 
+// reviewerTurn has what the actors of one review turn need.
+type reviewerTurn struct {
+	acts          *activities.RunnerActivities
+	reviewActs    *review.ReviewApplyActivities
+	reviewApplyAO workflow.ActivityOptions
+	shortAO       workflow.ActivityOptions
+	state         PRReviewInput
+	prep          review.PrepareReviewResult
+	workflowID    string
+	turnID        string
+	roundNum      int
+	pool          string
+	atespace      string
+	template      string
+	model         string
+	cli           string
+	maxTurn       time.Duration
+}
+
+// runOnce runs the turn in an actor that ends with it.
+func (r reviewerTurn) runOnce(ctx workflow.Context) (res reviewTurnOutcome) {
+	acts, reviewActs, state, prep := r.acts, r.reviewActs, r.state, r.prep
+	shortAO, turnID, roundNum, maxTurn := r.shortAO, r.turnID, r.roundNum, r.maxTurn
+	poolKey, atespace, actorTemplate, reviewerModel, cli := r.pool, r.atespace, r.template, r.model, r.cli
 	shortCtx := workflow.WithActivityOptions(ctx, shortAO)
 	actorName := activities.DeterministicActorName(turnID, roundNum)
 
@@ -934,7 +1037,7 @@ func executeReviewTurn(
 	var reserved activities.ReserveGrantResult
 	if err := workflow.ExecuteActivity(shortCtx, acts.ReserveGrant, activities.ReserveGrantInput{
 		TurnID:         turnID,
-		WorkflowID:     workflowID,
+		WorkflowID:     r.workflowID,
 		TurnSeq:        roundNum,
 		Generation:     roundNum,
 		Atespace:       atespace,
@@ -984,7 +1087,7 @@ func executeReviewTurn(
 
 	// Stage PR-independent prompt.md on review-apply strictly AFTER ReserveGrant
 	// creates the turn_grant row and BEFORE CreateActor/ActivateGrant.
-	applyCtx := workflow.WithActivityOptions(ctx, reviewApplyAO)
+	applyCtx := workflow.WithActivityOptions(ctx, r.reviewApplyAO)
 	var staged review.StageReviewInputsResult
 	if err := workflow.ExecuteActivity(applyCtx, reviewActs.StageReviewInputs, review.StageReviewInputsInput{
 		Owner:           state.Owner,

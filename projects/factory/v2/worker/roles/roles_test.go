@@ -87,6 +87,9 @@ modelVerifierUrl: http://127.0.0.1:8085/verify
 reviewShadowMode: true
 reviewQuotaPauseEnabled: true
 reviewFullCheckout: true
+reviewResidentEnabled: true
+reviewResidentPool: reviewer-v2-systrap
+reviewResidentTemplate: reviewer-v2-systrap-claude
 reviewCheckName: factory review
 reviewerTemplate: reviewer-v2
 reviewerAtespace: factory-r-homelab
@@ -122,6 +125,9 @@ requiredChecks:
 	}
 	if !cfg.ReviewShadowMode || !cfg.ReviewQuotaPause || !cfg.ReviewFullCheckout || !cfg.AuthorApproved || cfg.ModelVerifierURL != "http://127.0.0.1:8085/verify" {
 		t.Fatalf("review config fields not parsed: %+v", cfg)
+	}
+	if !cfg.ReviewResidentEnabled || cfg.ReviewResidentPool != "reviewer-v2-systrap" || cfg.ReviewResidentTemplate != "reviewer-v2-systrap-claude" {
+		t.Fatalf("resident reviewer fields not parsed: %+v", cfg)
 	}
 	if cfg.SemgrepAppID != 12345 || len(cfg.HumanApprovers) != 1 || len(cfg.RequiredChecks) != 1 {
 		t.Fatalf("review policy fields not parsed: %+v", cfg)

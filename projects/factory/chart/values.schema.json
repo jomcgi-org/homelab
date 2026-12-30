@@ -275,7 +275,10 @@
           "type": "object",
           "properties": {
             "quotaPauseEnabled": { "type": "boolean" },
-            "fullCheckout": { "type": "boolean" }
+            "fullCheckout": { "type": "boolean" },
+            "residentEnabled": { "type": "boolean" },
+            "residentPool": { "type": "string", "minLength": 1 },
+            "residentTemplate": { "type": "string", "minLength": 1 }
           }
         },
         "remoteExec": {
@@ -293,7 +296,9 @@
               "items": {
                 "type": "string",
                 "minLength": 1,
-                "not": { "enum": ["factory-intsec", "factory-r-homelab-evaluator"] }
+                "not": {
+                  "enum": ["factory-intsec", "factory-r-homelab-evaluator"]
+                }
               }
             }
           }

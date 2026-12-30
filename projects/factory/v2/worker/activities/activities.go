@@ -356,6 +356,13 @@ type reserveGrantWireRequest struct {
 	ExpiresInSeconds int64           `json:"expires_in_seconds,omitempty"`
 }
 
+// The grace window in which a parked actor stays in memory (turn-agent reads it).
+// 2 minutes is the limit of session-mesh and of turn-agent.
+const (
+	parkGraceEnv        = "TURN_AGENT_PARK_GRACE_MS"
+	reviewerParkGraceMS = "120000"
+)
+
 // ReserveGrant calls POST /internal/v1/grants/reserve on factory-artifacts.
 func (a *RunnerActivities) ReserveGrant(ctx context.Context, in ReserveGrantInput) (ReserveGrantResult, error) {
 	if strings.TrimSpace(in.TurnID) == "" || strings.TrimSpace(in.Atespace) == "" {
@@ -443,6 +450,11 @@ func (a *RunnerActivities) ReserveGrant(ctx context.Context, in ReserveGrantInpu
 		// without the mesh. Set here, the mode is not in a workflow history.
 		if a.sessionMeshEnabledFor(in.Atespace) && residentOrchestrator(role) && cp.Env[wake.ResidentEnv] == "" {
 			cp.Env[wake.ResidentEnv] = "true"
+		}
+		// A reviewer is resident only when its workflow asks for that. The next head
+		// often comes soon after a review, so the actor stays in memory longer.
+		if role == "reviewer" && ResidentAssignment(cp.Env) && cp.Env[parkGraceEnv] == "" {
+			cp.Env[parkGraceEnv] = reviewerParkGraceMS
 		}
 		assignmentCopy = &cp
 	}

@@ -203,6 +203,9 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $_ := set $workerCfg "reviewShadowMode" $rev.shadowMode }}
 {{- $_ := set $workerCfg "reviewQuotaPauseEnabled" $rev.quotaPauseEnabled }}
 {{- $_ := set $workerCfg "reviewFullCheckout" $rev.fullCheckout }}
+{{- $_ := set $workerCfg "reviewResidentEnabled" $rev.residentEnabled }}
+{{- $_ := set $workerCfg "reviewResidentPool" $rev.residentPool }}
+{{- $_ := set $workerCfg "reviewResidentTemplate" $rev.residentTemplate }}
 {{- $_ := set $workerCfg "reviewCheckName" $rev.checkName }}
 {{- $_ := set $workerCfg "reviewerTemplate" $rev.actorTemplate }}
 {{- $_ := set $workerCfg "reviewerAtespace" $rev.atespace }}

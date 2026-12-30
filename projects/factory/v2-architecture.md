@@ -89,6 +89,7 @@ The evaluator pool is a Systrap pool with its own placement. Both classes use th
 | --- | --- | --- | --- |
 | KVM seed and fork | `coder-v2` (atespace `factory-r-homelab`), `reviewer-v2` (atespace `factory-r-homelab-review`) | Three for `coder-v2` and two for `reviewer-v2`, always on, each with two warm seeds (Codex and Claude Code) and one active child | Frequent turns: a child forks from the seed |
 | Systrap | `planner-v2`, `fable-v2`, `arbiter-v2`, `memory-audit-v2`, `storyboard-agent-v2`, `intsec-v2`, `pilot-systrap`, `t3-operator` and five Bosun pools | 0 to 3, set by an HPA | Scheduled and chat turns |
+| Warm Systrap | `reviewer-v2-systrap` (atespace `factory-r-homelab-review`) | 1 to 4, set by an HPA | [Resident reviewers](#resident-reviewers) |
 | Evaluator | `evaluator-v2` (atespace `factory-r-homelab-evaluator`) | 0 or 1, set by an HPA | The gates of [RFC 4](../../docs/rfc-004-verification-guided-optimization.md): one benchmark at a time, on an agent node without Bazel. Its actors get a token for `factory-artifacts` only. The commands of a gate run in their own namespaces without a network (`HOME-2806-7`) |
 
 - A KVM worker keeps one atespace for its life and must run to hold its seed ([docs/forks.md](../../docs/forks.md)).
@@ -158,6 +159,7 @@ sequenceDiagram
 | --- | --- | --- |
 | `GET /internal/v1/grants/{turn_id}/wait` | The turn commits, or its grant ends. With `request=N`: the wake of that request commits | `timeout`, 15 seconds by default, 25 at most |
 | `POST /internal/v1/review/admission/wait` | The admission gives the slot | The same |
+| `GET /v1/requests/wait?after=N` (actor JWT) | The grant of the actor has the prompt of a request after N | The same |
 
 - **Between replicas:** the transaction that changes a row also sends a PostgreSQL `NOTIFY`, and each replica holds one connection with `LISTEN`. A replica wakes its own waits without PostgreSQL, so they need no `LISTEN` connection. After a new connection, a replica checks all its waits.
 - **Lost notification:** each wait reads the state before it starts and when it ends. So a lost notification costs 15 seconds at most.
@@ -189,6 +191,40 @@ stateDiagram-v2
 - **New actor:** a turn gets a new grant and actor when the actor is gone or crashed, when the grant ends before the turn can, after 50 requests, or after two failed turns in a row.
 - **Without a mesh:** an actor that cannot park, or a seed without the marker, ends after its turn. The next turn starts another one.
 - **Lost workflow:** Temporal can terminate a run without its cleanup. The actor then stays until its grant expires, and `orphan-sweep` deletes it.
+
+## Resident reviewers
+
+With `v2.review.residentEnabled`, `PRReviewWorkflow` keeps one Claude reviewer for the heads of its PR ([RFC 5](../../docs/rfc-005-fast-event-driven-pr-review.md)).
+The chart sets it to `false`, and `deploy/values.yaml` does not turn it on yet.
+The protocol is the one of the resident orchestrators, with these differences:
+
+- **Grace window:** after a review, the actor stays in memory for 120 seconds (`TURN_AGENT_PARK_GRACE_MS`; other resident actors have 30 seconds). During that time `turn-agent` waits for a mesh message and for a request, and either one starts a turn at once. Then Agent Substrate suspends the actor.
+- **Slots:** a turn holds one of two slots of `reviewer-v2-systrap`. The reviews before the push and the Codex reviews keep the two slots of `reviewer-v2`. A reviewer in its grace window holds a worker and no slot, so the pool has up to four workers.
+- **End of the actor:** the workflow deletes it when the PR closes or has no signal for 24 hours. It also does so when the merge base, the base rules, the invariants, the model or the CLI change, after two failed turns in a row, or after 50 requests. A push during a turn ends the actor too, because its model is still at work. The next actor resumes the archived session of the last verified turn.
+- **Codex:** a fallback review has an actor of its own for one turn.
+
+### Reads of a later head
+
+A verified review stores a coverage record on `factory-artifacts`: its head, merge base, digests, session and the files that the session read.
+`PRReviewWorkflow` keeps the name and the SHA-256 of that record.
+A later head needs fewer reads only when each condition holds. Otherwise the reviewer reads every file of the PR again (`FACT-10`).
+
+```mermaid
+flowchart TD
+  H[new head H2] --> R{"record of H1, the last reviewed head?"}
+  R -- yes --> D{"same rules, invariants and model?"}
+  D -- yes --> M{"same merge base?"}
+  M -- yes --> S{"session of H1 there, and GitHub shows H2 ahead of H1?"}
+  S -- yes --> P["read the files changed since H1,<br/>the new files of the PR,<br/>and the files of open findings"]
+  R -- no --> F[read every file of the PR]
+  D -- no --> F
+  M -- no --> F
+  S -- no --> F
+```
+
+- **Who decides:** `PrepareReview`, `StageReviewInputs` and `VerifyAndPublishReview` each compute the plan from GitHub and the record (`v2/worker/review/delta.go`). The last one rejects a turn of another session, or one that skipped a required file.
+- **Whole coverage:** the files that H1 covered and that did not change, with the reads of this turn, must include each file of the PR that is not removed.
+- **Checkout:** this needs `v2.review.fullCheckout`. A shadow review writes no comment, so its next head always gets a full review.
 
 ## Bundles and native session resume
 
@@ -436,6 +472,7 @@ Delete a row when its work is live.
 | Deferred starts | Nothing starts an issue with the label `deferred` on its start date | HOME-2518 |
 | Factory and perf orchestrator | No client lists the areas of mesh peers, so only the open runs show busy areas | HOME-2797 |
 | Resident orchestrators | The code keeps an orchestrator parked between turns and `orchestrator-v2-r5` runs the seed with request markers, but no live park, suspend and wake cycle was verified yet | HOME-2784 |
+| Resident reviewers | `v2.review.residentEnabled` is off. The seed of `v2.review.residentTemplate` and `session-mesh` must first have the wake path of the grace window | [RFC 5](../../docs/rfc-005-fast-event-driven-pr-review.md) section 8, Slice 2 |
 | Perf orchestrator | Nothing started it yet. `broker-meter` must have the perf pool first | HOME-2822 |
 | Experiment evaluator | Explorer seeds have no Rust compiler, so an explorer cannot build or measure its patch | [RFC 4](../../docs/rfc-004-verification-guided-optimization.md) section 7, Slice 4c |
 | Agent passes | Ten passes have no effect, so no daily summary or drift finding reaches the tracker or Discord | HOME-2509 |
@@ -449,7 +486,7 @@ Delete a row when its work is live.
 | Status pages | `factory.jomcgi.dev` has no data source, and the storyboard shows data of v1 only | HOME-2510, HOME-2498 |
 | Tracker runs | Each delegation leaves a `pending` agent run, and the page Agent runs has no phase data | HOME-2521 |
 | Lost CI start | Nothing starts `pr-checks` for a PR head that has no run | HOME-2514 |
-| Orphan sweep | The sweep skips the coder, reviewer and INTSEC atespaces. A lost coder or reviewer actor keeps its worker until its lifetime limit, and a lost INTSEC actor until the next INTSEC pass | HOME-2516 |
+| Orphan sweep | The sweep skips the coder, reviewer and INTSEC atespaces. A lost coder or reviewer actor keeps its worker until its lifetime limit, and a lost INTSEC actor until the next INTSEC pass. Nothing deletes a suspended resident reviewer whose run was terminated | HOME-2516 |
 | Remains of v1 | [Check the upgrade](ARCHITECTURE.md#check-the-upgrade-from-v1-home-2515) for retained Secrets and the planner namespace. Invariants and TLA+ models still name v1 code | HOME-2515, HOME-2506 |
 
 ## Slices

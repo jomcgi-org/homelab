@@ -118,7 +118,7 @@ failed invariant.
 
 | ID | Assumption |
 |---|---|
-| A1 | A turn ends before the lease of its slot: the time of the model and 30 minutes for the other steps (`reviewLeaseMargin`). The replay checks the sum. |
+| A1 | A turn ends before the lease of its slot: the time of the model and 30 minutes for the other steps (`reviewLeaseMargin`). For a resident reviewer the lease also has the wait for a lost actor (`residentWakeWait`). The replay checks the sum. |
 | A2 | An outage of factory-artifacts at the end of a turn is shorter than 24 hours. After a longer one the row stays in the admission. |
 | A3 | A read of GitHub shows each change whose webhook came before it. |
 | A4 | `updated_at` moves with each change except the end of a check. Two changes in one second look like one. |
@@ -156,6 +156,10 @@ failed invariant.
 - The authorship pass, shadow mode, Semgrep, two PRs with one head, and the
   order of the admission.
 - Continue-as-new, which the replay covers.
+- The resident reviewer. A turn has the same start and end in an actor that stays,
+  and [pr_review_resident_test.go](../../workflows/pr_review_resident_test.go)
+  covers the actor. Which files a later head needs is in
+  [delta_test.go](../../review/delta_test.go).
 - The rollout. A run of an older worker keeps the steps that its history has
   (`pr_review_open_run.json` in [replay_test.go](../../workflows/replay_test.go)).
 
