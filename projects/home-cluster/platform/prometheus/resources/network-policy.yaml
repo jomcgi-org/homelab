@@ -204,7 +204,8 @@ spec:
             app.kubernetes.io/component: controller
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: ate-system
-            app.kubernetes.io/name: bazel-runner-reaper
+            app.kubernetes.io/name: ate-ci-runner
+            app.kubernetes.io/component: remote
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: ate-system
             app: atelet

@@ -17,7 +17,6 @@ go_library(
     visibility = [
         "//projects/home-cluster/platform/substrate/egress-scan/gate:__pkg__",
         "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate:__pkg__",
-        "//projects/home-cluster/platform/substrate/scaleset-bridge/reaper:__pkg__",
     ],
     deps = [
         "@org_golang_google_grpc//:grpc",

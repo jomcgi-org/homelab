@@ -682,7 +682,7 @@ for exit_code in 0 3 125; do
 	TEST_STATUS="$exit_code" ate_case "ate_forward_$exit_code" "$exit_code"
 	diff -u <(printf '%s\n' exec --server http://127.0.0.1:43211 --base origin/main "${ate_command[@]}") "$TRACE"
 	read -r pid forward_args <"$TRACE.forward"
-	[[ "$forward_args" == "$TMP/native-config -n ate-system port-forward pod/bazel-remote-session-forward-0 :8080" ]]
+	[[ "$forward_args" == "$TMP/native-config -n ate-system port-forward pod/bazel-scaleset-ate-ci-runner-remote-0 :8080" ]]
 	if kill -0 "$pid" 2>/dev/null; then fail ate_forward "kubectl still running"; fi
 done
 for signal in TERM INT; do

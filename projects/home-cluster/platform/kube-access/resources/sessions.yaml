@@ -327,15 +327,18 @@ subjects:
     name: factory-node1-sessions
     namespace: kube-system
 ---
-# The Bazel refresh manual trigger (projects/home-cluster/platform/substrate/
-# scaleset-bridge/deploy/trigger) listens on loopback of bazel-refresh-trigger-0
-# and copies only the fixed seedRefresh/tagRefresh CronJob templates with zero
-# user input. Only the node session gets port-forward; factory-sessions never
+# Two StatefulSet pods of the ate-ci-runner chart (projects/home-cluster/platform/
+# substrate/scaleset-bridge/deploy). Each listens on its loopback
+# 127.0.0.1:8080, and only the node session gets port-forward.
+# bazel-scaleset-ate-ci-runner-trigger-0 copies only the fixed seedRefresh and
+# tagRefresh CronJob templates with zero user input. Its ServiceAccount can only
+# read those CronJobs and get, list and create Jobs, so factory-sessions never
 # receives batch/jobs create RBAC.
-# The bazel-remote session forwarder (scaleset-bridge/deploy/remote-forward)
-# listens on the loopback of bazel-remote-session-forward-0 and relays only to
-# the session server of `ate-ci-runner exec`. A session has the sandbox and the
-# egress of an untrusted PR runner. Never name a controller pod here.
+# bazel-scaleset-ate-ci-runner-remote-0 is the session server of `ate-ci-runner
+# exec`. It mounts no GitHub App Secret, and a session has the sandbox and the
+# egress of an untrusted PR runner.
+# Never name the pod of Deployment bazel-scaleset-ate-ci-runner here: that
+# GitHub scaleset controller holds the GitHub App private key.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -344,7 +347,9 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [pods/portforward]
-    resourceNames: [bazel-refresh-trigger-0, bazel-remote-session-forward-0]
+    resourceNames:
+      - bazel-scaleset-ate-ci-runner-trigger-0
+      - bazel-scaleset-ate-ci-runner-remote-0
     # kubectl port-forward over WebSocket authorizes as get; SPDY as create.
     verbs: [get, create]
 ---

@@ -1,10 +1,10 @@
 # invariant: PLAT-1
 # invariant: PLAT-11
 # Warm Bazel sessions for `ate-ci-runner exec` from factory actors. Consumes the
-# public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.11.0, which pins
+# public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.12.0, which pins
 # the signed multi-arch image by digest. The bazel-scaleset release (values.yaml)
-# owns the templates, the tags and the worker pool settings. The release
-# bazel-remote (remote-values.yaml) serves the session host.
+# owns the templates, the tags and the worker pool settings. The pod
+# bazel-scaleset-ate-ci-runner-remote-0 (remote-values.yaml) serves the session host.
 
 # The identity that bazel-scaleset creates. It is an editor of the bazel-rbe
 # atespace, and atenet-router admits its SPIFFE ID. This release holds no

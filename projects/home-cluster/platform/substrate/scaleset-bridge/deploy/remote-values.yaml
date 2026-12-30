@@ -1,137 +1,25 @@
 # invariant: PLAT-1
 # invariant: PLAT-11
-# Warm Bazel sessions for `ate-ci-runner exec` from the session host. Consumes
-# the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.11.0, which
-# pins the signed multi-arch image by digest. The bazel-scaleset release
-# (values.yaml) owns the templates, the tags and the worker pool settings.
-
-# The identity that bazel-scaleset creates. It is an editor of the bazel-rbe
-# atespace, and atenet-router admits its SPIFFE ID. This release holds no
-# GitHub App Secret.
-serviceAccount:
-  create: false
-  name: bazel-scaleset-bridge
-
-provider:
-  type: remote
-  remote:
-    port: 8080
-    # networkPolicy.remoteIngress is the access control: only the pod
-    # bazel-remote-session-forward-0 reaches this port.
-    allowUnauthenticated: true
-    idleSuspend: 3m
-    sessionTTL: 30m
-    staleSuspendedTTL: 10m
-    maxSuspended: 4
-    invalidateOnNewTag: always
-    maxBodyMB: 128
-
-runners:
-  cpu: "4"
-  memory: 10Gi
-  # Sessions that hold a worker of the shared 7-pod pool. Suspended sessions hold none.
-  max: 3
-  perWorker: 1
-  workDir: /tmp/runner-work
-  spawnTimeout: 300s
-  wakeupTimeoutSeconds: 300
-  reapInterval: 15s
-  extraEnv:
-    NATIVELINK_ENDPOINT: grpc://nativelink.nativelink.svc:50051
-
-substrate:
-  ateApiEndpoint: api.ate-system.svc:443
-  ateApiServerName: api.ate-system.svc
-  ateApiTokenAudience: api.ate-system.svc
-  routerUrl: https://atenet-router.ate-system.svc:443
-  routerServerName: atenet-router.ate-system.svc
-  atespace: bazel-rbe
-  templatePrefix: bazel-rbe-
-  tagPrefix: bazel-rbe-t-
+# Warm Bazel sessions for `ate-ci-runner exec` from the session host, in the pod
+# bazel-scaleset-ate-ci-runner-remote-0. The second values file of the release
+# bazel-scaleset: values.yaml holds the chart version and the identity, egress,
+# runner and pool settings that the pod shares. It mounts no GitHub App Secret.
+remote:
+  enabled: true
   # Unique in the atespace: each controller deletes the actors with its prefix
   # that it does not know.
   actorPrefix: dev-bazel-
-  clusterDomain: cluster.local
-
-# The egress of an untrusted PR runner (values.yaml): the read-only Action Cache
-# (:50051) only, never :50052 or :50062.
-egress:
-  presets:
-    - github-actions
-    - bazel-bcr
-    - oci-registries
-    - go-proxy
-    - pypi
-    - npm
-    - alpine
-    - rust
-  allowedHosts:
-    - download.pytorch.org
-    - download-r2.pytorch.org
-    - get.helm.sh
-    - nodejs.org
-    - packages.wolfi.dev
-    - builds.hex.pm
-    - repo.hex.pm
-    - ftpmirror.gnu.org
-    - release.ariga.io
-    - registry.build
-    - cache.agilebits.com
-    - huggingface.co
-    - "*.hf.co"
-    - "*.xethub.hf.co"
-    - "*.cdn.hf.co"
-    - "*.aws.cdn.hf.co"
-    - docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com
-  httpRules:
-    - hostnames:
-        - nativelink.nativelink.svc
-      ports:
-        - 50051
-    - hostnames:
-        - bb-remote-asset.nativelink.svc
-      ports:
-        - 8981
-    - hostnames:
-        - oci-mirror.nativelink.svc
-      ports:
-        - 5000
-    - hostnames:
-        - athens.nativelink.svc
-      ports:
-        - 3000
-
-workerPool:
-  enabled: false
-  protectBusyPods: true
-  namespace: substrate-bazel-rbe
-  name: bazel-rbe
-  workloadLabel: bazel-rbe
-
-hpa:
-  enabled: false
-
-seedRefresh:
-  enabled: false
-
-tagRefresh:
-  enabled: false
-
-networkPolicy:
-  mode: cilium
-  substrateNamespace: ate-system
-  allowSubstrateApiIngress: true
-  metricsIngress:
-    namespaceSelector:
-      matchLabels:
-        kubernetes.io/metadata.name: prometheus
-    podSelector:
-      matchLabels:
-        app.kubernetes.io/name: prometheus
-  remoteIngress:
-    namespaceSelector:
-      matchLabels:
-        kubernetes.io/metadata.name: ate-system
-    podSelector:
-      matchLabels:
-        app.kubernetes.io/name: bazel-remote-session-forward
+  # Sessions that hold a worker of the shared 7-pod pool. Suspended sessions hold none.
+  max: 3
+  # RBAC for pods/portforward names the pod (kube-access/resources/sessions.yaml).
+  statefulSet: true
+  # Loopback is the access control: only `kubectl port-forward` reaches the server.
+  host: "127.0.0.1"
+  port: 8080
+  allowUnauthenticated: true
+  idleSuspend: 3m
+  sessionTTL: 30m
+  staleSuspendedTTL: 10m
+  maxSuspended: 4
+  invalidateOnNewTag: always
+  maxBodyMB: 128

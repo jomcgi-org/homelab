@@ -459,8 +459,9 @@ spec:
             - port: "50051"
               protocol: TCP
     # factory-bazel-remote's session server for factory turns, with the actor JWT
-    # the gateway injects (audience factory-bazel-remote). Never bazel-remote: that
-    # release accepts requests without credentials (scaleset-bridge).
+    # the gateway injects (audience factory-bazel-remote). Never component
+    # remote of bazel-scaleset: that server accepts requests without credentials
+    # (scaleset-bridge).
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: ate-system

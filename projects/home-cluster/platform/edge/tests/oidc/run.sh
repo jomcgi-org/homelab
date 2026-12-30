@@ -68,11 +68,11 @@ for verb in get create; do
 	kubectl auth can-i "${remote_session[@]}" -n nativelink "$verb" pods/nativelink-session-forward-0 --subresource=portforward --quiet && exit 1
 	kubectl auth can-i "${node_session[@]}" -n nativelink "$verb" pods/nativelink-other --subresource=portforward --quiet && exit 1
 done
-# Node sessions reach the Bazel session server through its forwarder only.
+# Node sessions reach the Bazel session server, and not the scaleset controller.
 for verb in get create; do
-	kubectl auth can-i "${node_session[@]}" -n ate-system "$verb" pods/bazel-remote-session-forward-0 --subresource=portforward --quiet
-	kubectl auth can-i "${remote_session[@]}" -n ate-system "$verb" pods/bazel-remote-session-forward-0 --subresource=portforward --quiet && exit 1
-	kubectl auth can-i "${node_session[@]}" -n ate-system "$verb" pods/bazel-remote-ate-ci-runner-other --subresource=portforward --quiet && exit 1
+	kubectl auth can-i "${node_session[@]}" -n ate-system "$verb" pods/bazel-scaleset-ate-ci-runner-remote-0 --subresource=portforward --quiet
+	kubectl auth can-i "${remote_session[@]}" -n ate-system "$verb" pods/bazel-scaleset-ate-ci-runner-remote-0 --subresource=portforward --quiet && exit 1
+	kubectl auth can-i "${node_session[@]}" -n ate-system "$verb" pods/bazel-scaleset-ate-ci-runner-other --subresource=portforward --quiet && exit 1
 done
 kubectl auth can-i "${node_session[@]}" -n prometheus get services/prometheus:9090 --subresource=proxy --quiet
 # A proxied POST authorizes as create. Alertmanager accepts writes, so it

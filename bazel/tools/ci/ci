@@ -563,7 +563,7 @@ test_ate() {
 	trap 'cleanup_test_run "$client_pid" "$tee_pid"; exit 130' INT
 	trap 'cleanup_test_run "$client_pid" "$tee_pid"; exit 143' TERM
 	if [[ -z "$server" ]]; then
-		if ! start_test_forward ate-system bazel-remote-session-forward-0 8080; then
+		if ! start_test_forward ate-system bazel-scaleset-ate-ci-runner-remote-0 8080; then
 			err "ci test: cannot reach ATE. Set CI_ATE_REMOTE_SERVER, check kubectl and the session kubeconfig, or set CI_TEST_BACKEND=nativelink or bb"
 			return 1
 		fi

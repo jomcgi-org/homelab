@@ -90,12 +90,12 @@ if [[ $whoami == system:serviceaccount:kube-system:factory-node1-sessions ]]; th
 		"${session[@]}" -n nativelink "$verb" pods/nativelink-session-forward-0 --subresource=portforward --quiet
 		expect_denied -n nativelink "$verb" pods/other --subresource=portforward
 	done
-	# It reaches the Bazel session server through its forwarder alone.
+	# It reaches the pod of the Bazel session server, and no unnamed pod.
 	for verb in get create; do
-		"${session[@]}" -n ate-system "$verb" pods/bazel-remote-session-forward-0 --subresource=portforward --quiet
+		"${session[@]}" -n ate-system "$verb" pods/bazel-scaleset-ate-ci-runner-remote-0 --subresource=portforward --quiet
 		expect_denied -n ate-system "$verb" pods/other --subresource=portforward
 	done
 else
 	expect_denied -n nativelink create pods/nativelink-session-forward-0 --subresource=portforward
-	expect_denied -n ate-system create pods/bazel-remote-session-forward-0 --subresource=portforward
+	expect_denied -n ate-system create pods/bazel-scaleset-ate-ci-runner-remote-0 --subresource=portforward
 fi

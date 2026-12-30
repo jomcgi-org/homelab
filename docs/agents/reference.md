@@ -28,7 +28,8 @@ helm template <rel> projects/<svc>/chart/ -f projects/<svc>/deploy/values.yaml
   targets, append `-- //pkg:target`. Install the client with
   `go install github.com/jomcgi-org/ate-ci-runner/cmd/ate-ci-runner@v0.8.0`
   or set `ATE_CI_RUNNER_BIN`. By default, `ci` uses the session kubeconfig
-  above to forward a local port to `ate-system/bazel-remote-session-forward-0`.
+  above to forward a local port to
+  `ate-system/bazel-scaleset-ate-ci-runner-remote-0`.
   Set `CI_ATE_REMOTE_SERVER` or `ATE_REMOTE_SERVER` to connect directly.
   If the server requires authentication, `ci` passes `CI_ATE_REMOTE_TOKEN`
   or `ATE_REMOTE_TOKEN` as `--token`, visible in local process arguments.
