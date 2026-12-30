@@ -73,6 +73,7 @@ pub fn allowed(input: &str) -> bool {
         "src=",
         "srcset=",
         "src(",
+        "background=",
         "image-set(",
     ];
     // A scheme matters only at the start of a value, and not in prose.
@@ -203,6 +204,8 @@ mod tests {
             r#"<svg><use xlink:href = 'file:///etc/hostname'/></svg>"#,
             r#"<table background="data:image/png;base64,AAAA">"#,
             r#"<table background="file:///etc/hostname">"#,
+            r#"<table background="https://example.org/a.png">"#,
+            r#"<body background="a.png">"#,
             r#"<p style="background:url(https://example.org/a.png)">"#,
             r#"<p style="background:URL( 'data:image/png;base64,AAAA')">"#,
             r#"<p style="background:u\72l(/etc/hostname)">"#,
