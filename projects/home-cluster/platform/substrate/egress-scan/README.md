@@ -76,6 +76,21 @@ The interface, the swap procedure and the conformance test are in
 detector (for example an exact-match index of known private content) joins by a
 file `detectors_private.go` in a private build: the public code does not change.
 
+## Performance experiment
+
+[`experiment.yaml`](experiment.yaml) is the contract of the optimization loop in
+[RFC 4](../../../../../docs/rfc-004-verification-guided-optimization.md). It lets an agent change
+`scan.go`, `detect/host.go` and `detect/betterleaks/betterleaks.go`. `evaluator/gate`
+judges each patch in the evaluator image, without network or Bazel:
+
+- `gate unit` runs the tests of four packages. `oracle_test.go` checks that a patch
+  finds the same secrets as the Betterleaks library.
+- `gate microbench` counts the instructions, the time and the allocations of a
+  clean LLM request of almost 512 KiB.
+
+A change to a test, a rule or another Go file that no patch can edit needs a new
+evaluator image. Until the pin of the image moves, a gate exits 70.
+
 ## Route deadlines
 
 An LLM provider route carries the whole session in each request: the system

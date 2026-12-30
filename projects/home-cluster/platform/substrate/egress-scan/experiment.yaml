@@ -1,0 +1,66 @@
+# A cheaper scan of a large request. The gates run in
+# //projects/factory/v2/seeds/evaluator, which has no network and no Bazel.
+# /opt/egress-scan-oracle/gate is evaluator/gate, with the packages that CI built.
+schema: experiment_contract_v1
+issue_key: HOME-2828
+target_area: projects/home-cluster/platform/substrate/egress-scan
+editable_paths:
+  - projects/home-cluster/platform/substrate/egress-scan/scan.go
+  - projects/home-cluster/platform/substrate/egress-scan/detect/host.go
+  - projects/home-cluster/platform/substrate/egress-scan/detect/betterleaks/betterleaks.go
+# The rules, the settings and the tests decide what the scanner finds.
+immutable_paths:
+  - projects/home-cluster/platform/substrate/egress-scan/experiment.yaml
+  - projects/home-cluster/platform/substrate/egress-scan/evaluator
+  - projects/home-cluster/platform/substrate/egress-scan/BUILD
+  - projects/home-cluster/platform/substrate/egress-scan/main.go
+  - projects/home-cluster/platform/substrate/egress-scan/detectors.go
+  - projects/home-cluster/platform/substrate/egress-scan/labels.go
+  - projects/home-cluster/platform/substrate/egress-scan/metrics.go
+  - projects/home-cluster/platform/substrate/egress-scan/*_test.go
+  - projects/home-cluster/platform/substrate/egress-scan/*.md
+  - projects/home-cluster/platform/substrate/egress-scan/chart
+  - projects/home-cluster/platform/substrate/egress-scan/deploy
+  - projects/home-cluster/platform/substrate/egress-scan/gate
+  - projects/home-cluster/platform/substrate/egress-scan/detect/BUILD
+  - projects/home-cluster/platform/substrate/egress-scan/detect/detect.go
+  - projects/home-cluster/platform/substrate/egress-scan/detect/doc.go
+  - projects/home-cluster/platform/substrate/egress-scan/detect/*_test.go
+  - projects/home-cluster/platform/substrate/egress-scan/detect/detecttest
+  - projects/home-cluster/platform/substrate/egress-scan/detect/gitleaks
+  - projects/home-cluster/platform/substrate/egress-scan/detect/betterleaks/BUILD
+  - projects/home-cluster/platform/substrate/egress-scan/detect/betterleaks/extra_rules.toml
+  - projects/home-cluster/platform/substrate/egress-scan/detect/betterleaks/*_test.go
+correctness_gate:
+  timeout_s: 900
+  checks:
+    # The tests of four packages. oracle_test.go puts each secret of the corpus into
+    # Hindsight, browser and 512 KiB LLM requests, and wants no miss and no false find.
+    - { name: unit, cmd: /opt/egress-scan-oracle/gate unit }
+# One clean LLM request of almost 512 KiB. Cachegrind runs this Go binary without a
+# fault or a hang, with GOMAXPROCS=1, no garbage collection and no async preemption.
+# Measured on 2026-12-30 on BuildBuddy Linux runners with Valgrind 3.28.1:
+#   scan_est_cycles   7216352528 to 7218798717 in 9 runs: 0.03% apart, not identical
+#   scan_ns           298 to 312 ms
+#   scan_allocs, scan_alloc_bytes   identical in each run
+# The metrics follow real changes. A second scan of the body gives +67% cycles and
+# +62% time. A scan without the original body gives -67% and -66%, and fails unit.
+# One run in gVisor 20261207.3 with Systrap gives 7218639066 cycles and the same
+# allocations, at 473 ms. The evaluator pool itself has not run this gate yet.
+benchmark_gate:
+  timeout_s: 300
+  cmd: /opt/egress-scan-oracle/gate microbench
+  metric: scan_est_cycles
+  direction: min
+  min_delta_pct: 2
+  confirm_runs: 3
+  guard_metrics:
+    - { metric: scan_ns, direction: min, max_regression_pct: 5 }
+    - { metric: scan_allocs, direction: min, max_regression_pct: 0 }
+    - { metric: scan_alloc_bytes, direction: min, max_regression_pct: 0 }
+execution:
+  max_parallel_explorers: 2
+  max_trials: 12
+  plateau_limit: 4
+  max_wall_clock_h: 4
+  budget_microdollars: 15000000

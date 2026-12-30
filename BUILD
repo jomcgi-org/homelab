@@ -135,10 +135,14 @@ exports_files(
     ],
 )
 
-# The test of the seeds' Go module proxy compares its layers with go.mod.
+# The test of the seeds' Go module proxy compares its layers with go.mod, and the
+# oracle of egress-scan takes the versions of its compiled packages from it.
 exports_files(
     ["go.mod"],
-    visibility = ["//projects/factory/harness/claude:__pkg__"],
+    visibility = [
+        "//projects/factory/harness/claude:__pkg__",
+        "//projects/home-cluster/platform/substrate/egress-scan/evaluator:__pkg__",
+    ],
 )
 
 # The guard tests of the Pro engine image workflow read this file (they used to
