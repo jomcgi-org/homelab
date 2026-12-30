@@ -58,6 +58,15 @@ spec:
         - ports:
             - port: "4000"
               protocol: TCP
+    # t3-ate-bridge finds peers and sends operator chat.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: t3-ate
+            app.kubernetes.io/name: t3-ate-bridge
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
     # discord-bridge starts Bosun apps on the control port, and writes their
     # pages through the Envoy sidecar's listener (HOME-2798).
     - fromEndpoints:

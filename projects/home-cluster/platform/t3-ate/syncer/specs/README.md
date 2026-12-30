@@ -94,6 +94,9 @@ symbols that [`tla-manifest.toml`](tla-manifest.toml) anchors, and
 
 ## Not modelled
 
+- A parked orchestrator. `threadState` records it as `ORCHESTRATOR_PARKED`, a
+  second state in the section `active`, as `suspending` is in the model. An
+  orchestrator that parks or wakes thus changes no section.
 - States without a section, such as `REVERTING`. The thread keeps its section
   and its record.
 - A new actor with the name of one that is gone. Its row moves the thread like

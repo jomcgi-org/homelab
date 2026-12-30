@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/acp"
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/bridge"
@@ -422,4 +424,220 @@ func TestUnusableStateFile(t *testing.T) {
 	if stats := syncOnce(t, s); stats.Errors != 1 || !strings.Contains(log.String(), "save state") {
 		t.Errorf("the next pass: stats %+v, log %q", stats, log.String())
 	}
+}
+
+var orchestratorSpaces = []string{protocol.FactoryOrchestratorSpace, protocol.OrchestratorSpace}
+
+func TestParkedOrchestratorStaysActive(t *testing.T) {
+	for _, space := range orchestratorSpaces {
+		t.Run(space, func(t *testing.T) {
+			mgr := newFakeThreadManager("project", "ate")
+			bridge := &stubBridge{}
+			path := filepath.Join(t.TempDir(), "project.json")
+			start := func() *Syncer {
+				return newTestSyncer(t, bridge, mgr, func(c *Config) { c.StatePath, c.IncludeSuspended = path, 0 })
+			}
+			s := start()
+			id := fakeImportedThreadID("ate", acp.FormatActorSessionID(space, "turn-1-g1"))
+			pass := func(state, want string) {
+				t.Helper()
+				bridge.actors = nil
+				if state != acp.ActorStateDeleted {
+					bridge.actors = []protocol.ActorSummary{actorRow(space, "turn-1-g1", state)}
+				}
+				if stats := syncOnce(t, s); stats.Errors != 0 {
+					t.Fatalf("%s: stats %+v", state, stats)
+				}
+				th := mgr.threads[id]
+				if th == nil {
+					t.Fatalf("%s: no thread", state)
+				}
+				got := "none"
+				if th.SettledOverride != nil {
+					got = *th.SettledOverride
+				}
+				if got != want || !strings.Contains(th.Title, state) {
+					t.Fatalf("%s: the thread is %s, want %s: title %q", state, got, want, th.Title)
+				}
+			}
+			// The import, with a limit of zero suspended actors, and then its turns.
+			for _, state := range []string{"SUSPENDED", "SUSPENDED", "RESUMING", "RUNNING", "SUSPENDING", "SUSPENDED"} {
+				pass(state, "none")
+			}
+			// The user's choice holds while the orchestrator parks and wakes.
+			mgr.threads[id].SettledOverride = strPtr("settled")
+			for _, state := range []string{"SUSPENDED", "RUNNING", "SUSPENDED"} {
+				pass(state, "settled")
+			}
+			s = start()
+			pass("SUSPENDED", "settled")
+			mgr.threads[id].SettledOverride = strPtr("active")
+			pass("SUSPENDED", "active")
+			pass("DELETING", "settled")
+			pass(acp.ActorStateDeleted, "settled")
+			// The user can keep a thread whose actor is gone.
+			mgr.threads[id].SettledOverride = strPtr("active")
+			pass(acp.ActorStateDeleted, "active")
+		})
+	}
+}
+
+func TestDeletedOrchestratorSettlesFromParked(t *testing.T) {
+	for _, space := range orchestratorSpaces {
+		mgr := newFakeThreadManager("project", "ate")
+		bridge := &stubBridge{actors: []protocol.ActorSummary{actorRow(space, "turn-1-g1", "SUSPENDED")}}
+		s := newTestSyncer(t, bridge, mgr, nil)
+		syncOnce(t, s)
+		bridge.actors = nil
+		syncOnce(t, s)
+		for _, th := range mgr.threads {
+			if th.SettledOverride == nil || *th.SettledOverride != "settled" {
+				t.Errorf("%s: a deleted orchestrator has the thread %+v", space, th)
+			}
+		}
+	}
+}
+
+// An older version settled the thread of a parked orchestrator and named it
+// after an issue in its prompt. One pass repairs both.
+func TestOldOrchestratorThreadHeals(t *testing.T) {
+	const space = protocol.FactoryOrchestratorSpace
+	session := acp.FormatActorSessionID(space, "turn-1-g1")
+	for name, records := range map[string]string{"record": `{"` + session + `":{"state":"SUSPENDED"}}`, "no record": `{}`} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "project.json")
+			if err := os.WriteFile(path, []byte(records), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			mgr := newFakeThreadManager("project", "ate")
+			th := mgr.addThread(space, "turn-1-g1", "SUSPENDED", "settled")
+			th.Title = "⏸ HOME-129"
+			row := actorRow(space, "turn-1-g1", "SUSPENDED")
+			row.TurnID = "t-1"
+			bridge := &turnBridge{history: []protocol.HistoryMessage{{Role: "user", Text: "# Factory Orchestrator\n\n- HOME-129"}}}
+			bridge.actors = []protocol.ActorSummary{row}
+			s := newTestSyncer(t, bridge, mgr, func(c *Config) { c.StatePath, c.SmartTitles = path, true })
+			syncOnce(t, s)
+			if th.Title != "⏸ Factory Orchestrator" || *th.SettledOverride != "active" {
+				t.Fatalf("the thread is %s with the title %q", *th.SettledOverride, th.Title)
+			}
+			// It heals once. The user can settle it after that, or name it.
+			th.SettledOverride, th.Title = strPtr("settled"), "my title"
+			syncOnce(t, s)
+			if th.Title != "my title" || *th.SettledOverride != "settled" {
+				t.Errorf("the pass undid the user's choice: %s, %q", *th.SettledOverride, th.Title)
+			}
+		})
+	}
+}
+
+// Parked orchestrators take no place of the other suspended actors.
+func TestParkedOrchestratorsHaveNoImportLimit(t *testing.T) {
+	bridge := &stubBridge{}
+	for _, name := range []string{"turn-1", "turn-2", "turn-3"} {
+		for _, space := range append([]string{"factory-r-homelab"}, orchestratorSpaces...) {
+			bridge.actors = append(bridge.actors, actorRow(space, name, "SUSPENDED"))
+		}
+	}
+	mgr := newFakeThreadManager("project", "ate")
+	syncOnce(t, newTestSyncer(t, bridge, mgr, func(c *Config) { c.IncludeSuspended = 1 }))
+	got := map[string]int{}
+	for _, in := range mgr.importCalls {
+		space, _, _ := acp.ParseActorSessionID(in.SessionID)
+		got[space]++
+	}
+	if want := map[string]int{"factory-r-homelab": 1, orchestratorSpaces[0]: 3, orchestratorSpaces[1]: 3}; !maps.Equal(got, want) {
+		t.Errorf("imports %v, want %v", got, want)
+	}
+}
+
+// The last messages of a turn arrive when the orchestrator parks, although its
+// thread keeps its section.
+func TestParkedOrchestratorGetsTheEndOfItsTurn(t *testing.T) {
+	mgr := newFakeThreadManager("project", "ate")
+	bridge := &turnBridge{history: []protocol.HistoryMessage{{Role: "user", Text: "# Factory Orchestrator"}}}
+	row := actorRow(protocol.FactoryOrchestratorSpace, "turn-1-g1", "RUNNING")
+	row.TurnID = "t-1"
+	s := newTestSyncer(t, bridge, mgr, func(c *Config) { c.SmartTitles, c.LiveHistorySync = true, true })
+	refreshes := func(state string) (n int) {
+		row.State = state
+		bridge.actors = []protocol.ActorSummary{row}
+		syncOnce(t, s)
+		for _, in := range mgr.importCalls {
+			if in.Refresh {
+				n++
+			}
+		}
+		return n
+	}
+	refreshes("RUNNING")
+	before := refreshes("RUNNING")
+	bridge.history = append(bridge.history, protocol.HistoryMessage{Role: "agent", Text: "Done."})
+	if got := refreshes("SUSPENDED"); got != before+1 {
+		t.Errorf("%d refreshes after the park, want %d", got, before+1)
+	}
+}
+
+func TestParkedOrchestratorRetriesFailedHistoryRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var failRefresh bool
+		baseMgr := newFakeThreadManager("project", "ate")
+		mgr := &hookedT3{
+			fakeThreadManager: baseMgr,
+			onImport: func(in ImportSessionInput) error {
+				if in.Refresh && failRefresh {
+					return errors.New("temporary error")
+				}
+				return nil
+			},
+			onChange: func() error { return nil },
+		}
+		bridge := &turnBridge{history: []protocol.HistoryMessage{{Role: "user", Text: "# Factory Orchestrator"}}}
+		row := actorRow(protocol.FactoryOrchestratorSpace, "turn-1-g1", "RUNNING")
+		row.TurnID = "t-1"
+		s := newTestSyncer(t, bridge, mgr, func(c *Config) {
+			c.SmartTitles, c.LiveHistorySync = true, true
+		})
+		refreshes := func() (n int) {
+			for _, in := range baseMgr.importCalls {
+				if in.Refresh {
+					n++
+				}
+			}
+			return n
+		}
+
+		bridge.actors = []protocol.ActorSummary{row}
+		syncOnce(t, s)
+		before := refreshes()
+
+		// Park while history refresh fails transiently.
+		row.State = "SUSPENDED"
+		bridge.actors = []protocol.ActorSummary{row}
+		bridge.history = append(bridge.history, protocol.HistoryMessage{Role: "agent", Text: "Done."})
+		failRefresh = true
+		syncOnce(t, s)
+		if got := refreshes(); got != before {
+			t.Fatalf("failed park attempt should not succeed: %d refreshes, want %d", got, before)
+		}
+
+		// Still in backoff: no immediate retry.
+		failRefresh = false
+		syncOnce(t, s)
+		if got := refreshes(); got != before {
+			t.Fatalf("during backoff: %d refreshes, want %d", got, before)
+		}
+
+		// After backoff expires: retries once and succeeds, then stops retrying.
+		time.Sleep(time.Minute)
+		syncOnce(t, s)
+		if got := refreshes(); got != before+1 {
+			t.Fatalf("after backoff: %d refreshes, want %d", got, before+1)
+		}
+		time.Sleep(time.Minute)
+		syncOnce(t, s)
+		if got := refreshes(); got != before+1 {
+			t.Fatalf("after recovery: %d refreshes, want %d", got, before+1)
+		}
+	})
 }

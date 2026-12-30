@@ -39,10 +39,10 @@ func TestHTTPArtifactsClientReadsATurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	if active, err := client.ListGrants(ctx, "space", ""); err != nil || len(active) != 1 || active[0] != (GrantRef{"t-1", "turn-1-g1", "active"}) {
+	if active, err := client.ListGrants(ctx, "space", ""); err != nil || len(active) != 1 || active[0] != (GrantRef{TurnID: "t-1", ActorName: "turn-1-g1", State: "active"}) {
 		t.Errorf("active grants = %+v, %v", active, err)
 	}
-	if one, err := client.ListGrants(ctx, "space", "turn-0-g1"); err != nil || len(one) != 1 || one[0] != (GrantRef{"t-0", "turn-0-g1", "committed"}) {
+	if one, err := client.ListGrants(ctx, "space", "turn-0-g1"); err != nil || len(one) != 1 || one[0] != (GrantRef{TurnID: "t-0", ActorName: "turn-0-g1", State: "committed"}) {
 		t.Errorf("grant of an actor = %+v, %v", one, err)
 	}
 	turn, err := client.GetTurn(ctx, "t-0")

@@ -554,3 +554,83 @@ func TestFeatureGroupReconciliation(t *testing.T) {
 		t.Error("factory orchestrator still grouped")
 	}
 }
+
+func TestOrchestratorMetadata(t *testing.T) {
+	const links = "\n\n- HOME-129 (High): a task\n- https://github.com/jomcgi-org/homelab/pull/9798\n"
+	actor := func(space, turn, feature string) protocol.ActorSummary {
+		return protocol.ActorSummary{ActorInfo: protocol.ActorInfo{Atespace: space, Name: "turn-0123456789abcdef-g1", FeatureKey: feature}, TurnID: turn}
+	}
+	feature := actor(protocol.OrchestratorSpace, "feature-HOME-HOME-2511-01a2c28b-t5", "HOME-2511")
+	titled := feature
+	titled.FeatureTitle = "Fix the T3 view"
+	byRole := actor("elsewhere", "", "")
+	byRole.Role = "factory_orchestrator"
+	for name, tc := range map[string]struct {
+		actor               protocol.ActorSummary
+		prompt              string
+		label, issue, title string
+	}{
+		"factory":                {actor(protocol.FactoryOrchestratorSpace, "", ""), "# Factory Orchestrator" + links, "Factory Orchestrator", "", ""},
+		"factory by prompt":      {actor("space", "", ""), "\n# Factory Orchestrator" + links, "Factory Orchestrator", "", ""},
+		"factory without prompt": {actor(protocol.FactoryOrchestratorSpace, "", ""), "", "Factory Orchestrator", "", ""},
+		"factory, other prompt":  {actor(protocol.FactoryOrchestratorSpace, "", ""), "Look at HOME-129", "Factory Orchestrator", "", ""},
+		"factory by role":        {byRole, "", "Factory Orchestrator", "", ""},
+		"perf":                   {actor(protocol.OrchestratorSpace, "", ""), "# Perf Orchestrator" + links, "Perf Orchestrator", "", ""},
+		"perf without prompt":    {actor(protocol.OrchestratorSpace, "perf-HOME-01a2c6d4-t1", ""), "", "Perf Orchestrator", "", ""},
+		"feature": {
+			feature, "# Feature Orchestrator: HOME-2511\n\nTitle: Fix  the T3 view\nRepository: r" + links,
+			"Orchestrator · HOME-2511 - Fix the T3 view", "HOME-2511", "Fix the T3 view",
+		},
+		"feature without title": {
+			actor("space", "", ""), "# Feature Orchestrator: HOME-2511\n\nRepository: r" + links,
+			"Feature Orchestrator · HOME-2511", "HOME-2511", "",
+		},
+		"feature with an empty title": {
+			feature, "# Feature Orchestrator: HOME-2511\n\nTitle: \nRepository: r" + links,
+			"Feature Orchestrator · HOME-2511", "HOME-2511", "",
+		},
+		"feature without prompt":    {feature, "", "Feature Orchestrator · HOME-2511", "HOME-2511", ""},
+		"feature title of the mesh": {titled, "", "Orchestrator · HOME-2511 - Fix the T3 view", "HOME-2511", "Fix the T3 view"},
+		"experiment prompt": {
+			actor(protocol.OrchestratorSpace, "", ""), "# Experiment orchestrator: HOME-2828\n\n## Task (coordinate)" + links,
+			"Experiment Orchestrator · HOME-2828", "HOME-2828", "",
+		},
+		"experiment without prompt": {
+			protocol.ActorSummary{
+				ActorInfo: protocol.ActorInfo{Atespace: protocol.OrchestratorSpace, Name: "turn-1"},
+				TurnID:    "exp-HOME-2828-381f48be24b2-t1",
+			},
+			"", "Experiment Orchestrator · HOME-2828", "HOME-2828", "",
+		},
+		"a coder of the feature": {
+			actor("factory-r-homelab", "", "HOME-2511"), `Issue HOME-12 "Add a rule"`, "HOME-12 - Add a rule", "HOME-12", "Add a rule",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			msgs := []protocol.HistoryMessage{{Role: "user", Text: tc.prompt}, {Role: "agent", Text: "See HOME-1."}}
+			got := ExtractSessionMetadata(tc.actor, msgs)
+			if got.Label != tc.label || got.IssueKey != tc.issue || got.IssueTitle != tc.title || got.PRNumber != 0 {
+				t.Errorf("got %+v, want label %q, issue %q, title %q and no PR", got, tc.label, tc.issue, tc.title)
+			}
+		})
+	}
+	long := ExtractSessionMetadata(feature, []protocol.HistoryMessage{{Role: "user", Text: "# Feature Orchestrator: HOME-2511\n\nTitle: " + strings.Repeat("界", 200)}})
+	if r := []rune(long.Label); len(r) != 72 || r[71] != '…' {
+		t.Errorf("long label = %q", long.Label)
+	}
+}
+
+// During a mesh outage the turn names the feature, but not its title.
+func TestFeatureFolderKeepsItsTitle(t *testing.T) {
+	s := &Syncer{}
+	actor := protocol.ActorSummary{ActorInfo: protocol.ActorInfo{Atespace: "factory-r-homelab", FeatureKey: "HOME-7"}}
+	for current, want := range map[ThreadGroup]bool{
+		{ID: "feature-HOME-7", Name: "HOME-7 · Seven"}: false,
+		{ID: "feature-HOME-8", Name: "HOME-8 · Eight"}: true,
+		{ID: "ops", Name: "Ops"}:                       true,
+	} {
+		if got := s.changeGroup(actor, &current, s.actorGroup(actor)); got != want {
+			t.Errorf("change of %+v = %v, want %v", current, got, want)
+		}
+	}
+}

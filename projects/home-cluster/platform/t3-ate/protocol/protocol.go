@@ -132,7 +132,7 @@ type ActorSummary struct {
 	// The Factory v2 turn that the actor runs or ran. An actor runs one turn.
 	TurnID     string `json:"turnId,omitempty"`
 	TurnState  string `json:"turnState,omitempty"`
-	WorkflowID string `json:"workflowId,omitempty"` // only in ActorDetailResponse
+	WorkflowID string `json:"workflowId,omitempty"`
 	Role       string `json:"role,omitempty"`
 }
 
@@ -425,13 +425,17 @@ type ActorMessage struct {
 	TimeoutMS int    `json:"timeout_ms,omitempty"`
 }
 
-const FactoryOrchestratorSpace = "factory-r-homelab-factory-orchestrator"
+const (
+	FactoryOrchestratorSpace = "factory-r-homelab-factory-orchestrator"
+	// OrchestratorSpace has the feature, perf and experiment orchestrators.
+	OrchestratorSpace = "factory-r-homelab-orchestrator"
+)
 
 func FactoryZone(space string) string {
 	switch space {
 	case FactoryOrchestratorSpace:
 		return "factory_orchestrator"
-	case "factory-r-homelab-orchestrator":
+	case OrchestratorSpace:
 		return "orchestrator"
 	case "factory-r-homelab":
 		return "coder"

@@ -65,9 +65,10 @@ type GrantReceipt struct {
 
 // GrantRef names the turn of one actor.
 type GrantRef struct {
-	TurnID    string `json:"turn_id"`
-	ActorName string `json:"actor_name"`
-	State     string `json:"state"`
+	TurnID     string `json:"turn_id"`
+	WorkflowID string `json:"workflow_id"`
+	ActorName  string `json:"actor_name"`
+	State      string `json:"state"`
 }
 
 // TurnStatus is the part of a grant and its commit that a reader of a turn needs.
