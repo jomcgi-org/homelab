@@ -3,9 +3,12 @@ package author
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -44,6 +47,7 @@ const (
 	maxPortfolioListed     = 30
 	maxPortfolioActive     = 16
 	maxCandidateText       = 2000
+	maxWaitReason          = 160 // of one open run
 )
 
 // --- What the worker binary gives to author-apply. ----------------------------
@@ -71,6 +75,20 @@ type FeatureRunner interface {
 	// StopFeature does nothing when the feature has no open run.
 	StopFeature(ctx context.Context, binding, project, issueKey, requestedBy, reason string) error
 	FeatureRunning(ctx context.Context, binding, project, issueKey string) (bool, error)
+	// FeatureStatus reads the live state of the latest run. A run that is open and
+	// does not answer is Open without its other fields, so its areas stay busy.
+	FeatureStatus(ctx context.Context, binding, project, issueKey string) (FeatureRunStatus, error)
+}
+
+// FeatureRunStatus is what the factory orchestrator needs to know about a
+// FeatureWorkflow.
+type FeatureRunStatus struct {
+	Open bool
+	// WaitingForHuman is false for a feature that waits for budget, because the
+	// factory orchestrator answers that.
+	WaitingForHuman bool
+	WaitReason      string // untrusted text
+	ActiveChildren  int    // sub-issues with an open run
 }
 
 // QuotaPressure is the subscription window of one provider.
@@ -371,6 +389,35 @@ type PortfolioRun struct {
 	IssueID  int64    `json:"issue_id"`
 	Kind     string   `json:"kind"`
 	Areas    []string `json:"areas,omitempty"`
+
+	// The live state of a feature at the time of the snapshot.
+	WaitingForHuman bool   `json:"waiting_for_human,omitempty"`
+	WaitReason      string `json:"wait_reason,omitempty"` // untrusted text, at most maxWaitReason bytes
+	ActiveChildren  int    `json:"active_children,omitempty"`
+}
+
+// stalled reports a feature that waits for a person while no sub-issue runs. It
+// changes nothing, so it holds neither its areas nor a slot of MaxActive.
+func (r PortfolioRun) stalled() bool { return r.WaitingForHuman && r.ActiveChildren == 0 }
+
+func (r *PortfolioRun) observe(st FeatureRunStatus) {
+	r.WaitingForHuman, r.WaitReason, r.ActiveChildren = st.WaitingForHuman, "", st.ActiveChildren
+	if st.WaitingForHuman {
+		r.WaitReason = CutText(oneLine(st.WaitReason), maxWaitReason)
+	}
+}
+
+// PortfolioFull reports that no other run can start. The snapshot and the
+// workflow use this one rule. A snapshot lists at most maxPortfolioActive runs, so
+// nothing starts when the list can miss one.
+func PortfolioFull(runs []PortfolioRun, maxActive int) bool {
+	slots := 0
+	for _, r := range runs {
+		if !r.stalled() {
+			slots++
+		}
+	}
+	return (maxActive > 0 && slots >= maxActive) || len(runs) >= maxPortfolioActive
 }
 
 // PortfolioEscalation is a feature that waits for more budget.
@@ -433,6 +480,9 @@ type PortfolioState struct {
 	Active  []PortfolioRun   `json:"active,omitempty"` // the runs that are open now
 	// Gone has the watched issues that left Todo and have no open run.
 	Gone []string `json:"gone,omitempty"`
+	// Fingerprint is the digest of what a turn decides on. The workflow starts no
+	// turn for a portfolio that the last turn left as it was.
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 // StagePortfolioResult names the staged snapshot.
@@ -536,13 +586,17 @@ func (b *board) find(key string) *TrackerIssue {
 }
 
 // busy lists the areas where work is open: the runs of the factory, the
-// sub-issues in progress of its features, and the live peers. A mesh that does
-// not answer leaves the first two.
+// sub-issues in progress of its features, and the live peers. A stalled feature
+// holds only the areas of its sub-issues in progress. A mesh that does not answer
+// leaves the first two.
 func (a *AuthorApplyActivities) busy(ctx context.Context, b *board, active []PortfolioRun) (areas []AreaPeer, live bool) {
 	for _, run := range active {
-		own := run.Areas
-		if issue := b.find(run.IssueKey); issue != nil {
-			own = append(slices.Clone(own), b.project.areas(issue)...)
+		var own []string
+		if !run.stalled() {
+			own = run.Areas
+			if issue := b.find(run.IssueKey); issue != nil {
+				own = append(slices.Clone(own), b.project.areas(issue)...)
+			}
 		}
 		for i := range b.started {
 			if c := &b.started[i]; c.childOf(run.IssueID) {
@@ -563,6 +617,8 @@ func (a *AuthorApplyActivities) busy(ctx context.Context, b *board, active []Por
 	if err != nil {
 		return areas, false
 	}
+	peers = slices.Clone(peers)
+	slices.SortFunc(peers, comparePeers) // overlap names the first one
 	return append(areas, peers...), true
 }
 
@@ -590,32 +646,68 @@ func (a *AuthorApplyActivities) poolBalance(ctx context.Context) (BudgetBalance,
 	return a.balance(ctx, factoryPool)
 }
 
-// openRuns reads the runs of an issue. Both kinds count, because a person or
-// itsaplan-reconcile can start one too.
-func (a *AuthorApplyActivities) openRuns(ctx context.Context, binding, project, key string) (kind string, err error) {
+// readRun reads the open run of an issue into run. Kind is empty without one.
+// Both kinds count, because a person or itsaplan-reconcile can start one too.
+func (a *AuthorApplyActivities) readRun(ctx context.Context, binding, project string, run *PortfolioRun, onlyFeature bool) error {
 	if a.Features == nil || a.WorkItems == nil {
-		return "", errors.New("author-apply: no feature runner or no work item runner")
+		return errors.New("author-apply: no feature runner or no work item runner")
 	}
-	open, err := a.Features.FeatureRunning(ctx, binding, project, key)
-	if err != nil || open {
-		return OutcomeFeature, err
+	run.Kind = ""
+	status, err := a.Features.FeatureStatus(ctx, binding, project, run.IssueKey)
+	if err != nil {
+		return err
 	}
-	if open, err = a.WorkItems.WorkItemRunning(ctx, binding, project, key); err != nil || open {
-		return OutcomePR, err
+	run.observe(status)
+	if status.Open {
+		run.Kind = OutcomeFeature
+		return nil
 	}
-	return "", nil
+	if onlyFeature {
+		return nil
+	}
+	open, err := a.WorkItems.WorkItemRunning(ctx, binding, project, run.IssueKey)
+	if open {
+		run.Kind = OutcomePR
+	}
+	return err
+}
+
+// refreshStalled reads the features again that were stalled in the snapshot. A
+// person can answer during the turn, and then the feature needs its areas again.
+func (a *AuthorApplyActivities) refreshStalled(ctx context.Context, binding, project string, active []PortfolioRun) []PortfolioRun {
+	out := slices.Clone(active)
+	for i := range out {
+		if !out[i].stalled() {
+			continue
+		}
+		// Without an answer, the run counts as one that works.
+		if status, err := a.Features.FeatureStatus(ctx, binding, project, out[i].IssueKey); err != nil {
+			out[i].observe(FeatureRunStatus{})
+		} else if status.Open {
+			out[i].observe(status)
+		}
+	}
+	return out
 }
 
 // openPortfolio lists the runs that are open now. A run in known whose end the
 // workflow did not hear leaves the list, and a run that it did not start comes
-// into it.
+// into it. A held issue comes in only with a FeatureWorkflow: a feature that asks
+// a person gets the label needs-human, and it is still open.
 func (a *AuthorApplyActivities) openPortfolio(ctx context.Context, b *board, binding, project string, known []PortfolioRun) ([]PortfolioRun, error) {
 	watch := slices.Clone(known)
-	for _, rows := range [][]TrackerIssue{b.todo, b.started} {
-		for i := range rows {
-			seen := slices.ContainsFunc(watch, func(r PortfolioRun) bool { return r.IssueKey == rows[i].Identifier })
-			if rows[i].topLevel() && !seen && len(watch) < len(known)+2*maxPortfolioListed && b.project.hold(&rows[i]) == "" {
-				watch = append(watch, PortfolioRun{IssueKey: rows[i].Identifier, IssueID: rows[i].ID, Areas: b.project.areas(&rows[i])})
+	held := map[string]bool{} // the held issues in watch that are not in known
+	// Issues in progress come first, because they are more likely to have a run.
+	for _, rows := range [][]TrackerIssue{b.started, b.todo} {
+		for _, wantHeld := range []bool{false, true} {
+			for i := range rows {
+				row := &rows[i]
+				seen := slices.ContainsFunc(watch, func(r PortfolioRun) bool { return r.IssueKey == row.Identifier })
+				if !row.topLevel() || seen || len(watch) >= len(known)+2*maxPortfolioListed || (b.project.hold(row) != "") != wantHeld {
+					continue
+				}
+				watch = append(watch, PortfolioRun{IssueKey: row.Identifier, IssueID: row.ID, Areas: b.project.areas(row)})
+				held[row.Identifier] = wantHeld
 			}
 		}
 	}
@@ -627,12 +719,10 @@ func (a *AuthorApplyActivities) openPortfolio(ctx context.Context, b *board, bin
 		if issue := b.find(run.IssueKey); issue != nil {
 			run.IssueID, run.Areas = issue.ID, mergeAreas(run.Areas, b.project.areas(issue))
 		}
-		kind, err := a.openRuns(ctx, binding, project, run.IssueKey)
-		if err != nil {
+		if err := a.readRun(ctx, binding, project, &run, held[run.IssueKey]); err != nil {
 			return nil, err
 		}
-		if kind != "" {
-			run.Kind = kind
+		if run.Kind != "" {
 			open = append(open, run)
 		}
 	}
@@ -665,7 +755,12 @@ func (a *AuthorApplyActivities) portfolio(ctx context.Context, in PortfolioInput
 	if p.Active, err = a.openPortfolio(ctx, b, in.Binding, in.Project, in.Active); err != nil {
 		return nil, err
 	}
-	p.state.Active = p.Active
+	// PortfolioState crosses Temporal's 16 KiB payload guard; wait reasons stay
+	// in p.Active for portfolio.json and prompt.md only.
+	p.state.Active = slices.Clone(p.Active)
+	for i := range p.state.Active {
+		p.state.Active[i].WaitReason = ""
+	}
 	isActive := func(key string) bool {
 		return slices.ContainsFunc(p.Active, func(r PortfolioRun) bool { return r.IssueKey == key })
 	}
@@ -727,7 +822,7 @@ func (a *AuthorApplyActivities) portfolio(ctx context.Context, in PortfolioInput
 		if wait == "" && p.Pool.AvailableUnits < WorkItemBudgetMicros {
 			wait = "the factory pool cannot fund a work item"
 		}
-		if wait == "" && in.MaxActive > 0 && len(p.Active) >= in.MaxActive {
+		if wait == "" && PortfolioFull(p.Active, in.MaxActive) {
 			wait = "the factory has its limit of open runs"
 		}
 		if wait == "" {
@@ -754,7 +849,75 @@ func (a *AuthorApplyActivities) portfolio(ctx context.Context, in PortfolioInput
 		}
 		p.Features = append(p.Features, portfolioEnvelope{Key: run.IssueKey, Balance: balance})
 	}
+	if p.state.Fingerprint, err = p.fingerprint(busy); err != nil {
+		return nil, err
+	}
 	return p, nil
+}
+
+// quotaPercent is the part of a wait of quotaBlock that moves at each snapshot.
+var quotaPercent = regexp.MustCompile(`quota is at [0-9]+%`)
+
+// fingerprint digests what a turn decides on. It leaves out what changes without
+// a new decision: the time, the units and the exact quota.
+func (p *portfolio) fingerprint(busy []AreaPeer) (string, error) {
+	type candidate struct {
+		portfolioIssue
+		Description string
+	}
+	var doc struct {
+		Active      []PortfolioRun
+		Candidates  []candidate
+		Held        []string
+		Busy        []AreaPeer
+		Escalations []PortfolioEscalation
+		PerfAsk     *PerfBudgetAsk
+		Requests    []string
+		Pending     int
+		Quota       map[string]QuotaPressure
+		PoolTier    uint64
+	}
+	for _, run := range p.Active {
+		run.WaitReason, run.Areas = "", slices.Sorted(slices.Values(run.Areas))
+		doc.Active = append(doc.Active, run)
+	}
+	for _, c := range p.Candidates {
+		c.Wait = quotaPercent.ReplaceAllString(c.Wait, "quota is too high")
+		doc.Candidates = append(doc.Candidates, candidate{c, c.Description})
+	}
+	for _, i := range p.Held {
+		doc.Held = append(doc.Held, i.Key)
+	}
+	for _, i := range p.FeatureRequests {
+		doc.Requests = append(doc.Requests, i.Key)
+	}
+	doc.Busy = slices.Clone(busy)
+	doc.Escalations, doc.PerfAsk, doc.Pending = slices.Clone(p.Escalations), p.PerfAsk, p.state.Metrics.PendingRequests
+	doc.Quota = map[string]QuotaPressure{}
+	for name, q := range p.Quota {
+		doc.Quota[name] = QuotaPressure{Warning: q.Warning, Exhausted: q.Exhausted}
+	}
+	// Coarse $10 tiers up to maxFeatureBudget ($60) so funding recovery wakes
+	// without reacting to microdollar jitter.
+	doc.PoolTier = min(p.Pool.AvailableUnits, maxFeatureBudget) / WorkItemBudgetMicros
+
+	// The tracker, the mesh and the workflow promise no order.
+	slices.SortFunc(doc.Active, func(x, y PortfolioRun) int { return strings.Compare(x.IssueKey, y.IssueKey) })
+	slices.SortFunc(doc.Candidates, func(x, y candidate) int { return strings.Compare(x.Key, y.Key) })
+	slices.Sort(doc.Held)
+	slices.Sort(doc.Requests)
+	slices.SortFunc(doc.Busy, comparePeers)
+	slices.SortFunc(doc.Escalations, func(x, y PortfolioEscalation) int { return strings.Compare(x.FeatureKey, y.FeatureKey) })
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func comparePeers(x, y AreaPeer) int {
+	return cmp.Or(strings.Compare(x.Area, y.Area), strings.Compare(x.Owner, y.Owner))
 }
 
 func (b *board) entry(issue *TrackerIssue, wait string) portfolioIssue {
@@ -789,6 +952,7 @@ const factoryTask = "Decide what the factory starts next. You have no credential
 	"- Size the budget of a feature from the cost per outcome below. The default is right when you have no better evidence.\n" +
 	"- A feature under Escalations waits for budget. Move units with `transfer_budget` from the pool, or from a feature that is less urgent or not started. When nothing can pay for it, ask with `request_human_choice`.\n" +
 	"- The perf pool pays for the experiments of the perf orchestrator, and only you fill it. Features and work items come first. Move units to `perf-pool` for its ask when the pool can spare them, and move them back when features need them.\n" +
+	"- A feature under Open Runs that is `waiting on human` with 0 active sub-issues waits for Joe. It holds none of its areas and no run slot, so start other work there. Do not ask Joe again.\n" +
 	"- Stop an open run whose work is now useless with `cancel_work_item`.\n" +
 	"- An empty list of intents is a valid answer."
 
@@ -850,6 +1014,9 @@ func (a *AuthorApplyActivities) StagePortfolio(ctx context.Context, in Portfolio
 			return none, err
 		}
 		text = string(kept)
+		// The actor will read the previously staged snapshot, not p; do not
+		// cache p's fingerprint as if the actor saw p.
+		res.State.Fingerprint = ""
 	}
 	if res.Snapshot, err = a.Artifacts.PutInput(ctx, in.TurnID, name, raw, "application/json"); err != nil {
 		return none, fmt.Errorf("stage the portfolio: %w", err)
@@ -906,7 +1073,14 @@ func (a *AuthorApplyActivities) portfolioText(in PortfolioInput, p *portfolio) s
 	}
 	section("Open Runs", len(p.Active))
 	for _, r := range p.Active {
-		fmt.Fprintf(&b, "- %s (%s): %s\n", r.IssueKey, r.Kind, cmp.Or(strings.Join(r.Areas, ", "), "no areas"))
+		kind := r.Kind
+		if r.WaitingForHuman {
+			kind += fmt.Sprintf(", waiting on human, %d active sub-issues", r.ActiveChildren)
+		}
+		fmt.Fprintf(&b, "- %s (%s): %s\n", r.IssueKey, kind, cmp.Or(strings.Join(r.Areas, ", "), "no areas"))
+		if r.WaitingForHuman && r.WaitReason != "" {
+			b.WriteString(quoted(r.WaitReason) + "\n") // it can have the text of an error or a model
+		}
 	}
 	section("Busy Areas", len(p.Peers))
 	for _, peer := range p.Peers {
@@ -973,6 +1147,7 @@ type StartPortfolioIssueInput struct {
 	ReservedUnits     uint64         `json:"reserved_units,omitempty"` // features that this wake started take these
 	AllowedOperators  []string       `json:"allowed_operators,omitempty"`
 	Active            []PortfolioRun `json:"active,omitempty"`
+	MaxActive         int            `json:"max_active,omitempty"`
 }
 
 // StartPortfolioIssueResult reports the run. Started is false when another run
@@ -1053,7 +1228,11 @@ func (a *AuthorApplyActivities) StartPortfolioIssue(ctx context.Context, in Star
 	if why := quotaBlock(quota, priorityRank(issue.Priority), a.MaxQuotaPercent); why != "" {
 		return none, refuse(RefusedForNow, "%s waits: %s", in.IssueKey, why)
 	}
-	busy, _ := a.busy(ctx, b, in.Active)
+	refreshed := a.refreshStalled(ctx, in.Binding, in.Project, in.Active)
+	if PortfolioFull(refreshed, in.MaxActive) {
+		return none, refuse(RefusedForNow, "%s waits: the factory has its limit of open runs", in.IssueKey)
+	}
+	busy, _ := a.busy(ctx, b, refreshed)
 	if why := overlap(areas, busy, in.IssueKey); why != "" {
 		return none, refuse(RefusedForNow, "%s waits: %s", in.IssueKey, why)
 	}

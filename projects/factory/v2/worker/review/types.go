@@ -433,6 +433,7 @@ type TurnManifest struct {
 	TreeSHA          string          `json:"tree_sha,omitempty"`
 	ExitCode         int             `json:"exit_code"`
 	TimedOut         bool            `json:"timed_out,omitempty"`
+	Aborted          bool            `json:"aborted,omitempty"`
 	SessionArchived  bool            `json:"session_archived"`
 	HandoffBriefUsed bool            `json:"handoff_brief_used"`
 	FallbackReason   string          `json:"fallback_reason,omitempty"`

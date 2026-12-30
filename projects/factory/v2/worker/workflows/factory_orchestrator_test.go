@@ -33,6 +33,8 @@ type portfolioWorld struct {
 	turns    int
 	history  int                            // events
 	features map[string]author.FeatureStart // open runs
+	waits    map[string]author.FeatureRunStatus
+	input    workflows.FactoryOrchestratorInput // of play
 	items    map[string]author.WorkItemStart
 	grants   []workflows.FeatureBudgetGrant
 	stopped  []string
@@ -62,7 +64,7 @@ func (r *portfolioRunner) AwaitTurnCommit(ctx context.Context, in activities.Awa
 func newPortfolioWorld(t *testing.T) *portfolioWorld {
 	p := &portfolioWorld{
 		world: newWorld(t), meter: featuretest.NewMeter(poolUnits), artifacts: featuretest.NewArtifacts(), quota: 10,
-		features: map[string]author.FeatureStart{}, items: map[string]author.WorkItemStart{},
+		features: map[string]author.FeatureStart{}, items: map[string]author.WorkItemStart{}, waits: map[string]author.FeatureRunStatus{},
 		tracker: featuretest.NewTracker(t, featuretest.Issue{ID: featID, Title: "Top", Priority: "medium"}),
 	}
 	p.resident = true
@@ -88,6 +90,12 @@ func (p *portfolioWorld) StartFeature(_ context.Context, in author.FeatureStart)
 func (p *portfolioWorld) FeatureRunning(_ context.Context, _, _, key string) (bool, error) {
 	_, ok := p.features[key]
 	return ok, nil
+}
+
+func (p *portfolioWorld) FeatureStatus(_ context.Context, _, _, key string) (author.FeatureRunStatus, error) {
+	out := p.waits[key]
+	_, out.Open = p.features[key]
+	return out, nil
 }
 
 func (p *portfolioWorld) StartWorkItem(_ context.Context, in author.WorkItemStart) (bool, error) {
@@ -155,7 +163,7 @@ func (p *portfolioWorld) play(t *testing.T, end time.Duration, setup func()) wor
 			newRun(name, nth, attempt)
 		}
 	}
-	if err := p.start(workflows.FactoryOrchestratorInput{}); err != nil {
+	if err := p.start(p.input); err != nil {
 		t.Fatalf("the singleton failed: %v\n%s", err, strings.Join(p.trace, "\n"))
 	}
 	var res workflows.FactoryOrchestratorResult
@@ -626,6 +634,8 @@ func TestFactoryParksItsActorAcrossRuns(t *testing.T) {
 				p.broken("the actors after turn %d are %v, want %v", turn, now, actor)
 			}
 			actor = p.parked()
+			// The next heartbeat has something new to decide.
+			p.tracker.Edit(featID, func(i *featuretest.Issue) { i.Description = fmt.Sprintf("After turn %d.", turn) })
 			switch turn {
 			case 2, 3:
 				p.env.SetCurrentHistoryLength(1 << 20)
@@ -647,7 +657,7 @@ func TestFactoryParksItsActorAcrossRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 		if in.Resident == nil || in.Resident.ActorName != actor[0] || in.Resident.ActorUID != "uid-"+actor[0] ||
-			in.Resident.Request != run+1 || p.world.grants[in.Resident.TurnID] != "active" {
+			in.LastFingerprint == "" || in.Resident.Request != run+1 || p.world.grants[in.Resident.TurnID] != "active" {
 			t.Fatalf("run %d carries %+v, and the actor is %v", run, in.Resident, actor)
 		}
 		if p.started["DeleteActor"]+p.started["RevokeGrant"] != 0 {
@@ -907,4 +917,114 @@ func TestFactoryKeepsTheCommandsOfAnOlderHistory(t *testing.T) {
 	if got := p.tracker.Get(fr[0].ID); p.turns != 1 || p.started["TriageFeatureRequest"] != 0 || got.Column != featuretest.Backlog {
 		t.Fatalf("%d turns, %d triages, request = %+v", p.turns, p.started["TriageFeatureRequest"], got)
 	}
+}
+
+// A feature that asks a person gives its area and its slot back at once.
+func TestFactoryUsesTheAreaOfAWaitingFeature(t *testing.T) {
+	const waiting, slots = "factory-orchestrator-feature-waiting", "factory-orchestrator-stalled-slots"
+	for name, tc := range map[string]struct {
+		older    string
+		children int
+		early    int // turns before the heartbeat
+		turns    int
+		items    int
+	}{
+		"no sub-issue runs":                   {"", 0, 1, 1, 1},
+		"a sub-issue runs":                    {"", 1, 0, 0, 0},
+		"a history without the signal":        {waiting, 0, 0, 1, 1},
+		"a history that counted waiting runs": {slots, 0, 1, 2, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPortfolioWorld(t)
+			p.older = tc.older
+			p.input.MaxActive = 1
+			p.tracker.Edit(featID, func(i *featuretest.Issue) { i.Column, i.Description = featuretest.Doing, "area:projects/a" })
+			p.features[featKey] = author.FeatureStart{IssueKey: featKey}
+			next := p.tracker.Add(featuretest.Issue{Title: "Next", Description: "area:projects/a"})
+			p.brain = func(int, string) string { return startIntent("start_work_item", next.Key(), "projects/a") }
+			p.play(t, 90*time.Minute, func() {
+				p.after(10*time.Minute, func() {
+					if p.turns != 0 {
+						p.broken("a turn ran while the area was busy")
+					}
+					p.waits[featKey] = author.FeatureRunStatus{WaitingForHuman: true, WaitReason: "Which one?", ActiveChildren: tc.children}
+					p.env.SignalWorkflow(workflows.SignalFactoryFeatureWaiting, workflows.FeatureWaitingSignal{FeatureKey: featKey})
+				})
+				p.at(20*time.Minute, func() {
+					if p.turns != tc.early {
+						p.broken("%d turns after the signal, want %d", p.turns, tc.early)
+					}
+				})
+			})
+			if p.turns != tc.turns || len(p.items) != tc.items {
+				t.Fatalf("%d turns, items = %v", p.turns, p.items)
+			}
+		})
+	}
+}
+
+func TestFactorySkipsATurnWithoutAChange(t *testing.T) {
+	other := "HOME-200"
+	for name, tc := range map[string]struct {
+		change func(p *portfolioWorld) // after the second heartbeat
+		turns  int
+	}{
+		"nothing":       {func(*portfolioWorld) {}, 1},
+		"quota percent": {func(p *portfolioWorld) { p.quota = 20 }, 1},
+		"a candidate":   {func(p *portfolioWorld) { p.tracker.Add(featuretest.Issue{Title: "New"}) }, 2},
+		"a feature waits": {func(p *portfolioWorld) {
+			p.waits[other] = author.FeatureRunStatus{WaitingForHuman: true}
+		}, 2},
+		"a signal of a waiting feature": {func(p *portfolioWorld) {
+			p.env.SignalWorkflow(workflows.SignalFactoryFeatureWaiting, workflows.FeatureWaitingSignal{FeatureKey: other})
+		}, 2},
+		"the end of a sub-issue": {func(p *portfolioWorld) {
+			p.env.SignalWorkflow(workflows.SignalFactoryWorkItemCompleted, workflows.WorkItemCompletedSignal{IssueKey: "HOME-7", FeatureKey: other, Outcome: author.OutcomeMerged})
+		}, 2},
+		"an operator": {func(p *portfolioWorld) {
+			p.at(0, func() {
+				p.steer("u", workflows.HumanSteerUpdate{Operator: "jomcgi", IdempotencyKey: "k", Action: "wake"})
+			})
+		}, 2},
+		"an older history": {func(*portfolioWorld) {}, 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPortfolioWorld(t)
+			if name == "an older history" {
+				p.older = "factory-orchestrator-skip-unchanged"
+			}
+			p.tracker.Add(featuretest.Issue{ID: 200, Title: "Other", Column: featuretest.Doing, Description: "area:projects/b"})
+			p.features[other] = author.FeatureStart{IssueKey: other}
+			p.play(t, 210*time.Minute, func() {
+				p.at(80*time.Minute, func() {
+					if s := p.status(); p.older == "" && (s.Wakes != 2 || s.TurnSequence != 1 || s.LastDecision != "Nothing changed since last decision.") {
+						p.broken("status = %+v", s)
+					}
+				})
+				p.after(90*time.Minute, func() { tc.change(p) })
+			})
+			if p.turns != tc.turns {
+				t.Fatalf("%d turns, want %d", p.turns, tc.turns)
+			}
+		})
+	}
+}
+
+// A turn that changed the portfolio, or whose intent was refused, gets another one.
+func TestFactoryDecidesAgainAfterAnIntent(t *testing.T) {
+	p := newPortfolioWorld(t)
+	p.brain = func(turn int, _ string) string {
+		if turn == 1 {
+			return poolTransferToPerf(featUnit)
+		}
+		return ""
+	}
+	p.play(t, 150*time.Minute, nil)
+	if p.turns != 2 || p.started["InspectPortfolio"] != 3 {
+		t.Fatalf("%d turns, %d snapshots", p.turns, p.started["InspectPortfolio"])
+	}
+}
+
+func poolTransferToPerf(units uint64) string {
+	return fmt.Sprintf(`{"kind": "transfer_budget", "from_key": "factory-pool", "to_key": "perf-pool", "amount_units": %d, "reason": "r"}`, units)
 }

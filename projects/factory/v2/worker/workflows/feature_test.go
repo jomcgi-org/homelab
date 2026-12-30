@@ -878,3 +878,77 @@ func TestWorkItemOfAFeatureReportsItsEnd(t *testing.T) {
 		}
 	}
 }
+
+// The signal of a feature that asks a person reaches the factory orchestrator once.
+// A lost signal does not stop the feature, and an older history sends none.
+func TestFeatureTellsTheFactoryThatItWaits(t *testing.T) {
+	for name, tc := range map[string]struct {
+		older string
+		err   error
+		want  int
+	}{
+		"a new run":        {"", nil, 1},
+		"no orchestrator":  {"", errors.New("not found"), 1},
+		"an older history": {"feature-waiting-signal", nil, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFeatureWorld(t)
+			f.older = tc.older
+			plan := f.brain
+			f.brain = func(purpose, prompt string) string {
+				if purpose == author.PurposePlan && !strings.Contains(prompt, "Choice: Second") {
+					return askJoe
+				}
+				return plan(purpose, prompt)
+			}
+			var got []workflows.FeatureWaitingSignal
+			f.mocks = func() {
+				f.env.OnSignalExternalWorkflow(mock.Anything, factoryID, "", workflows.SignalFactoryFeatureCompleted, mock.Anything).Return(nil)
+				f.env.OnSignalExternalWorkflow(mock.Anything, factoryID, "", workflows.SignalFactoryFeatureWaiting, mock.Anything).Return(
+					func(_, _, _, _ string, arg any) error {
+						got = append(got, arg.(workflows.FeatureWaitingSignal))
+						return tc.err
+					}).Maybe()
+			}
+			f.onStart = func(name string, nth, attempt int) {
+				if name != "RequestFeatureChoice" || nth != 1 || attempt != 1 {
+					return
+				}
+				f.at(3*time.Hour, func() {
+					if s := f.status(); !s.WaitingForHuman() || s.ActiveChildren() != 0 {
+						f.broken("status = %+v", s)
+					}
+					f.update(workflows.UpdateFeatureDecide, "u", workflows.FeatureDecideUpdate{Operator: "jomcgi", IdempotencyKey: "k", Decision: "approve", Choice: "Second"})
+				})
+			}
+			in := featureInput()
+			in.FactoryWorkflowID = factoryID
+			f.finish(t, in, workflows.FeatureDone)
+			if len(got) != tc.want || (tc.want == 1 && got[0].FeatureKey != featKey) {
+				t.Fatalf("signals = %+v, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFeatureStatusForTheFactory(t *testing.T) {
+	s := workflows.FeatureStatus{State: workflows.FeatureAwaitChoice, Children: []workflows.FeatureChildState{
+		{Status: "running"}, {Status: "running", Ended: true}, {Status: "other"}, {Status: "ended"}, {Status: "retry"}, {Status: "done"},
+	}}
+	if !s.WaitingForHuman() || s.ActiveChildren() != 2 {
+		t.Fatalf("waiting = %t, active = %d", s.WaitingForHuman(), s.ActiveChildren())
+	}
+	s.Answered = true
+	if s.WaitingForHuman() {
+		t.Fatal("an answered feature is resuming, not waiting on a person")
+	}
+	s.Answered = false
+	s.Escalation = &workflows.FeatureEscalation{}
+	if s.WaitingForHuman() {
+		t.Fatal("the factory orchestrator answers an escalation")
+	}
+	s.Escalation, s.State = nil, workflows.FeatureExecute
+	if s.WaitingForHuman() {
+		t.Fatal("the feature works")
+	}
+}

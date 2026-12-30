@@ -42,6 +42,10 @@ var errQuotaRefused = errors.New("the provider or factory-broker refused a call 
 // `API Error: Request rejected (429) · {"factory_error":"claude_quota_warning"}`.
 var refusedRE = regexp.MustCompile(`API Error: (?:Request rejected \()?429\b`)
 
+// ReportsQuotaRefusal says if the last message of a failed turn is Claude Code's
+// report of a request that got no quota.
+func ReportsQuotaRefusal(finalText string) bool { return refusedRE.MatchString(finalText) }
+
 // QuotaRefused says if err rejects a turn that ended for want of Claude quota.
 func QuotaRefused(err error) bool {
 	var appErr *temporal.ApplicationError
@@ -179,7 +183,7 @@ func verifyTurnArtifacts(ctx context.Context, store BlobReader, turnID, dir, exp
 		if errors.Is(err, errOutage) {
 			return nil, fmt.Errorf("fetch result.json: %w", err)
 		}
-		if err == nil && json.Unmarshal(raw, &res) == nil && refusedRE.MatchString(res.FinalText) {
+		if err == nil && json.Unmarshal(raw, &res) == nil && ReportsQuotaRefusal(res.FinalText) {
 			return nil, fmt.Errorf("review turn exited with non-zero code %d: %w", manifest.ExitCode, errQuotaRefused)
 		}
 		return nil, fmt.Errorf("review turn exited with non-zero code %d", manifest.ExitCode)

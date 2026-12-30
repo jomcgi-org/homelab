@@ -13,6 +13,7 @@ import (
 	"go.temporal.io/api/serviceerror"
 	workflowpb "go.temporal.io/api/workflow/v1"
 	"go.temporal.io/api/workflowservice/v1"
+	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
@@ -24,6 +25,44 @@ type fakeRunReader struct {
 	fakeWorkflowStarter
 	info  *workflowpb.WorkflowExecutionInfo // the latest run, or nil
 	stops []any
+}
+
+// fakeFeatureReader also answers feature-status.
+type fakeFeatureReader struct {
+	fakeRunReader
+	status workflows.FeatureStatus
+	err    error
+}
+
+func (f *fakeFeatureReader) QueryWorkflow(ctx context.Context, id, _, queryType string, _ ...any) (converter.EncodedValue, error) {
+	if _, ok := ctx.Deadline(); !ok || id != "feature/homelab/HOME/HOME-7" || queryType != workflows.QueryFeatureStatus {
+		return nil, serviceerror.NewInvalidArgument("another query, or no deadline")
+	}
+	if f.err != nil {
+		return nil, f.err
+	}
+	payloads, err := converter.GetDefaultDataConverter().ToPayloads(f.status)
+	return client.NewValue(payloads), err
+}
+
+func TestLiveFeatureStatus(t *testing.T) {
+	temporal := &fakeFeatureReader{status: workflows.FeatureStatus{
+		State: workflows.FeatureAwaitChoice, WaitReason: "Which one?", Children: []workflows.FeatureChildState{{Status: "running"}, {Status: "ended"}},
+	}}
+	runner := &liveFeatureRunner{Temporal: temporal}
+	read := func(want author.FeatureRunStatus) {
+		t.Helper()
+		if got, err := runner.FeatureStatus(t.Context(), "homelab", "HOME", "HOME-7"); err != nil || got != want {
+			t.Fatalf("status = %+v, %v, want %+v", got, err, want)
+		}
+	}
+	read(author.FeatureRunStatus{}) // no run
+	temporal.info = run(t, enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING, "")
+	read(author.FeatureRunStatus{Open: true, WaitingForHuman: true, WaitReason: "Which one?", ActiveChildren: 1})
+	temporal.err = errors.New("no worker answers")
+	read(author.FeatureRunStatus{Open: true}) // the run stays in the portfolio
+	temporal.info = run(t, enumspb.WORKFLOW_EXECUTION_STATUS_COMPLETED, "")
+	read(author.FeatureRunStatus{})
 }
 
 func (f *fakeRunReader) DescribeWorkflowExecution(context.Context, string, string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {

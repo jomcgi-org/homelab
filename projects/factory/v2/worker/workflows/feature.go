@@ -208,9 +208,28 @@ type FeatureStatus struct {
 	StopGeneration int                 `json:"stop_generation"`
 	Revision       int                 `json:"revision"`
 	TurnSequence   int                 `json:"turn_sequence"`
+	Answered       bool                `json:"answered,omitempty"`
 	WaitReason     string              `json:"wait_reason,omitempty"`
 	Escalation     *FeatureEscalation  `json:"escalation,omitempty"`
 	Children       []FeatureChildState `json:"children,omitempty"`
+}
+
+// WaitingForHuman reports a feature that only a person can answer and that has
+// no accepted answer yet. Budget escalations (including ones handed to a person)
+// keep Escalation set and stay active here.
+func (s FeatureStatus) WaitingForHuman() bool {
+	return s.State == FeatureAwaitChoice && !s.Answered && s.Escalation == nil
+}
+
+// ActiveChildren counts the sub-issues that have an open run.
+func (s FeatureStatus) ActiveChildren() int {
+	n := 0
+	for _, c := range s.Children {
+		if (c.Status == childRunning || c.Status == childOther) && !c.Ended {
+			n++
+		}
+	}
+	return n
 }
 
 // FeatureResult is the compact terminal receipt of FeatureWorkflow.
@@ -306,7 +325,7 @@ func (f *featureRun) handlers() error {
 		s := f.state
 		return FeatureStatus{
 			IssueKey: s.IssueKey, State: s.State, StopGeneration: s.StopGeneration, Revision: s.Revision, TurnSequence: s.TurnSequence,
-			WaitReason: s.WaitReason, Escalation: s.Escalation, Children: s.Children,
+			Answered: s.Answered, WaitReason: s.WaitReason, Escalation: s.Escalation, Children: s.Children,
 		}, nil
 	}); err != nil {
 		return err
@@ -1219,6 +1238,10 @@ func (f *featureRun) ask(turn *author.OrchestratorTurnRef, reason string) error 
 		return err
 	}
 	s.State, s.WaitReason, s.Marks = FeatureAwaitChoice, author.CutText(reason, 500), marks
+	// The factory orchestrator then reads feature-status, so the state comes first.
+	if s.FactoryWorkflowID != "" && workflow.GetVersion(f.ctx, "feature-waiting-signal", workflow.DefaultVersion, 1) >= 1 {
+		tellOrchestrator(f.ctx, s.FactoryWorkflowID, SignalFactoryFeatureWaiting, FeatureWaitingSignal{FeatureKey: s.IssueKey})
+	}
 	return nil
 }
 
