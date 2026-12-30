@@ -39,15 +39,31 @@ type acquireReviewSlotResponse struct {
 }
 
 func (s *Server) handleReviewAdmissionAcquire(w http.ResponseWriter, r *http.Request) {
+	req, ok := s.readAcquireRequest(w, r)
+	if !ok {
+		return
+	}
+	if resp, ok := s.acquireReviewSlot(w, r, req); ok {
+		writeJSON(w, http.StatusOK, resp)
+	}
+}
+
+func (s *Server) readAcquireRequest(w http.ResponseWriter, r *http.Request) (acquireReviewSlotRequest, bool) {
+	var req acquireReviewSlotRequest
 	if s.mode != ModeStandard {
 		writeJSONError(w, http.StatusNotFound, "not_found")
-		return
+		return req, false
 	}
-	var req acquireReviewSlotRequest
 	if err := decodeStrictJSON(w, r, MaxReviewPayloadBytes, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid_request")
-		return
+		return req, false
 	}
+	return req, true
+}
+
+// acquireReviewSlot asks for the slot once. On an error it writes the response
+// and returns false.
+func (s *Server) acquireReviewSlot(w http.ResponseWriter, r *http.Request, req acquireReviewSlotRequest) (acquireReviewSlotResponse, bool) {
 	admission, admitted, err := s.store.AcquireReviewSlot(r.Context(), store.AcquireReviewSlotParams{
 		AdmissionID:        req.AdmissionID,
 		PoolKey:            req.PoolKey,
@@ -64,20 +80,20 @@ func (s *Server) handleReviewAdmissionAcquire(w http.ResponseWriter, r *http.Req
 	switch {
 	case errors.Is(err, store.ErrInvalidInput):
 		writeJSONError(w, http.StatusBadRequest, "invalid_request")
-		return
+		return acquireReviewSlotResponse{}, false
 	case errors.Is(err, store.ErrConflict):
 		writeJSONError(w, http.StatusConflict, "admission_conflict")
-		return
+		return acquireReviewSlotResponse{}, false
 	case err != nil:
 		s.logger.Error("acquire review slot failed", "admission_id", req.AdmissionID, "err", err)
 		writeJSONError(w, http.StatusInternalServerError, "internal_error")
-		return
+		return acquireReviewSlotResponse{}, false
 	}
-	writeJSON(w, http.StatusOK, acquireReviewSlotResponse{
+	return acquireReviewSlotResponse{
 		Admitted:      admitted,
 		QueuePosition: admission.QueuePosition,
 		Admission:     admission,
-	})
+	}, true
 }
 
 func (s *Server) handleReviewAdmissionRelease(w http.ResponseWriter, r *http.Request) {

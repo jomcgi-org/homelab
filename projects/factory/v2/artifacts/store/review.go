@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/wake"
 )
 
 const (
@@ -295,8 +297,8 @@ func (s *Store) AcquireReviewSlot(ctx context.Context, p AcquireReviewSlotParams
 	}
 
 	// A place in the queue counts only while its caller asks for it. Otherwise a
-	// review that died would stand before each later one. The caller asks every
-	// two seconds, so only some of the requests write the row.
+	// review that died would stand before each later one. The caller asks again
+	// after each wait of some seconds, so only some of the requests write the row.
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE factory_v2.review_admission
 		SET lease_expires_at = now() + make_interval(secs => $2)
@@ -410,17 +412,32 @@ func (s *Store) transitionReviewSlot(ctx context.Context, admissionID, targetSta
 		return fmt.Errorf("lock review pool: %w", err)
 	}
 
-	if _, err := tx.ExecContext(ctx, `
+	ended, err := tx.ExecContext(ctx, `
 		UPDATE factory_v2.review_admission
 		SET state = $2,
 		    released_at = COALESCE(released_at, now())
 		WHERE admission_id = $1
 		  AND state IN ('queued', 'admitted')`,
 		admissionID, targetState,
-	); err != nil {
+	)
+	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	n, err := ended.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return tx.Commit()
+	}
+	if err := notifyReviewPool(ctx, tx, poolKey); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.Wakes.Publish(wake.ReviewTopic(poolKey))
+	return nil
 }
 
 // GetReviewAdmission returns one review_admission row by admissionID.

@@ -84,6 +84,9 @@ type Server struct {
 	logger        *slog.Logger
 	mux           *http.ServeMux
 	experimentMu  sync.Mutex
+
+	stopWaits context.CancelFunc
+	stopping  <-chan struct{}
 }
 
 // New validates cfg and constructs a Server.
@@ -134,6 +137,7 @@ func New(cfg Config) (*Server, error) {
 	streamSPIFFE := append([]string(nil), cfg.AllowedInternalSPIFFEIDs...)
 	streamSPIFFE = append(streamSPIFFE, cfg.AllowedStreamSPIFFEIDs...)
 
+	stopping, stopWaits := context.WithCancel(context.Background())
 	s := &Server{
 		mode:          cfg.Mode,
 		store:         cfg.Store,
@@ -147,6 +151,8 @@ func New(cfg Config) (*Server, error) {
 		maxBlobBytes:  maxBlob,
 		logger:        logger,
 		mux:           http.NewServeMux(),
+		stopWaits:     stopWaits,
+		stopping:      stopping.Done(),
 	}
 
 	internal := func(h http.HandlerFunc) http.Handler {
@@ -171,6 +177,7 @@ func New(cfg Config) (*Server, error) {
 	s.mux.Handle("POST /internal/v1/grants/{turn_id}/abort", internal(s.handleAbortGrantTurn))
 	s.mux.Handle("GET /internal/v1/grants", internal(s.handleListGrants))
 	s.mux.Handle("GET /internal/v1/grants/{turn_id}", internal(s.handleGetGrant))
+	s.mux.Handle("GET /internal/v1/grants/{turn_id}/wait", internal(s.handleWaitGrant))
 	s.mux.Handle("GET /internal/v1/turns/{turn_id}/blobs/{name...}", internal(s.handleInternalGetBlob))
 	s.mux.Handle("PUT /internal/v1/turns/{turn_id}/blobs/{name...}", internal(s.handleInternalPutBlob))
 	s.mux.Handle("GET /v1/turns/{turn_id}/stream", streamAuth(s.handleTurnStream))
@@ -178,6 +185,7 @@ func New(cfg Config) (*Server, error) {
 	// Review admission, candidate_review_v1, and shadow-diff API: strictly standard mode only.
 	if s.mode == ModeStandard {
 		s.mux.Handle("POST /internal/v1/review/admission/acquire", internal(s.handleReviewAdmissionAcquire))
+		s.mux.Handle("POST /internal/v1/review/admission/wait", internal(s.handleReviewAdmissionWait))
 		s.mux.Handle("POST /internal/v1/review/admission/{admission_id}/release", internal(s.handleReviewAdmissionRelease))
 		s.mux.Handle("POST /internal/v1/review/admission/{admission_id}/cancel", internal(s.handleReviewAdmissionCancel))
 		s.mux.Handle("PUT /internal/v1/review/candidates/{basis_hash}", internal(s.handlePutReviewCandidate))
@@ -619,20 +627,28 @@ func (s *Server) handleListGrants(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetGrant(w http.ResponseWriter, r *http.Request) {
+	if resp, ok := s.readGrantStatus(w, r); ok {
+		writeJSON(w, http.StatusOK, resp)
+	}
+}
+
+// readGrantStatus reads the grant that the path names. When this instance does
+// not serve the grant, it writes the error and returns false.
+func (s *Server) readGrantStatus(w http.ResponseWriter, r *http.Request) (grantStatusResponse, bool) {
 	turnID := r.PathValue("turn_id")
 	grant, blobs, commit, err := s.store.GetGrant(r.Context(), turnID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeJSONError(w, http.StatusNotFound, "grant_not_found")
-		return
+		return grantStatusResponse{}, false
 	case err != nil:
 		s.logger.Error("get grant failed", "err", err)
 		writeJSONError(w, http.StatusInternalServerError, "internal_error")
-		return
+		return grantStatusResponse{}, false
 	}
 	if !s.atespaceAllowed(grant.Atespace) {
 		writeJSONError(w, http.StatusNotFound, "grant_not_found")
-		return
+		return grantStatusResponse{}, false
 	}
 	resp := grantStatusResponse{
 		Grant:  grant,
@@ -645,7 +661,7 @@ func (s *Server) handleGetGrant(w http.ResponseWriter, r *http.Request) {
 		resp.ManifestSHA256 = commit.ManifestSHA256
 		resp.Outcome = outcomeFromManifest(commit.ManifestJSON)
 	}
-	writeJSON(w, http.StatusOK, resp)
+	return resp, true
 }
 
 func outcomeFromManifest(raw json.RawMessage) string {

@@ -19,9 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -32,6 +30,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/jomcgi/homelab/projects/factory/run/ateapi"
+	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/wake"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 )
 
@@ -173,7 +172,8 @@ type ResumeActorResult struct {
 	State   string `json:"state"`
 }
 
-// AwaitTurnCommitInput polls factory-artifacts for a committed turn manifest.
+// AwaitTurnCommitInput asks factory-artifacts for a committed turn manifest. A
+// PollInterval above zero makes the activity poll instead of wait for events.
 type AwaitTurnCommitInput struct {
 	TurnID       string        `json:"turn_id"`
 	Atespace     string        `json:"atespace,omitempty"`
@@ -441,8 +441,8 @@ func (a *RunnerActivities) ReserveGrant(ctx context.Context, in ReserveGrantInpu
 		}
 		// An orchestrator reads its inbox during the turn, and it cannot park
 		// without the mesh. Set here, the mode is not in a workflow history.
-		if a.sessionMeshEnabledFor(in.Atespace) && residentOrchestrator(role) && cp.Env[residentEnv] == "" {
-			cp.Env[residentEnv] = "true"
+		if a.sessionMeshEnabledFor(in.Atespace) && residentOrchestrator(role) && cp.Env[wake.ResidentEnv] == "" {
+			cp.Env[wake.ResidentEnv] = "true"
 		}
 		assignmentCopy = &cp
 	}
@@ -793,50 +793,16 @@ type grantStatusWireResponse struct {
 	Outcome        string     `json:"outcome"`
 }
 
-// residentEnv turns on the resident mode of turn-agent (RFC 2 section 3.4).
-const residentEnv = "TURN_AGENT_RESIDENT"
-
 // ResidentAssignment reports whether the environment of an assignment asks for a
 // resident actor.
-func ResidentAssignment(env map[string]string) bool {
-	on, _ := strconv.ParseBool(env[residentEnv])
-	return on
-}
+func ResidentAssignment(env map[string]string) bool { return wake.Resident(env) }
 
 // TurnBlob is one blob that factory-artifacts recorded for a turn.
-type TurnBlob struct {
-	Name   string `json:"name"`
-	SHA256 string `json:"sha256"`
-}
-
-var wakeManifest = regexp.MustCompile(`^(wakes/[0-9]{4,}/)manifest\.json$`)
+type TurnBlob = wake.Blob
 
 // WakePrefix returns the directory of a wake, such as wakes/0001/, when name is
-// the manifest of that wake. A resident turn-agent uploads this manifest as the
-// last blob of the wake. It makes no POST /v1/commit, which would end the grant.
-func WakePrefix(name string) (string, bool) {
-	m := wakeManifest.FindStringSubmatch(name)
-	if m == nil {
-		return "", false
-	}
-	return m[1], true
-}
-
-// latestWake returns the manifest of the last committed wake of a resident turn.
-func (g *grantStatusWireResponse) latestWake() (TurnBlob, bool) {
-	var last TurnBlob
-	if !ResidentAssignment(g.Grant.Assignment.Env) {
-		return last, false
-	}
-	for _, b := range g.Blobs {
-		// A number with more digits is a later wake.
-		if _, ok := WakePrefix(b.Name); ok && b.SHA256 != "" &&
-			(len(b.Name) > len(last.Name) || len(b.Name) == len(last.Name) && b.Name > last.Name) {
-			last = b
-		}
-	}
-	return last, last.Name != ""
-}
+// the manifest of that wake.
+func WakePrefix(name string) (string, bool) { return wake.Prefix(name) }
 
 // RequestDir is the directory of the inputs of a request, such as
 // requests/0002/. The first request of an actor has the plain names, because
@@ -848,48 +814,20 @@ func RequestDir(request int) string {
 	return fmt.Sprintf("requests/%04d/", request)
 }
 
-// requestWake returns the manifest of the wake that carried a request. The
-// turn-agent uploads the marker wakes/NNNN/request-MMMM before that manifest.
-func (g *grantStatusWireResponse) requestWake(request int) (TurnBlob, bool) {
-	marker := fmt.Sprintf("request-%04d", request)
-	for _, b := range g.Blobs {
-		dir, ok := WakePrefix(b.Name)
-		if ok && b.SHA256 != "" && slices.ContainsFunc(g.Blobs, func(m TurnBlob) bool { return m.Name == dir+marker }) {
-			return b, true
-		}
-	}
-	return TurnBlob{}, false
-}
-
-// answer returns the wake that ends the wait for request, and whether the actor
-// stays for a later one. A turn-agent without markers answers only the first
-// request, with its last wake.
-func (g *grantStatusWireResponse) answer(request int) (wake TurnBlob, resident, ok bool) {
-	if request > 0 {
-		if wake, ok = g.requestWake(request); ok || request > 1 {
-			return wake, ok, ok
-		}
-	}
-	wake, ok = g.latestWake()
-	return wake, false, ok
-}
-
-// AwaitTurnCommit polls GET /internal/v1/grants/{turn_id} on factory-artifacts
-// until the turn's single-winner manifest commits, a resident turn commits a
-// wake, the grant terminates, or the actor crashes without committing.
+// AwaitTurnCommit waits on factory-artifacts until the turn's single-winner
+// manifest commits, a resident turn commits a wake, the grant terminates, or the
+// actor crashes without committing. GET /internal/v1/grants/{turn_id}/wait
+// answers at once for a commit, and eventWaiter paces the requests. Between two
+// of them the activity checks the actor, and wakes a suspended one for a request.
 func (a *RunnerActivities) AwaitTurnCommit(ctx context.Context, in AwaitTurnCommitInput) (AwaitTurnCommitResult, error) {
 	if strings.TrimSpace(in.TurnID) == "" {
 		return AwaitTurnCommitResult{}, errors.New("await turn commit: turn_id is required")
 	}
-	pollEvery := in.PollInterval
-	if pollEvery <= 0 {
-		pollEvery = defaultCommitPollInterval
-	}
+	waiter := newEventWaiter(in.PollInterval, defaultCommitPollInterval)
 	path := "/internal/v1/grants/" + url.PathEscape(in.TurnID)
-	ticker := time.NewTicker(pollEvery)
-	defer ticker.Stop()
+	waitPath := fmt.Sprintf("%s/wait?timeout=%s&request=%d", path, eventWait, in.Request)
 
-	checkGrant := func() (AwaitTurnCommitResult, bool, error) {
+	readGrant := func(ctx context.Context, path string) (AwaitTurnCommitResult, bool, error) {
 		var statusResp grantStatusWireResponse
 		if err := a.getArtifactsJSON(ctx, path, &statusResp); err != nil {
 			return AwaitTurnCommitResult{}, false, err
@@ -907,13 +845,13 @@ func (a *RunnerActivities) AwaitTurnCommit(ctx context.Context, in AwaitTurnComm
 				Outcome:        statusResp.Outcome,
 			}, true, nil
 		}
-		if wake, resident, ok := statusResp.answer(in.Request); ok {
+		if answer, resident, ok := wake.Answer(statusResp.Blobs, ResidentAssignment(statusResp.Grant.Assignment.Env), in.Request); ok {
 			// author-apply reads the exit code of the CLI from the manifest.
 			return AwaitTurnCommitResult{
 				TurnID:         in.TurnID,
 				Committed:      true,
-				ManifestKey:    strings.TrimRight(statusResp.Grant.OutputPrefix, "/") + "/" + wake.Name,
-				ManifestSHA256: wake.SHA256,
+				ManifestKey:    strings.TrimRight(statusResp.Grant.OutputPrefix, "/") + "/" + answer.Name,
+				ManifestSHA256: answer.SHA256,
 				Resident:       resident && statusResp.Grant.State == "active",
 			}, true, nil
 		}
@@ -928,7 +866,16 @@ func (a *RunnerActivities) AwaitTurnCommit(ctx context.Context, in AwaitTurnComm
 	}
 
 	for {
-		res, done, err := checkGrant()
+		var res AwaitTurnCommitResult
+		var done bool
+		err := waiter.next(ctx, func(ctx context.Context, wait bool) (err error) {
+			from := path
+			if wait {
+				from = waitPath
+			}
+			res, done, err = readGrant(ctx, from)
+			return err
+		})
 		if done {
 			return res, nil
 		}
@@ -960,7 +907,7 @@ func (a *RunnerActivities) AwaitTurnCommit(ctx context.Context, in AwaitTurnComm
 			if ended != nil {
 				// The commit can come just before the end of the actor, so the grant
 				// has the last word. An outage is no answer: the next poll asks again.
-				res, done, err := checkGrant()
+				res, done, err := readGrant(ctx, path)
 				if done {
 					return res, nil
 				}
@@ -972,10 +919,8 @@ func (a *RunnerActivities) AwaitTurnCommit(ctx context.Context, in AwaitTurnComm
 		if activity.IsActivity(ctx) {
 			activity.RecordHeartbeat(ctx, in.TurnID)
 		}
-		select {
-		case <-ctx.Done():
-			return AwaitTurnCommitResult{}, ctx.Err()
-		case <-ticker.C:
+		if err := waiter.pause(ctx); err != nil {
+			return AwaitTurnCommitResult{}, err
 		}
 	}
 }
