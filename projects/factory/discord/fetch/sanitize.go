@@ -151,29 +151,75 @@ func CleanLine(raw string, limit int) string {
 }
 
 // skipped are the elements that hold no text for a reader, or text that only a
-// script or a form uses.
+// script or a form control uses. Form itself stays visible so pages that wrap
+// their body in a single form keep their text.
 var skipped = map[atom.Atom]bool{
 	atom.Script: true, atom.Style: true, atom.Noscript: true, atom.Template: true, atom.Iframe: true,
-	atom.Svg: true, atom.Object: true, atom.Embed: true, atom.Canvas: true, atom.Form: true,
+	atom.Svg: true, atom.Object: true, atom.Embed: true, atom.Canvas: true,
 	atom.Input: true, atom.Button: true, atom.Select: true, atom.Textarea: true, atom.Datalist: true,
 	atom.Audio: true, atom.Video: true, atom.Noembed: true, atom.Noframes: true,
 }
 
+// voidElements have no end tag in HTML5 and never push onto the element stack.
+var voidElements = map[atom.Atom]bool{
+	atom.Area: true, atom.Base: true, atom.Br: true, atom.Col: true, atom.Embed: true,
+	atom.Hr: true, atom.Img: true, atom.Input: true, atom.Keygen: true, atom.Link: true,
+	atom.Meta: true, atom.Param: true, atom.Source: true, atom.Track: true, atom.Wbr: true,
+}
+
 // breaks are the line ends before and after a block element.
 var breaks = map[atom.Atom]string{
-	atom.Br: "\n", atom.Div: "\n", atom.Li: "\n", atom.Tr: "\n", atom.Dt: "\n", atom.Dd: "\n", atom.Hr: "\n",
+	atom.Br: "\n", atom.Div: "\n", atom.Form: "\n", atom.Li: "\n", atom.Tr: "\n", atom.Dt: "\n", atom.Dd: "\n", atom.Hr: "\n",
 	atom.Header: "\n", atom.Footer: "\n", atom.Nav: "\n", atom.Aside: "\n", atom.Main: "\n", atom.Figcaption: "\n",
 	atom.P: "\n\n", atom.H1: "\n\n", atom.H2: "\n\n", atom.H3: "\n\n", atom.H4: "\n\n", atom.H5: "\n\n", atom.H6: "\n\n",
 	atom.Article: "\n\n", atom.Section: "\n\n", atom.Ul: "\n\n", atom.Ol: "\n\n", atom.Dl: "\n\n", atom.Table: "\n\n",
 	atom.Pre: "\n\n", atom.Blockquote: "\n\n", atom.Td: " ", atom.Th: " ",
 }
 
+// closesP are the block elements that implicitly close an open paragraph (and
+// an unclosed head) in HTML5.
+var closesP = map[atom.Atom]bool{
+	atom.Address: true, atom.Article: true, atom.Aside: true, atom.Blockquote: true,
+	atom.Details: true, atom.Dialog: true, atom.Div: true, atom.Dl: true,
+	atom.Fieldset: true, atom.Figcaption: true, atom.Figure: true, atom.Footer: true,
+	atom.Form: true, atom.H1: true, atom.H2: true, atom.H3: true, atom.H4: true,
+	atom.H5: true, atom.H6: true, atom.Header: true, atom.Hgroup: true, atom.Hr: true,
+	atom.Main: true, atom.Menu: true, atom.Nav: true, atom.Ol: true, atom.P: true,
+	atom.Pre: true, atom.Section: true, atom.Table: true, atom.Ul: true,
+}
+
+// pScopeStop are container elements across which an implicit <p> close must not
+// search.
+var pScopeStop = map[atom.Atom]bool{
+	atom.Html: true, atom.Body: true, atom.Div: true, atom.Table: true, atom.Td: true,
+	atom.Th: true, atom.Tr: true, atom.Li: true, atom.Dt: true, atom.Dd: true,
+	atom.Section: true, atom.Article: true, atom.Aside: true, atom.Nav: true,
+	atom.Header: true, atom.Footer: true, atom.Main: true, atom.Form: true,
+	atom.Blockquote: true, atom.Pre: true, atom.Template: true, atom.Svg: true,
+}
+
+// maxHTMLDepth bounds the open-element stack during streaming tokenization.
+const maxHTMLDepth = 512
+
 // oneSpace makes the whitespace of HTML text what a browser shows.
 var oneSpace = strings.NewReplacer("\n", " ", "\r", " ", "\t", " ")
 
+type htmlFrame struct {
+	tag     atom.Atom
+	custom  string
+	skipped bool
+	hidden  bool
+	pre     bool
+	head    bool
+	title   bool
+	gap     string
+}
+
 // ExtractHTML returns the title of an HTML page and the text that a reader sees.
-// It reads no style sheet, so it finds only what an attribute or an inline style
-// hides. The caller bounds r.
+// It streams tokens with html.Tokenizer instead of building a DOM tree so small
+// hostile pages cannot trigger quadratic formatting-element blowups or OOM the
+// fetcher. It reads no style sheet, so it finds only what an attribute or an
+// inline style hides. The caller bounds r.
 // invariant: HOME-2799-6
 func ExtractHTML(r io.Reader, maxBytes int) (out SanitizeResult, err error) {
 	defer func() {
@@ -181,96 +227,265 @@ func ExtractHTML(r io.Reader, maxBytes int) (out SanitizeResult, err error) {
 			out, err = SanitizeResult{}, errors.New("fetch: the HTML parser failed")
 		}
 	}()
-	// The parser refuses a page that nests deeper than 512 elements, which also
-	// bounds the recursion of walk.
-	doc, err := html.Parse(r)
-	if err != nil {
-		return SanitizeResult{}, fmt.Errorf("fetch: HTML: %w", err)
-	}
+	z := html.NewTokenizer(r)
 	var (
-		text   strings.Builder
-		title  string
-		hidden int
-		walk   func(n *html.Node, pre bool)
+		stack         []htmlFrame
+		text          strings.Builder
+		titleBuf      strings.Builder
+		title         string
+		captureTitle  bool
+		skipDepth     int
+		hiddenDepth   int
+		hiddenHasText bool
+		preDepth      int
+		headDepth     int
+		titleDepth    int
+		hidden        int
 	)
-	children := func(n *html.Node, pre bool) {
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			walk(c, pre)
+
+	popOne := func() {
+		f := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if f.gap != "" && skipDepth == 0 && hiddenDepth == 0 && headDepth == 0 && titleDepth == 0 {
+			text.WriteString(f.gap)
 		}
-	}
-	walk = func(n *html.Node, pre bool) {
-		switch n.Type {
-		case html.DocumentNode:
-			children(n, pre)
-		case html.TextNode:
-			if pre {
-				text.WriteString(n.Data)
-			} else {
-				text.WriteString(oneSpace.Replace(n.Data))
-			}
-		case html.ElementNode:
-			switch {
-			case skipped[n.DataAtom]:
-			case n.DataAtom == atom.Title:
-				if title == "" && n.FirstChild != nil {
-					title = n.FirstChild.Data
-				}
-			case n.DataAtom == atom.Head:
-				for c := n.FirstChild; c != nil; c = c.NextSibling {
-					if c.DataAtom == atom.Title {
-						walk(c, false)
-					}
-				}
-			case hides(n):
-				if hasVisibleText(n) {
+		if f.skipped {
+			skipDepth--
+		}
+		if f.hidden {
+			hiddenDepth--
+			if hiddenDepth == 0 {
+				if hiddenHasText {
 					hidden++
 				}
+				hiddenHasText = false
+			}
+		}
+		if f.pre {
+			preDepth--
+		}
+		if f.head {
+			headDepth--
+		}
+		if f.title {
+			titleDepth--
+			if captureTitle {
+				title = titleBuf.String()
+				captureTitle = false
+			}
+		}
+	}
+
+	popTo := func(idx int) {
+		for len(stack) > idx {
+			popOne()
+		}
+	}
+
+	closeHead := func() {
+		for i := len(stack) - 1; i >= 0; i-- {
+			if stack[i].head {
+				popTo(i)
+				return
+			}
+			if stack[i].skipped || stack[i].hidden {
+				return
+			}
+		}
+	}
+
+	implicitClose := func(tag atom.Atom) {
+		if skipDepth > 0 || hiddenDepth > 0 || titleDepth > 0 {
+			return
+		}
+		if headDepth > 0 && (tag == atom.Body || closesP[tag]) {
+			closeHead()
+		}
+		if len(stack) == 0 {
+			return
+		}
+		if closesP[tag] {
+			for i := len(stack) - 1; i >= 0; i-- {
+				f := stack[i]
+				if f.tag == atom.P {
+					popTo(i)
+					break
+				}
+				if f.hidden || f.skipped || f.head || f.title || pScopeStop[f.tag] {
+					break
+				}
+			}
+		}
+		if len(stack) == 0 {
+			return
+		}
+		top := stack[len(stack)-1]
+		if top.hidden || top.skipped {
+			return
+		}
+		switch tag {
+		case atom.Li:
+			if top.tag == atom.Li {
+				popOne()
+			}
+		case atom.Dt, atom.Dd:
+			if top.tag == atom.Dt || top.tag == atom.Dd {
+				popOne()
+			}
+		case atom.Td, atom.Th:
+			if top.tag == atom.Td || top.tag == atom.Th {
+				popOne()
+			}
+		case atom.Tr:
+			for len(stack) > 0 {
+				t := stack[len(stack)-1]
+				if t.hidden || t.skipped || (t.tag != atom.Td && t.tag != atom.Th) {
+					break
+				}
+				popOne()
+			}
+			if len(stack) > 0 && !stack[len(stack)-1].hidden && !stack[len(stack)-1].skipped && stack[len(stack)-1].tag == atom.Tr {
+				popOne()
+			}
+		case atom.Option:
+			if top.tag == atom.Option {
+				popOne()
+			}
+		}
+	}
+
+	for {
+		tt := z.Next()
+		switch tt {
+		case html.ErrorToken:
+			if z.Err() != io.EOF {
+				return SanitizeResult{}, fmt.Errorf("fetch: HTML: %w", z.Err())
+			}
+			popTo(0)
+			out = SanitizeText(text.String(), maxBytes)
+			out.Title, out.HiddenElementsStripped = CleanLine(title, MaxTitle), hidden
+			out.InvisibleStripped += SanitizeText(title, 0).InvisibleStripped
+			return out, nil
+
+		case html.TextToken:
+			raw := string(z.Text())
+			switch {
+			case skipDepth > 0:
+			case hiddenDepth > 0:
+				if !hiddenHasText && strings.TrimSpace(raw) != "" {
+					hiddenHasText = true
+				}
+			case titleDepth > 0:
+				if captureTitle && titleBuf.Len() < MaxTitle*4+64 {
+					titleBuf.WriteString(raw)
+				}
+			case headDepth > 0:
 			default:
-				gap := breaks[n.DataAtom]
-				text.WriteString(gap)
-				children(n, pre || n.DataAtom == atom.Pre)
-				text.WriteString(gap)
+				if preDepth > 0 {
+					text.WriteString(raw)
+				} else {
+					text.WriteString(oneSpace.Replace(raw))
+				}
+			}
+
+		case html.StartTagToken, html.SelfClosingTagToken:
+			name, hasAttr := z.TagName()
+			tag := atom.Lookup(name)
+			// Void HTML elements never open a subtree. Inside a skipped subtree
+			// (such as SVG), self-closing tags like <path/> also stay flat.
+			if voidElements[tag] || (tt == html.SelfClosingTagToken && skipDepth > 0) {
+				if skipDepth == 0 && hiddenDepth == 0 && headDepth == 0 && titleDepth == 0 {
+					if gap := breaks[tag]; gap != "" {
+						text.WriteString(gap)
+					}
+				}
+				continue
+			}
+			implicitClose(tag)
+			if len(stack) >= maxHTMLDepth {
+				return SanitizeResult{}, errors.New("fetch: HTML nesting exceeds limit")
+			}
+			f := htmlFrame{tag: tag}
+			if tag == 0 {
+				f.custom = string(name)
+			}
+			switch {
+			case skipDepth > 0:
+				if skipped[tag] {
+					f.skipped = true
+					skipDepth++
+				}
+			case hiddenDepth > 0:
+				if skipped[tag] {
+					f.skipped = true
+					skipDepth++
+				}
+			case skipped[tag]:
+				f.skipped = true
+				skipDepth++
+			case tag == atom.Title:
+				f.title = true
+				titleDepth++
+				if title == "" && !captureTitle {
+					captureTitle = true
+					titleBuf.Reset()
+				}
+			case hidesToken(z, hasAttr):
+				f.hidden = true
+				hiddenDepth++
+			case tag == atom.Head:
+				f.head = true
+				headDepth++
+			default:
+				if headDepth == 0 && titleDepth == 0 {
+					if gap := breaks[tag]; gap != "" {
+						text.WriteString(gap)
+						f.gap = gap
+					}
+					if tag == atom.Pre {
+						f.pre = true
+						preDepth++
+					}
+				}
+			}
+			stack = append(stack, f)
+
+		case html.EndTagToken:
+			name, _ := z.TagName()
+			tag := atom.Lookup(name)
+			var custom string
+			if tag == 0 {
+				custom = string(name)
+			}
+			for i := len(stack) - 1; i >= 0; i-- {
+				f := stack[i]
+				if f.tag == tag && (tag != 0 || f.custom == custom) {
+					popTo(i)
+					break
+				}
+				if f.skipped || f.hidden {
+					break
+				}
 			}
 		}
 	}
-	walk(doc, false)
-	out = SanitizeText(text.String(), maxBytes)
-	out.Title, out.HiddenElementsStripped = CleanLine(title, MaxTitle), hidden
-	out.InvisibleStripped += SanitizeText(title, 0).InvisibleStripped
-	return out, nil
 }
 
-// hasVisibleText reports whether n contains non-whitespace text outside
-// skipped subtrees (script, style, svg, etc.), so empty decorative icons such
-// as <span aria-hidden="true"></span> do not count as hidden text payloads.
-func hasVisibleText(n *html.Node) bool {
-	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		switch c.Type {
-		case html.TextNode:
-			if strings.TrimSpace(c.Data) != "" {
-				return true
-			}
-		case html.ElementNode:
-			if !skipped[c.DataAtom] && hasVisibleText(c) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// hides reports whether an attribute or the inline style of n hides it.
-func hides(n *html.Node) bool {
-	for _, a := range n.Attr {
-		switch a.Key {
+// hidesToken reports whether an attribute or the inline style of the current
+// tokenizer tag hides it.
+func hidesToken(z *html.Tokenizer, hasAttr bool) bool {
+	for hasAttr {
+		var key, val []byte
+		key, val, hasAttr = z.TagAttr()
+		switch string(key) {
 		case "hidden":
 			return true
 		case "aria-hidden":
-			if strings.EqualFold(strings.TrimSpace(a.Val), "true") {
+			if strings.EqualFold(strings.TrimSpace(string(val)), "true") {
 				return true
 			}
 		case "style":
-			if hidingStyle(a.Val) {
+			if hidingStyle(string(val)) {
 				return true
 			}
 		}
