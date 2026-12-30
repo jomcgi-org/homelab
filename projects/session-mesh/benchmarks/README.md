@@ -1,11 +1,10 @@
 # Session mesh benchmarks
 
-Run these commands from the session-mesh directory. Use an isolated tenant.
-Two [RFC 1, section 8](../../../docs/rfc-001-live-session-mesh.md#8-3-node-cluster-benchmarks) checks still require operational verification in staging before rollout.
-Unit CI and local Compose runs do not cover these prerequisites.
+Run these commands from `projects/session-mesh/` against an isolated tenant.
+Verification status for [RFC 1, section 8](../../../docs/rfc-001-live-session-mesh.md#8-3-node-cluster-benchmarks) (unit CI and local Compose runs do not satisfy these gates):
 
-- Run the distributed benchmark on three nodes with 2,000 concurrent HTTP, gRPC and WebSocket streams.
-- Run the 24-hour peak-load soak on three nodes with a rolling mixed-version upgrade.
+- **3-node, 2,000-stream benchmark:** Passed on 2026-12-29 (`0` resets, `+0.22 ms` warm GET p99 overhead at 3,000 routes, `36.1 ms` route publish p99; see [`results/`](results/bench-2026-12-29T114454.142820839Z-ca4bd7392371445328edfe7317e7771fbc725ec7.raw.json)).
+- **24-hour peak-load rolling-upgrade soak:** Pending staging verification.
 
 ## Prepare Compose
 
@@ -18,7 +17,7 @@ export MESH_DEV_METER_TOKEN="$dev_meter_auth"
 ```
 
 For an existing volume, reuse the `mesh` role password and export the meter token.
-Follow the [quickstart](../README.md#quickstart) to migrate older volumes before starting Compose.
+See [docs/deploy.md](../docs/deploy.md#migrate-an-existing-compose-volume) to migrate older volumes to SCRAM before starting Compose.
 
 ## Measure time to a model action
 
