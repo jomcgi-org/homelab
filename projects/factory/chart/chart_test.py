@@ -627,9 +627,11 @@ def test_only_coders_and_reviewers_get_the_v2_factory_run_route() -> None:
         want = route if role in ("author-runner", "reviewer-runner") else {}
         assert _factory_run_route(config) == want, role
         for key in ("factoryRunAtespaces", "factoryObserveAtespaces"):
-            assert not {"factory-intsec", "factory-r-homelab-evaluator"} & set(
-                config.get(key, [])
-            ), role
+            assert not {
+                "factory-intsec",
+                "factory-r-homelab-evaluator",
+                "factory-r-homelab-replay-evaluator",
+            } & set(config.get(key, [])), role
 
 
 def test_a_v2_reviewer_gets_only_the_repository_reads() -> None:
@@ -782,6 +784,10 @@ def test_the_egress_gateway_reaches_the_code_mode_servers(
         (
             "v2.factoryRun.allowedAtespaces={factory-r-homelab-evaluator}",
             'must not include "factory-r-homelab-evaluator"',
+        ),
+        (
+            "v2.factoryRun.allowedAtespaces={factory-r-homelab-replay-evaluator}",
+            'must not include "factory-r-homelab-replay-evaluator"',
         ),
     ],
 )

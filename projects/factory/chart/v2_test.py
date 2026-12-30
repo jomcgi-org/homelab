@@ -273,6 +273,7 @@ def test_v2_artifacts_and_intsec_isolation() -> None:
     assert owned_pools == {
         "substrate-orchestrator-v2/orchestrator-v2",
         "substrate-evaluator-v2/evaluator-v2",
+        "substrate-replay-evaluator-v2/replay-evaluator-v2",
         "substrate-coder-v2-systrap/coder-v2-systrap",
         "substrate-reviewer-v2-systrap/reviewer-v2-systrap",
         "substrate-pilot-systrap/pilot-systrap",
@@ -558,6 +559,12 @@ def test_v2_workers_distinct_identities_and_trust_boundaries() -> None:
                     "factory-r-homelab-evaluator",
                     "substrate-evaluator-v2",
                     "evaluator-v2",
+                    0,
+                ),
+                (
+                    "factory-r-homelab-replay-evaluator",
+                    "substrate-replay-evaluator-v2",
+                    "replay-evaluator-v2",
                     0,
                 ),
                 ("pilot-systrap", "substrate-pilot-systrap", "pilot-systrap", 0),
@@ -1689,8 +1696,28 @@ def test_v2_subscription_quota_guardrails_wired_in_deploy_values() -> None:
     )
     assert broker_cfg["claude"]["shedOnWarningAtespaces"] == [
         "factory-r-homelab-review",
+        "factory-r-homelab-replay-evaluator",
         "factory-intsec",
     ]
+
+
+# invariant: HOME-2829-1
+def test_only_the_replay_evaluator_reaches_the_broker() -> None:
+    offline, replay = (
+        "factory-r-homelab-evaluator",
+        "factory-r-homelab-replay-evaluator",
+    )
+    docs = _render("v2.enabled=true", "broker.enabled=true", use_deploy=True)
+    broker_cfg = yaml.safe_load(
+        _one(docs, "ConfigMap", "factory-broker")["data"]["config.yaml"]
+    )
+    allowed = broker_cfg["actorJwt"]["allowedAtespaces"]
+    assert replay in allowed
+    assert offline not in allowed
+    for role, cfg in _worker_configs(docs).items():
+        for key, atespaces in cfg.items():
+            if key.endswith("Atespaces"):
+                assert not {offline, replay} & set(atespaces), (role, key)
 
 
 def test_v2_session_mesh_pilot_wiring_and_intsec_isolation() -> None:
@@ -1798,7 +1825,14 @@ def test_v2_remote_exec_reaches_only_the_allowed_runners() -> None:
     )
 
 
-@pytest.mark.parametrize("atespace", ["factory-intsec", "factory-r-homelab-evaluator"])
+@pytest.mark.parametrize(
+    "atespace",
+    [
+        "factory-intsec",
+        "factory-r-homelab-evaluator",
+        "factory-r-homelab-replay-evaluator",
+    ],
+)
 def test_v2_remote_exec_schema_refuses_isolated_atespaces(atespace: str) -> None:
     with pytest.raises(RuntimeError, match="allowedAtespaces"):
         _render(

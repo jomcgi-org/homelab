@@ -30,7 +30,7 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- end }}
 {{- $callers := (include "factory.factoryRunCatalog" . | fromJson).callers }}
 {{- range $runRoute.allowedAtespaces }}
-{{- if has . (list "factory-intsec" "factory-r-homelab-evaluator") }}
+{{- if has . (list "factory-intsec" "factory-r-homelab-evaluator" "factory-r-homelab-replay-evaluator") }}
 {{- fail (printf "v2.factoryRun.allowedAtespaces must not include %q" .) }}
 {{- end }}
 {{- if not (hasKey $callers .) }}

@@ -512,7 +512,7 @@ invariants:
   test: //projects/factory/v2/worker/experiment:experiment_test
   state: live
 - id: HOME-2806-3
-  statement: The egress policy of an evaluator actor gives a token for factory-artifacts only.
+  statement: The egress policy of an offline evaluator actor gives a token for factory-artifacts only.
   mechanism:
   - projects/factory/v2/worker/activities/activities.go
   test: //projects/factory/v2/worker/activities:activities_test
@@ -548,6 +548,33 @@ invariants:
   - projects/factory/v2/turn-agent/isolate.go
   - projects/factory/v2/turn-agent/evaluate.go
   test: //projects/factory/v2/turn-agent:turn-agent_isolate_test
+  state: live
+- id: HOME-2829-1
+  statement: The egress policy of a replay evaluator actor gives tokens for factory-artifacts and factory-broker only, and the offline evaluator is not on the broker's list of atespaces.
+  mechanism:
+  - projects/factory/v2/worker/activities/activities.go
+  - projects/factory/deploy/values.yaml
+  test: //projects/factory/v2/worker/activities:activities_test
+  state: live
+- id: HOME-2829-2
+  statement: In a live replay, the code of a candidate runs only in the sandbox without a network, and each of its processes ends before the root-owned runner starts. A reviewer runs in a sandbox that shows one workspace and hides the answers and the report.
+  mechanism:
+  - projects/factory/v2/turn-agent/replay.go
+  - projects/factory/v2/turn-agent/evaluate.go
+  - projects/factory/reviewer/eval/replay_runner.py
+  test: //projects/factory/v2/turn-agent:turn-agent_isolate_test
+  state: live
+- id: HOME-2829-3
+  statement: The cost of a live replay comes only from the balance of its own capped account in broker-meter. A metric that the actor prints cannot set it, and an arm without a charge gives no decision.
+  mechanism:
+  - projects/factory/v2/worker/experiment/replay.go
+  test: //projects/factory/v2/worker/experiment:experiment_test
+  state: live
+- id: HOME-2829-4
+  statement: The gate mode of the reviewer eval passes only when the check fails for each known defect and a blocking finding matches the rubric of that defect. It never asks a person, and a missing or incomplete review gives no metric.
+  mechanism:
+  - projects/factory/reviewer/eval/score.py
+  test: //projects/factory/reviewer/eval:score_test
   state: live
 - id: HOME-2822-1
   statement: At most one experiment of a binding is open, because each start uses one workflow ID. The perf orchestrator starts one only when its last check found that no person or label holds the issue, the target is not saturated, no listed delivery run or known peer has an area that overlaps the target area, the provider quota has room and the perf pool holds the budget of the contract. Without a complete list of the runs and their areas it starts nothing.

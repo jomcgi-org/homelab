@@ -34,6 +34,9 @@ broker:
     - factory-r-homelab-orchestrator
     - factory-r-homelab-factory-orchestrator
     - factory-r-homelab-planner
+    # Live reviewer replays (RFC 4 section 7). Never factory-r-homelab-evaluator.
+    # invariant: HOME-2829-1
+    - factory-r-homelab-replay-evaluator
     - factory-memory-audit
     - factory-discord-agent
     - factory-discord-operator
@@ -60,6 +63,7 @@ broker:
     # sessions keep headroom on a limited subscription.
     shedOnWarningAtespaces:
       - factory-r-homelab-review
+      - factory-r-homelab-replay-evaluator
       - factory-intsec
 
 # Dedicated review broker (HOME-294-1): holds the reviewer GitHub App key in
@@ -184,7 +188,7 @@ v2:
       - factory-r-homelab-planner
       - factory-r-homelab-orchestrator
       - factory-r-homelab-factory-orchestrator
-  # Never factory-intsec or factory-r-homelab-evaluator. factory-bazel-remote
+  # Never factory-intsec or an evaluator. factory-bazel-remote
   # admits the same atespaces (scaleset-bridge/deploy/factory-remote-values.yaml).
   remoteExec:
     enabled: true
@@ -208,6 +212,8 @@ v2:
         pool: orchestrator-v2
       - poolNamespace: substrate-evaluator-v2
         pool: evaluator-v2
+      - poolNamespace: substrate-replay-evaluator-v2
+        pool: replay-evaluator-v2
       - poolNamespace: substrate-coder-v2-systrap
         pool: coder-v2-systrap
       - poolNamespace: substrate-reviewer-v2-systrap
@@ -298,6 +304,12 @@ v2:
         - atespace: factory-r-homelab-evaluator
           poolNamespace: substrate-evaluator-v2
           pool: evaluator-v2
+          spare: 0
+        # It has an entry in broker.allowedAtespaces only: the reviewer of a live
+        # replay needs the model, and the offline evaluator above never does.
+        - atespace: factory-r-homelab-replay-evaluator
+          poolNamespace: substrate-replay-evaluator-v2
+          pool: replay-evaluator-v2
           spare: 0
         - atespace: pilot-systrap
           poolNamespace: substrate-pilot-systrap

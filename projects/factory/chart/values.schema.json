@@ -325,7 +325,11 @@
                 "type": "string",
                 "minLength": 1,
                 "not": {
-                  "enum": ["factory-intsec", "factory-r-homelab-evaluator"]
+                  "enum": [
+                    "factory-intsec",
+                    "factory-r-homelab-evaluator",
+                    "factory-r-homelab-replay-evaluator"
+                  ]
                 }
               }
             }

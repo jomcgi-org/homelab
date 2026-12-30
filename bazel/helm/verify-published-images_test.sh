@@ -148,6 +148,7 @@ paths = (
     "v2.seeds.claudeImage",
     "v2.seeds.codexImage",
     "v2.seeds.evaluatorImage",
+    "v2.seeds.replayEvaluatorImage",
     "v2.temporal.image",
     "v2.worker.image",
 )
@@ -195,7 +196,7 @@ for defect in missing swapped; do
 	key=broker.image
 	if [[ "$defect" == missing ]]; then key=v2.seeds.evaluatorImage; fi
 	case "$defect" in
-	missing) sed '/^    evaluatorImage:/,/^  temporal:/{ /digest:/d; }' projects/factory/chart/values.yaml ;;
+	missing) sed '/^    evaluatorImage:/,/^    replayEvaluatorImage:/{ /digest:/d; }' projects/factory/chart/values.yaml ;;
 	swapped) sed 's@homelab/broker-image$@homelab/observe-image@' projects/factory/chart/values.yaml ;;
 	esac >"$factory_archive"
 	cp "$factory_archive" final.values

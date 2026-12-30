@@ -91,6 +91,7 @@ The evaluator pool is a Systrap pool with its own placement. Both classes use th
 | Systrap | `planner-v2`, `fable-v2`, `arbiter-v2`, `memory-audit-v2`, `storyboard-agent-v2`, `intsec-v2`, `pilot-systrap`, `t3-operator` and five Bosun pools | 0 to 3, set by an HPA | Scheduled and chat turns |
 | Warm Systrap | `reviewer-v2-systrap` (atespace `factory-r-homelab-review`) | 1 to 4, set by an HPA | [Resident reviewers](#resident-reviewers) |
 | Evaluator | `evaluator-v2` (atespace `factory-r-homelab-evaluator`) | 0 or 1, set by an HPA | The gates of [RFC 4](../../docs/rfc-004-verification-guided-optimization.md): one benchmark at a time, on an agent node without Bazel. Its actors get a token for `factory-artifacts` only. The commands of a gate run in their own namespaces without a network (`HOME-2806-7`) |
+| Replay evaluator | `replay-evaluator-v2` (atespace `factory-r-homelab-replay-evaluator`), not provisioned yet | 0 | The [live reviewer replay](../../docs/rfc-004-verification-guided-optimization.md#broker-mediated-reviewer-replay). Its actors also get a token for `factory-broker` (`HOME-2829-1`) |
 
 - A KVM worker keeps one atespace for its life and must run to hold its seed ([docs/forks.md](../../docs/forks.md)).
 - Fork siblings share the address layout, stack canaries, `AT_RANDOM`, and the user and cgroup namespaces. Each trust class therefore has its own atespace, pool and seeds.
@@ -428,6 +429,7 @@ flowchart LR
 - **Intents:** `start_experiment`, `stop_experiment`, `request_budget` and `idle`. The same contracts give no second turn for 24 hours.
 - **Budget:** `tenant=homelab/factory-pool/perf` starts empty, and only the factory orchestrator fills it. An experiment returns its free units to it.
 - **Stale evaluator:** a Gate 1 check that exits with 70 says that the evaluator image does not belong to the tree. On the baseline, the experiment ends with `evaluator_stale`, and its contract waits without a retry until the evaluator template changes. On a candidate, it is a fault of the evaluator and no decision.
+- **Live replay:** a contract with `evaluator.mode: broker_replay` waits until `--replay-evaluator-template` names a template. An account below the experiment, `replay=eval`, pays for the model.
 - **Operator:** `worker perf status`, `update`, `steer` and `stop`. `update` changes the templates and the heartbeat while the workflow runs. A steer that names an issue lets its contract run again. After an operator stop of an experiment, only such a steer starts it again.
 - **Restart:** `worker perf start` takes the holds and the open experiment from the last closed run. The templates and the heartbeat come from its flags. When it cannot read that run, it starts nothing, and `--fresh` starts without that state. The first snapshot reads the end of an experiment that closed in the meantime.
 
