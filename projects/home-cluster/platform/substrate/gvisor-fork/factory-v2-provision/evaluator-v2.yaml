@@ -1,13 +1,13 @@
 # RFC 4 evaluator. Keep evaluator-v2.json in sync for the provisioner.
 metadata:
   atespace: factory-r-homelab-evaluator
-  name: evaluator-v2-r2
+  name: evaluator-v2-r3
 workerSelector:
   matchLabels:
     workload: evaluator-v2
 containers:
   - name: evaluator
-    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/evaluator:2026.12.30.08.16.57-065bec999@sha256:6e93e2a5573434ab90df67829866011545414283a7da2cd96b67689ced97bf1f # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
+    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/evaluator:2026.12.30.13.01.46-61def896b@sha256:1604c00b3266ffa3a4271db2aad10e7e2ca649dd43282a6d2dffebdb318ea860 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
     command:
       - /usr/local/bin/turn-agent
       - --mode=direct
