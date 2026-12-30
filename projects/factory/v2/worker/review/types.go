@@ -7,6 +7,7 @@
 package review
 
 import (
+	"strings"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
@@ -115,6 +116,31 @@ type PrepareReviewInput struct {
 	// TurnBasisHash is the basis of a finished turn that the run still has to
 	// publish. That turn keeps its reviewer when the quota changes.
 	TurnBasisHash string `json:"turn_basis_hash,omitempty"`
+	// Coverage is the record of the last verified turn. It lets a later head need
+	// fewer reads.
+	Coverage *CoverageRef `json:"coverage,omitempty"`
+}
+
+// CoverageRef names a CoverageRecord on factory-artifacts. VerifyAndPublishReview
+// makes it. The digest proves the bytes, because an actor can write blobs on its
+// own turn.
+type CoverageRef struct {
+	TurnID  string `json:"turn_id"`
+	Name    string `json:"name"`
+	SHA256  string `json:"sha256"`
+	HeadSHA string `json:"head_sha"`
+}
+
+// ResidentTurn asks for a turn in a reviewer actor that stays for the next head.
+type ResidentTurn struct {
+	Pool     string `json:"pool"`
+	Template string `json:"template"`
+	// Topics is the JSON of the session-mesh topics that the harness claims.
+	Topics string `json:"topics,omitempty"`
+	// SessionID is the session of the last verified turn. It is set when the turn
+	// can resume that session and read only what changed since then. TargetFiles
+	// then has these files.
+	SessionID string `json:"session_id,omitempty"`
 }
 
 // PrepareReviewResult is the compact (< 4 KiB) receipt returned by PrepareReview.
@@ -185,6 +211,9 @@ type PrepareReviewResult struct {
 	ReviewerPool     string   `json:"reviewer_pool,omitempty"`
 	ReviewerModel    string   `json:"reviewer_model,omitempty"`
 	ReviewerCLI      string   `json:"reviewer_cli,omitempty"`
+
+	// Resident is nil for a turn in an actor of its own.
+	Resident *ResidentTurn `json:"resident,omitempty"`
 }
 
 // StageReviewInputsInput requests staging the PR-independent prompt.md
@@ -202,6 +231,14 @@ type StageReviewInputsInput struct {
 	ReviewerCLI         string `json:"reviewer_cli,omitempty"`
 	ReviewerAtespace    string `json:"reviewer_atespace,omitempty"`
 	InvariantBaseDigest string `json:"invariant_base_digest,omitempty"`
+
+	// Resident says that the harness keeps the actor on session-mesh. Request is the
+	// number of the turn on its grant, and 0 or 1 is the first one.
+	Resident bool `json:"resident,omitempty"`
+	Request  int  `json:"request,omitempty"`
+	// Coverage asks for a turn that reads only what changed since that record.
+	// The first turn of an actor then also gets the archived session.
+	Coverage *CoverageRef `json:"coverage,omitempty"`
 }
 
 // StageReviewInputsResult is the compact (< 2 KiB) receipt returned by StageReviewInputs.
@@ -217,6 +254,9 @@ type StageReviewInputsResult struct {
 	QuotaRetryAt    time.Time             `json:"quota_retry_at,omitzero"`
 	StagedInputs    []activities.InputRef `json:"staged_inputs,omitempty"`
 	PromptInputName string                `json:"prompt_input_name,omitempty"`
+	// Coverage is the record that the prompt builds on. Without it the reviewer
+	// must read each file of the PR.
+	Coverage *CoverageRef `json:"coverage,omitempty"`
 }
 
 // VerifyAndPublishInput requests FACT-10 bundle verification, model-verifier
@@ -260,6 +300,11 @@ type VerifyAndPublishInput struct {
 	// GateOnly publishes no review. The check fails when the PR needs a person
 	// now. Otherwise the activity writes nothing and gives no verdict.
 	GateOnly bool `json:"gate_only,omitempty"`
+
+	// Resident asks for a coverage record, for the next head. Coverage is the
+	// record that the turn built on.
+	Resident bool         `json:"resident,omitempty"`
+	Coverage *CoverageRef `json:"coverage,omitempty"`
 }
 
 // VerifyAndPublishResult is the compact (< 4 KiB) receipt returned by VerifyAndPublishReview.
@@ -286,6 +331,7 @@ type VerifyAndPublishResult struct {
 	RoundBlockers                 []RoundBlocker `json:"round_blockers,omitempty"`
 	BlockingIDs                   []string       `json:"blocking_ids,omitempty"`
 	CandidateSaved                bool           `json:"candidate_saved,omitempty"`
+	Coverage                      *CoverageRef   `json:"coverage,omitempty"`
 }
 
 // --- Domain Types -----------------------------------------------------------
@@ -428,6 +474,15 @@ type CandidateReview struct {
 	// Previous is what the reviewer said about the findings of the last head.
 	Previous  []PreviousAccount `json:"previous,omitempty"`
 	CreatedAt time.Time         `json:"created_at,omitempty"`
+}
+
+// id names one review. A resident actor writes the reports of several heads under
+// one turn ID, each in the directory of its wake.
+func (c CandidateReview) id() string {
+	if key := strings.TrimSpace(c.FindingsBlobKey); key != "" && key != "result.json" {
+		return c.CandidateID + "/" + key
+	}
+	return c.CandidateID
 }
 
 // RoundBlocker classifies one blocking finding on a later head (HOME-1519-1..3).

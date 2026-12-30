@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 )
 
@@ -111,7 +113,10 @@ type ReviewApplyActivities struct {
 	FullCheckout bool
 	BaseRepoDir  string
 	Tokens       TokenSource
-	Now          func() time.Time
+	// Resident keeps a Claude reviewer between the heads of one PR. Nil: each turn
+	// has its own actor.
+	Resident *ResidentReviewer
+	Now      func() time.Time
 }
 
 func (a *ReviewApplyActivities) now() time.Time {
@@ -417,10 +422,7 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 	primaryBasis := basis(primary)
 	use(primary, primaryBasis)
 
-	res.TargetFiles = compactTargetFiles(files)
-	if len(strings.Join(res.TargetFiles, `","`)) > maxTargetFilesBytes {
-		res.TargetFiles = nil
-	}
+	res.TargetFiles = payloadFiles(compactTargetFiles(files))
 
 	if res.AuthorApproved {
 		res.Action = ActionAuthorApproved
@@ -436,7 +438,7 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 		if err != nil {
 			return false, fmt.Errorf("fetch candidate: %w", err)
 		}
-		if !found || cand.CandidateID == in.RejectedReviewID {
+		if !found || cand.id() == in.RejectedReviewID {
 			return false, nil
 		}
 		authorApp := pr.AuthorApp
@@ -458,7 +460,7 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 			res.CandidateRejectReason = rejectReason
 			return false, nil
 		}
-		res.CandidateReused, res.ReusedCandidateID, res.Action = true, cand.CandidateID, ActionReuse
+		res.CandidateReused, res.ReusedCandidateID, res.Action = true, cand.id(), ActionReuse
 		return true, nil
 	}
 	if ok, err := reuse(primaryBasis); ok || err != nil {
@@ -482,6 +484,27 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 		use(fallback, fallbackBasis)
 		res.QuotaRetryAt = time.Time{}
 	}
+	used := reviewer{template: res.ReviewerTemplate, model: res.ReviewerModel, cli: res.ReviewerCLI}
+	if res.Resident = a.residentTurn(in, used, pr, files); res.Resident != nil {
+		plan, err := a.planDelta(ctx, in.Coverage, deltaScope{
+			owner: in.Owner, repo: in.Repo, pr: pr, files: files,
+			mergeBase: mergeBase, rules: res.RulesDigest, invariants: res.InvariantBaseDigest,
+			prior: prior, model: used.model, cli: used.cli,
+		})
+		if err != nil {
+			return PrepareReviewResult{}, err
+		}
+		if plan != nil {
+			// A lost actor needs the archive of its session.
+			_, found, err := plan.readSession(ctx, a.Artifacts, *in.Coverage)
+			if err != nil {
+				return PrepareReviewResult{}, err
+			}
+			if found {
+				res.Resident.SessionID, res.TargetFiles = plan.record.SessionID, payloadFiles(plan.required)
+			}
+		}
+	}
 	if !in.ShadowMode && !a.DefaultShadowMode {
 		res.Passes = a.passes(checks, pr.HeadSHA)
 		for _, group := range mergeGroups(in.MergeGroupHead, in.EarlierGroups) {
@@ -496,6 +519,14 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 		}
 	}
 	return res, nil
+}
+
+// payloadFiles leaves out a list that does not fit into a payload.
+func payloadFiles(files []string) []string {
+	if len(strings.Join(files, `","`)) > maxTargetFilesBytes {
+		return nil
+	}
+	return files
 }
 
 // mergeGroups are the commits of all merge groups that get the check of the PR.
@@ -606,6 +637,31 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 	}
 
 	cli := firstNonEmpty(in.ReviewerCLI, a.ReviewerCLI)
+	quotaRetryAt := a.quotaRetryAt(ctx, cli, firstNonEmpty(in.ReviewerAtespace, a.ReviewerAtespace))
+	if in.Request > 1 && !quotaRetryAt.IsZero() {
+		// The prompt wakes the actor, and then the model starts.
+		return StageReviewInputsResult{HeadSHA: pr.HeadSHA, QuotaRetryAt: quotaRetryAt}, nil
+	}
+	plan, err := a.planDelta(ctx, in.Coverage, deltaScope{
+		owner: in.Owner, repo: in.Repo, pr: pr, files: files,
+		mergeBase: mergeBase, rules: rulesDigest, invariants: in.InvariantBaseDigest,
+		prior: prior, model: firstNonEmpty(in.ReviewerModel, a.ReviewerModel), cli: cli,
+	})
+	if err != nil {
+		return StageReviewInputsResult{}, err
+	}
+	if in.Request <= 1 && in.Coverage != nil && plan == nil {
+		// The assignment of the first turn names a session and its files, and they no
+		// longer hold. The next PrepareReview makes a new assignment.
+		return StageReviewInputsResult{HeadSHA: pr.HeadSHA, Superseded: true}, nil
+	}
+	// The reviewer of the first turn gets its files from the assignment.
+	dir, targets := activities.RequestDir(in.Request), compactTargetFiles(files)
+	var delta *PromptDelta
+	if plan != nil {
+		delta, targets = &PromptDelta{Since: plan.record.HeadSHA, Diff: plan.diff, Required: plan.required}, plan.required
+	}
+
 	promptText := BuildReviewPrompt(PromptInput{
 		ReviewerCLI:     cli,
 		Repository:      repoKey,
@@ -620,18 +676,51 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 		TrustedComments: trusted,
 		PriorFindings:   prior.Open,
 		VerifiedAuthor:  author,
+		Resident:        in.Resident,
+		Delta:           delta,
 	})
-	stagedInputs, err := a.stageWorkspace(ctx, in.TurnID, cli, in.Owner, in.Repo, pr, mergeBase, files)
+	stagedInputs, err := a.stageWorkspace(ctx, in.TurnID, dir, cli, in.Owner, in.Repo, pr, mergeBase, files)
 	if err != nil {
 		return StageReviewInputsResult{}, err
 	}
-	// The prompt is last: a comment or the rules can change before a retry, and
-	// factory-artifacts refuses another prompt for the same turn.
-	ref, err := a.Artifacts.PutInput(ctx, in.TurnID, "prompt.md", []byte(promptText), "text/markdown; charset=utf-8")
-	if err != nil {
-		return StageReviewInputsResult{}, fmt.Errorf("stage prompt.md: %w", err)
+	put := func(name string, data []byte, contentType string) error {
+		ref, err := a.Artifacts.PutInput(ctx, in.TurnID, name, data, contentType)
+		if err != nil {
+			return fmt.Errorf("stage %s: %w", name, err)
+		}
+		stagedInputs = append(stagedInputs, ref)
+		return nil
 	}
-	stagedInputs = append(stagedInputs, ref)
+	if dir != "" {
+		raw, err := json.Marshal(targets)
+		if err != nil {
+			return StageReviewInputsResult{}, err
+		}
+		if err := put(dir+"target_files.json", raw, "application/json"); err != nil {
+			return StageReviewInputsResult{}, err
+		}
+	} else if plan != nil {
+		session, found, err := plan.readSession(ctx, a.Artifacts, *in.Coverage)
+		if err != nil {
+			return StageReviewInputsResult{}, err
+		}
+		if !found {
+			return StageReviewInputsResult{}, errors.New("stage review inputs: the archived session is gone")
+		}
+		if err := put(sessionBlob, session, "application/gzip"); err != nil {
+			return StageReviewInputsResult{}, err
+		}
+	}
+	// The prompt is last: a comment or the rules can change before a retry, and
+	// factory-artifacts refuses another prompt for the same turn. It also starts the
+	// turn of a parked actor.
+	if err := put(dir+"prompt.md", []byte(promptText), "text/markdown; charset=utf-8"); err != nil {
+		return StageReviewInputsResult{}, err
+	}
+	coverage := in.Coverage
+	if plan == nil {
+		coverage = nil
+	}
 
 	return StageReviewInputsResult{
 		HeadSHA: pr.HeadSHA,
@@ -647,9 +736,10 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 			VerifiedAuthor:           author,
 		}, pr, files, trusted),
 		RulesDigest:     rulesDigest,
-		QuotaRetryAt:    a.quotaRetryAt(ctx, cli, firstNonEmpty(in.ReviewerAtespace, a.ReviewerAtespace)),
+		QuotaRetryAt:    quotaRetryAt,
 		StagedInputs:    stagedInputs,
-		PromptInputName: "prompt.md",
+		PromptInputName: dir + "prompt.md",
+		Coverage:        coverage,
 	}, nil
 }
 
@@ -916,6 +1006,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	var findingsBlobKey string
 	var findingsSHA256 string
 	var noReport string
+	var coverage *CoverageRef
 
 	switch {
 	case in.NoReport != "":
@@ -950,17 +1041,42 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		}
 		findings, previous, modelRuns = cand.Findings, cand.Previous, cand.ModelRuns
 	default:
-		bundle, err := VerifyTurnBundle(ctx, a.Artifacts, in.TurnID, in.ManifestSHA256, compactTargetFiles(files))
+		scope := deltaScope{
+			owner: in.Owner, repo: in.Repo, pr: pr, files: files,
+			mergeBase: mergeBase, rules: rulesDigest, invariants: invariantDigest,
+			prior: prior, model: firstNonEmpty(in.ReviewerModel, a.ReviewerModel), cli: firstNonEmpty(in.ReviewerCLI, a.ReviewerCLI),
+		}
+		plan, err := a.planDelta(ctx, in.Coverage, scope)
+		if err != nil {
+			return VerifyAndPublishResult{}, err
+		}
+		dir := wakeDir(in.ManifestKey)
+		bundle, err := verifyTurnBundle(ctx, a.Artifacts, in.TurnID, dir, in.ManifestSHA256, func(m TurnManifest) []string {
+			if !plan.resumedBy(m) {
+				plan = nil // another session did not read the files of the last head
+				return compactTargetFiles(files)
+			}
+			return plan.required
+		})
 		if err == nil {
 			err = bundle.CheckCommit(pr.HeadSHA, treeSHA)
+		}
+		var covered []string
+		if err == nil {
+			covered, err = plan.covered(files, bundle.Coverage.InspectedFiles)
 		}
 		if err != nil {
 			return VerifyAndPublishResult{}, rejects(fmt.Errorf("FACT-10 turn verification failed: %w", err))
 		}
+		if in.Resident {
+			if coverage, err = a.saveCoverage(ctx, in.TurnID, dir, bundle.Manifest, scope, covered); err != nil {
+				return VerifyAndPublishResult{}, err
+			}
+		}
 		findings, previous, modelRuns = bundle.Report.Findings, bundle.Report.Previous, bundle.Report.ModelRuns
 		for _, entry := range bundle.Manifest.Artifacts {
-			if strings.TrimSpace(entry.Name) == "result.json" {
-				findingsBlobKey = "result.json"
+			if strings.TrimSpace(entry.Name) == dir+"result.json" {
+				findingsBlobKey = dir + "result.json"
 				findingsSHA256 = strings.TrimSpace(entry.SHA256)
 				break
 			}
@@ -1155,6 +1271,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		ModelVerifierPassed: len(modelViolations) == 0,
 		RoundBlockers:       roundBlockers,
 		CandidateSaved:      candidateSaved,
+		Coverage:            coverage,
 	}
 
 	// STRICT SHADOW MODE BOUNDARY: zero GitHub writes and zero tracker writes!

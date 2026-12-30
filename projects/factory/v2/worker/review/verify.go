@@ -104,7 +104,13 @@ func VerifyTurnBundle(
 	expectedManifestSHA256 string,
 	expectedTargetFiles []string,
 ) (*VerifiedTurnBundle, error) {
-	bundle, err := verifyTurnArtifacts(ctx, store, turnID, expectedManifestSHA256, expectedTargetFiles)
+	return verifyTurnBundle(ctx, store, turnID, "", expectedManifestSHA256, func(TurnManifest) []string { return expectedTargetFiles })
+}
+
+// verifyTurnBundle is VerifyTurnBundle for the blobs under dir, which is the wake of
+// a resident turn or empty. targets gives the files that the turn had to read.
+func verifyTurnBundle(ctx context.Context, store BlobReader, turnID, dir, expectedManifestSHA256 string, targets func(TurnManifest) []string) (*VerifiedTurnBundle, error) {
+	bundle, err := verifyTurnArtifacts(ctx, store, turnID, dir, expectedManifestSHA256, targets)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +127,7 @@ func VerifyGoalTurnBundle(ctx context.Context, store BlobReader, turnID, manifes
 	if strings.TrimSpace(manifestSHA256) == "" {
 		return nil, errors.New("goal turn requires a committed manifest digest")
 	}
-	bundle, err := verifyTurnArtifacts(ctx, store, turnID, manifestSHA256, compactTargetFiles(in.ChangedFiles))
+	bundle, err := verifyTurnArtifacts(ctx, store, turnID, "", manifestSHA256, func(TurnManifest) []string { return compactTargetFiles(in.ChangedFiles) })
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +138,7 @@ func VerifyGoalTurnBundle(ctx context.Context, store BlobReader, turnID, manifes
 }
 
 // verifyTurnArtifacts checks FACT-10 before either parser sees the final text.
-func verifyTurnArtifacts(ctx context.Context, store BlobReader, turnID, expectedManifestSHA256 string, expectedTargetFiles []string) (*VerifiedTurnBundle, error) {
+func verifyTurnArtifacts(ctx context.Context, store BlobReader, turnID, dir, expectedManifestSHA256 string, targets func(TurnManifest) []string) (*VerifiedTurnBundle, error) {
 	if store == nil {
 		return nil, errors.New("verify turn bundle: artifacts store not configured")
 	}
@@ -147,7 +153,7 @@ func verifyTurnArtifacts(ctx context.Context, store BlobReader, turnID, expected
 		}
 		return data, err
 	}
-	manifestRaw, err := getBlob("manifest.json")
+	manifestRaw, err := getBlob(dir + "manifest.json")
 	if err != nil {
 		return nil, fmt.Errorf("fetch manifest.json: %w", err)
 	}
@@ -169,7 +175,7 @@ func verifyTurnArtifacts(ctx context.Context, store BlobReader, turnID, expected
 	if manifest.ExitCode != 0 {
 		// The result only says why the turn failed, so a missing one is no error.
 		var res TurnResult
-		raw, err := getBlob("result.json")
+		raw, err := getBlob(dir + "result.json")
 		if errors.Is(err, errOutage) {
 			return nil, fmt.Errorf("fetch result.json: %w", err)
 		}
@@ -186,8 +192,12 @@ func verifyTurnArtifacts(ctx context.Context, store BlobReader, turnID, expected
 	seen := make(map[string]bool, len(manifest.Artifacts))
 	for _, entry := range manifest.Artifacts {
 		name := strings.TrimSpace(entry.Name)
-		if name == "" {
+		plain, inDir := strings.CutPrefix(name, dir)
+		if plain == "" {
 			return nil, errors.New("manifest contains artifact with empty name")
+		}
+		if !inDir {
+			return nil, fmt.Errorf("manifest artifact %q is of another turn", name)
 		}
 		if seen[name] {
 			return nil, fmt.Errorf("manifest lists duplicate artifact %q", name)
@@ -207,7 +217,7 @@ func verifyTurnArtifacts(ctx context.Context, store BlobReader, turnID, expected
 		if !strings.EqualFold(gotSHA, strings.TrimSpace(entry.SHA256)) {
 			return nil, fmt.Errorf("artifact %q sha256 mismatch: got %s, want %s", name, gotSHA, entry.SHA256)
 		}
-		blobs[name] = data
+		blobs[plain] = data
 	}
 
 	covRaw, ok := blobs["coverage.json"]
@@ -226,7 +236,7 @@ func verifyTurnArtifacts(ctx context.Context, store BlobReader, turnID, expected
 	if isCodex(manifest.CLI) {
 		coverage = codexCoverage(coverage, blobs[transcriptBlob])
 	}
-	if err := ValidateCoverage(coverage, expectedTargetFiles); err != nil {
+	if err := ValidateCoverage(coverage, targets(manifest)); err != nil {
 		return nil, err
 	}
 

@@ -42,15 +42,18 @@ var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // turn-agent stops that. So a Codex reviewer never gets the repository, and no
 // file of the change that controls an agent. The review of such a change then
 // fails its coverage check.
-func (a *ReviewApplyActivities) stageWorkspace(ctx context.Context, turnID, cli, owner, repo string, pr *PullRequest, mergeBase string, files []PullRequestFile) ([]activities.InputRef, error) {
+//
+// dir is the directory of a later request to a resident actor, or empty. Its bundles
+// replace the workspace of the last head.
+func (a *ReviewApplyActivities) stageWorkspace(ctx context.Context, turnID, dir, cli, owner, repo string, pr *PullRequest, mergeBase string, files []PullRequestFile) ([]activities.InputRef, error) {
 	var refs []activities.InputRef
 	put := func(name string, data []byte, contentType string) error {
 		if len(data) == 0 {
 			return nil
 		}
-		ref, err := a.Artifacts.PutInput(ctx, turnID, name, data, contentType)
+		ref, err := a.Artifacts.PutInput(ctx, turnID, dir+name, data, contentType)
 		if err != nil {
-			return fmt.Errorf("stage %s: %w", name, err)
+			return fmt.Errorf("stage %s: %w", dir+name, err)
 		}
 		refs = append(refs, ref)
 		return nil
@@ -59,7 +62,7 @@ func (a *ReviewApplyActivities) stageWorkspace(ctx context.Context, turnID, cli,
 	if isCodex(cli) {
 		files = slices.DeleteFunc(slices.Clone(files), controlsAgent)
 	}
-	if isCodex(cli) || !a.FullCheckout || (strings.TrimSpace(a.BaseRepoDir) == "" && a.Tokens == nil) {
+	if !a.fullCheckout(cli) {
 		archive, err := a.buildReviewWorkspaceArchive(ctx, owner, repo, pr.HeadSHA, files)
 		if err != nil {
 			return nil, fmt.Errorf("build untracked.tar.gz: %w", err)
@@ -68,7 +71,7 @@ func (a *ReviewApplyActivities) stageWorkspace(ctx context.Context, turnID, cli,
 		return refs, err
 	}
 
-	base, patch, err := a.workspaceBundles(ctx, turnID, owner+"/"+repo, pr, mergeBase)
+	base, patch, err := a.workspaceBundles(ctx, turnID, dir, owner+"/"+repo, pr, mergeBase)
 	if err != nil {
 		return nil, fmt.Errorf("build the bundles of %s: %w", pr.HeadSHA, err)
 	}
@@ -89,7 +92,8 @@ func (a *ReviewApplyActivities) stageWorkspace(ctx context.Context, turnID, cli,
 // factory-artifacts refuses other bytes under a name that it has, and git can
 // pack the same commits again in another way. So the blobs come first, with
 // base.bundle last, and a retry uses them.
-func (a *ReviewApplyActivities) workspaceBundles(ctx context.Context, turnID, repository string, pr *PullRequest, mergeBase string) (base, patch []byte, err error) {
+func (a *ReviewApplyActivities) workspaceBundles(ctx context.Context, turnID, dir, repository string, pr *PullRequest, mergeBase string) (base, patch []byte, err error) {
+	stagedBaseBlob, stagedPatchBlob := dir+stagedBaseBlob, dir+stagedPatchBlob
 	blob := func(name string) ([]byte, error) {
 		data, err := a.Artifacts.GetBlob(ctx, turnID, name)
 		if isNotFoundErr(err) {
