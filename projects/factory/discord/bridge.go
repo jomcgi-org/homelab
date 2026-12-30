@@ -253,6 +253,9 @@ type Bridge struct {
 	// starts (research.go); nil gives a turn no such tool.
 	WebSearch  WebSearcher
 	Researcher Researcher
+	// ImageGen makes the pictures of image_generate (image_gen.go); nil gives a
+	// turn no such tool.
+	ImageGen ImageGenerator
 	// Apps makes and changes the live apps of OpenRouter turns (apps.go); nil
 	// gives a turn no such tool.
 	Apps *Apps
@@ -310,6 +313,8 @@ type Bridge struct {
 	researchStarted  map[string]time.Time
 	researchChannels map[string]bool
 	researchUsers    map[string][]time.Time
+	// imageGenUsers holds the times of recent pictures by user (image_gen.go).
+	imageGenUsers map[string][]time.Time
 }
 
 // SessionAgent runs turns in one persistent session per key.
@@ -829,6 +834,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		prompt = SeedNote + "\n\n" + prompt // Trusted bridge instruction.
 	}
 	var answer string
+	var generated generatedImages
 	agentCtx := context.WithValue(ctx, turnRecordKey{}, &record)
 	// A server agent's answer shows in a live message while it is written
 	// (HOME-909). A gloves-off one carries the gloves-off footer in every
@@ -861,7 +867,8 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 			authorID: m.Author.ID, authorName: m.Author.Username, operator: operator, scope: scope, urls: turnURLs(m), pdfs: pdfs,
 			textFiles: textFiles, images: images,
 		})
-		answer, err = b.Agent.Turn(withTurnImages(agentCtx, images), m.ID, prompt)
+		agentCtx = withGeneratedImages(withTurnImages(agentCtx, images), &generated)
+		answer, err = b.Agent.Turn(agentCtx, m.ID, prompt)
 	}
 	record.agent = time.Since(start)
 	liveID, edits := live.finish()
@@ -950,7 +957,10 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		acts.ReplyTarget = ""
 	}
 	answer, poll := Polls(answer)
-	shown, memo, files := Visuals(ctx, b.Render, answer)
+	// A generated picture is paid for, so it goes before a drawn block at the file
+	// limit of one message.
+	shown, memo, files := visuals(ctx, b.Render, answer, maxImages-len(generated.files))
+	shown, memo, files = generated.place(shown, memo, files)
 	shown, _ = PlacePoll(shown, "", nil)
 	start = time.Now()
 	// The answer, its files and its actions can all hold text of a private note.

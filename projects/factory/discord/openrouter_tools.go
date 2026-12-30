@@ -28,6 +28,7 @@ import (
 //	web_fetch                  a summary of one named web page or PDF (web_fetch.go)
 //	pdf_read                   a summary of one attached PDF (pdf_tool.go)
 //	render_check               a trial render of one chart or diagram (render_tool.go)
+//	image_generate             a picture for the answer (image_gen.go)
 //	research_start             a report that comes later (research.go)
 //	code_run                   a script in a sandbox without network (code_run.go)
 //	peers_list, peer_ask/post  linked servers (peers.go)
@@ -187,6 +188,7 @@ func (t *turnTools) addWithin(limit time.Duration, name, description string, sch
 // invariant: HOME-2799-6
 // invariant: HOME-2799-7
 // invariant: HOME-2799-8
+// invariant: HOME-2832-1
 func (b *Bridge) turnTools(ctx context.Context) turnTools {
 	turn, _ := ctx.Value(toolTurnKey{}).(toolTurn)
 	textFiles, images := turn.textFiles, turn.images
@@ -215,6 +217,7 @@ func (b *Bridge) turnTools(ctx context.Context) turnTools {
 	if b.Render != nil {
 		addRenderCheckTool(&t, b.Render, maxRenderChecks)
 	}
+	b.addImageTool(ctx, &t, turn)
 	if c := b.Config.OpenRouter; c != nil && c.CodeRun != nil {
 		addCodeRunTool(&t, c.CodeRun, maxTurnCodeRuns, textFiles, images)
 	}

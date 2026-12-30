@@ -563,6 +563,7 @@ def test_public_turns_call_openrouter() -> None:
             "reasoning": True,
             "peers": True,
             "webSearch": True,
+            "imageGen": {"model": "google/gemini-3.1-flash-lite-image"},
             "provider": {"only": ["primeintellect/flex"], "allowFallbacks": False},
             # Bosun has one system prompt, whatever runs the turn.
             "systemPrompt": prompt,
@@ -624,6 +625,24 @@ def test_web_search_is_a_switch_of_the_policy_alone() -> None:
     )
     assert on["policy"].pop("webSearch") is True
     assert off["policy"].pop("webSearch") is False
+    assert on == off
+
+
+# invariant: HOME-2832-1
+def test_image_generation_is_a_switch_of_the_policy_alone() -> None:
+    """The pictures use the way out and the key that OpenRouter turns have."""
+    model = ("bridge.openrouter.enabled=true", "bridge.policy.openrouter.model=m")
+    assert "imageGen" not in _policy(_render(*model))["openrouter"]
+
+    on = _openrouter_wiring(_render(use_deploy_values=True))
+    off = _openrouter_wiring(
+        _render("bridge.policy.openrouter.imageGen=null", use_deploy_values=True)
+    )
+    assert on["policy"].pop("imageGen") == {
+        "model": "google/gemini-3.1-flash-lite-image"
+    }
+    # The bridge reads null as no image model.
+    assert off["policy"].pop("imageGen") is None
     assert on == off
 
 
