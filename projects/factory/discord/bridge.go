@@ -822,7 +822,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		prompt = JoeNote + "\n\n" + prompt // Trusted bridge instruction.
 	}
 	prompt = withImages(prompt, images, missed)
-	// Only the prompt holds the text files: no recall query, memory or archive.
+	// Text files stay in the prompt and code_run, out of recall, memory and the archive.
 	prompt = withTextFiles(prompt, textFiles, missedText)
 	prompt = withPDFFiles(prompt, pdfs, missedPDFs)
 	if fresh && len(since) > 0 {
@@ -859,6 +859,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		agentCtx = withToolTurn(agentCtx, toolTurn{
 			guildID: m.GuildID, channelID: m.ChannelID, messageID: m.ID,
 			authorID: m.Author.ID, authorName: m.Author.Username, operator: operator, scope: scope, urls: turnURLs(m), pdfs: pdfs,
+			textFiles: textFiles, images: images,
 		})
 		answer, err = b.Agent.Turn(withTurnImages(agentCtx, images), m.ID, prompt)
 	}

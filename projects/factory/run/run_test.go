@@ -497,6 +497,21 @@ func TestFindToolsScopingAndStubs(t *testing.T) {
 	}
 }
 
+func runQuickJS(ctx context.Context, payload RunPayload) (string, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	bin := filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), os.Getenv("RUNNER_BIN"))
+	cmd := exec.CommandContext(ctx, bin)
+	cmd.Dir = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"))
+	cmd.Env = append(os.Environ(), "BAZEL_BINDIR=.")
+	cmd.Stdin = bytes.NewReader(body)
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	return string(out), err
+}
+
 func TestRunPassesParentActorAndJWTLogsTraceAndCleansUp(t *testing.T) {
 	// Capture OTel spans in memory.
 	recorder := tracetest.NewSpanRecorder()
@@ -518,18 +533,7 @@ func TestRunPassesParentActorAndJWTLogsTraceAndCleansUp(t *testing.T) {
 		if !strings.HasPrefix(target, "code-runner/fr-pod1-") {
 			t.Fatalf("unexpected child target %q", target)
 		}
-		body, err := json.Marshal(payload)
-		if err != nil {
-			return "", err
-		}
-		bin := filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), os.Getenv("RUNNER_BIN"))
-		cmd := exec.CommandContext(ctx, bin)
-		cmd.Dir = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"))
-		cmd.Env = append(os.Environ(), "BAZEL_BINDIR=.")
-		cmd.Stdin = bytes.NewReader(body)
-		cmd.Stderr = os.Stderr
-		out, err := cmd.Output()
-		return string(out), err
+		return runQuickJS(ctx, payload)
 	}}
 	cat := &Catalog{Callers: map[string]*CallerPolicy{"factory-r-homelab": {Endpoints: []Endpoint{{Name: "observe", URL: upstream.server.URL, ToolsAllowlist: []string{"alerts", "metrics"}}}}}}
 	if err := cat.Validate(); err != nil {

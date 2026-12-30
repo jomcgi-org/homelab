@@ -61,6 +61,9 @@ type toolTurn struct {
 	urls []string
 	// pdfs are the attached PDFs that pdf_read may read (turnPDFs).
 	pdfs []turnPDF
+	// Only code_run gets the files already fetched for the prompt.
+	textFiles []TurnTextFile
+	images    []TurnImage
 }
 
 type toolTurnKey struct{}
@@ -186,6 +189,9 @@ func (t *turnTools) addWithin(limit time.Duration, name, description string, sch
 // invariant: HOME-2799-8
 func (b *Bridge) turnTools(ctx context.Context) turnTools {
 	turn, _ := ctx.Value(toolTurnKey{}).(toolTurn)
+	textFiles, images := turn.textFiles, turn.images
+	turn.textFiles, turn.images = nil, nil
+	ctx = withToolTurn(ctx, turn)
 	t := turnTools{log: b.Log.With("guild", turn.guildID, "channel", turn.channelID, "message", turn.messageID)}
 	if turn.guildID != "" && len(turn.scope.allowedChannels()) > 0 {
 		b.addMemoryTool(&t, turn)
@@ -210,7 +216,7 @@ func (b *Bridge) turnTools(ctx context.Context) turnTools {
 		addRenderCheckTool(&t, b.Render, maxRenderChecks)
 	}
 	if c := b.Config.OpenRouter; c != nil && c.CodeRun != nil {
-		addCodeRunTool(&t, c.CodeRun, maxTurnCodeRuns)
+		addCodeRunTool(&t, c.CodeRun, maxTurnCodeRuns, textFiles, images)
 	}
 	b.addPeerTools(ctx, &t)
 	b.addAppTools(ctx, &t, turn)

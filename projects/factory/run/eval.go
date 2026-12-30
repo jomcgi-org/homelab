@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/auth"
+	"github.com/jomcgi/homelab/projects/factory/run/evalapi"
 )
 
 // POST /eval runs one script for an allowlisted ServiceAccount in a fork child
@@ -41,10 +43,11 @@ const (
 	// creation to the end of its script.
 	DefaultEvalTimeout = 20 * time.Second
 
-	maxEvalBodyBytes   = 64 << 10
-	maxEvalScriptBytes = 32 << 10
-	maxEvalOutputBytes = 16 << 10
-	maxEvalErrorBytes  = 1 << 10
+	maxEvalBodyBytes       = 1 << 20
+	maxEvalScriptBodyBytes = 64 << 10
+	maxEvalScriptBytes     = 32 << 10
+	maxEvalOutputBytes     = 16 << 10
+	maxEvalErrorBytes      = 1 << 10
 	// evalCreateAttempts bounds the tries to find a free child name.
 	evalCreateAttempts = 3
 	evalRetryAfter     = "5"
@@ -134,10 +137,10 @@ type evalFailure struct {
 }
 
 // evalRun is what the log line and the span of a request say about it. It has
-// no field for the script, its output or the token.
+// no field for the script, its output, the files or the token.
 type evalRun struct {
-	id, subject, scriptHash string
-	scriptBytes             int
+	id, subject, scriptHash           string
+	scriptBytes, fileCount, fileBytes int
 }
 
 // ServeHTTP checks the caller before it reads the body, and the body before it
@@ -171,13 +174,11 @@ func (h *EvalHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.refuse(w, start, run, evalForbidden, http.StatusForbidden, "forbidden")
 		return
 	}
-	script, err := decodeEvalScript(http.MaxBytesReader(w, r.Body, maxEvalBodyBytes))
+	script, err := decodeEvalScript(http.MaxBytesReader(w, r.Body, maxEvalBodyBytes), &run)
 	if err != nil {
 		h.refuse(w, start, run, evalInvalid, http.StatusBadRequest, err.Error())
 		return
 	}
-	sum := sha256.Sum256([]byte(script))
-	run.scriptBytes, run.scriptHash = len(script), hex.EncodeToString(sum[:])
 
 	select {
 	case h.slots <- struct{}{}:
@@ -191,23 +192,28 @@ func (h *EvalHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.eval(w, r, start, run, script)
 }
 
-// decodeEvalScript reads the one field of a request. Its errors are fixed
-// texts, because an error of the decoder can quote the body.
-func decodeEvalScript(body io.Reader) (string, error) {
-	dec := json.NewDecoder(body)
-	dec.DisallowUnknownFields()
-	var in struct {
-		Script string `json:"script"`
-	}
-	if err := dec.Decode(&in); err != nil {
+// decodeEvalScript returns fixed errors because the decoder can quote the body.
+// Hash only the original script, before adding any private data.
+func decodeEvalScript(body io.Reader, run *evalRun) (string, error) {
+	data, err := io.ReadAll(body)
+	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			return "", errors.New("request body exceeds 64 KiB")
+			return "", errors.New("request body exceeds 1 MiB")
 		}
-		return "", errors.New("request body must be a JSON object with only a script string")
+		return "", errors.New("could not read request body")
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var in struct {
+		Script string          `json:"script"`
+		Files  json.RawMessage `json:"files"`
+	}
+	if err := dec.Decode(&in); err != nil {
+		return "", errors.New("expected a script string and optional files array")
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return "", errors.New("request body must be one JSON object of at most 64 KiB")
+		return "", errors.New("request body must be one JSON object")
 	}
 	if strings.TrimSpace(in.Script) == "" {
 		return "", errors.New("script is required")
@@ -215,7 +221,88 @@ func decodeEvalScript(body io.Reader) (string, error) {
 	if len(in.Script) > maxEvalScriptBytes {
 		return "", errors.New("script exceeds 32 KiB")
 	}
-	return in.Script, nil
+	if in.Files == nil && len(data) > maxEvalScriptBodyBytes {
+		return "", errors.New("request body exceeds 64 KiB")
+	}
+	sum := sha256.Sum256([]byte(in.Script))
+	run.scriptBytes, run.scriptHash = len(in.Script), hex.EncodeToString(sum[:])
+	if in.Files == nil {
+		return in.Script, nil
+	}
+	files, err := decodeEvalFiles(in.Files)
+	if err != nil {
+		return "", err
+	}
+	run.fileCount = len(files)
+	for _, file := range files {
+		run.fileBytes += file.Bytes
+	}
+
+	// Only the JSON encoder writes file data into the source. It escapes line
+	// separators too. The descriptor defaults to non-writable and non-configurable.
+	raw, err := json.Marshal(files)
+	if err != nil {
+		return "", errors.New("cannot encode files")
+	}
+	return `Object.defineProperty(globalThis, "ATTACHMENTS", {value: Object.freeze(` + string(raw) +
+		`.map(({media_type: mediaType, ...file}) => Object.freeze({...file, mediaType})))});
+` + in.Script, nil
+}
+
+// Decode one file at a time so an array of tiny objects cannot allocate an
+// unbounded slice. The limits match the bridge's per-turn download limits.
+func decodeEvalFiles(raw []byte) ([]evalapi.File, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+		return nil, errors.New("files must be an array")
+	}
+	files := make([]evalapi.File, 0, 8)
+	var texts, images, textBytes, imageBytes int
+	for dec.More() {
+		if len(files) == 8 {
+			return nil, errors.New("too many files")
+		}
+		// A name from Discord has at most 80 runes and a trailing ellipsis.
+		f := evalapi.File{Bytes: -1}
+		if err := dec.Decode(&f); err != nil || f.Name == "" || len(f.Name) > 324 ||
+			f.MediaType == "" || len(f.MediaType) > 128 || f.Bytes < 0 {
+			return nil, errors.New("invalid file")
+		}
+		if strings.HasPrefix(f.MediaType, "image/") {
+			images++
+			if images > 4 || f.Text != nil || f.Bytes == 0 || f.Bytes > 3_750_000 ||
+				f.Width < 0 || f.Height < 0 || (f.Width == 0) != (f.Height == 0) {
+				return nil, errors.New("invalid image metadata")
+			}
+			imageBytes += f.Bytes
+			if imageBytes > 5_000_000 {
+				return nil, errors.New("images exceed turn limit")
+			}
+			if f.Base64 != "" {
+				if f.Bytes > evalapi.MaxImageBytes || len(f.Base64) != base64.StdEncoding.EncodedLen(f.Bytes) {
+					return nil, errors.New("invalid image size")
+				}
+				data, err := base64.StdEncoding.Strict().DecodeString(f.Base64)
+				if err != nil || len(data) != f.Bytes {
+					return nil, errors.New("invalid image data")
+				}
+			}
+		} else {
+			texts++
+			if texts > 4 || f.Text == nil || len(*f.Text) != f.Bytes || f.Bytes > 32<<10 ||
+				f.Base64 != "" || f.Width != 0 || f.Height != 0 {
+				return nil, errors.New("invalid text file")
+			}
+			textBytes += f.Bytes
+			if textBytes > 64<<10 {
+				return nil, errors.New("text files exceed turn limit")
+			}
+		}
+		files = append(files, f)
+	}
+	// The outer decoder has already checked the whole JSON value.
+	return files, nil
 }
 
 // eval runs the script in a child of its own. The child never starts without
@@ -226,6 +313,8 @@ func (h *EvalHandler) eval(w http.ResponseWriter, r *http.Request, start time.Ti
 		attribute.String("run.id", run.id),
 		attribute.String("caller.subject", run.subject),
 		attribute.Int("script.bytes", run.scriptBytes),
+		attribute.Int("files.count", run.fileCount),
+		attribute.Int("files.bytes", run.fileBytes),
 		attribute.String("script.sha256", run.scriptHash),
 	))
 	defer span.End()
@@ -271,7 +360,11 @@ func (h *EvalHandler) eval(w http.ResponseWriter, r *http.Request, start time.Ti
 		var re *RouterError
 		switch {
 		case errors.As(err, &re) && re.Kind == "script_error":
-			message, _ := boundEvalText(re.Message, maxEvalErrorBytes)
+			// A parser diagnostic or a thrown error can quote a file.
+			message := "Script execution failed."
+			if run.fileCount == 0 {
+				message, _ = boundEvalText(re.Message, maxEvalErrorBytes)
+			}
 			finish(evalScriptError, http.StatusOK, evalFailure{RunID: run.id, Error: message})
 		case errors.As(err, &re) && re.Kind == "timeout":
 			finish(evalTimeout, http.StatusOK, evalFailure{RunID: run.id, Error: "Script execution timed out."})
@@ -364,6 +457,8 @@ func (h *EvalHandler) record(start time.Time, run evalRun, outcome string) {
 		"run_id", run.id,
 		"subject", run.subject,
 		"script_bytes", run.scriptBytes,
+		"file_count", run.fileCount,
+		"file_bytes", run.fileBytes,
 		"script_sha256", run.scriptHash,
 		"duration_ms", took.Milliseconds(),
 		"outcome", outcome,

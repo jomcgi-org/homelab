@@ -3,6 +3,7 @@ package run
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -30,6 +31,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/broker/auth"
 	"github.com/jomcgi/homelab/projects/factory/run/ateapi"
+	"github.com/jomcgi/homelab/projects/factory/run/evalapi"
 )
 
 const (
@@ -511,5 +513,141 @@ func TestNewEvalHandlerRefusesAnOpenConfiguration(t *testing.T) {
 		if _, err := NewEvalHandler(cfg); err == nil {
 			t.Errorf("%s: no error", name)
 		}
+	}
+}
+
+func evalFilesBody(t *testing.T, script string, files []evalapi.File) string {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"script": script, "files": files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+// invariant: HOME-928-2
+func TestEvalAttachmentsAreFrozenDataInQuickJS(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	before := otel.GetTracerProvider()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)))
+	t.Cleanup(func() { otel.SetTracerProvider(before) })
+
+	f := newEval(t, nil)
+	f.router.fn = func(ctx context.Context, _ string, p RunPayload) (string, error) {
+		return runQuickJS(ctx, p)
+	}
+	hostile := "private-name\"'}]);print('oops');//`${print(1)}\u2028\u2029</script>"
+	csv, doc := "private-text,2\n"+hostile, `{"total":42}`
+	files := []evalapi.File{
+		{Name: hostile, MediaType: "text/csv", Text: &csv, Bytes: len(csv), Truncated: true},
+		{Name: "data.json", MediaType: "application/json", Text: &doc, Bytes: len(doc)},
+		{Name: "photo.png", MediaType: "image/png", Width: 2, Height: 3, Bytes: 3, Base64: "YWJj"},
+		{Name: "large.jpg", MediaType: "image/jpeg", Width: 7, Height: 8, Bytes: 90000},
+	}
+	const script = `
+const files = globalThis.ATTACHMENTS;
+const [csv, doc, photo, large] = files;
+const d = Object.getOwnPropertyDescriptor(globalThis, "ATTACHMENTS");
+print(Object.isFrozen(files), files.every(Object.isFrozen), d.writable, d.configurable);
+print(JSON.parse(doc.text).total, csv.mediaType, csv.truncated, photo.width, photo.height, large.bytes, typeof large.base64);
+print([csv.name, csv.text, photo.base64]);`
+	rec := f.send(evalRequest(evalToken, evalFilesBody(t, script, files)))
+	var result evalResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != 200 {
+		t.Fatalf("eval: %d %s", rec.Code, rec.Body)
+	}
+	lines := strings.Split(strings.TrimSpace(result.Output), "\n")
+	if len(lines) != 3 || lines[0] != "true true false false" || lines[1] != "42 text/csv true 2 3 90000 undefined" {
+		t.Fatalf("unexpected output: %q", result.Output)
+	}
+	var values []string
+	if err := json.Unmarshal([]byte(lines[2]), &values); err != nil || !slices.Equal(values, []string{hostile, csv, "YWJj"}) {
+		t.Errorf("attachment data changed: %v %q", err, values)
+	}
+	p := f.router.payload[0]
+	if len(p.Endpoints) != 0 || strings.ContainsAny(p.Script, "\u2028\u2029") || strings.Contains(p.Script, "</script>") {
+		t.Error("expected escaped JSON and no endpoints")
+	}
+	f.router.fn = func(context.Context, string, RunPayload) (string, error) {
+		return "", &RouterError{Kind: "script_error", Message: hostile + csv + "YWJj"}
+	}
+	failed := f.send(evalRequest(evalToken, evalFilesBody(t, script, files)))
+	seen := f.log.String() + failed.Body.String()
+	for _, span := range recorder.Ended() {
+		for _, a := range span.Attributes() {
+			seen += " " + string(a.Key) + "=" + a.Value.Emit()
+		}
+	}
+	for _, private := range []string{"private-name", "private-text", "YWJj", "photo.png"} {
+		if strings.Contains(seen, private) {
+			t.Errorf("attachment leaked in telemetry or error: %q", private)
+		}
+	}
+	for _, want := range []string{`"file_count":4`, `"file_bytes":`, "files.count=4", "files.bytes=", "Script execution failed."} {
+		if !strings.Contains(seen, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}
+
+func TestEvalRejectsInvalidFilesBeforeCreatingAChild(t *testing.T) {
+	text := func(n int) evalapi.File {
+		value := strings.Repeat("x", n)
+		return evalapi.File{Name: "SECRET", MediaType: "text/plain", Bytes: n, Text: &value}
+	}
+	image := evalapi.File{Name: "SECRET", MediaType: "image/png", Bytes: 3, Base64: "YWJj"}
+	body := func(files ...evalapi.File) string { return evalFilesBody(t, "1", files) }
+	const prefix = `{"script":"1","files":`
+	for name, bad := range map[string]string{
+		"object":           prefix + `{}}`,
+		"null":             prefix + `null}`,
+		"unknown field":    prefix + `[{"name":"x","media_type":"text/plain","bytes":0,"text":"","SECRET":1}]}`,
+		"missing bytes":    prefix + `[{"name":"SECRET","media_type":"text/plain","text":""}]}`,
+		"mismatch":         prefix + `[{"name":"SECRET","media_type":"text/plain","bytes":0,"text":"abc"}]}`,
+		"nine files":       body(text(0), text(0), text(0), text(0), image, image, image, image, image),
+		"five texts":       body(text(1), text(1), text(1), text(1), text(1)),
+		"five images":      body(image, image, image, image, image),
+		"long text":        body(text(32<<10 + 1)),
+		"text total":       body(text(32<<10), text(32<<10), text(1)),
+		"image total":      body(evalapi.File{Name: "SECRET", MediaType: "image/png", Bytes: 3_000_000}, evalapi.File{Name: "y", MediaType: "image/png", Bytes: 3_000_000}),
+		"both":             prefix + `[{"name":"SECRET","media_type":"image/png","bytes":3,"base64":"YWJj","text":"abc"}]}`,
+		"base64":           prefix + `[{"name":"SECRET","media_type":"image/png","bytes":3,"base64":"****"}]}`,
+		"image size":       prefix + `[{"name":"SECRET","media_type":"image/png","bytes":2,"base64":"YWJj"}]}`,
+		"large image data": body(evalapi.File{Name: "SECRET", MediaType: "image/png", Bytes: 65537, Base64: base64.StdEncoding.EncodeToString(make([]byte, 65537))}),
+		"negative width":   prefix + `[{"name":"SECRET","media_type":"image/png","bytes":3,"width":-1,"height":2}]}`,
+		"script":           evalFilesBody(t, strings.Repeat("a", maxEvalScriptBytes+1), []evalapi.File{image}),
+		"body":             body(image) + strings.Repeat(" ", maxEvalBodyBytes),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newEval(t, nil)
+			rec := f.send(evalRequest(evalToken, bad))
+			if rec.Code != 400 || len(f.control.order()) != 0 || strings.Contains(rec.Body.String()+f.log.String(), "SECRET") {
+				t.Errorf("status %d, body %s, calls %v", rec.Code, rec.Body, f.control.order())
+			}
+		})
+	}
+}
+
+// The router encodes the script as JSON a second time. Exercise the largest
+// escape expansion, including the script, file names and four inline images.
+func TestEvalFullTurnFitsChildRequest(t *testing.T) {
+	text := strings.Repeat("<", 32<<10)
+	empty := ""
+	file := evalapi.File{Name: strings.Repeat("&", 324), MediaType: "text/plain", Text: &text, Bytes: len(text)}
+	small := file
+	small.Text, small.Bytes = &empty, 0
+	image := evalapi.File{Name: file.Name, MediaType: "image/png", Bytes: evalapi.MaxImageBytes, Base64: base64.StdEncoding.EncodeToString(make([]byte, evalapi.MaxImageBytes))}
+	const printCount = "print(ATTACHMENTS.length); //"
+	body := evalFilesBody(t, printCount+strings.Repeat(">", maxEvalScriptBytes-len(printCount)), []evalapi.File{file, file, small, small, image, image, image, image})
+	f := newEval(t, nil)
+	if rec := f.send(evalRequest(evalToken, body)); rec.Code != 200 {
+		t.Fatalf("full turn (%d bytes): %d %s", len(body), rec.Code, rec.Body)
+	}
+	wire, err := json.Marshal(f.router.payload[0])
+	if err != nil || len(wire) > 1<<20 {
+		t.Fatalf("child request: %d bytes, %v", len(wire), err)
+	}
+	if output, err := runQuickJS(t.Context(), f.router.payload[0]); err != nil || output != "8\n" {
+		t.Errorf("full turn in QuickJS: %q, %v", output, err)
 	}
 }

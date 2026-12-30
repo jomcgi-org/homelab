@@ -314,13 +314,14 @@ func (u *openRouterUsage) known() bool {
 // the model's answer. A failure holds an HTTP status or a reason code, and no
 // text of the response.
 func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, error) {
-	// The images are for this turn only: no tool gets them.
+	// The prompt gets its images here. Only code_run captures attachments from toolTurn.
 	images := turnImages(ctx)
 	ctx = withTurnImages(ctx, nil)
 	var tools turnTools
 	if a.Tools != nil {
 		tools = a.Tools.turnTools(ctx)
 	}
+	ctx = withToolTurn(ctx, toolTurn{})
 	timeout := a.Timeout
 	if timeout <= 0 {
 		timeout = openRouterTimeout

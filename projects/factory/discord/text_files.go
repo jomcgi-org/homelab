@@ -40,6 +40,7 @@ var textExtensions = map[string]bool{
 // TurnTextFile is one attached text file, or its start, in a turn's prompt.
 type TurnTextFile struct {
 	Filename  string `json:"filename"`
+	MediaType string `json:"-"`
 	Content   string `json:"content"`
 	Truncated bool   `json:"truncated"`
 }
@@ -102,7 +103,8 @@ func (f *ImageFetcher) FetchTextFiles(ctx context.Context, as []Attachment) (fil
 			continue
 		}
 		total += len(content)
-		files = append(files, TurnTextFile{Filename: name, Content: content, Truncated: truncated})
+		mediaType, _, _ := mime.ParseMediaType(a.ContentType)
+		files = append(files, TurnTextFile{Filename: name, MediaType: mediaType, Content: content, Truncated: truncated})
 	}
 	return files, missed
 }
