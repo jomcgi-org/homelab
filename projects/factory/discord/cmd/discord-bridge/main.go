@@ -316,6 +316,7 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 		// The history and reminder tools of OpenRouter turns.
 		bridge.HistoryReader, bridge.Reminders = archiveStore, archiveStore
 		bridge.Stats = archiveStore // server_activity and bosun_usage (HOME-2808).
+		bridge.Notes = archiveStore // note_set, note_get, note_list and note_delete.
 	}
 	if err := wireApps(log, bridge, archiveStore); err != nil {
 		return err

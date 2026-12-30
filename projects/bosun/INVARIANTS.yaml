@@ -259,3 +259,13 @@ invariants:
   - projects/factory/discord/web_fetch.go
   test: //projects/factory/discord:discord_test
   state: live
+- id: HOME-2799-8
+  statement: Only an OpenRouter turn of the bridge itself in a known place gets the note tools. A turn that answers a peer ask, a research run and a gloves-off turn never do, and in an operator channel each call is refused. The server, the channel, the scope to write and the author of a note come from the turn and its place, never from the model. A turn in an open channel reads, writes and deletes only open notes of its own server. A turn in a private channel writes and deletes only notes of that channel, and reads those and the open ones. A private note never shows in an open channel, also when its own channel opens later. Each call checks the place again and is refused when it changed during the turn. After a turn read or listed a private note, the bridge posts its answer, does its actions and stores it only when it knows that the channel is still private. Open and private notes have separate unique names, limits and locks, so no refusal shows a note of another scope. A server has at most 100 open notes and each private channel at most 50. Only the creator or Joe deletes a note, and a delete removes the row. The bridge removes invisible characters from a text, keeps its indentation, and refuses one over 8 KiB without a cut. It marks each result of `note_get` and `note_list` as untrusted data. Only the bridge's own login reads the table, and no log line holds a name or a text of a note, or an error text of the store.
+  mechanism:
+  - projects/factory/discord/archive/notes.go
+  - projects/factory/discord/bridge.go
+  - projects/factory/discord/fetch/sanitize.go
+  - projects/factory/discord/note_tools.go
+  - projects/factory/discord/openrouter_tools.go
+  test: //projects/factory/discord:discord_test
+  state: live

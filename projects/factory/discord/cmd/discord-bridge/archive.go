@@ -269,6 +269,38 @@ func (l *lazyStore) MarkAppDeleted(ctx context.Context, guildID, routeID string)
 	return s.MarkAppDeleted(ctx, guildID, routeID)
 }
 
+func (l *lazyStore) SetNote(ctx context.Context, n archive.NoteRecord, maxNotes int) (archive.NoteRecord, bool, error) {
+	s, err := l.store()
+	if err != nil {
+		return archive.NoteRecord{}, false, err
+	}
+	return s.SetNote(ctx, n, maxNotes)
+}
+
+func (l *lazyStore) GetNote(ctx context.Context, guildID, channelID string, private bool, name, scope string) (archive.NoteRecord, error) {
+	s, err := l.store()
+	if err != nil {
+		return archive.NoteRecord{}, err
+	}
+	return s.GetNote(ctx, guildID, channelID, private, name, scope)
+}
+
+func (l *lazyStore) ListNotes(ctx context.Context, guildID, channelID string, private bool) ([]archive.NoteSummary, error) {
+	s, err := l.store()
+	if err != nil {
+		return nil, err
+	}
+	return s.ListNotes(ctx, guildID, channelID, private)
+}
+
+func (l *lazyStore) DeleteNote(ctx context.Context, guildID, channelID string, private bool, name, actorID string, operator bool) (archive.NoteRecord, error) {
+	s, err := l.store()
+	if err != nil {
+		return archive.NoteRecord{}, err
+	}
+	return s.DeleteNote(ctx, guildID, channelID, private, name, actorID, operator)
+}
+
 // newArchive builds the verbatim message archive (HOME-909), or returns nil
 // when ARCHIVE_DATABASE_URL_FILE is not set. The file is a mounted Secret
 // key that factory-db-setup fills; runArchive waits for it.
@@ -310,8 +342,8 @@ func connectArchive(ctx context.Context) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Live events, the backfill, turn usage, history reads, reminders and apps share
-	// the factory_discord_archive role, which allows at most 4 connections
+	// Live events, the backfill, turn usage, history reads, reminders, apps and notes
+	// share the factory_discord_archive role, which allows at most 4 connections
 	// (projects/factory/db/resources/cluster.yaml).
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(4)
