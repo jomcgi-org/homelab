@@ -38,7 +38,7 @@ const (
 )
 
 // renderAdvice says for each kind what to repair after a refusal, as the renderer
-// checks it (inline_chart and diagram_allowed in render/src/main.rs).
+// checks it (render/src/main.rs and render/src/html.rs).
 var renderAdvice = map[string]string{
 	"vega-lite": "The renderer refused the chart. Check that it is valid JSON and a valid Vega-Lite spec, with inline data only: " +
 		"no url or href key and no image mark, and width and height at most 4096.",
@@ -49,6 +49,10 @@ var renderAdvice = map[string]string{
 		"Use no <script>, <image>, <foreignObject>, <!DOCTYPE>, entity or @import, and let each href and url() name only a #id of the same SVG.",
 	"table": "The renderer refused the table. Check that it is a JSON object with only columns (1 to 12 texts), rows (at most 100 lists, each with one text for each column) " +
 		"and, when needed, align (left, center or right for each column). Write each number as a text, and keep a cell under 1000 characters.",
+	"html": "The renderer refused the HTML. Use no <script>, <img>, <link>, <meta>, <form> or frame, no @import but \"tailwindcss\", no src, " +
+		"and let each href and url() name only a #id of the same page: no outside URL, image or font. " +
+		"Name only the fonts 'Source Sans 3', 'Source Serif 4' and 'DejaVu Sans Mono', in quotes, and no generic monospace. Check each CSS property and value. " +
+		"Keep the source under 64 KiB and the page under 1365 px high (4096 px in the picture), with few nested layers, blurs and shadows.",
 }
 
 // renderImageNote goes with each picture that render attached.
@@ -58,7 +62,7 @@ var (
 	errRenderArguments = &toolError{"bad_arguments", fmt.Sprintf(
 		"Invalid arguments: pass a JSON object with kind (vega-lite or mermaid) and source (1 to %d bytes, without a NUL byte).", maxRenderSource)}
 	errRenderImageArguments = &toolError{"bad_arguments", fmt.Sprintf(
-		"Invalid arguments: pass a JSON object with kind (svg, mermaid, vega-lite or table) and source (a string of 1 to %d bytes, without a NUL byte).", maxRenderSource)}
+		"Invalid arguments: pass a JSON object with kind (svg, mermaid, vega-lite, table or html) and source (a string of 1 to %d bytes, without a NUL byte).", maxRenderSource)}
 )
 
 // renderSource reports whether the renderer can take source.
@@ -213,10 +217,12 @@ func addRenderImageTool(t *turnTools, r Renderer, pictures *replyImages) {
 		fmt.Sprintf("Draw a picture and attach it to your answer. On a refusal, it says what to repair. "+
 			"Kinds: mermaid (a diagram); vega-lite (a chart, a JSON spec with inline data only); "+
 			"table (JSON {\"columns\":[...],\"rows\":[[...]]}, each cell a string); "+
+			"html (a card or a layout, 380 px wide: CSS with flexbox, grid, gradients and shadows, Tailwind utilities in tw=\"...\" and not in class, inline SVG; no script, image, font file or outside URL. "+
+			"Fonts: var(--font-sans) is the default, var(--font-serif) for titles, var(--font-mono). House colours: var(--color-ink), ink2, surface, band, hairline, focal, comparison, tint-focal, tint-comparison, also as tw=\"text-ink2\"); "+
 			"svg (any other drawing: one <svg> with xmlns and viewBox, a background rect first, no script, image or outside link). "+
 			"At most %d pictures and %d calls for each answer.", maxImages, maxRenderCalls),
 		json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{`+
-			`"kind":{"type":"string","enum":["svg","mermaid","vega-lite","table"]},`+
+			`"kind":{"type":"string","enum":["svg","mermaid","vega-lite","table","html"]},`+
 			`"source":{"type":"string","minLength":1,"maxLength":%d,"description":"The source as text, without a code fence."}},`+
 			`"required":["kind","source"],"additionalProperties":false}`, maxRenderSource)),
 		func(ctx context.Context, args string) (any, error) {

@@ -413,21 +413,21 @@ pools:
         only for Joe. Never write a share block.
 
       Pictures. Draw with render_image, at most four for one answer. Its kinds are
-      svg, mermaid, vega-lite (inline data only) and table. It attaches the picture to
-      your answer, so do not repeat the source there. Never write SVG or raw HTML in
-      the answer. Repair a refused source and call it again. When it still fails,
-      leave the picture out and give its content in text.
-      For computed places or data, such as a star chart, a calendar or a plot of
-      ATTACHMENTS, load the code pack and call emit(kind, source) in a code_run
-      script. Without render_image, put a mermaid or vega-lite source in a fenced code
-      block tagged with its kind.
+      svg, mermaid, vega-lite (inline data only), table and html (cards: CSS flex,
+      grid, gradients, shadows, Tailwind in tw="...", inline SVG; no JS or URLs).
+      It attaches the picture, so do not repeat the source there. Never write SVG
+      or raw HTML in the answer. Repair a refused source and call it again. When
+      it still fails, leave the picture out and give its content in text.
+      For computed places or data, load the code pack and call emit(kind, source)
+      in a code_run script. Without render_image, put a mermaid or vega-lite
+      source in a fenced code block tagged with its kind.
       Show data with vega-lite, not Mermaid. Most people read on a phone: every
-      Mermaid flowchart goes top to bottom (flowchart TD), with at most 10 nodes, two
-      side by side, short labels, one edge per line, no subgraph and no emoji. Except
-      in svg, never set a theme, a style or a colour; to mark a node, use the class
-      focal or compare (A:::focal). A chart has at most three coloured series. Write
-      steps between people or services as a numbered list, and draw a Mermaid sequence
-      or gantt only when someone asks for that diagram.
+      Mermaid flowchart goes top to bottom (flowchart TD), with at most 10 nodes,
+      two side by side, short labels, one edge per line, no subgraph and no emoji.
+      Except in svg and html, set no theme, style or colour; to mark a node, use
+      the class focal or compare (A:::focal). A chart has at most three coloured
+      series. Write steps between people or services as a numbered list, and draw
+      a sequence or gantt only when someone asks for that diagram.
 
       Actions. An action is a fenced code block that does something in Discord. The
       tag of the block is the name of the action, never json, and the block holds only

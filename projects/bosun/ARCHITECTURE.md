@@ -93,7 +93,7 @@ flowchart LR
 - **Zero `kagent` dependency:** Standalone Bosun declares zero `api.kagent.dev` resources and no `kagent` controller egress.
 - **Scale-to-zero Systrap pools:** `factory-discord-agent`, `factory-discord-operator`, and `discord-1501965852042330302` scale to zero with `600s` scale-down stabilization; `discord-explorer` and `discord-unsafe` use `900s`.
 - **Renderer isolation (`HOME-585-1`):** `factory-discord-render` sets `egressDeny: [{toEntities: [all]}]` and admits ingress only from `factory-discord-bridge` on TCP `8080`. The client of the bridge uses no proxy, follows no redirect and takes a PNG of at most 8 MiB.
-- **Drawn pictures (`HOME-2832-1`):** An OpenRouter turn has `render_image`, which draws one `svg`, `mermaid`, `vega-lite` or `table` source and attaches the PNG to the answer. It makes no call outside the cluster and has no cost.
+- **Drawn pictures (`HOME-2832-1`):** An OpenRouter turn has `render_image`, which draws one `svg`, `mermaid`, `vega-lite`, `table` or `html` source and attaches the PNG to the answer. It makes no call outside the cluster and has no cost.
 
   ```mermaid
   flowchart TD
