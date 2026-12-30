@@ -1,7 +1,8 @@
 # invariant: PLAT-6
-# Factory v2 scale-to-zero Systrap worker pool for wakeable reviewers (RFC 2
-# section 4.1, HOME-2784). It is a pilot beside the KVM fork pool reviewer-v2: no
-# turn runs here until a caller names a reviewer-v2-systrap template. Runs the
+# Factory v2 Systrap worker pool for wakeable reviewers (RFC 2 section 4.1,
+# HOME-2784, and REV-6 in docs/rfc-005-fast-event-driven-pr-review.md). It runs
+# beside the KVM fork pool reviewer-v2: no turn runs here until a caller names a
+# reviewer-v2-systrap template or v2.review.residentEnabled is on. Runs the
 # upstream v1.1.0 worker image against gvisor-default, because a fork child
 # cannot suspend and resume.
 apiVersion: v1
@@ -53,8 +54,9 @@ spec:
             - port: "8443"
               protocol: TCP
 ---
-# Initial replicas is 1 so Kubernetes HPAScaleToZero scales the pool down to 0
-# (ScaledToZero=True) and wakes it 0 -> 2 on factory_worker_pool_workers_wanted.
+# The HPA keeps one warm worker, so that a review does not wait for a node, and it
+# adds up to three on factory_worker_pool_workers_wanted. Two reviews run at a time,
+# and a reviewer in its grace window also holds a worker.
 # egress-scan/deploy/application.yaml ignores /spec/replicas for this pool.
 apiVersion: ate.dev/v1
 kind: WorkerPool
@@ -99,8 +101,8 @@ spec:
     apiVersion: ate.dev/v1
     kind: WorkerPool
     name: reviewer-v2-systrap
-  minReplicas: 0
-  maxReplicas: 2
+  minReplicas: 1
+  maxReplicas: 4
   metrics:
     - type: External
       external:

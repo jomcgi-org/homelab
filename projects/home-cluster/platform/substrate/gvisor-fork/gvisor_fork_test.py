@@ -920,22 +920,22 @@ def test_pilot_systrap_pool_scales_to_zero_on_workers_wanted() -> None:
 
 
 @pytest.mark.parametrize(
-    ("pool_name", "max_replicas"),
+    ("pool_name", "min_replicas", "max_replicas"),
     [
-        ("planner-v2", 2),
-        ("intsec-v2", 2),
-        ("fable-v2", 1),
-        ("arbiter-v2", 1),
-        ("memory-audit-v2", 1),
-        ("storyboard-agent-v2", 1),
-        ("coder-v2-systrap", 3),
-        ("reviewer-v2-systrap", 2),
-        ("orchestrator-v2", 2),
-        ("evaluator-v2", 1),
+        ("planner-v2", 0, 2),
+        ("intsec-v2", 0, 2),
+        ("fable-v2", 0, 1),
+        ("arbiter-v2", 0, 1),
+        ("memory-audit-v2", 0, 1),
+        ("storyboard-agent-v2", 0, 1),
+        ("coder-v2-systrap", 0, 3),
+        ("reviewer-v2-systrap", 1, 4),  # REV-6: one warm worker
+        ("orchestrator-v2", 0, 2),
+        ("evaluator-v2", 0, 1),
     ],
 )
-def test_v2_scheduled_systrap_pools_scale_to_zero_on_workers_wanted(
-    pool_name: str, max_replicas: int
+def test_v2_systrap_pools_scale_on_workers_wanted(
+    pool_name: str, min_replicas: int, max_replicas: int
 ) -> None:
     docs = _docs()
     ns = f"substrate-{pool_name}"
@@ -963,7 +963,7 @@ def test_v2_scheduled_systrap_pools_scale_to_zero_on_workers_wanted(
         "kind": "WorkerPool",
         "name": pool_name,
     }
-    assert spec["minReplicas"] == 0
+    assert spec["minReplicas"] == min_replicas
     assert spec["maxReplicas"] == max_replicas
     assert spec["behavior"]["scaleDown"]["stabilizationWindowSeconds"] == 600
     (metric,) = spec["metrics"]
