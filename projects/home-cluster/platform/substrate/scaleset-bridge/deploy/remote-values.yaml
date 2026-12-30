@@ -6,9 +6,10 @@
 # runner and pool settings that the pod shares. It mounts no GitHub App Secret.
 remote:
   enabled: true
-  # Unique in the atespace: each controller deletes the actors with its prefix
-  # that it does not know.
-  actorPrefix: dev-bazel-
+  # Unique in the atespace and disjoint from the retired bazel-remote prefix
+  # (dev-bazel-) so the two servers never delete each other's sessions while
+  # the old Application awaits manual deletion (Prune=false,Delete=false).
+  actorPrefix: sess-bazel-
   # Sessions that hold a worker of the shared 7-pod pool. Suspended sessions hold none.
   max: 3
   # RBAC for pods/portforward names the pod (kube-access/resources/sessions.yaml).

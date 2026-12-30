@@ -173,7 +173,7 @@ def test_sessions_share_the_release_without_its_github_secret() -> None:
     assert remote == {
         "remote": {
             "enabled": True,
-            "actorPrefix": "dev-bazel-",
+            "actorPrefix": "sess-bazel-",
             "max": 3,
             "statefulSet": True,
             "host": "127.0.0.1",
@@ -206,7 +206,7 @@ def test_sessions_share_the_release_without_its_github_secret() -> None:
     ]
     assert prefixes == [
         "gh-bazel-",
-        "dev-bazel-",
+        "sess-bazel-",
         "bazel-tag-refresh-",
         "factory-bazel-",
     ]
