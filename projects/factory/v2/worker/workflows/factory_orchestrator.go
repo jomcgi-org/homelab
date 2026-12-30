@@ -746,7 +746,7 @@ func (f *factoryRun) turn(fingerprint string) error {
 	if err != nil {
 		return err
 	}
-	ref.TurnID, ref.ManifestSHA256 = commit.TurnID, commit.ManifestSHA256
+	ref.TurnID, ref.Request, ref.ManifestSHA256 = commit.TurnID, commit.Request, commit.ManifestSHA256
 	var intents author.ReadFactoryIntentsResult
 	if err := f.do(f.apply.ReadFactoryIntents, ref, &intents); err != nil {
 		if kind, text := author.Refusal(err); kind != "" {

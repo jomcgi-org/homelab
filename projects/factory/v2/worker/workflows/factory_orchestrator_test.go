@@ -817,6 +817,31 @@ func TestFactoryTriagesFeatureRequests(t *testing.T) {
 	}
 }
 
+// The next request to the same resident actor must use its own snapshot.
+func TestFactoryTriagesRevisionOnNextTurn(t *testing.T) {
+	p := newPortfolioWorld(t)
+	req := p.fileRequests(1)[0]
+	p.brain = func(turn int, prompt string) string {
+		switch turn {
+		case 1:
+			p.tracker.Edit(req.ID, func(i *featuretest.Issue) { i.Description = "Revised during triage" })
+			return triageIntent(req.Key(), author.RequestAdmit)
+		case 2:
+			got := p.tracker.Get(req.ID)
+			if got.Column != featuretest.Backlog || len(got.Comments) != 0 || !strings.Contains(prompt, "> Revised during triage") {
+				p.broken("the next turn did not get the pending revision: %+v", got)
+			}
+			return triageIntent(req.Key(), author.RequestDecline)
+		}
+		return ""
+	}
+	p.play(t, 90*time.Minute, nil)
+	got := p.tracker.Get(req.ID)
+	if p.turns != 2 || got.Column != featuretest.Canceled || !slices.Equal(got.Comments, []string{"<!-- bosun-fr-status: declined -->\nr"}) {
+		t.Fatalf("%d turns, request = %+v", p.turns, got)
+	}
+}
+
 // An ordinary Backlog issue starts no turn, and a request waits for the heartbeat.
 func TestFactoryIgnoresOrdinaryBacklog(t *testing.T) {
 	p := newPortfolioWorld(t)

@@ -119,6 +119,7 @@ type PeerLister interface {
 // FactoryTurnRef names a committed turn of the factory orchestrator.
 type FactoryTurnRef struct {
 	TurnID         string `json:"turn_id"`
+	Request        int    `json:"request,omitempty"` // selects the snapshot of a resident actor
 	ManifestSHA256 string `json:"manifest_sha256"`
 }
 
@@ -492,13 +493,14 @@ type StagePortfolioResult struct {
 }
 
 type portfolioIssue struct {
-	Key         string   `json:"key"`
-	Title       string   `json:"title"`
-	Priority    string   `json:"priority,omitempty"`
-	Areas       []string `json:"areas,omitempty"`
-	SubIssues   int      `json:"sub_issues,omitempty"`
-	Wait        string   `json:"wait,omitempty"` // why the factory does not start it now
-	Description string   `json:"-"`
+	Key           string   `json:"key"`
+	Title         string   `json:"title"`
+	Priority      string   `json:"priority,omitempty"`
+	Areas         []string `json:"areas,omitempty"`
+	SubIssues     int      `json:"sub_issues,omitempty"`
+	Wait          string   `json:"wait,omitempty"` // why the factory does not start it now
+	Description   string   `json:"-"`
+	RequestSHA256 string   `json:"request_sha256,omitempty"` // the request text in the prompt
 }
 
 type portfolioEnvelope struct {
@@ -889,7 +891,7 @@ func (p *portfolio) fingerprint(busy []AreaPeer) (string, error) {
 		doc.Held = append(doc.Held, i.Key)
 	}
 	for _, i := range p.FeatureRequests {
-		doc.Requests = append(doc.Requests, i.Key)
+		doc.Requests = append(doc.Requests, i.Key+":"+i.RequestSHA256)
 	}
 	doc.Busy = slices.Clone(busy)
 	doc.Escalations, doc.PerfAsk, doc.Pending = slices.Clone(p.Escalations), p.PerfAsk, p.state.Metrics.PendingRequests

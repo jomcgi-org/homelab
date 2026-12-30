@@ -46,8 +46,28 @@ func (p *portfolioWorld) request(label int64, edit func(*featuretest.Issue)) *fe
 	return p.tracker.Add(issue)
 }
 
+func (p *portfolioWorld) stageRequests(turn string, admitted int) (author.PortfolioMetrics, string) {
+	p.t.Helper()
+	res, err := p.StagePortfolio(p.t.Context(), author.PortfolioInput{
+		TurnID: turn, Binding: "homelab", Project: "HOME", Repository: "o/r", BaseRef: "main", AdmittedToday: admitted,
+	})
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return res.State.Metrics, string(p.artifacts.Inputs[turn+"/prompt.md"])
+}
+
+func (p *portfolioWorld) commitTriage(intent string) author.FactoryTurnRef {
+	p.t.Helper()
+	p.turns++
+	ref := author.FactoryTurnRef{TurnID: fmt.Sprintf("triage-%d", p.turns)}
+	p.stageRequests(ref.TurnID, 0)
+	ref.ManifestSHA256 = p.artifacts.Commit(ref.TurnID, author.FactoryOrchestratorRole, factoryDocument(intent))
+	return ref
+}
+
 func (p *portfolioWorld) triage(key, intent string, edit func(*author.TriageFeatureRequestInput)) (author.TriageFeatureRequestResult, error) {
-	in := author.TriageFeatureRequestInput{Turn: p.commitFactory(intent), Project: "HOME", IssueKey: key, RequestKey: "k-" + key}
+	in := author.TriageFeatureRequestInput{Turn: p.commitTriage(intent), Project: "HOME", IssueKey: key, RequestKey: "k-" + key}
 	if edit != nil {
 		edit(&in)
 	}
@@ -130,17 +150,7 @@ func TestPortfolioShowsOnlyPendingFeatureRequests(t *testing.T) {
 	} {
 		p.request(label, func(i *featuretest.Issue) { i.Title = "Hidden " + name; edit(i) })
 	}
-	stage := func(turn string, admitted int) (author.PortfolioMetrics, string) {
-		t.Helper()
-		res, err := p.StagePortfolio(t.Context(), author.PortfolioInput{
-			TurnID: turn, Binding: "homelab", Project: "HOME", Repository: "o/r", BaseRef: "main", AdmittedToday: admitted,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return res.State.Metrics, string(p.artifacts.Inputs[turn+"/prompt.md"])
-	}
-	m, prompt := stage("one", 1)
+	m, prompt := p.stageRequests("one", 1)
 	if m.PendingRequests != 1 || m.Todo != 1 || m.Ready != 1 {
 		t.Fatalf("metrics = %+v", m)
 	}
@@ -161,9 +171,74 @@ func TestPortfolioShowsOnlyPendingFeatureRequests(t *testing.T) {
 	for range 11 {
 		p.request(label, nil)
 	}
-	m, prompt = stage("two", 2)
+	m, prompt = p.stageRequests("two", 2)
 	if m.PendingRequests != 12 || strings.Count(prompt, "> pls make page fast") != 10 || !strings.Contains(prompt, "can still admit 0 of them today") {
 		t.Fatalf("metrics = %+v", m)
+	}
+}
+
+// The requester can revise the issue after the model reads the snapshot.
+func TestTriageRefusesRevisedRequest(t *testing.T) {
+	for _, decision := range []string{author.RequestAdmit, author.RequestEscalate, author.RequestDecline} {
+		for field, edit := range map[string]func(*featuretest.Issue){
+			"title":       func(i *featuretest.Issue) { i.Title = "New title" },
+			"description": func(i *featuretest.Issue) { i.Description = "New description" },
+		} {
+			t.Run(decision+"/"+field, func(t *testing.T) {
+				p := newPortfolio(t)
+				req := p.request(p.tracker.AddLabel("bosun-fr"), nil)
+				intent := requestIntent(req.Key(), decision, nil)
+				before := p.tracker.Writes()
+				_, err := p.triage(req.Key(), intent, func(in *author.TriageFeatureRequestInput) {
+					p.tracker.Edit(req.ID, edit)
+					// A staging retry must keep the text of the original prompt.
+					p.stageRequests(in.Turn.TurnID, 0)
+				})
+				refused(t, err, author.RefusedIntent)
+				if got := p.tracker.Get(req.ID); p.tracker.Writes() != before || got.Column != featuretest.Backlog || len(got.Comments) != 0 {
+					t.Fatalf("stale %s changed the request: %+v", decision, got)
+				}
+				if _, err := p.triage(req.Key(), intent, nil); err != nil {
+					t.Fatalf("triage of the revised request: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestTriageRequiresRequestInSnapshot(t *testing.T) {
+	p := newPortfolio(t)
+	label := p.tracker.AddLabel("bosun-fr")
+	for range 10 {
+		p.request(label, nil)
+	}
+	hidden := p.request(label, nil)
+	before := p.tracker.Writes()
+	_, err := p.triage(hidden.Key(), requestIntent(hidden.Key(), author.RequestAdmit, nil), nil)
+	refused(t, err, author.RefusedIntent)
+	if p.tracker.Writes() != before {
+		t.Fatal("triaged a request beyond the snapshot limit")
+	}
+}
+
+func TestTriageRequiresSavedRequestDigest(t *testing.T) {
+	p := newPortfolio(t)
+	req := p.request(p.tracker.AddLabel("bosun-fr"), nil)
+	in := author.TriageFeatureRequestInput{
+		Turn: p.commitFactory(requestIntent(req.Key(), author.RequestAdmit, nil)), Project: "HOME", IssueKey: req.Key(), RequestKey: "k",
+	}
+	before := p.tracker.Writes()
+	for _, raw := range []string{
+		"", "{", fmt.Sprintf(`{"schema":"portfolio_snapshot_v1","feature_requests":[{"key":%q}]}`, req.Key()),
+	} {
+		if raw != "" {
+			p.artifacts.Blobs[in.Turn.TurnID+"/portfolio.json"] = []byte(raw)
+		}
+		_, err := p.TriageFeatureRequest(t.Context(), in)
+		refused(t, err, author.RefusedIntent)
+	}
+	if p.tracker.Writes() != before {
+		t.Fatal("triaged a request without a saved digest")
 	}
 }
 
@@ -172,7 +247,7 @@ func TestAdmitFeatureRequest(t *testing.T) {
 	label := p.tracker.AddLabel("bosun-fr")
 	request := p.request(label, nil)
 	in := author.TriageFeatureRequestInput{
-		Turn: p.commitFactory(requestIntent(request.Key(), author.RequestAdmit, nil)), Project: "HOME", IssueKey: request.Key(), RequestKey: "k", AdmittedToday: 1,
+		Turn: p.commitTriage(requestIntent(request.Key(), author.RequestAdmit, nil)), Project: "HOME", IssueKey: request.Key(), RequestKey: "k", AdmittedToday: 1,
 	}
 	writes := 0
 	for attempt := range 2 { // the second one is a retry after a lost reply
@@ -279,7 +354,7 @@ func TestEscalateFeatureRequest(t *testing.T) {
 	label := p.tracker.AddLabel("bosun-fr")
 	request := p.request(label, nil)
 	in := author.TriageFeatureRequestInput{
-		Turn: p.commitFactory(requestIntent(request.Key(), author.RequestEscalate, nil)), Project: "HOME", IssueKey: request.Key(), RequestKey: "k",
+		Turn: p.commitTriage(requestIntent(request.Key(), author.RequestEscalate, nil)), Project: "HOME", IssueKey: request.Key(), RequestKey: "k",
 	}
 	for attempt := range 2 {
 		if res, err := p.TriageFeatureRequest(t.Context(), in); err != nil || res.Admitted {
@@ -307,7 +382,7 @@ func TestDeclineFeatureRequest(t *testing.T) {
 	label := p.tracker.AddLabel("bosun-fr")
 	request := p.request(label, nil)
 	in := author.TriageFeatureRequestInput{
-		Turn: p.commitFactory(requestIntent(request.Key(), author.RequestDecline, nil)), Project: "HOME", IssueKey: request.Key(), RequestKey: "k",
+		Turn: p.commitTriage(requestIntent(request.Key(), author.RequestDecline, nil)), Project: "HOME", IssueKey: request.Key(), RequestKey: "k",
 	}
 	for attempt := range 2 {
 		if res, err := p.TriageFeatureRequest(t.Context(), in); err != nil || res.Admitted {
@@ -336,9 +411,11 @@ func TestTriageRefusesWhatIsNoRequest(t *testing.T) {
 		for _, decision := range []string{author.RequestAdmit, author.RequestEscalate, author.RequestDecline} {
 			t.Run(name+"/"+decision, func(t *testing.T) {
 				p := newPortfolio(t)
-				request := p.request(p.tracker.AddLabel("bosun-fr"), edit)
+				request := p.request(p.tracker.AddLabel("bosun-fr"), nil)
 				before := p.tracker.Writes()
-				_, err := p.triage(request.Key(), requestIntent(request.Key(), decision, nil), nil)
+				_, err := p.triage(request.Key(), requestIntent(request.Key(), decision, nil), func(*author.TriageFeatureRequestInput) {
+					p.tracker.Edit(request.ID, edit)
+				})
 				refused(t, err, author.RefusedIntent)
 				if p.tracker.Writes() != before {
 					t.Fatal("the tracker changed")
@@ -379,7 +456,7 @@ func TestTriageFinishesAfterAFailedMove(t *testing.T) {
 	t.Cleanup(proxy.Close)
 	p.Tracker = &author.ItsaplanClient{BaseURL: proxy.URL, APIKey: "key"}
 	in := author.TriageFeatureRequestInput{
-		Turn: p.commitFactory(requestIntent(request.Key(), author.RequestAdmit, nil)), Project: "HOME", IssueKey: request.Key(), RequestKey: "k",
+		Turn: p.commitTriage(requestIntent(request.Key(), author.RequestAdmit, nil)), Project: "HOME", IssueKey: request.Key(), RequestKey: "k",
 	}
 	if _, err := p.TriageFeatureRequest(t.Context(), in); err == nil || p.tracker.Get(request.ID).Column != featuretest.Backlog {
 		t.Fatalf("error = %v", err)
@@ -467,7 +544,7 @@ func TestEscalateFinishesAfterAFailedMove(t *testing.T) {
 	t.Cleanup(proxy.Close)
 	p.Tracker = &author.ItsaplanClient{BaseURL: proxy.URL, APIKey: "key"}
 	in := author.TriageFeatureRequestInput{
-		Turn: p.commitFactory(requestIntent(request.Key(), author.RequestEscalate, nil)), Project: "HOME", IssueKey: request.Key(), RequestKey: "k",
+		Turn: p.commitTriage(requestIntent(request.Key(), author.RequestEscalate, nil)), Project: "HOME", IssueKey: request.Key(), RequestKey: "k",
 	}
 	for _, step := range []string{"move", "read of the comments"} {
 		_, err := p.TriageFeatureRequest(t.Context(), in)
