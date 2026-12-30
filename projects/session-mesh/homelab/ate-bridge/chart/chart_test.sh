@@ -17,7 +17,7 @@ for required in \
 	'\"live-apps\":\"coder\"' \
 	'\"bosun-apps\":\"bosun_app\"' \
 	'\"t3-operator\":\"t3_operator\"' \
-	'--template-map={\"bosun_app\":{\"atespace\":\"bosun-apps\",\"name\":\"bosun-app-r1\"},\"coder\":{\"atespace\":\"live-apps\",\"name\":\"live-app-r4\"}}' \
+	'--template-map={\"bosun_app\":{\"atespace\":\"bosun-apps\",\"name\":\"bosun-app-r2\"},\"coder\":{\"atespace\":\"live-apps\",\"name\":\"live-app-r5\"}}' \
 	'"--metrics-listen=:9090"' \
 	'containerPort: 9090' \
 	'targetPort: metrics' \

@@ -89,7 +89,7 @@ sequenceDiagram
 
 | | Live app | Bosun app |
 | --- | --- | --- |
-| Template | `live-apps/live-app-r4` | [`bosun-apps/bosun-app-r1`](../home-cluster/platform/substrate/gvisor-fork/factory-v2-provision/bosun-app.yaml) |
+| Template | `live-apps/live-app-r5` | [`bosun-apps/bosun-app-r2`](../home-cluster/platform/substrate/gvisor-fork/factory-v2-provision/bosun-app.yaml) |
 | Pool | [`live-app`](deploy/application.yaml) | [`bosun-apps`](deploy/bosun-apps.yaml) |
 | Mesh zone | `coder` | `bosun_app` |
 | Who opens it | `human_operator` | The groups on its route, for example `discord-<server-id>` |

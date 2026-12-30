@@ -440,7 +440,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="live-apps",
-        name="live-app-r4",
+        name="live-app-r5",
         workload="live-apps",
         filename="live-app",
         fork=False,
@@ -465,7 +465,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="bosun-apps",
-        name="bosun-app-r1",
+        name="bosun-app-r2",
         workload="bosun-apps",
         filename="bosun-app",
         fork=False,
@@ -487,6 +487,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
             ("LIVE_APP_ALLOW_ALL_ADMIN", "false"),
             ("LIVE_APP_ADMIN_GROUPS", "authentik Admins,mesh-zone:bosun_bridge"),
             ("LIVE_APP_ALLOW_MEMBER_LLM", "false"),
+            ("LIVE_APP_EGRESS_AUTH_PLACEHOLDER", "true"),
         ),
     ),
     TemplateSpec(
@@ -624,6 +625,8 @@ RETIRED_TEMPLATES: tuple[tuple[str, str], ...] = (
     ("live-apps", "live-app-r1"),
     ("live-apps", "live-app-r2"),
     ("live-apps", "live-app-r3"),
+    ("live-apps", "live-app-r4"),
+    ("bosun-apps", "bosun-app-r1"),
 )
 
 # Only the warm KVM pools must have ACTIVE workers before provisioning;

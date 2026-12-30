@@ -82,10 +82,10 @@ serviceCallers:
 templateMap:
   coder:
     atespace: live-apps
-    name: live-app-r4
+    name: live-app-r5
   bosun_app:
     atespace: bosun-apps
-    name: bosun-app-r1
+    name: bosun-app-r2
 # The egress policy (protojson ateapi.EgressPolicy) that EnsureActor and Wake
 # give a live-app actor before it runs. The gateway writes each actor JWT, so
 # the actor holds no credential. ate-bridge expands each .svc hostname with the

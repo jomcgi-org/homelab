@@ -82,14 +82,14 @@ _T3_OPERATOR_SEED_IMAGE = (
 )
 _LIVE_APP_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/live-app:"
-    "2026.12.27.21.21.34-5cb4aedce"
-    "@sha256:6106ec2c94e6b90b93dd2642d3e66ad2f9c31f1af87a6b9dc418fdfccbec7d93"
+    "2026.12.30.19.19.49-3ddb83fa3"
+    "@sha256:7c30e15fe9dee6ba4900dd125c31b6d194172b64785484f92d0e9c7ff76e4e76"
 )
 _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-44"
+_PROVISION_JOB = "factory-v2-fork-provision-45"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -424,7 +424,7 @@ def test_t3_operator_template_uses_the_seed_with_working_tools() -> None:
 def test_live_app_template_runs_the_server_behind_the_mesh() -> None:
     t = yaml.safe_load((_HERE / "live-app.yaml").read_text())
     assert t == json.loads((_HERE / "live-app.json").read_text())
-    assert t["metadata"] == {"atespace": "live-apps", "name": "live-app-r4"}
+    assert t["metadata"] == {"atespace": "live-apps", "name": "live-app-r5"}
     assert t["workerSelector"] == {
         "matchLabels": {
             "ate.dev/worker-pool-name": "live-apps",
@@ -447,6 +447,7 @@ def test_live_app_template_runs_the_server_behind_the_mesh() -> None:
         "LIVE_APP_ALLOW_ALL_ADMIN": "true",
         "LIVE_APP_LLM_URL": "http://roam-broker.roam-broker.svc.${CLUSTER_DOMAIN}:8081/api/v1/v1/messages",
         "LIVE_APP_MESH_URL": "http://session-mesh-session-mesh.session-mesh.svc.${CLUSTER_DOMAIN}:4000/mcp",
+        "LIVE_APP_STATE_URL": "http://live-app-state.live-apps.svc.${CLUSTER_DOMAIN}:8080/v1/state",
         "LIVE_APP_EGRESS_AUTH_PLACEHOLDER": "true",
         "NODE_EXTRA_CA_CERTS": "/etc/substrate/ca/egress-mitm.crt",
     }
@@ -473,8 +474,8 @@ def test_bosun_app_template_is_the_live_app_without_urls_or_open_admin() -> None
     t = yaml.safe_load((_HERE / "bosun-app.yaml").read_text())
     assert t == json.loads((_HERE / "bosun-app.json").read_text())
     env = {e["name"]: e["value"] for e in t["containers"][0]["env"]}
-    # The actor has no egress, so it gets no LLM, no mesh and no credential
-    # placeholder. A member of the Discord server is not an admin.
+    # The actor reaches only live-app-state for its own state, so it gets no
+    # LLM or mesh URL. A member of the Discord server is not an admin.
     assert env == {
         "LIVE_APP_PORT": "80",
         "LIVE_APP_DIR": "/data/app",
@@ -483,11 +484,13 @@ def test_bosun_app_template_is_the_live_app_without_urls_or_open_admin() -> None
         "LIVE_APP_ALLOW_ALL_ADMIN": "false",
         "LIVE_APP_ADMIN_GROUPS": "authentik Admins,mesh-zone:bosun_bridge",
         "LIVE_APP_ALLOW_MEMBER_LLM": "false",
+        "LIVE_APP_STATE_URL": "http://live-app-state.live-apps.svc.${CLUSTER_DOMAIN}:8080/v1/state",
+        "LIVE_APP_EGRESS_AUTH_PLACEHOLDER": "true",
         "NODE_EXTRA_CA_CERTS": "/etc/substrate/ca/egress-mitm.crt",
     }
     # All other parts are the ones of the live app: image, command, probe, limits.
     live = yaml.safe_load((_HERE / "live-app.yaml").read_text())
-    live["metadata"] = {"atespace": "bosun-apps", "name": "bosun-app-r1"}
+    live["metadata"] = {"atespace": "bosun-apps", "name": "bosun-app-r2"}
     live["workerSelector"]["matchLabels"] = {
         "ate.dev/worker-pool-name": "bosun-apps",
         "ate.dev/worker-pool-namespace": "bosun-apps",
@@ -696,10 +699,10 @@ def test_server_template_checks_catch_edits_and_keep_the_cli_checks() -> None:
     assert [s.name for s in mod.TEMPLATES if s.expected_cli is None] == [
         "evaluator-v2-r6",
         "replay-evaluator-v2-r2",
-        "live-app-r4",
-        "bosun-app-r1",
+        "live-app-r5",
+        "bosun-app-r2",
     ]
-    spec = next(s for s in mod.TEMPLATES if s.name == "live-app-r4")
+    spec = next(s for s in mod.TEMPLATES if s.name == "live-app-r5")
     text = (_HERE / "live-app.yaml").read_text()
     assert mod.template_checks(spec, text) == []
     for old, new in (
@@ -718,7 +721,7 @@ def test_server_template_checks_catch_edits_and_keep_the_cli_checks() -> None:
         assert old in text
         assert mod.template_checks(spec, text.replace(old, new, 1)), new
     # The checks of a Bosun app keep each member from the admin role.
-    bosun = next(s for s in mod.TEMPLATES if s.name == "bosun-app-r1")
+    bosun = next(s for s in mod.TEMPLATES if s.name == "bosun-app-r2")
     text = (_HERE / "bosun-app.yaml").read_text()
     assert mod.template_checks(bosun, text) == []
     for old, new in (
@@ -1290,10 +1293,12 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
         env_vals = {e["name"]: e["value"] for e in created["containers"][0]["env"]}
         assert not [v for v in env_vals.values() if "${CLUSTER_DOMAIN}" in v]
         if spec.atespace == "bosun-apps":
-            assert not [n for n in env_vals if n.endswith("_URL")]
+            assert [n for n in env_vals if n.endswith("_URL")] == ["LIVE_APP_STATE_URL"]
+            assert f".{mod.CLUSTER_DOMAIN}:8080/" in env_vals["LIVE_APP_STATE_URL"]
             continue
         if spec.filename == "live-app":
             assert f".{mod.CLUSTER_DOMAIN}:8081/" in env_vals["LIVE_APP_LLM_URL"]
+            assert f".{mod.CLUSTER_DOMAIN}:8080/" in env_vals["LIVE_APP_STATE_URL"]
             continue
         assert env_vals["FACTORY_ARTIFACTS_URL"].endswith(f".{mod.CLUSTER_DOMAIN}:8080")
     # Only the two coder KVM seeds need to reach ACTOR_STATE_RUNNING.
