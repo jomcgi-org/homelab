@@ -292,44 +292,6 @@ subjects:
   - kind: ServiceAccount
     name: {{ $name }}
     namespace: {{ $ns }}
-{{- $reviewBrokerBindings := include "factory.reviewBrokerBindings" . | fromJsonArray }}
-{{- range concat $bindings $reviewBrokerBindings }}
-{{- $review := has . $reviewBrokerBindings }}
----
-# The binding's git token Secret. RBAC cannot narrow create by name; the
-# broker only updates a github-git it labelled itself.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: {{ $name }}
-  namespace: {{ .namespace }}
-  labels:
-    {{- include "factory.labels" $ | nindent 4 }}
-rules:
-  - apiGroups: [""]
-    resources: [secrets]
-    verbs: [create]
-  - apiGroups: [""]
-    resources: [secrets]
-    resourceNames: [github-git]
-    verbs: [get, update]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: {{ $name }}
-  namespace: {{ .namespace }}
-  labels:
-    {{- include "factory.labels" $ | nindent 4 }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: {{ $name }}
-subjects:
-  - kind: ServiceAccount
-    name: {{ ternary "factory-review-broker" $name $review }}
-    namespace: {{ ternary "factory-review-broker" $ns $review }}
-{{- end }}
 ---
 apiVersion: v1
 kind: Service

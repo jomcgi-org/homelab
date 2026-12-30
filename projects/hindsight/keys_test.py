@@ -24,7 +24,6 @@ AGENT_TOKEN = ("factory-r-homelab", "hindsight-mcp")
 CONSUMERS = [
     AGENT_TOKEN,
     ("factory-r-homelab", "hindsight-recall"),
-    ("factory", "hindsight-connector"),
     ("factory-memory-audit", "hindsight-auditor"),
     ("factory-r-homelab-review", "hindsight-recall"),
 ]
@@ -129,7 +128,8 @@ def test_init_fills_both_keys_once_and_never_rotates(keys, capsys):
     data = api.secrets[KEYS]["data"]
     assert decode(data["tenant-api-key"]) == "a" * 64
     assert decode(data["mcp-token"]) == "b" * 64
-    assert decode(data["retain-token"]) == "c" * 64
+    assert "retain-token" not in data
+    assert decode(data["recall-token"]) == "c" * 64
     assert api.writes == [KEYS]
     assert api.secrets[AGENT_TOKEN]["data"] == {}
 
@@ -140,7 +140,7 @@ def test_init_fills_both_keys_once_and_never_rotates(keys, capsys):
     api.writes.clear()
     script.main("agents")
     assert api.writes == []
-    assert script.secrets.token_hex.call_count == 5
+    assert script.secrets.token_hex.call_count == 4
     output = capsys.readouterr().out
     assert "a" * 64 not in output and "b" * 64 not in output
     assert api.permissions == {
@@ -148,13 +148,23 @@ def test_init_fills_both_keys_once_and_never_rotates(keys, capsys):
     }
 
 
+def test_upgrade_removes_only_the_old_connector_token(keys):
+    script, api = keys
+    script.main("agents")
+    current = copy.deepcopy(api.secrets)
+    api.secrets[KEYS]["data"]["retain-token"] = script.b64("retired")
+    api.writes.clear()
+    script.main("init")
+    script.main("agents")
+    assert api.secrets == current
+    assert api.writes == [KEYS]
+
+
 def test_agents_get_only_the_mcp_token(keys):
     script, api = keys
     script.main("agents")
     shared = api.secrets[AGENT_TOKEN]["data"]
-    assert api.secrets[("factory", "hindsight-connector")]["data"] == {
-        "token": api.secrets[KEYS]["data"]["retain-token"]
-    }
+    assert ("factory", "hindsight-connector") not in api.secrets
     assert shared == {"token": api.secrets[KEYS]["data"]["mcp-token"]}
     assert shared["token"] != api.secrets[KEYS]["data"]["tenant-api-key"]
 
@@ -179,7 +189,7 @@ def test_agents_repair_a_stale_copy(keys):
     assert api.secrets[AGENT_TOKEN]["data"] == {
         "token": api.secrets[KEYS]["data"]["mcp-token"]
     }
-    assert script.secrets.token_hex.call_count == 5
+    assert script.secrets.token_hex.call_count == 4
 
 
 def test_a_failed_request_prints_no_response_body(script, monkeypatch):
@@ -205,6 +215,8 @@ def test_agent_token_is_injectable_and_never_in_the_pod_as_the_tenant_key():
     ]
     (container,) = deployment["spec"]["template"]["spec"]["containers"]
     env = {e["name"]: e.get("value", e.get("valueFrom")) for e in container["env"]}
+    assert "CONNECTOR_RETAIN_TOKEN" not in env
+    assert "HINDSIGHT_API_HTTP_EXTENSION" not in env
     ref = lambda name: env[name]["secretKeyRef"]  # noqa: E731
     assert ref("HINDSIGHT_API_TENANT_API_KEY") == {
         "name": "hindsight-keys",
@@ -246,7 +258,6 @@ def test_network_policies_allow_only_the_known_peers(rendered):
     clients = [
         # Agents' MCP calls come through the egress gateway.
         {NAMESPACE: "ate-system", "app": "atenet-egress"},
-        {NAMESPACE: "factory", NAME: "factory-connector"},
         # HOME-183: the bank-template Job.
         {NAMESPACE: "hindsight", NAME: "hindsight-bank-template"},
     ]
@@ -907,12 +918,12 @@ def test_a_removed_field_gets_a_new_key_and_no_other_changes(keys, monkeypatch):
     script.main("agents")
     want = copy.deepcopy(api.secrets)
     api.writes.clear()
-    del api.secrets[KEYS]["data"]["retain-token"]
+    del api.secrets[KEYS]["data"]["mcp-token"]
     monkeypatch.setattr(script.secrets, "token_hex", lambda _: "f" * 64)
     script.main("init")
     script.main("agents")
-    consumer = ("factory", "hindsight-connector")
+    consumer = AGENT_TOKEN
     assert api.writes == [KEYS, consumer]
-    want[KEYS]["data"]["retain-token"] = script.b64("f" * 64)
+    want[KEYS]["data"]["mcp-token"] = script.b64("f" * 64)
     want[consumer]["data"] = {"token": script.b64("f" * 64)}
     assert api.secrets == want

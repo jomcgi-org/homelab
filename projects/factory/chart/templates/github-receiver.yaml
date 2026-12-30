@@ -71,8 +71,8 @@ spec:
       {{- end }}
       initContainers:
         {{- /* It applies the SQL files of connector/migrations. If one fails, the
-        old pods still take deliveries. Only this container holds the login of the
-        database owner. */}}
+        old pods still take deliveries. Only this container can assume the
+        database owner role. */}}
         - name: migrate
           image: {{ $image | quote }}
           args: [--migrate]

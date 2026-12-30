@@ -3,19 +3,15 @@
 ## Git credentials
 
 Both brokers check the mounted App ID against the configured ID before minting.
-The author broker rotates the coder's repository token in its binding namespace.
-The review broker rotates the reviewer's and planner's read-only git credentials.
-These Secret writes use the same binding list as the admission policy. RBAC can
-restrict updates by Secret name, but a create permission covers the resource
-type. Admission checks the broker identity, target namespace, Secret name and
-type on writes. [Admission policy](../chart/templates/broker-admission.yaml)
+The author broker serves `author-apply` through `/github/connector-token`.
+The review broker serves `review-apply` through `/github/reviewer-token`.
+Both mint tokens on demand. Neither writes a Git token to a Secret.
+The [admission policy](../chart/templates/broker-admission.yaml) permits only
+the author broker to update its Codex grant.
 
-The reviewer dispatcher obtains its installation token through
-`/github/reviewer-token`. PR comment operations use `/github/reviewer-comments`
-so the comment credential stays inside the review broker. Deploy values enable
-`commentContentsWrite` for resolving threads. The reviewer and planner actors
-receive only the git credential. [Review broker](../chart/templates/review-broker.yaml)
-and [deployment values](../deploy/values.yaml)
+PR comment operations use `/github/reviewer-comments` so the comment
+credential stays inside the review broker. The [deployment values](../deploy/values.yaml)
+enable `commentContentsWrite` to resolve threads.
 
 `POST /github/reviewer-review-comments` writes findings on lines of the diff.
 It has the same caller check, repository bindings and comment token. The

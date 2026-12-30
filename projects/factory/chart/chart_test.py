@@ -91,7 +91,11 @@ def test_deploy_renders_zero_kagent_or_v1_runtime_resources() -> None:
         )
         assert doc["metadata"].get("namespace") != "kagent", doc["metadata"]
         if doc["kind"] == "Namespace":
-            assert doc["metadata"]["name"] != "kagent"
+            assert doc["metadata"]["name"] not in {
+                "kagent",
+                "factory-r-homelab-planner",
+            }
+        assert doc["metadata"].get("namespace") != "factory-r-homelab-planner"
         if doc["kind"] == "Deployment":
             assert doc["metadata"]["name"] not in {
                 "factory-connector",
@@ -261,7 +265,7 @@ def test_github_receiver_migrates_its_database_first() -> None:
         c["name"]: [e["valueFrom"] for e in c["env"] if "valueFrom" in e]
         for c in (migrate, receiver)
     }
-    # The container that takes webhooks never holds the login of the owner.
+    # Only the migrator can assume the owner role.
     assert logins == {
         "migrate": [
             {"secretKeyRef": {"name": "factory-connector-db", "key": "DATABASE_URL"}}

@@ -9,7 +9,7 @@ import (
 
 // Run brings the database up to the schema of this program: it applies each
 // missing migration, and grants the factory_sql logins their read access. The
-// init container of factory-github-receiver calls it with the owner's login,
+// init container of factory-github-receiver assumes the owner role,
 // so each start of a pod also covers a login that CloudNativePG made later.
 //
 // A failed grant is logged and is no error. The receiver does not need it, and

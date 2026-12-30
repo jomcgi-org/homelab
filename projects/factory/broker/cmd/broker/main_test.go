@@ -604,7 +604,8 @@ func TestCommentMinterHoldsOnlyCommentPermissions(t *testing.T) {
 	}
 	if !maps.Equal(d.commentMinter.ConnectorPermissions, map[string]string{"issues": "write", "pull_requests": "write", "contents": "write"}) ||
 		len(d.commentMinter.AgentPermissions) != 0 ||
-		!maps.Equal(d.reviewMinter.AgentPermissions, map[string]string{"contents": "read"}) ||
+		d.reviewMinter.Client != nil || len(d.reviewMinter.AgentPermissions) != 0 ||
+		d.reviewMinter.SecretName != "" ||
 		!maps.Equal(d.reviewMinter.ConnectorPermissions, config.Defaults().GitHubReview.ConnectorPermissions) ||
 		d.reviewMinter.ConnectorPermissions["contents"] != "read" ||
 		!maps.Equal(cfg.GitHubReview.CommentPermissions, map[string]string{"issues": "write", "pull_requests": "write"}) {
@@ -693,6 +694,9 @@ func TestLeaderboardTokenBoundaries(t *testing.T) {
 	d, err := build(context.Background(), cfg, client, quota.NewStore(), metrics.New(), slog.Default())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if d.minter.Client != nil || len(d.minter.AgentPermissions) != 0 || d.minter.SecretName != "" {
+		t.Fatal("the author minter must not provision agent Secrets")
 	}
 	h := d.adminHandler(cfg, http.NotFoundHandler())
 	for _, tc := range []struct {

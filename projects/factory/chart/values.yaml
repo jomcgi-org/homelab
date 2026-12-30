@@ -146,14 +146,11 @@ itsaplan:
     deferredProjects:
       - HOME
     agents:
+      # People still delegate issues to this account. It needs no API key.
       - username: task-agent
         name: Task agent
         triggerOnAssign: true
         triggerOnMention: true
-      - username: homelab-codex
-        name: Homelab Codex
-        triggerOnAssign: false
-        triggerOnMention: false
       - username: factory-coordinator
         name: Factory coordinator
         triggerOnAssign: false

@@ -29,6 +29,10 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-itsaplan-secret-init
+        # Disable retired tracker keys after itsaplan creates the delegate.
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory
+            app.kubernetes.io/name: factory-itsaplan-revoke-keys
         # The broker's turn grants and call costs (factory_v2 database).
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory

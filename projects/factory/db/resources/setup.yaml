@@ -23,14 +23,14 @@ stringData:
 apiVersion: v1
 kind: Secret
 metadata:
-  name: factory-db-connector-login
+  name: factory-db-migrator-login
   namespace: factory-db
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 type: kubernetes.io/basic-auth
 stringData:
-  username: factory_connector
+  username: factory_migrator
 ---
 apiVersion: v1
 kind: Secret
@@ -375,7 +375,7 @@ rules:
     resources: [secrets]
     resourceNames:
       - factory-db-itsaplan-login
-      - factory-db-connector-login
+      - factory-db-migrator-login
       - factory-db-hindsight-login
       - factory-db-discord-hindsight-login
       - factory-db-broker-accounting-login

@@ -1269,19 +1269,20 @@ def test_v2_review_live_cutover_renders_zero_v1_or_kagent_resources() -> None:
         "namespace": "factory-review-broker",
     } in tr_crb["subjects"]
 
-    # factory-review-broker may write its token only into the review namespace.
-    review_broker = {
-        "kind": "ServiceAccount",
-        "name": "factory-review-broker",
-        "namespace": "factory-review-broker",
-    }
-    assert [
-        d["metadata"]["namespace"]
-        for d in docs
-        if d["kind"] == "RoleBinding"
-        and d["metadata"]["name"] == "factory-broker"
-        and review_broker in d["subjects"]
-    ] == ["factory-r-homelab-review"]
+    # Both brokers serve tokens on demand. Neither needs a RoleBinding
+    # in a repository namespace. Only the author broker updates a grant.
+    for kind in ("RoleBinding", "Role"):
+        assert [
+            d["metadata"]["namespace"]
+            for d in docs
+            if d["kind"] == kind and d["metadata"]["name"] == "factory-broker"
+        ] == ["factory"]
+    assert not any(
+        subject.get("name") == "factory-review-broker"
+        for doc in docs
+        if doc["kind"] == "RoleBinding"
+        for subject in doc["subjects"]
+    )
 
     # review-apply retains egress to factory-review-broker and factory-broker.
     ra_cnp = _one(docs, "CiliumNetworkPolicy", "review-apply")

@@ -35,6 +35,7 @@ filegroup(
         "files/itsaplan/deferred.ts",
         "files/itsaplan/factory.ts",
         "files/itsaplan/reader.ts",
+        "files/itsaplan/revoke_keys.sql",
         "files/itsaplan/transaction.ts",
     ],
     visibility = ["//projects/factory:__subpackages__"],

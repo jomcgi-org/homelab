@@ -106,13 +106,27 @@ spec:
         connectionLimit: -1
         passwordSecret:
           name: factory-db-itsaplan-login
+      # The receiver's init container uses SET ROLE on each connection.
+      # The owner keeps the schema and has no password of its own.
       - name: factory_connector
         ensure: present
-        login: true
+        login: false
         inherit: true
         connectionLimit: -1
+        disablePassword: true
+      - name: factory_migrator
+        ensure: present
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        inRoles: [factory_connector]
+        connectionLimit: 8
         passwordSecret:
-          name: factory-db-connector-login
+          name: factory-db-migrator-login
       - name: factory_hindsight
         ensure: present
         login: true
@@ -486,8 +500,7 @@ spec:
         barmanObjectName: factory-db-backups
         serverName: factory-db-v1
 ---
-# The connector's database, created empty now so its Secret and grants exist
-# before it deploys.
+# The receiver writes webhook facts here. The storyboard reads v1 history.
 apiVersion: postgresql.cnpg.io/v1
 kind: Database
 metadata:
@@ -507,6 +520,8 @@ spec:
   # its type to revoke: CNPG ignores a removed entry.
   permissions:
     connect:
+      - name: factory_migrator
+        type: grant
       - name: factory_broker_accounting
         type: revoke
       - name: factory_storyboard

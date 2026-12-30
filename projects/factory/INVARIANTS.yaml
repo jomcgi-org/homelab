@@ -52,7 +52,7 @@ invariants:
   test: //projects/factory/chart:broker_ingress_test
   state: live
 - id: FACT-7
-  statement: The broker writes only its grant Secret and github-git Secrets.
+  statement: The author broker writes only its grant Secret. The review broker writes no Secret.
   mechanism:
   - projects/factory/chart/templates/broker-admission.yaml
   test: //projects/factory/chart:broker_admission_test

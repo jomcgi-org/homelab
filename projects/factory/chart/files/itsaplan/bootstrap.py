@@ -14,7 +14,8 @@ Idempotent; every step reads before it writes:
 4. Each external agent from CONFIG, working in that project. The api returns
    an agent's API key once, at creation or rotation, and this writes it to
    Secret AGENT_SECRET_PREFIX<username>. An agent whose Secret holds no
-   working key gets a new key; an agent is never created twice.
+   working key gets a new key. The delegate task-agent has no Secret. The
+   next sync wave disables its initial key and those of retired agents.
    Verify the coordinator's identity and effective project permissions with
    its own key, granting missing rights through a dedicated team role. A
    readOnly agent gets only the read-only team role in that project, and its
@@ -22,9 +23,7 @@ Idempotent; every step reads before it writes:
    "copyTo" names one more Secret, in another namespace, that gets its key.
 5. Joe's sessions account, invited as a regular member of that project. Its
    password is saved in SESSIONS_SECRET before sign-up and never rotated.
-6. One cron schedule per reviewed planner job (CONFIG plannerSchedules) on the
-   homelab-planner agent. Its prompt only names the job for the connector;
-   a job that leaves CONFIG has its schedule paused, never deleted.
+6. Pause old planner schedules if the account exists. Keep its history.
 
 Uses only the standard library and the pod's service account token.
 """
@@ -757,6 +756,9 @@ def ensure_agents(session, team_id, project_id):
         raise SystemExit("coordinator is not a configured bootstrap agent")
     base = f"/teams/{team_id}/ai-agents"
     existing = {a["username"].lower(): a for a in session.call("GET", base)}
+    # Keep pausing old schedules without creating a planner or rotating its key.
+    if PLANNER_AGENT in existing:
+        ready[PLANNER_AGENT] = existing[PLANNER_AGENT]
     # invariant: HOME-392-1
     if "intsec-sync" in existing and not any(
         a["username"] == "intsec-sync" for a in CONFIG["agents"]
@@ -777,6 +779,11 @@ def ensure_agents(session, team_id, project_id):
             ensure_scoped_role(session, team_id, role_name, ("read",))
     for want in CONFIG["agents"]:
         username = want["username"]
+        delegate = username.lower() == "task-agent"
+        if delegate and (
+            username == coordinator or want.get("readOnly") or want.get("copyTo")
+        ):
+            raise SystemExit("task-agent is a delegate only")
         read_only = want.get("readOnly") is True
         intsec = INTSEC_AGENTS.get(username)
         sync = intsec is not None
@@ -854,6 +861,10 @@ def ensure_agents(session, team_id, project_id):
                     {"projectIds": projects + [project_id]},
                 )
                 print(f"attached agent {username} to the project")
+        if delegate:
+            ready[username] = agent
+            continue
+        if key is None:
             stored = secret_data(k8s("GET", name)).get("apiKey")
             if stored and key_works(stored, agent["userId"] if restricted else None):
                 key = stored

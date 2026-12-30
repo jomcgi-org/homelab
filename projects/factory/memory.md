@@ -129,11 +129,10 @@ REST key of the tenant stays inside Hindsight.
 | `HOMELAB_RECALL_TOKEN` | `recall` | None |
 | `HOMELAB_MCP_TOKEN` | `recall`, and `retain` 10 times in an hour | None |
 | `AUDITOR_TOKEN` | `list_memories` and `invalidate_memory` | None |
-| `CONNECTOR_RETAIN_TOKEN` | `POST /ext/connector/retain` and `GET /ext/connector/audit-counts` | None. The connector left with v1 |
 
 - `retain` over MCP replaces the tags `binding:`, `role:`, `trust:` and
   `source:` of the caller. It writes the name and the role of the token,
-  `trust:agent` and `source:mcp`. The connector route keeps the tags.
+  `trust:agent` and `source:mcp`.
 - The one Hindsight process counts the `retain` calls of an hour, also those
   that fail later. A restart starts a new count.
 - Hindsight wraps recalled text in an untrusted block. It is data, and never an

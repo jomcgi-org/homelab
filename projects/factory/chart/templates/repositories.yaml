@@ -1,7 +1,7 @@
 {{- /*
 Repository binding namespaces (projects/factory/v2-architecture.md):
-Each repository binding owns its kept Namespace (hosting push-guard and broker
-RoleBindings) and its read-only review Namespace. All v1 kagent CRs and Systrap
+Each binding owns its kept Namespace for push-guard and a review Namespace
+for Hindsight and factory-observe. All v1 kagent CRs and Systrap
 WorkerPools are retired; v2 actors run in the dedicated Substrate pools under
 projects/home-cluster/platform/substrate/gvisor-fork/.
 */}}
