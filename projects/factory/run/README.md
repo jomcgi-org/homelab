@@ -59,7 +59,7 @@ factoryRun:
 
 - **Composition:** Flavour endpoints come first, in the listed order. `workers_ai` is on if the caller or one of its flavours sets it. An atespace without a caller entry gets one.
 - **Checks:** The render fails for an unknown flavour, an endpoint without `tools_allowlist`, or a duplicate endpoint or tool name. The caller isolation rules of the chart also apply to flavour endpoints.
-- **Egress for `run`:** The child uses the egress rights of the invoking actor. That actor must have egress to the MCP server, and a flavour does not grant it.
+- **Egress for `run`:** The child uses the egress rights of the invoking actor. That actor must have egress to each MCP server in its catalog, and a flavour does not grant it: the child connects to all of them before it starts the script, so one server without a rule stops each `run`. The chart refuses such an endpoint for the atespaces in `v2.factoryRun.allowedAtespaces`.
 - **Egress for `find_tools` and `call`:** The `factory-run` pod connects itself. Its network policy admits only the servers that [`factory-run.yaml`](../chart/templates/factory-run.yaml) lists. For another server, `find_tools` uses the static `tools`, and `call` fails until that policy has a rule. If `tools` is absent, the chart sets it to the allowlisted names.
 
 A catalog file can also hold `flavors` at the top level and `flavors: [<name>]` in a caller. `factory-run` resolves them at load time. The chart resolves `callerFlavors` itself and writes only callers.

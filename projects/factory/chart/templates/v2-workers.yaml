@@ -18,6 +18,9 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $sm := .Values.v2.sessionMesh | default dict }}
 {{- $re := .Values.v2.remoteExec | default dict }}
 {{- $runRoute := .Values.v2.factoryRun | default dict }}
+{{- $observeHost := printf "factory-observe.%s.svc.%s" .Values.observe.namespace .Values.clusterDomain }}
+{{- $observeURL := printf "http://%s:8080/repository/mcp" $observeHost }}
+{{- $observeAtespaces := list }}
 {{- if $runRoute.enabled }}
 {{- if not .Values.factoryRun.enabled }}
 {{- fail "v2.factoryRun.enabled requires factoryRun.enabled: the turns would get a URL without a server" }}
@@ -32,6 +35,17 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- end }}
 {{- if not (hasKey $callers .) }}
 {{- fail (printf "v2.factoryRun.allowedAtespaces names %q, which has no entry in the factory-run catalog (factoryRun.callers)" .) }}
+{{- end }}
+{{- /* A code-runner child connects to each endpoint of its caller before it starts a script, so one endpoint without an egress rule stops each run. */}}
+{{- $atespace := . }}
+{{- range $ep := (index $callers .).endpoints | default list }}
+{{- if ne $ep.url $observeURL }}
+{{- fail (printf "v2.factoryRun.allowedAtespaces names %q, but its turns have no egress rule for the factory-run endpoint %q (%s)" $atespace $ep.name $ep.url) }}
+{{- end }}
+{{- if not $.Values.observe.enabled }}
+{{- fail (printf "v2.factoryRun.allowedAtespaces names %q, whose factory-run endpoint %q needs observe.enabled" $atespace $ep.name) }}
+{{- end }}
+{{- $observeAtespaces = append $observeAtespaces $atespace }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -104,6 +118,11 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $_ := set $workerCfg "factoryRunActorHost" (printf "%s.%s.svc.%s" (include "factory.factoryRunName" $) $ns $.Values.clusterDomain) }}
 {{- $_ := set $workerCfg "factoryRunAudience" $.Values.factoryRun.audience }}
 {{- $_ := set $workerCfg "factoryRunAtespaces" $runRoute.allowedAtespaces }}
+{{- if $observeAtespaces }}
+{{- $_ := set $workerCfg "factoryObserveActorHost" $observeHost }}
+{{- $_ := set $workerCfg "factoryObserveAudience" $runRoute.observeAudience }}
+{{- $_ := set $workerCfg "factoryObserveAtespaces" ($observeAtespaces | uniq) }}
+{{- end }}
 {{- end }}
 {{- $_ := set $workerCfg "ateEndpoint" $ate.endpoint }}
 {{- $_ := set $workerCfg "ateServerName" $ate.serverName }}

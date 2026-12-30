@@ -185,9 +185,13 @@ replaced the worker reaper of v1.
 
 ## What a turn can use
 
-An actor reaches two hosts: `factory-artifacts` for its inputs and results,
-and `factory-broker` for model calls. The gateway refuses each other host.
-The sections below name the services that a turn does not reach yet.
+Each actor reaches `factory-artifacts` for its inputs and results. Each actor
+except an evaluator also reaches `factory-broker` for model calls. The deploy
+values open more hosts for named atespaces: `session-mesh` (`v2.sessionMesh`),
+the Bazel session server `factory-bazel-remote` (`v2.remoteExec`), and
+`factory-run` and `factory-observe` for the coder (`v2.factoryRun`). The gateway
+refuses each other host. The sections below name the services that a turn does
+not reach yet.
 
 ### Checks in a turn
 
@@ -212,8 +216,9 @@ format stage, the lint stage and the Bazel tests for a coder's change
 
 `factory-observe` and `factory-run` are live and serve MCP tools. The deploy
 values give the turns of the coder atespace `factory-r-homelab` a route to
-`factory-run` (`v2.factoryRun`). An experiment explorer uses the same atespace,
-so it gets the same route. The other routes of the factory turns (HOME-2512)
+`factory-run` and to `/repository/mcp` of `factory-observe` (`v2.factoryRun`).
+Thus `find_tools`, `run` and `call` work with the observe tools. An experiment
+explorer uses the same atespace, so it gets the same routes. The other routes of the factory turns (HOME-2512)
 and of Bosun (HOME-2501) do not exist yet.
 
 ```mermaid
@@ -222,17 +227,25 @@ flowchart LR
   gate -->|"actor JWT, audience factory-run"| run["factory-run"]
   run -->|"one child for each script"| child["code-runner child"]
   child -->|"allowed models"| ai["Workers AI"]
-  child -.->|"no rule in the coder's policy"| obs["factory-observe"]
+  child -->|"POST /repository/mcp"| gate2["atenet-egress"]
+  gate2 -->|"actor JWT of the coder, audience factory-observe-repository"| obs["factory-observe"]
 ```
 
 - **Runner.** `author-runner` puts `FACTORY_RUN_URL` in the assignment and adds
-  the rule for `factory-run` to the actor's egress policy (`HOME-2512-1`).
+  the rules for `factory-run` and `factory-observe` to the actor's egress policy
+  (`HOME-2512-1`).
   `turn-agent` then registers the MCP server in Claude Code or Codex. A seed
   with an older `turn-agent` ignores the URL.
-- **Observe tools (`designed`).** A child inherits only the MCP rules of its
-  caller's egress policy. The coder's policy has no rule for `factory-observe`,
-  so `find_tools` lists `metrics`, `logs` and the other observe tools, but a
-  call to one fails (HOME-2512).
+- **Observe tools.** A child inherits only the MCP rules of its caller's egress
+  policy. It connects to each endpoint in the catalog of its caller before it
+  starts a script, so one endpoint without a rule stops each `run`. The chart
+  refuses to render such an endpoint for a caller in `v2.factoryRun`.
+- **Path limit.** An egress rule names a host and a port, and has no path.
+  `factory-observe` accepts the audience `factory-observe-repository` for
+  `/repository/mcp`, and refuses it on `/mcp`, which has `factory_sql`.
+- **No direct registration.** `turn-agent` does not register `factory-observe`
+  in the CLI. The CLI sees the three fixed tools of `factory-run`, so its prompt
+  cache stays valid when the catalog changes.
 
 The chart admits these callers by the atespace in their actor JWT:
 

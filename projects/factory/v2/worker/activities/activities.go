@@ -61,6 +61,10 @@ const EvaluatorAtespace = "factory-r-homelab-evaluator"
 // DefaultFactoryRunAudience is the actor JWT audience that factory-run verifies.
 const DefaultFactoryRunAudience = "factory-run"
 
+// DefaultFactoryObserveAudience is the actor JWT audience that factory-observe
+// verifies on /repository/mcp.
+const DefaultFactoryObserveAudience = "factory-observe-repository"
+
 // InputRef names one staged input artifact readable by the actor via /v1/inputs/{name}.
 type InputRef struct {
 	Name   string `json:"name"`
@@ -238,7 +242,12 @@ type RunnerActivities struct {
 	FactoryRunActorHost    string
 	FactoryRunAudience     string // empty means DefaultFactoryRunAudience
 	FactoryRunAtespaces    []string
-	HTTPClient             *http.Client
+
+	FactoryObserveActorHost string
+	FactoryObserveAudience  string   // empty means DefaultFactoryObserveAudience
+	FactoryObserveAtespaces []string // each one also needs the factory-run route
+
+	HTTPClient *http.Client
 }
 
 func (a *RunnerActivities) sessionMeshEnabledFor(atespace string) bool {
@@ -287,6 +296,38 @@ func (a *RunnerActivities) factoryRunEnabledFor(atespace string) bool {
 		return false
 	}
 	return slices.Contains(a.FactoryRunAtespaces, sp)
+}
+
+// factoryObserveEnabledFor reports whether the actors of an atespace get a route
+// to factory-observe. They use it through factory-run, so an atespace without
+// that route gets none.
+// invariant: HOME-2512-1
+func (a *RunnerActivities) factoryObserveEnabledFor(atespace string) bool {
+	return strings.TrimSpace(a.FactoryObserveActorHost) != "" && a.factoryRunEnabledFor(atespace) &&
+		slices.Contains(a.FactoryObserveAtespaces, strings.TrimSpace(atespace))
+}
+
+// actorJWTRule opens port 8080 of a Service and replaces Authorization with an
+// actor JWT for the audience.
+func actorJWTRule(host, audience string) *ateapi.EgressRule {
+	return &ateapi.EgressRule{
+		Http: &ateapi.HttpRule{
+			Hostnames: clusterHostnames(strings.TrimSpace(host)),
+			Ports:     &ateapi.Ports{Numbers: []int32{8080}},
+			Effects: &ateapi.HttpRuleEffects{
+				ReplaceHeaders: []*ateapi.CredentialHeader{
+					{
+						Header: "Authorization",
+						Prefix: "Bearer ",
+						ActorJwt: &ateapi.ActorJwtSource{
+							Audiences:         []string{audience},
+							ExpirationSeconds: 900,
+						},
+					},
+				},
+			},
+		},
+	}
 }
 
 type reserveGrantWireRequest struct {
@@ -526,8 +567,9 @@ func (a *RunnerActivities) CreateActor(ctx context.Context, in CreateActorInput)
 
 // CreateActorEgressPolicy creates the actor's Substrate EgressPolicy so
 // atenet-egress permits outbound HTTP calls to factory-artifacts (and, when
-// configured for the atespace, factory-broker, session-mesh and
-// factory-bazel-remote) and injects audience-scoped Actor JWTs.
+// configured for the atespace, factory-broker, session-mesh,
+// factory-bazel-remote, factory-run and factory-observe) and injects
+// audience-scoped Actor JWTs.
 func (a *RunnerActivities) CreateActorEgressPolicy(ctx context.Context, in CreateActorEgressPolicyInput) error {
 	if a.ATEClient == nil {
 		return errors.New("create actor egress policy: ateapi client not configured")
@@ -649,24 +691,14 @@ func (a *RunnerActivities) CreateActorEgressPolicy(ctx context.Context, in Creat
 	}
 
 	if a.factoryRunEnabledFor(in.Atespace) {
-		rules = append(rules, &ateapi.EgressRule{
-			Http: &ateapi.HttpRule{
-				Hostnames: clusterHostnames(strings.TrimSpace(a.FactoryRunActorHost)),
-				Ports:     &ateapi.Ports{Numbers: []int32{8080}},
-				Effects: &ateapi.HttpRuleEffects{
-					ReplaceHeaders: []*ateapi.CredentialHeader{
-						{
-							Header: "Authorization",
-							Prefix: "Bearer ",
-							ActorJwt: &ateapi.ActorJwtSource{
-								Audiences:         []string{cmp.Or(strings.TrimSpace(a.FactoryRunAudience), DefaultFactoryRunAudience)},
-								ExpirationSeconds: 900,
-							},
-						},
-					},
-				},
-			},
-		})
+		rules = append(rules, actorJWTRule(a.FactoryRunActorHost, cmp.Or(strings.TrimSpace(a.FactoryRunAudience), DefaultFactoryRunAudience)))
+	}
+	// A code-runner child of factory-run inherits this rule and connects to
+	// factory-observe before it starts a script. An HttpRule has no path, so
+	// factory-observe itself accepts the audience on /repository/mcp and not on
+	// /mcp.
+	if a.factoryObserveEnabledFor(in.Atespace) {
+		rules = append(rules, actorJWTRule(a.FactoryObserveActorHost, cmp.Or(strings.TrimSpace(a.FactoryObserveAudience), DefaultFactoryObserveAudience)))
 	}
 
 	outCtx := metadata.AppendToOutgoingContext(ctx, ATEPreviewHeader, "true")

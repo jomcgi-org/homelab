@@ -161,6 +161,10 @@ type Config struct {
 	FactoryRunAudience   string   `yaml:"factoryRunAudience"`
 	FactoryRunAtespaces  []string `yaml:"factoryRunAtespaces"`
 
+	FactoryObserveActorHost string   `yaml:"factoryObserveActorHost"`
+	FactoryObserveAudience  string   `yaml:"factoryObserveAudience"`
+	FactoryObserveAtespaces []string `yaml:"factoryObserveAtespaces"`
+
 	ATEEndpoint   string `yaml:"ateEndpoint"`
 	ATEServerName string `yaml:"ateServerName"`
 	ATECAFile     string `yaml:"ateCaFile"`
@@ -323,6 +327,9 @@ func (c *Config) NormalizeAndValidate() error {
 		if strings.TrimSpace(c.FactoryRunActorHost) != "" || len(c.FactoryRunAtespaces) > 0 {
 			return fmt.Errorf("worker config: intsec role %s forbids factoryRun configuration", c.Role)
 		}
+		if c.hasFactoryObserve() {
+			return fmt.Errorf("worker config: intsec role %s forbids factoryObserve configuration", c.Role)
+		}
 		if strings.TrimSpace(c.IntsecBundleBucket) == "" {
 			c.IntsecBundleBucket = "factory-intsec-bundles"
 		}
@@ -401,6 +408,19 @@ func (c *Config) NormalizeAndValidate() error {
 		}
 		c.FactoryRunAtespaces[i] = sp
 	}
+	if c.hasFactoryObserve() && strings.TrimSpace(c.FactoryObserveActorHost) == "" {
+		return errors.New("worker config: factoryObserve requires factoryObserveActorHost")
+	}
+	for i, sp := range c.FactoryObserveAtespaces {
+		sp = strings.TrimSpace(sp)
+		if sp == NamespaceFactoryIntsec || sp == "factory-r-homelab-evaluator" {
+			return fmt.Errorf("worker config: factoryObserveAtespaces forbids %q", sp)
+		}
+		if !slices.Contains(c.FactoryRunAtespaces, sp) {
+			return fmt.Errorf("worker config: factoryObserveAtespaces[%d] %q is not in factoryRunAtespaces", i, sp)
+		}
+		c.FactoryObserveAtespaces[i] = sp
+	}
 	for i, target := range c.CensusTargets {
 		if strings.TrimSpace(target.Atespace) == "" || strings.TrimSpace(target.PoolNamespace) == "" || strings.TrimSpace(target.Pool) == "" {
 			return fmt.Errorf("worker config: censusTargets[%d] requires atespace, poolNamespace, and pool", i)
@@ -410,6 +430,11 @@ func (c *Config) NormalizeAndValidate() error {
 		}
 	}
 	return nil
+}
+
+func (c *Config) hasFactoryObserve() bool {
+	return strings.TrimSpace(c.FactoryObserveActorHost) != "" || strings.TrimSpace(c.FactoryObserveAudience) != "" ||
+		len(c.FactoryObserveAtespaces) > 0
 }
 
 func (c *Config) hasRemoteExec() bool {

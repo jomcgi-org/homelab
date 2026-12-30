@@ -75,6 +75,9 @@ func main() {
 		factoryRunActorHostFlag    = flag.String("factory-run-actor-host", envOr("FACTORY_V2_FACTORY_RUN_ACTOR_HOST", ""), "Actor-facing FQDN for factory-run egress policy")
 		factoryRunAudienceFlag     = flag.String("factory-run-audience", envOr("FACTORY_V2_FACTORY_RUN_AUDIENCE", ""), "Actor JWT audience for factory-run egress policy")
 		factoryRunAtespacesFlag    = flag.String("factory-run-atespaces", envOr("FACTORY_V2_FACTORY_RUN_ATESPACES", ""), "Comma-separated atespaces allowed to access factory-run")
+		observeActorHostFlag       = flag.String("factory-observe-actor-host", envOr("FACTORY_V2_FACTORY_OBSERVE_ACTOR_HOST", ""), "Actor-facing FQDN for factory-observe egress policy")
+		observeAudienceFlag        = flag.String("factory-observe-audience", envOr("FACTORY_V2_FACTORY_OBSERVE_AUDIENCE", ""), "Actor JWT audience for factory-observe egress policy")
+		observeAtespacesFlag       = flag.String("factory-observe-atespaces", envOr("FACTORY_V2_FACTORY_OBSERVE_ATESPACES", ""), "Comma-separated atespaces allowed to access factory-observe")
 		ateEndpointFlag            = flag.String("ate-endpoint", envOr("FACTORY_V2_ATE_ENDPOINT", ""), "Agent Substrate ate-api-server gRPC endpoint")
 		ateServerNameFlag          = flag.String("ate-server-name", envOr("FACTORY_V2_ATE_SERVER_NAME", ""), "Agent Substrate TLS server name")
 		ateCAFlag                  = flag.String("ate-ca-file", envOr("FACTORY_V2_ATE_CA_FILE", ""), "Agent Substrate ClusterTrustBundle PEM path")
@@ -143,6 +146,9 @@ func main() {
 		factoryRunActorHost:    *factoryRunActorHostFlag,
 		factoryRunAudience:     *factoryRunAudienceFlag,
 		factoryRunAtespaces:    *factoryRunAtespacesFlag,
+		observeActorHost:       *observeActorHostFlag,
+		observeAudience:        *observeAudienceFlag,
+		observeAtespaces:       *observeAtespacesFlag,
 		ateEndpoint:            *ateEndpointFlag,
 		ateServerName:          *ateServerNameFlag,
 		ateCA:                  *ateCAFlag,
@@ -338,6 +344,10 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 		FactoryRunActorHost:    cfg.FactoryRunActorHost,
 		FactoryRunAudience:     cfg.FactoryRunAudience,
 		FactoryRunAtespaces:    cfg.FactoryRunAtespaces,
+
+		FactoryObserveActorHost: cfg.FactoryObserveActorHost,
+		FactoryObserveAudience:  cfg.FactoryObserveAudience,
+		FactoryObserveAtespaces: cfg.FactoryObserveAtespaces,
 	}
 
 	switch cfg.Role {
@@ -942,6 +952,9 @@ type overrideValues struct {
 	factoryRunActorHost    string
 	factoryRunAudience     string
 	factoryRunAtespaces    string
+	observeActorHost       string
+	observeAudience        string
+	observeAtespaces       string
 	ateEndpoint            string
 	ateServerName          string
 	ateCA                  string
@@ -1049,6 +1062,15 @@ func applyOverrides(cfg *roles.Config, o overrideValues) {
 	}
 	if o.factoryRunAtespaces != "" {
 		cfg.FactoryRunAtespaces = splitList(o.factoryRunAtespaces)
+	}
+	if o.observeActorHost != "" {
+		cfg.FactoryObserveActorHost = o.observeActorHost
+	}
+	if o.observeAudience != "" {
+		cfg.FactoryObserveAudience = o.observeAudience
+	}
+	if o.observeAtespaces != "" {
+		cfg.FactoryObserveAtespaces = splitList(o.observeAtespaces)
 	}
 	if o.ateEndpoint != "" {
 		cfg.ATEEndpoint = o.ateEndpoint

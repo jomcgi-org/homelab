@@ -466,3 +466,33 @@ func TestFactoryRunConfigValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestFactoryObserveConfigValidation(t *testing.T) {
+	const host = "factory-observe.factory-discord.svc.example.test"
+	coder := []string{"factory-r-homelab"}
+	for _, tc := range []struct {
+		name string
+		cfg  roles.Config
+		ok   bool
+	}{
+		{"author-runner", roles.Config{Role: roles.RoleAuthorRunner, FactoryRunAtespaces: coder, FactoryObserveActorHost: host, FactoryObserveAtespaces: []string{" factory-r-homelab "}}, true},
+		{"no host", roles.Config{Role: roles.RoleAuthorRunner, FactoryRunAtespaces: coder, FactoryObserveAtespaces: coder}, false},
+		{"empty atespace", roles.Config{Role: roles.RoleAuthorRunner, FactoryRunAtespaces: coder, FactoryObserveActorHost: host, FactoryObserveAtespaces: []string{" "}}, false},
+		{"not on the factory-run list", roles.Config{Role: roles.RoleAuthorRunner, FactoryObserveActorHost: host, FactoryObserveAtespaces: coder}, false},
+		{"intsec atespace", roles.Config{Role: roles.RoleAuthorRunner, FactoryObserveActorHost: host, FactoryObserveAtespaces: []string{"factory-intsec"}}, false},
+		{"evaluator atespace", roles.Config{Role: roles.RoleAuthorRunner, FactoryRunAtespaces: []string{"factory-r-homelab-evaluator"}, FactoryObserveActorHost: host, FactoryObserveAtespaces: []string{"factory-r-homelab-evaluator"}}, false},
+		{"intsec-runner with a host", roles.Config{Role: roles.RoleIntsecRunner, FactoryObserveActorHost: host}, false},
+		{"intsec-runner with an audience", roles.Config{Role: roles.RoleIntsecRunner, FactoryObserveAudience: "factory-observe-repository"}, false},
+		{"intsec-runner with a list", roles.Config{Role: roles.RoleIntsecRunner, FactoryObserveAtespaces: []string{"factory-intsec"}}, false},
+		{"intsec-apply with a host", roles.Config{Role: roles.RoleIntsecApply, FactoryObserveActorHost: host}, false},
+	} {
+		tc.cfg.TemporalAddress = "temporal.example.test:7233"
+		err := tc.cfg.NormalizeAndValidate()
+		if (err == nil) != tc.ok || !tc.ok && !strings.Contains(err.Error(), "factoryObserve") {
+			t.Errorf("%s: %v, want valid %v", tc.name, err, tc.ok)
+		}
+		if tc.ok && !slices.Equal(tc.cfg.FactoryObserveAtespaces, coder) {
+			t.Errorf("%s: atespaces = %q", tc.name, tc.cfg.FactoryObserveAtespaces)
+		}
+	}
+}

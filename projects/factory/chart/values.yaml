@@ -466,10 +466,14 @@ v2:
     allowedAtespaces: []
   # Gives the turns of allowedAtespaces the MCP server factory-run. It needs
   # factoryRun.enabled, and each atespace needs an entry in factoryRun.callers.
-  # The Service name and the token audience come from factoryRun.
+  # The Service name and the token audience come from factoryRun. An atespace
+  # with the repository endpoint of factory-observe in its catalog also gets a
+  # route to factory-observe, with a token for observeAudience.
   factoryRun:
     enabled: false
     allowedAtespaces: []
+    # The audience that factory-observe verifies on /repository/mcp.
+    observeAudience: factory-observe-repository
   review:
     shadowMode: true
     # Let a PR review wait while Claude quota is shed (HOME-2778). Turn it on only
