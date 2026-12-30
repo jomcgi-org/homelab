@@ -132,7 +132,7 @@ execution:
 - **Always immutable:** `INVARIANTS.yaml` files, `specs/` directories, `.tla` files, the evaluator code and the contract file, also when the contract does not list them.
 - **Timeouts:** `correctness_gate.timeout_s` bounds all checks together. `benchmark_gate.timeout_s` bounds each run. All pairs of `confirm_runs` run in one actor of at most 55 minutes.
 - **Metric output:** The benchmark prints each metric one time to stdout, at the end of a line, as `METRIC name=value`. A missing or repeated metric is an error.
-- **Optional fields:** `benchmark_gate.target_value`, and `direction` for a guard metric (default `min`).
+- **Optional fields:** `benchmark_gate.target_value`, `direction` for a guard metric (default `min`), and `evaluator` for a [live replay](#broker-mediated-reviewer-replay).
 - **Confirmation:** The median change of the pairs decides. Each guard must also hold in the median.
 - **Errors:** A crash, a timeout or a bad digest of an evaluator turn gives no decision, so it never advances `best_sha` (`FACT-10`).
 - **Baseline:** The evaluator runs Gate 1 and then `confirm_runs` benchmarks on `baseline_sha` before the first explorer starts. The medians are the first `best_metrics` (`OPT-4`).
@@ -320,25 +320,41 @@ CI still fetches [upstream `v0.4.14`](../bazel/tla/repositories.bzl).
 
 #### Broker-mediated reviewer replay
 
-[HOME-2829](https://factory-plan.jomcgi.dev/factory/issue/HOME-2829) proposes a separate pool for live reviews (Slice 2 of [HOME-2831](https://factory-plan.jomcgi.dev/factory/issue/HOME-2831)).
-[`isolatedCommand`](../projects/factory/v2/turn-agent/isolate.go) gives each offline gate a new network namespace with loopback only.
-It cannot reach the LLM broker. Keep that restriction on `evaluator-v2`.
+[HOME-2829](https://factory-plan.jomcgi.dev/factory/issue/HOME-2829) reviews pinned pull requests with a live model (Slice 2 of [HOME-2831](https://factory-plan.jomcgi.dev/factory/issue/HOME-2831)).
+The contract is [`experiment.yaml`](../projects/factory/reviewer/eval/experiment.yaml), with `evaluator.mode: broker_replay`.
+It has its own atespace, pool and [seed image](../projects/factory/v2/seeds/replay-evaluator/BUILD), so `evaluator-v2` stays offline (`HOME-2806-7`).
 
-Only the trusted replay runner may request inference in the proposed pool.
+[`turn-agent`](../projects/factory/v2/turn-agent/replay.go) runs each replay in two compartments. Only a file with text goes from A to B.
 
 ```mermaid
 flowchart LR
-  Inputs["Pinned PR diffs and candidate prompt"] -->|stage as data| Runner["Replay runner (proposed)"]
-  Runner -->|inference only| Broker["factory-broker"]
-  Broker -->|charge replay| Meter["broker-meter"]
-  Runner -->|return findings| Oracle["Immutable scorer"]
-  Meter -->|supply cost| Oracle
+  subgraph A["Compartment A: no network, no /var"]
+    Fixtures["Pinned PR inputs without labels"] --> Stage["gate stage-live with the candidate code"]
+  end
+  subgraph B["Compartment B: files of the image"]
+    Runner["replay_runner.py"] --> Reviewer["One sandbox for each PR: claude, no MCP server"]
+    Reviewer -->|findings| Scorer["score.py and rubrics.json"]
+  end
+  Stage -->|prompts.json| Runner
+  Reviewer -->|inference| Broker["factory-broker"]
+  Broker -->|charge| Meter["broker-meter, replay=eval"]
+  Meter -->|cost of the arm| Controller["experiment controller"]
+  Scorer -->|false blocks| Controller
 ```
 
-- **Access.** Stage the pinned base and head locally. Give the runner read-only model access through the broker. Give it no GitHub, push, tracker or meter mutation credentials. Keep labels outside the candidate checkout.
-- **Spend.** Give replay a capped sub-account under the experiment in `broker-meter`. Charge every call, including retries and confirmations. Refuse calls beyond the cap. An incomplete replay gives no decision.
-- **Gate 1.** Pin [`cases.json`](../projects/factory/reviewer/eval/cases.json) and [`score.py`](../projects/factory/reviewer/eval/score.py) outside editable paths. Today `replay` asks a person to match findings when a defect case returns findings. `main` reports rates. Add independent, noninteractive matching and require **zero false accepts** on the scored split. Each known defect needs a failed check with its matching finding in `blocking_ids`. Track false blocks on controls separately.
-- **Gate 2.** Minimize metered microdollars per replayed PR on the same scored set. Count each PR once, even when it has two defect labels. Compare prompt and context changes in paired runs.
+- **Access.** An actor gets tokens for `factory-artifacts` and `factory-broker` only (`HOME-2829-1`). The sandbox of a reviewer hides `/var` with the answers and `/work` with the results (`HOME-2829-2`).
+- **Spend.** `replay=eval` is an account below the experiment with its own cap, `replay_budget_microdollars`. The broker refuses a call beyond it. The controller reads the cost from `broker-meter`, and no output of the actor can set it (`HOME-2829-3`).
+- **Gate 1.** [`rubrics.json`](../projects/factory/reviewer/eval/rubrics.json) matches findings to known defects without a person (`HOME-2829-4`). Each scored defect needs a failed check with its finding in `blocking_ids`. One missed defect fails the gate.
+- **Gate 2.** The metric is microdollars for each of the 13 scored pull requests. #8973 has two defects and counts once. False blocks on controls are the guard metric. Each arm runs in a turn of its own.
+- **Incomplete replay.** A timeout, a refused call or an unreadable report gives no decision. A missed defect in Gate 2 also gives none.
+- **Activation.** The pool and the actor template `replay-evaluator-v2` do not exist yet. Without a template, `PerfOrchestratorWorkflow` lets the contract wait.
+
+The replay has these limits:
+
+- One run of a model has noise. `confirm_runs: 1` compares one pair of runs.
+- The image has no Git bundle, so a reviewer sees only the changed parts of each modified file. The runner accepts a bundle.
+- The head of #8973 contains no Garage client yet. A reviewer can miss defect `8973-home-1089` for that reason, and then no candidate passes Gate 1.
+- `cases.json` is public in this repository, so an explorer can read the answers. The review of the winning patch must refuse a prompt that names them.
 
 ## 8. Phased rollout
 

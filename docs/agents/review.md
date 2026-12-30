@@ -147,6 +147,13 @@ pull/N/head`. `score.py` refuses a second case for one key. A case in split
 `caught` records a defect that a blocking finding named on the original
 head; scores skip it.
 
+Each defect case also needs an entry in `rubrics.json`, which matches a finding
+to the defect without a person. For a new scored case, run
+`python3 projects/factory/reviewer/eval/make_fixtures.py`, then update the list
+of fixtures in `projects/factory/v2/worker/review/evaluator/BUILD` and
+`unique_prs` in `experiment.yaml`. `score.py --gate results.json` fails for each
+missed defect.
+
 To replay and score in one command from a checkout containing the pinned
 commits, run `python3 projects/factory/reviewer/eval/score.py --reviewer /path/to/candidate-adapter`.
 Supply an executable for the candidate under test. It receives the base and

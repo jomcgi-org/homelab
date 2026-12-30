@@ -267,12 +267,13 @@ collector_test_ln="$(line_of '//projects/home-cluster/platform/otel-collector/ch
 claude_seed_test_ln="$(line_of '//projects/factory/v2/seeds/claude:seed_image_test')"
 codex_seed_test_ln="$(line_of '//projects/factory/v2/seeds/codex:seed_image_test')"
 evaluator_seed_test_ln="$(line_of '//projects/factory/v2/seeds/evaluator:seed_image_test')"
+replay_evaluator_seed_test_ln="$(line_of '//projects/factory/v2/seeds/replay-evaluator:seed_image_test')"
 turn_agent_isolate_test_ln="$(line_of '//projects/factory/v2/turn-agent:turn-agent_isolate_test')"
-if [[ -n "$package_test_ln" && -n "$collector_test_ln" && -n "$claude_seed_test_ln" && -n "$codex_seed_test_ln" && -n "$evaluator_seed_test_ln" && -n "$turn_agent_isolate_test_ln" && -n "$publish_ln" ]] &&
-	((package_test_ln < publish_ln && collector_test_ln < publish_ln && claude_seed_test_ln < publish_ln && codex_seed_test_ln < publish_ln && evaluator_seed_test_ln < publish_ln && turn_agent_isolate_test_ln < publish_ln)); then
+if [[ -n "$package_test_ln" && -n "$collector_test_ln" && -n "$claude_seed_test_ln" && -n "$codex_seed_test_ln" && -n "$evaluator_seed_test_ln" && -n "$replay_evaluator_seed_test_ln" && -n "$turn_agent_isolate_test_ln" && -n "$publish_ln" ]] &&
+	((package_test_ln < publish_ln && collector_test_ln < publish_ln && claude_seed_test_ln < publish_ln && codex_seed_test_ln < publish_ln && evaluator_seed_test_ln < publish_ln && replay_evaluator_seed_test_ln < publish_ln && turn_agent_isolate_test_ln < publish_ln)); then
 	pass "buildbuddy_tests_before_publish"
 else
-	fail "buildbuddy_tests_before_publish" "pre-publish image tests (lines $package_test_ln, $collector_test_ln, $claude_seed_test_ln, $codex_seed_test_ln, $evaluator_seed_test_ln, $turn_agent_isolate_test_ln) must precede publish (line $publish_ln)"
+	fail "buildbuddy_tests_before_publish" "pre-publish image tests (lines $package_test_ln, $collector_test_ln, $claude_seed_test_ln, $codex_seed_test_ln, $evaluator_seed_test_ln, $replay_evaluator_seed_test_ln, $turn_agent_isolate_test_ln) must precede publish (line $publish_ln)"
 fi
 
 if grep -q 'local affected-target feedback' "$CI" &&
@@ -1187,7 +1188,7 @@ awk '
 ' "$BUILD_BUDDY" >"$workflow_body"
 publish_trace="login ghcr.io jomcgi
 sync-all
-bazel test --config=ci //projects/factory/chart:release_package_test //projects/home-cluster/platform/otel-collector/chart:release_collector_optin_test //projects/factory/v2/seeds/claude:seed_image_test //projects/factory/v2/seeds/codex:seed_image_test //projects/factory/v2/seeds/evaluator:seed_image_test //projects/factory/v2/turn-agent:turn-agent_isolate_test
+bazel test --config=ci //projects/factory/chart:release_package_test //projects/home-cluster/platform/otel-collector/chart:release_collector_optin_test //projects/factory/v2/seeds/claude:seed_image_test //projects/factory/v2/seeds/codex:seed_image_test //projects/factory/v2/seeds/evaluator:seed_image_test //projects/factory/v2/seeds/replay-evaluator:seed_image_test //projects/factory/v2/turn-agent:turn-agent_isolate_test
 push-changed
 write-back-versions .chart-version-records --record-publication
 python3 ./bazel/helm/mirror-chart.py push projects/service/chart-mirror.json

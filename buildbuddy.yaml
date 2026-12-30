@@ -85,6 +85,7 @@ actions:
             //projects/factory/v2/seeds/claude:seed_image_test \
             //projects/factory/v2/seeds/codex:seed_image_test \
             //projects/factory/v2/seeds/evaluator:seed_image_test \
+            //projects/factory/v2/seeds/replay-evaluator:seed_image_test \
             //projects/factory/v2/turn-agent:turn-agent_isolate_test
 
           # Publish changed images and charts, then write chart versions back.

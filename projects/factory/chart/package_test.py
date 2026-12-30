@@ -27,6 +27,7 @@ _IMAGES = (
     "v2.seeds.claudeImage",
     "v2.seeds.codexImage",
     "v2.seeds.evaluatorImage",
+    "v2.seeds.replayEvaluatorImage",
     "v2.temporal.image",
     "v2.worker.image",
 )

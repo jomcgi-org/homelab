@@ -186,7 +186,7 @@ replaced the worker reaper of v1.
 ## What a turn can use
 
 Each actor reaches `factory-artifacts` for its inputs and results. Each actor
-except an evaluator also reaches `factory-broker` for model calls. The deploy
+except an offline evaluator also reaches `factory-broker` for model calls. The deploy
 values open more hosts for named atespaces: `session-mesh` (`v2.sessionMesh`),
 the Bazel session server `factory-bazel-remote` (`v2.remoteExec`), and
 `factory-run` and `factory-observe` for the coder and the reviewer
@@ -202,6 +202,7 @@ The seed image holds every tool of a turn:
 | Codex ([BUILD](v2/seeds/codex/BUILD)) | Coder, Codex passes and the pool `bosun-operator` | Go with an offline module proxy, `gofmt`, CPython without packages, the TLA+ commands `factory-model` and `everystate`, the explorer command `pi` |
 | Claude ([BUILD](v2/seeds/claude/BUILD)) | Reviewer, INTSEC passes, the other Bosun pools and `t3-operator` | Go with an offline module proxy, `gofmt`, CPython without packages |
 | Evaluator ([BUILD](v2/seeds/evaluator/BUILD)) | `evaluator-v2-r4` (`factory-r-homelab-evaluator`), for the experiments that [`PerfOrchestratorWorkflow`](v2-architecture.md#perforchestratorworkflow) or an operator starts | `everystate`, a C linker, Valgrind, and one directory in `/opt` with prebuilt judges for each area with an `experiment.yaml` |
+| Replay evaluator ([BUILD](v2/seeds/replay-evaluator/BUILD)) | No template yet. For the [live reviewer replay](../../docs/rfc-004-verification-guided-optimization.md#broker-mediated-reviewer-replay) | CPython without packages, the prebuilt judge of `v2/worker/review`, and the replay runner with its answers in `/var/lib/review-replay-oracle` |
 
 A coder can run Go tests after it sets `GOPROXY=file:///opt/go-proxy`, but no
 prompt says so. Tests that start PostgreSQL fail, because no seed has it. A

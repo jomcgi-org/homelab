@@ -114,6 +114,7 @@ allow_manual_build_files = [
     "projects/factory/v2/seeds/claude/BUILD",
     "projects/factory/v2/seeds/codex/BUILD",
     "projects/factory/v2/seeds/evaluator/BUILD",
+    "projects/factory/v2/seeds/replay-evaluator/BUILD",
     "projects/factory/v2/turn-agent/BUILD",
     "projects/factory/v2/worker/review/evaluator/BUILD",
     "projects/factory/v2/worker/specs/pr_review/BUILD",
@@ -703,7 +704,10 @@ exports_files = ["work_item.go"]
 exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"]
 
 [go.packages."projects/factory/v2/worker"]
-test_data = ["//projects/session-mesh/envoy-module:experiment.yaml"]
+test_data = [
+    "//projects/factory/reviewer/eval:experiment.yaml",
+    "//projects/session-mesh/envoy-module:experiment.yaml",
+]
 exports_files = ["live_wiring.go"]
 exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"]
 
@@ -714,6 +718,7 @@ exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"
 [go.packages."projects/factory/v2/worker/experiment"]
 test_data = [
     "//projects/factory/discord/render:experiment.yaml",
+    "//projects/factory/reviewer/eval:experiment.yaml",
     "//projects/factory/v2/worker/review:experiment.yaml",
     "//projects/home-cluster/platform/substrate/egress-scan:experiment.yaml",
     "//projects/session-mesh/envoy-module:experiment.yaml",

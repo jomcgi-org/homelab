@@ -101,7 +101,8 @@ def lookup(mapping, path):
     return cur
 for path in ("broker.image", "factoryRun.image", "githubReceiver.image", "itsaplan.webImage",
              "observe.image", "v2.artifacts.image", "v2.seeds.claudeImage", "v2.seeds.codexImage",
-             "v2.seeds.evaluatorImage", "v2.temporal.image", "v2.worker.image"):
+             "v2.seeds.evaluatorImage", "v2.seeds.replayEvaluatorImage", "v2.temporal.image",
+             "v2.worker.image"):
     image = lookup(values, path)
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", image.get("digest") or ""):
         sys.exit(f"{path} requires a pinned digest")

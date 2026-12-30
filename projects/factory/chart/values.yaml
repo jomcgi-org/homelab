@@ -467,6 +467,10 @@ v2:
       repository: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/evaluator
       tag: latest
       digest: ""
+    replayEvaluatorImage:
+      repository: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/replay-evaluator
+      tag: latest
+      digest: ""
   ate:
     endpoint: dns:///api.ate-system.svc:443
     serverName: api.ate-system.svc

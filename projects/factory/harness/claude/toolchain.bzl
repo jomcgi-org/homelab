@@ -137,6 +137,7 @@ def _impl(rctx):
     "@@//projects/factory/harness/claude:__pkg__",
     "@@//projects/factory/v2/seeds/claude:__pkg__",
     "@@//projects/factory/v2/seeds/codex:__pkg__",
+    "@@//projects/factory/v2/seeds/replay-evaluator:__pkg__",
 ]
 
 exports_files(

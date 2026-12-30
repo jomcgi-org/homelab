@@ -107,6 +107,10 @@ ATESPACES: tuple[tuple[str, str], ...] = (
         "user:system:serviceaccount:factory:author-runner",
     ),
     ("factory-r-homelab-evaluator", "user:system:serviceaccount:factory:author-runner"),
+    (
+        "factory-r-homelab-replay-evaluator",
+        "user:system:serviceaccount:factory:author-runner",
+    ),
     # session-mesh creates, wakes and suspends the live-app actors.
     ("live-apps", "user:system:serviceaccount:session-mesh:ate-bridge"),
     ("bosun-apps", "user:system:serviceaccount:session-mesh:ate-bridge"),
