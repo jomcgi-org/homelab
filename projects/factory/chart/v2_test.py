@@ -191,6 +191,12 @@ def test_v2_temporal_server_resources_and_policies() -> None:
                 "app.kubernetes.io/name": "t3-ate-bridge",
             }.items()
         ),
+        frozenset(
+            {
+                "k8s:io.kubernetes.pod.namespace": "factory-discord",
+                "app.kubernetes.io/name": "factory-discord-bridge",
+            }.items()
+        ),
     }
     assert ing["toPorts"] == [{"ports": [{"port": "7233", "protocol": "TCP"}]}]
 

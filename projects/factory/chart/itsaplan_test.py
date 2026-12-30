@@ -202,6 +202,8 @@ def test_generated_secrets_are_kept_and_never_rendered() -> None:
         "factory-itsaplan-agent-homelab-intsec",
         "factory-itsaplan-agent-homelab-intsec-fix",
         "factory-itsaplan-agent-grimoire-feedback",
+        "factory-itsaplan-agent-bosun-requests",
+        "factory-itsaplan-agent-bosun-operator",
     }
     for s in secrets:
         assert "data" not in s and "stringData" not in s
@@ -313,6 +315,8 @@ def test_job_roles_name_only_their_secrets() -> None:
         "factory-itsaplan-agent-homelab-intsec",
         "factory-itsaplan-agent-homelab-intsec-fix",
         "factory-itsaplan-agent-grimoire-feedback",
+        "factory-itsaplan-agent-bosun-requests",
+        "factory-itsaplan-agent-bosun-operator",
     ]
     assert bootstrap[1]["verbs"] == ["get", "update"]
 
@@ -379,6 +383,8 @@ def test_bootstrap_config_lists_the_agents() -> None:
         "homelab-intsec",
         "homelab-intsec-fix",
         "grimoire-feedback",
+        "bosun-requests",
+        "bosun-operator",
     ]
     read_only = [a for a in config["agents"] if a.get("readOnly") is True]
     assert {a["username"] for a in read_only} == set(_READ_ONLY)
