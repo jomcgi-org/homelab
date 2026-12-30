@@ -48,6 +48,7 @@ func (b *Bridge) RunFeatureRequests(ctx context.Context, rest RequestDiscord) {
 }
 
 // invariant: HOME-2825-1
+// invariant: HOME-2838-1
 func (b *Bridge) followRequest(ctx context.Context, rest RequestDiscord, r archive.FeatureRequest) error {
 	f := b.FeatureRequests
 	thread, replyTo := r.ThreadID, ""
@@ -64,6 +65,21 @@ func (b *Bridge) followRequest(ctx context.Context, rest RequestDiscord, r archi
 	}
 	if err != nil || state == "pending" || state == r.LastState {
 		return err
+	}
+	// A cancellation looks like a decline in HOME. Wait for any edit to
+	// finish, then check the local state before starting a thread or posting.
+	if r.LastState == "pending" {
+		lock := f.editLock(r.GuildID)
+		lock.Lock()
+		current, err := f.Store.GetFeatureRequest(ctx, r.ID, r.GuildID, []string{r.ChannelID})
+		lock.Unlock()
+		if errors.Is(err, archive.ErrNotFound) {
+			return nil
+		}
+		if err != nil || current.LastState != "pending" {
+			return err
+		}
+		r.Title = current.Title
 	}
 	if thread == "" {
 		ch, err := rest.Channel(ctx, r.ChannelID)

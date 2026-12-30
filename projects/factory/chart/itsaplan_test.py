@@ -1021,7 +1021,7 @@ def test_grimoire_agent_name_is_reserved() -> None:
 _BOSUN = {
     "bosun-requests": (
         "Bosun feature requests",
-        ("read", "create"),
+        ("read", "create", "edit"),
         {"labels": ["bosun-fr"]},
     ),
     "bosun-operator": ("Bosun operator sessions", ("read", "create", "edit"), {}),
@@ -1075,6 +1075,15 @@ def test_bosun_agent_gets_its_home_grant_and_its_key_copy(
         ("GET", secret, None),
         ("PUT", secret, {"metadata": {"name": secret}, "data": {"apiKey": key}}),
     ]
+
+
+def test_bosun_requests_refuses_other_projects(bootstrap):
+    api = ReviewerBootstrapAPI()
+    bootstrap.CONFIG["agents"] = [_bosun_agent("bosun-requests")]
+    bootstrap.CONFIG["project"]["key"] = "OTHER"
+    with pytest.raises(SystemExit, match="bosun-requests requires HOME"):
+        bootstrap.ensure_agents(api, 1, 4)
+    assert not api.writes
 
 
 @pytest.mark.parametrize("username", sorted(_BOSUN))

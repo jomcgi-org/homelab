@@ -475,7 +475,7 @@ These agents exist in the tracker:
 | `intsec-sync` | Files findings of a scanner | No program now (HOME-2507) |
 | `factory-storyboard` | Reads HOME ([HOME-543](https://factory-plan.jomcgi.dev/factory/issue/HOME-543)) | The storyboard publisher |
 | `grimoire-feedback` | Files feedback | Grimoire, in its own namespace |
-| `bosun-requests` | Reads HOME and creates issues there with the label `bosun-fr`. It never edits. Off by chart default; live in deploy values ([HOME-2825](https://factory-plan.jomcgi.dev/factory/issue/HOME-2825#comment-42090)) | The Discord bridge, for the feature request of any person |
+| `bosun-requests` | `work_items` read, create and edit in HOME only. Off by chart default and on in deploy values ([intake](https://factory-plan.jomcgi.dev/factory/issue/HOME-2825#comment-42090), [edits](https://factory-plan.jomcgi.dev/factory/issue/HOME-2838#comment-42273)) | The [Discord bridge](../bosun/ARCHITECTURE.md) lets the requester or Joe use `request_update` and `request_cancel` on pending `bosun-fr` issues in visible channels of this server. It requires Backlog and refuses holds, human ownership and triage comments. It never posts comments with this key. |
 | `bosun-operator` | Reads, creates and edits HOME issues. Off by chart default; live in deploy values (HOME-2825) | The Discord bridge, only for Joe's sessions |
 | `factory-tla` | Key disabled | TLA+ check history (HOME-2508) |
 | `homelab-planner` | Key disabled | Schedule history (HOME-2509) |

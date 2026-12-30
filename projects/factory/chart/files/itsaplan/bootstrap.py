@@ -718,11 +718,10 @@ TLA_ROLE = ("TLA check tickets", ("read", "create", "edit"))
 GRIMOIRE_AGENT = "grimoire-feedback"
 GRIMOIRE_ROLE = ("Grimoire feedback tickets", ("read", "create"))
 
-# Bosun's two identities in HOME (HOME-2825). bosun-requests files a feature
-# request for any person on Discord, and it never edits or comments.
-# bosun-operator serves only Joe's sessions, and may also edit and comment.
+# The bridge limits bosun-requests edits to pending feature requests
+# (HOME-2838). Only Joe's bosun-operator sessions can post comments.
 BOSUN_REQUESTS_AGENT = "bosun-requests"
-BOSUN_REQUESTS_ROLE = ("Bosun feature requests", ("read", "create"))
+BOSUN_REQUESTS_ROLE = ("Bosun feature requests", ("read", "create", "edit"))
 BOSUN_OPERATOR_AGENT = "bosun-operator"
 BOSUN_OPERATOR_ROLE = ("Bosun operator sessions", ("read", "create", "edit"))
 
@@ -806,6 +805,8 @@ def ensure_agents(session, team_id, project_id):
         restricted = read_only or sync or fix
         target_key = "INTSEC" if sync else CONFIG["project"]["key"]
         target_id = project_id
+        if username == BOSUN_REQUESTS_AGENT and target_key != "HOME":
+            raise SystemExit("bosun-requests requires HOME")
         if sync:
             role_name, actions, labels = intsec
             extra = want.get("labels", [])

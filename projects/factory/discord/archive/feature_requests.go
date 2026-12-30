@@ -112,6 +112,35 @@ func (s *Store) OpenFeatureRequests(ctx context.Context, guilds []string) ([]Fea
 }
 
 func (s *Store) UpdateFeatureRequestState(ctx context.Context, id int64, thread, state string) error {
-	_, err := s.DB.ExecContext(ctx, "UPDATE discord_feature_request SET thread_id=nullif($2,'')::bigint,last_state=$3,updated_at=now() WHERE id=$1", id, thread, state)
+	_, err := s.DB.ExecContext(ctx, `UPDATE discord_feature_request SET thread_id=nullif($2,'')::bigint,last_state=$3,updated_at=now()
+ WHERE id=$1 AND last_state <> 'closed'`, id, thread, state)
+	return err
+}
+
+// GetFeatureRequest uses the same scope as request_status, without its page limit.
+// invariant: HOME-2838-1
+func (s *Store) GetFeatureRequest(ctx context.Context, id int64, guild string, channels []string) (FeatureRequest, error) {
+	rows, err := s.requests(ctx, "id=$1 AND guild_id=$2 AND channel_id=ANY($3::bigint[])", id, guild, pq.Array(channels))
+	if err != nil {
+		return FeatureRequest{}, err
+	}
+	if len(rows) == 0 {
+		return FeatureRequest{}, ErrNotFound
+	}
+	return rows[0], nil
+}
+
+// SaveFeatureRequestEdit records a successful tracker write. Never reopen a
+// row that the follow-up worker closed while the tracker call was in flight.
+func (s *Store) SaveFeatureRequestEdit(ctx context.Context, r FeatureRequest) error {
+	result, err := s.DB.ExecContext(ctx, `UPDATE discord_feature_request SET title=$2,last_state=$3,updated_at=now()
+ WHERE id=$1 AND last_state='pending'`, r.ID, r.Title, r.LastState)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		return ErrNotFound
+	}
 	return err
 }

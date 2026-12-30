@@ -77,3 +77,19 @@ func (l *lazyStore) UpdateFeatureRequestState(ctx context.Context, id int64, thr
 	}
 	return s.UpdateFeatureRequestState(ctx, id, thread, state)
 }
+
+func (l *lazyStore) GetFeatureRequest(ctx context.Context, id int64, guild string, channels []string) (archive.FeatureRequest, error) {
+	s, err := l.store()
+	if err != nil {
+		return archive.FeatureRequest{}, err
+	}
+	return s.GetFeatureRequest(ctx, id, guild, channels)
+}
+
+func (l *lazyStore) SaveFeatureRequestEdit(ctx context.Context, row archive.FeatureRequest) error {
+	s, err := l.store()
+	if err != nil {
+		return err
+	}
+	return s.SaveFeatureRequestEdit(ctx, row)
+}

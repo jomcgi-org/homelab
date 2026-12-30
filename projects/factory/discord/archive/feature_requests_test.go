@@ -79,3 +79,47 @@ func TestFeatureRequestConcurrentInsert(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+// invariant: HOME-2838-1
+func TestFeatureRequestEditScopeAndClosure(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	r, err := s.CreateFeatureRequest(ctx, FeatureRequest{
+		GuildID: guild, ChannelID: general, MessageID: id(1), AuthorID: sam, Title: "first",
+	}, false, func(context.Context) (int64, string, error) { return 42, "HOME-9", nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scope := range []struct {
+		guild    string
+		channels []string
+	}{{guild, nil}, {guild, []string{random}}, {other, []string{general}}} {
+		if _, err := s.GetFeatureRequest(ctx, r.ID, scope.guild, scope.channels); !errors.Is(err, ErrNotFound) {
+			t.Fatal(scope, err)
+		}
+	}
+	r.Title = "revised"
+	if err := s.SaveFeatureRequestEdit(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetFeatureRequest(ctx, r.ID, guild, []string{random, general}); err != nil || got != r {
+		t.Fatal(got, err)
+	}
+	stale := r
+	r.LastState = "closed"
+	if err := s.SaveFeatureRequestEdit(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveFeatureRequestEdit(ctx, stale); !errors.Is(err, ErrNotFound) {
+		t.Fatal("stale edit reopened request", err)
+	}
+	if err := s.UpdateFeatureRequestState(ctx, r.ID, thread, "declined"); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := s.OpenFeatureRequests(ctx, []string{guild}); err != nil || len(rows) != 0 {
+		t.Fatal(rows, err)
+	}
+	if rows, err := s.ListFeatureRequests(ctx, guild, []string{general}, 20); err != nil || len(rows) != 1 || rows[0] != r {
+		t.Fatal(rows, err)
+	}
+}

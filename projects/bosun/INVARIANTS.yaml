@@ -297,3 +297,12 @@ invariants:
   - projects/factory/discord/reply_images.go
   test: //projects/factory/discord:discord_test
   state: live
+- id: HOME-2838-1
+  statement: Only the requester or Joe can use request_update or request_cancel on a pending request from a visible channel of the current server. The issue must be an unarchived, top-level bosun-fr in HOME Backlog. Human ownership, a hold, needs-human or a triage comment blocks both tools. Updates check public text and quote the description as untrusted data. Cancellation closes local follow-ups.
+  mechanism:
+  - projects/factory/discord/archive/feature_requests.go
+  - projects/factory/discord/feature_requests.go
+  - projects/factory/discord/feature_requests_followups.go
+  - projects/factory/discord/itsaplan.go
+  test: //projects/factory/discord:discord_test
+  state: live

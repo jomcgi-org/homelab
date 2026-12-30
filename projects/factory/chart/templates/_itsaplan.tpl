@@ -82,7 +82,7 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- $g := .Values.grimoireFeedback -}}
 {{- $agents = append $agents (dict "username" "grimoire-feedback" "name" "Grimoire feedback" "labels" (list "feedback") "copyTo" (dict "namespace" $g.namespace "name" $g.secret)) -}}
 {{- end -}}
-{{- /* HOME only: read and create, and also edit for the operator (bootstrap.py, HOME_SCOPED). */ -}}
+{{- /* Both Bosun agents read, create and edit in HOME only (bootstrap.py, HOME_SCOPED). */ -}}
 {{- with .Values.bosunRequests -}}
 {{- if .enabled -}}
 {{- $agents = append $agents (dict "username" "bosun-requests" "name" "Bosun feature requests" "labels" (list .label) "copyTo" (dict "namespace" .namespace "name" .secret)) -}}
