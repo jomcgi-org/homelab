@@ -718,11 +718,13 @@ TLA_ROLE = ("TLA check tickets", ("read", "create", "edit"))
 GRIMOIRE_AGENT = "grimoire-feedback"
 GRIMOIRE_ROLE = ("Grimoire feedback tickets", ("read", "create"))
 
-# Bosun's two identities in HOME (HOME-2825). bosun-requests files a feature
-# request for any person on Discord, and it never edits or comments.
-# bosun-operator serves only Joe's sessions, and may also edit and comment.
+# Bosun's two identities in HOME (HOME-2825). bosun-requests creates, edits and
+# cancels pending bosun-fr issues for people on Discord (HOME-2838). The role
+# permits edits to each HOME issue, so the bridge enforces that only the
+# requester or Joe changes a request, and only before its triage.
+# bosun-operator serves only Joe's sessions, and may also comment.
 BOSUN_REQUESTS_AGENT = "bosun-requests"
-BOSUN_REQUESTS_ROLE = ("Bosun feature requests", ("read", "create"))
+BOSUN_REQUESTS_ROLE = ("Bosun feature requests", ("read", "create", "edit"))
 BOSUN_OPERATOR_AGENT = "bosun-operator"
 BOSUN_OPERATOR_ROLE = ("Bosun operator sessions", ("read", "create", "edit"))
 

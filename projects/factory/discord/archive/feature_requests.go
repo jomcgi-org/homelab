@@ -107,11 +107,25 @@ func (s *Store) ListFeatureRequests(ctx context.Context, guild string, channels 
 	return s.requests(ctx, "guild_id=$1 AND channel_id=ANY($2::bigint[]) ORDER BY id DESC LIMIT $3", guild, pq.Array(channels), limit)
 }
 
+// GetFeatureRequest finds one request by its issue key, only in the channels given.
+func (s *Store) GetFeatureRequest(ctx context.Context, guild string, channels []string, issueKey string) (FeatureRequest, bool, error) {
+	rows, err := s.requests(ctx, "guild_id=$1 AND channel_id=ANY($2::bigint[]) AND issue_key=$3 ORDER BY id LIMIT 1", guild, pq.Array(channels), issueKey)
+	if err != nil || len(rows) == 0 {
+		return FeatureRequest{}, false, err
+	}
+	return rows[0], true, nil
+}
+
 func (s *Store) OpenFeatureRequests(ctx context.Context, guilds []string) ([]FeatureRequest, error) {
-	return s.requests(ctx, "guild_id=ANY($1::bigint[]) AND last_state NOT IN ('done','declined','closed') ORDER BY id", pq.Array(guilds))
+	return s.requests(ctx, "guild_id=ANY($1::bigint[]) AND last_state NOT IN ('done','declined','closed','canceling') ORDER BY id", pq.Array(guilds))
 }
 
 func (s *Store) UpdateFeatureRequestState(ctx context.Context, id int64, thread, state string) error {
 	_, err := s.DB.ExecContext(ctx, "UPDATE discord_feature_request SET thread_id=nullif($2,'')::bigint,last_state=$3,updated_at=now() WHERE id=$1", id, thread, state)
+	return err
+}
+
+func (s *Store) UpdateFeatureRequestTitle(ctx context.Context, id int64, title string) error {
+	_, err := s.DB.ExecContext(ctx, "UPDATE discord_feature_request SET title=$2,updated_at=now() WHERE id=$1", id, title)
 	return err
 }

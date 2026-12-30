@@ -40,6 +40,12 @@ func TestFeatureRequestQuotaReplayAndScope(t *testing.T) {
 	if _, err := submit(11, true); !errors.Is(err, ErrRequestQuota) || calls != 10 {
 		t.Fatal(err, calls)
 	}
+	if err := s.UpdateFeatureRequestState(t.Context(), first.ID, thread, "canceling"); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := s.OpenFeatureRequests(t.Context(), []string{guild}); err != nil || len(rows) != 9 {
+		t.Fatal(rows, err)
+	}
 	if err := s.UpdateFeatureRequestState(t.Context(), first.ID, thread, "closed"); err != nil {
 		t.Fatal(err)
 	}
@@ -77,5 +83,69 @@ func TestFeatureRequestConcurrentInsert(t *testing.T) {
 	})
 	if err != nil || !got.AlreadyLogged || got.ID == 0 || got.Title != "original" || got.IssueKey != "HOME-9" {
 		t.Fatal(got, err)
+	}
+}
+
+// invariant: HOME-2825-1
+func TestGetFeatureRequestAndTitle(t *testing.T) {
+	s, _, _ := setup(t)
+	var rows []FeatureRequest
+	for i, key := range []string{"HOME-9", "HOME-10"} {
+		row, err := s.CreateFeatureRequest(t.Context(), FeatureRequest{GuildID: guild, ChannelID: general, MessageID: id(i), AuthorID: sam, Title: "idea"}, false, func(context.Context) (int64, string, error) {
+			return int64(42 + i), key, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, row)
+	}
+	get := func(guildID string, channels []string, key string) (FeatureRequest, bool) {
+		t.Helper()
+		row, found, err := s.GetFeatureRequest(t.Context(), guildID, channels, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row, found
+	}
+	got, found := get(guild, []string{random, general}, "HOME-9")
+	if want := (FeatureRequest{ID: rows[0].ID, GuildID: guild, ChannelID: general, MessageID: id(0), AuthorID: sam, Title: "idea", IssueID: 42, IssueKey: "HOME-9", LastState: "pending"}); !found || got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	for name, c := range map[string]struct {
+		guild    string
+		channels []string
+		key      string
+	}{
+		"another channel": {guild, []string{random}, "HOME-9"},
+		"no channel":      {guild, nil, "HOME-9"},
+		"another server":  {"1", []string{general}, "HOME-9"},
+		"unknown key":     {guild, []string{general}, "HOME-1"},
+		"other case":      {guild, []string{general}, "home-9"},
+	} {
+		if got, found := get(c.guild, c.channels, c.key); found || got != (FeatureRequest{}) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+
+	if _, err := s.DB.Exec("UPDATE discord_feature_request SET updated_at=now()-interval '1 day'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateFeatureRequestTitle(t.Context(), rows[0].ID, "better idea"); err != nil {
+		t.Fatal(err)
+	}
+	want := got
+	want.Title = "better idea"
+	if got, _ := get(guild, []string{general}, "HOME-9"); got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	if got, _ := get(guild, []string{general}, "HOME-10"); got.Title != "idea" {
+		t.Errorf("the title of another request changed: %+v", got)
+	}
+	var fresh int64
+	if err := s.DB.QueryRow("SELECT id FROM discord_feature_request WHERE updated_at>now()-interval '1 hour'").Scan(&fresh); err != nil || fresh != rows[0].ID {
+		t.Errorf("updated_at: %d, %v", fresh, err)
+	}
+	if err := s.UpdateFeatureRequestTitle(t.Context(), 1<<40, "nothing"); err != nil {
+		t.Errorf("a missing row: %v", err)
 	}
 }

@@ -187,6 +187,29 @@ func TestAWrongToolsEnableLoadsNothing(t *testing.T) {
 	}
 }
 
+// invariant: HOME-2825-1
+func TestTheRequestsPackHasEachRequestTool(t *testing.T) {
+	f := newAllTools(t)
+	sent := f.turn(t, openA, loads("requests"), says("done"))
+	var on struct {
+		Enabled []string `json:"enabled"`
+		Guide   string   `json:"guide"`
+	}
+	if err := json.Unmarshal([]byte(sent[1].result(t, 3)), &on); err != nil || on.Guide != requestsGuide {
+		t.Errorf("tools_enable gave %+v (%v)", on, err)
+	}
+	want := []string{"request_cancel", "request_create", "request_status", "request_update"}
+	slices.Sort(on.Enabled)
+	if !slices.Equal(on.Enabled, want) {
+		t.Errorf("enabled %q, want %q", on.Enabled, want)
+	}
+	for _, name := range want {
+		if !slices.Contains(strings.Fields(toolNames(sent[1])), name) {
+			t.Errorf("the model did not get %s", name)
+		}
+	}
+}
+
 // A message that loads packs takes no step from the turn, at most twice.
 func TestLoadingAPackCostsNoStep(t *testing.T) {
 	work := callsTools(`"content":"This is what I have.",`, [2]string{"memory_recall", `{"query":"heron"}`})
@@ -338,6 +361,10 @@ func TestEachGuideHoldsTheRulesOfItsPack(t *testing.T) {
 		},
 		"requests": {
 			"only when someone asks you to file a feature request",
+			"When a message refines, corrects or withdraws a filed request, do not call request_create again: that files a duplicate",
+			"call request_update with the complete new title and description",
+			"When the author withdraws the request, call request_cancel",
+			"Only the member who filed a request or Joe can change it, and only while it is pending",
 			"call it once for each distinct one",
 			"A result with duplicate true filed nothing",
 			"Never include member names, IDs, private channel information or message links",

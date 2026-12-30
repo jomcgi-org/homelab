@@ -3,12 +3,18 @@ package author
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
 )
 
@@ -261,6 +267,7 @@ func (b *board) pendingRequests(ctx context.Context) (shown []portfolioIssue, pe
 		}
 		entry := b.entry(issue, "")
 		entry.Description = requestText(issue)
+		entry.TextSHA256 = requestTextSHA256(entry.Description)
 		shown = append(shown, entry)
 		pending++
 	}
@@ -385,6 +392,10 @@ func (a *AuthorApplyActivities) TriageFeatureRequest(ctx context.Context, in Tri
 			cmp.Or(project.hold(issue), "its column, its parent or its labels are different"))
 	}
 
+	if err := a.verifyTriageSnapshot(ctx, in.Turn, in.IssueKey, requestText(issue)); err != nil {
+		return none, err
+	}
+
 	key := "bosun-fr-triage-" + in.RequestKey
 	var fields map[string]any
 	switch intent.Decision {
@@ -473,4 +484,86 @@ func admitFields(project *TrackerProject, issue *TrackerIssue, intent *featureRe
 		}
 	}
 	return map[string]any{"title": intent.Title, "description": description, "priority": intent.Priority, "columnId": *column}, nil
+}
+
+func requestTextSHA256(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
+}
+
+// triageSnapshotName returns the staged portfolio blob name for ref, matching
+// StagePortfolio's RequestDir layout without changing workflow inputs.
+func (a *AuthorApplyActivities) triageSnapshotName(ctx context.Context, ref FactoryTurnRef) (string, error) {
+	reader, ok := a.Artifacts.(GrantReader)
+	if !ok {
+		return "portfolio.json", nil
+	}
+	grant, err := reader.TurnGrant(ctx, ref.TurnID)
+	if errors.Is(err, conflict.ErrNotFound) {
+		return "", refuse(RefusedTurn, "the turn has no grant")
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the grant of turn %s: %w", ref.TurnID, err)
+	}
+	wakeDir := ""
+	for _, b := range grant.Blobs {
+		if wake, ok := activities.WakePrefix(b.Name); ok && strings.EqualFold(b.SHA256, ref.ManifestSHA256) {
+			wakeDir = wake
+		}
+	}
+	if wakeDir == "" {
+		return "portfolio.json", nil
+	}
+	for _, b := range grant.Blobs {
+		if suffix, ok := strings.CutPrefix(b.Name, wakeDir+"request-"); ok {
+			if reqNum, err := strconv.Atoi(suffix); err == nil {
+				return activities.RequestDir(reqNum) + "portfolio.json", nil
+			}
+		}
+	}
+	// Fallback for resident test fakes that commit wakes/NNNN/manifest.json
+	// without a request-MMMM marker.
+	if wakeStr, ok := strings.CutPrefix(strings.TrimSuffix(wakeDir, "/"), "wakes/"); ok {
+		if wakeNum, err := strconv.Atoi(wakeStr); err == nil {
+			candidate := activities.RequestDir(wakeNum) + "portfolio.json"
+			for _, b := range grant.Blobs {
+				if b.Name == candidate {
+					return candidate, nil
+				}
+			}
+		}
+	}
+	return "portfolio.json", nil
+}
+
+// verifyTriageSnapshot checks that the live request text still matches what the
+// triage turn read in its staged portfolio snapshot. Bosun can edit a pending
+// request in place (HOME-2838), so a change after staging must wait for a new
+// triage instead of letting unreviewed text reach a coder.
+func (a *AuthorApplyActivities) verifyTriageSnapshot(ctx context.Context, ref FactoryTurnRef, issueKey, liveText string) error {
+	snapshot, err := a.triageSnapshotName(ctx, ref)
+	if err != nil {
+		return err
+	}
+	raw, _, err := a.blob(ctx, ref.TurnID, snapshot)
+	if err != nil {
+		return err
+	}
+	if raw == nil {
+		return refuse(RefusedTurn, "the triage snapshot %s is missing", snapshot)
+	}
+	var snap portfolio
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		return refuse(RefusedTurn, "the triage snapshot %s is invalid", snapshot)
+	}
+	want := requestTextSHA256(liveText)
+	for _, r := range snap.FeatureRequests {
+		if r.Key == issueKey {
+			if r.TextSHA256 == "" || r.TextSHA256 != want {
+				return refuse(RefusedForNow, "%s changed after triage read it", issueKey)
+			}
+			return nil
+		}
+	}
+	return refuse(RefusedIntent, "%s was not in the triage snapshot", issueKey)
 }
