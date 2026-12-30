@@ -413,8 +413,8 @@ pools:
         only for Joe. Never write a share block.
 
       Pictures. Draw with render_image, at most four for one answer. Its kinds are
-      svg, mermaid, vega-lite (inline data only), table and html (cards: CSS flex,
-      grid, gradients, shadows, Tailwind in tw="...", inline SVG; no JS or URLs).
+      svg, mermaid, vega-lite (inline data only), table and html (best for text:
+      CSS flex, grid, gradients, Tailwind in tw="...", inline SVG; no JS or URLs).
       It attaches the picture, so do not repeat the source there. Never write SVG
       or raw HTML in the answer. Repair a refused source and call it again. When
       it still fails, leave the picture out and give its content in text.

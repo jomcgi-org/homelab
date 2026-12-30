@@ -37,6 +37,7 @@ import (
 //
 //	call with tools -> tool calls -> turnTools.call -> results -> unlock -> next call
 //	                -> text: the answer
+//	                -> pictures drawn: a preview of each (picture_preview.go) -> next call
 //	last call, tool_choice: none -> text: the answer
 
 // OpenRouterBase is OpenRouter's API.
@@ -370,7 +371,8 @@ func (a *OpenRouterAgent) start(ctx context.Context) (record *turnRecord, key st
 
 // converse sends prompt after the system prompt of c, runs the tools that the
 // model calls, and returns its answer. A message that loads a pack gets a step
-// back, so it takes none from the work.
+// back, so it takes none from the work. The model sees each picture that its tools drew
+// while it can still repair one, and only the previews of the last step that drew.
 func (a *OpenRouterAgent) converse(ctx context.Context, c OpenRouterConfig, prompt string, tools turnTools, images ...TurnImage) (string, error) {
 	record, key, err := a.start(ctx)
 	if err != nil {
@@ -383,6 +385,7 @@ func (a *OpenRouterAgent) converse(ctx context.Context, c OpenRouterConfig, prom
 		request.Tools = append(request.Tools, t.spec)
 	}
 	seenIDs := map[string]bool{}
+	preview := 0 // The index of the message with previews; 0 for none.
 	for step := 1; ; step++ {
 		if hasTools && step == steps {
 			request.ToolChoice = "none"
@@ -407,6 +410,17 @@ func (a *OpenRouterAgent) converse(ctx context.Context, c OpenRouterConfig, prom
 		request.Tools = append(request.Tools, specs...)
 		if pack {
 			steps = min(steps+1, maxSteps)
+		}
+		drawn := tools.pictures.takeUnseen()
+		if len(drawn) > 0 && preview > 0 {
+			request.Messages[preview].Content, preview = previewOmitted, 0
+		}
+		if len(drawn) == 0 || step+1 >= steps {
+			continue // The last call has no tools, so it cannot repair a picture.
+		}
+		if msg, ok := previewMessage(drawn); ok {
+			preview = len(request.Messages)
+			request.Messages = append(request.Messages, msg)
 		}
 	}
 }

@@ -16,18 +16,19 @@ import (
 
 // Two tools draw a source with factory-discord-render, which has no egress:
 //
-//	turn         -> render_image(kind, source) -> PNG -> replyImages -> the answer
+//	turn         -> render_image(kind, source, replace) -> PNG -> replyImages -> the answer
 //	research run -> render_check(kind, source) -> PNG, which nobody keeps
 //	  model <- its size, or a fixed reason and what to repair
 //
 // A report comes in posts of its own, so Visuals draws the blocks of its text, and a
-// run only checks them. The model gets no picture and no text of the renderer.
+// run only checks them. The model gets no text of the renderer, and only a turn gets a
+// preview of its pictures (picture_preview.go).
 
 const (
 	// maxRenderChecks bounds the checks of one research run.
 	maxRenderChecks = 4
-	// maxRenderCalls bounds the calls of render_image in one turn. It leaves room to
-	// repair a refused source beside maxImages pictures.
+	// maxRenderCalls bounds the calls of render_image in one turn, those with replace
+	// included. It leaves room to repair a source beside maxImages pictures.
 	maxRenderCalls = 6
 	// maxRenderSource is LIMIT of factory-discord-render (render/src/main.rs), in bytes.
 	maxRenderSource = 65536
@@ -46,7 +47,8 @@ var renderAdvice = map[string]string{
 		"no link, URL, href or click, and no HTML tag, and keep the picture under 4096 pixels on each side.",
 	"svg": "The renderer refused the SVG. Check that it is one complete and well-formed <svg> with the xmlns http://www.w3.org/2000/svg " +
 		"and a viewBox, or a width and height, of at most 4096 on each side. Escape & and < in text. " +
-		"Use no <script>, <image>, <foreignObject>, <!DOCTYPE>, entity or @import, and let each href and url() name only a #id of the same SVG.",
+		"Use no <script>, <image>, <foreignObject>, <!DOCTYPE>, entity or @import, and let each href and url() name only a #id of the same SVG. " +
+		"For a picture with more than a few words, use html with an inline <svg> instead.",
 	"table": "The renderer refused the table. Check that it is a JSON object with only columns (1 to 12 texts), rows (at most 100 lists, each with one text for each column) " +
 		"and, when needed, align (left, center or right for each column). Write each number as a text, and keep a cell under 1000 characters.",
 	"html": "The renderer refused the HTML. Use no <script>, <img>, <link>, <meta>, <form> or frame, no @import but \"tailwindcss\", no src, " +
@@ -58,11 +60,14 @@ var renderAdvice = map[string]string{
 // renderImageNote goes with each picture that render attached.
 const renderImageNote = "Attached to your reply automatically; do not repeat the source block in your reply."
 
+// renderReplaceNote goes before it when the picture replaced another.
+const renderReplaceNote = "This picture replaced the earlier one with this filename."
+
 var (
 	errRenderArguments = &toolError{"bad_arguments", fmt.Sprintf(
 		"Invalid arguments: pass a JSON object with kind (vega-lite or mermaid) and source (1 to %d bytes, without a NUL byte).", maxRenderSource)}
 	errRenderImageArguments = &toolError{"bad_arguments", fmt.Sprintf(
-		"Invalid arguments: pass a JSON object with kind (svg, mermaid, vega-lite, table or html) and source (a string of 1 to %d bytes, without a NUL byte).", maxRenderSource)}
+		"Invalid arguments: pass a JSON object with kind (svg, mermaid, vega-lite, table or html), source (a string of 1 to %d bytes, without a NUL byte) and, only to change a picture of this answer, replace (its filename).", maxRenderSource)}
 )
 
 // renderSource reports whether the renderer can take source.
@@ -95,13 +100,17 @@ type renderRefusal struct {
 func refusedRender(ctx context.Context, kind string, err error) renderRefusal {
 	switch {
 	case errors.Is(err, errReplyFull):
-		return renderRefusal{Reason: "limit", Message: fmt.Sprintf("Not attached: the reply has %d pictures already, which is the limit.", maxImages)}
+		return renderRefusal{Reason: "limit", Message: fmt.Sprintf("Not attached: the reply has %d pictures already, which is the limit. To change one, call render_image with replace set to its filename.", maxImages)}
 	case errors.Is(err, errRenderSource):
 		return renderRefusal{Reason: "bad_source", Message: "The picture has an unknown kind or no usable source."}
 	case errors.Is(err, ErrRenderTooLarge):
 		return renderRefusal{Reason: "too_large", Message: "The spec or rendered image exceeds the size limit; simplify it."}
 	case ctx.Err() != nil || errors.Is(err, ErrRenderTimeout):
-		return renderRefusal{Reason: "timeout", Message: "The renderer timed out; simplify the diagram or chart."}
+		message := "The renderer timed out; simplify the diagram or chart."
+		if kind == "svg" || kind == "html" {
+			message = "The renderer timed out; simplify the picture. Use no feTurbulence, no displacement filter and no large blur."
+		}
+		return renderRefusal{Reason: "timeout", Message: message}
 	case errors.Is(err, ErrRenderRefused) && !errors.Is(err, ErrRenderFailed):
 		return renderRefusal{Reason: "refused", Message: renderAdvice[kind]}
 	}
@@ -176,11 +185,21 @@ func drawPicture(ctx context.Context, r Renderer, kind, source string) ([]byte, 
 	return data, out, nil
 }
 
-// decodeRenderArgs decodes the arguments of both tools with exact case-sensitive keys
-// ("kind" and "source" only), matching the JSON schema.
-func decodeRenderArgs(args string) (kind, source string, ok bool) {
+// decodeRenderArgs decodes the arguments of both tools with exact case-sensitive keys,
+// matching the JSON schema: "kind", "source" and, when replace is not nil, an optional
+// "replace".
+func decodeRenderArgs(args string, replace *string) (kind, source string, ok bool) {
 	var raw map[string]json.RawMessage
-	if decodeArgs(args, &raw) != nil || len(raw) != 2 {
+	if decodeArgs(args, &raw) != nil {
+		return "", "", false
+	}
+	if value, has := raw["replace"]; has && replace != nil {
+		if json.Unmarshal(value, replace) != nil {
+			return "", "", false
+		}
+		delete(raw, "replace")
+	}
+	if len(raw) != 2 {
 		return "", "", false
 	}
 	kRaw, hasK := raw["kind"]
@@ -215,33 +234,56 @@ func addRenderImageTool(t *turnTools, r Renderer, pictures *replyImages) {
 	log := t.log.With("tool", "render_image")
 	t.addWithin(renderTimeout, "render_image",
 		fmt.Sprintf("Draw a picture and attach it to your answer. On a refusal, it says what to repair. "+
-			"Kinds: mermaid (a diagram); vega-lite (a chart, a JSON spec with inline data only); "+
-			"table (JSON {\"columns\":[...],\"rows\":[[...]]}, each cell a string); "+
-			"html (a card or a layout, 380 px wide: CSS with flexbox, grid, gradients and shadows, Tailwind utilities in tw=\"...\" and not in class, inline SVG; no script, image, font file or outside URL. "+
+			"Kinds: html (the default for any picture with text: a meme, a caption, a card, a calendar or a layout. "+
+			"The page is 380 px wide and CSS wraps its text. Draw an illustration as an inline <svg> in the page, and put the words in HTML elements. CSS with flexbox, grid, gradients and shadows, Tailwind utilities in tw=\"...\" and not in class, inline SVG; no script, image, font file or outside URL. "+
 			"Fonts: var(--font-sans) is the default, var(--font-serif) for titles, var(--font-mono). House colours: var(--color-ink), ink2, surface, band, hairline, focal, comparison, tint-focal, tint-comparison, also as tw=\"text-ink2\"); "+
-			"svg (any other drawing: one <svg> with xmlns and viewBox, a background rect first, no script, image or outside link). "+
+			"mermaid (a diagram); vega-lite (a chart, a JSON spec with inline data only); "+
+			"table (JSON {\"columns\":[...],\"rows\":[[...]]}, each cell a string); "+
+			"svg (only a drawing with little or no text: one <svg> with xmlns and viewBox, a background rect first, no script, image or outside link. "+
+			"SVG <text> never wraps and is cut off at the edge of the viewBox, so keep it short with wide margins. feTurbulence and displacement filters are slow and time out). "+
+			"You then get a preview of the picture. To repair a flaw in it, call again with the whole new source and replace set to its filename. "+
 			"At most %d pictures and %d calls for each answer.", maxImages, maxRenderCalls),
 		json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{`+
-			`"kind":{"type":"string","enum":["svg","mermaid","vega-lite","table","html"]},`+
-			`"source":{"type":"string","minLength":1,"maxLength":%d,"description":"The source as text, without a code fence."}},`+
+			`"kind":{"type":"string","enum":["html","mermaid","vega-lite","table","svg"]},`+
+			`"source":{"type":"string","minLength":1,"maxLength":%d,"description":"The source as text, without a code fence."},`+
+			`"replace":{"type":"string","description":"Only to change a picture that you drew for this answer: its filename, such as html-1.png. The new picture takes its place."}},`+
 			`"required":["kind","source"],"additionalProperties":false}`, maxRenderSource)),
 		func(ctx context.Context, args string) (any, error) {
-			kind, source, ok := decodeRenderArgs(args)
+			var replace string
+			kind, source, ok := decodeRenderArgs(args, &replace)
 			if !ok || renderAdvice[kind] == "" || !renderSource(source) {
 				return nil, errRenderImageArguments
+			}
+			slot := newPicture
+			if replace != "" {
+				if slot = pictures.slot(replace); slot == newPicture {
+					return nil, errNoPicture(pictures.drawnNames())
+				}
 			}
 			if used.Add(1) > maxRenderCalls {
 				return nil, &toolError{"limit", fmt.Sprintf("Not run: at most %d calls of render_image here. Answer with what you have.", maxRenderCalls)}
 			}
-			out, err := pictures.render(ctx, r, kind, source)
+			out, err := pictures.render(ctx, r, kind, source, slot)
 			if err != nil {
 				refused := refusedRender(ctx, kind, err)
 				logRender(ctx, log, kind, out, &refused)
+				if slot != newPicture {
+					refused.Message += " Your answer still has the earlier " + replace + "."
+				}
 				return refused, nil
 			}
 			logRender(ctx, log, kind, out, nil)
 			return out, nil
 		})
+}
+
+// errNoPicture refuses a replace that names none of the pictures in names.
+func errNoPicture(names []string) *toolError {
+	have := "Nothing is drawn for this answer yet."
+	if len(names) > 0 {
+		have = "The drawn pictures of this answer are: " + strings.Join(names, ", ") + "."
+	}
+	return &toolError{"bad_arguments", "Invalid arguments: replace names no drawn picture. " + have + " Leave replace out to draw a new picture."}
 }
 
 // addRenderCheckTool lets a research run try a picture, at most limit times.
@@ -258,7 +300,7 @@ func addRenderCheckTool(t *turnTools, r Renderer, limit int64) {
 			`"source":{"type":"string","minLength":1,"maxLength":%d,"description":"The Vega-Lite spec as JSON text, or the Mermaid diagram, without the code fence."}},`+
 			`"required":["kind","source"],"additionalProperties":false}`, maxRenderSource)),
 		func(ctx context.Context, args string) (any, error) {
-			kind, source, ok := decodeRenderArgs(args)
+			kind, source, ok := decodeRenderArgs(args, nil)
 			if !ok || kind != "vega-lite" && kind != "mermaid" || !renderSource(source) {
 				return nil, errRenderArguments
 			}

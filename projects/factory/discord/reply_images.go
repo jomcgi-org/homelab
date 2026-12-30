@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -13,11 +14,17 @@ import (
 //	render_image            -> factory-discord-render -> PNG -> replyImages
 //	code_run, emit(...)     -> factory-discord-render -> PNG -> replyImages
 //	image_generate          -> OpenRouter /images     -> picture -> replyImages
+//	render_image, replace   -> PNG in the place of an earlier one
 //	Bridge.Turn: answer + replyImages -> one Discord message, at most maxImages files
 //
 // A turn that fails posts none of them. The tools of a turn run one after the
 // other, so it has no lock.
-type replyImages struct{ files []File }
+type replyImages struct {
+	files []File
+	// drawn holds the name of each picture of the renderer, and true until takeUnseen
+	// returns it. Only these pictures can be replaced: a generated one cost money.
+	drawn map[string]bool
+}
 
 type replyImagesKey struct{}
 
@@ -43,6 +50,42 @@ func (g *replyImages) add(source, extension string, data []byte) (name string) {
 	return name
 }
 
+// newPicture is the slot of render for a picture that replaces none.
+const newPicture = -1
+
+// slot is the place of a picture of the renderer, or newPicture when there is none with
+// this name.
+func (g *replyImages) slot(name string) int {
+	if _, ok := g.drawn[name]; !ok {
+		return newPicture
+	}
+	return slices.IndexFunc(g.files, func(f File) bool { return f.Name == name })
+}
+
+// drawnNames are the names of the pictures of the renderer, in their order.
+func (g *replyImages) drawnNames() (names []string) {
+	for _, f := range g.files {
+		if _, ok := g.drawn[f.Name]; ok {
+			names = append(names, f.Name)
+		}
+	}
+	return names
+}
+
+// takeUnseen returns the pictures that the renderer drew since the last call.
+func (g *replyImages) takeUnseen() (files []File) {
+	if g == nil {
+		return nil
+	}
+	for _, f := range g.files {
+		if g.drawn[f.Name] {
+			g.drawn[f.Name] = false
+			files = append(files, f)
+		}
+	}
+	return files
+}
+
 // place puts the pictures after the text, the memo and the files of Visuals. The
 // memo names each picture and holds no prompt and no source.
 func (g *replyImages) place(text, memo string, files []File) (string, string, []File) {
@@ -66,13 +109,14 @@ var (
 	errRenderSource = fmt.Errorf("%w: wrong kind or source", ErrRenderRefused)
 )
 
-// render draws source and attaches the picture. An error attaches nothing.
+// render draws source and attaches the picture: after the others for newPicture, else in
+// place of the one at slot, whose name it keeps. An error changes nothing.
 // invariant: HOME-2832-1
-func (g *replyImages) render(ctx context.Context, r Renderer, kind, source string) (renderChecked, error) {
+func (g *replyImages) render(ctx context.Context, r Renderer, kind, source string, slot int) (renderChecked, error) {
 	switch {
 	case g == nil || r == nil:
 		return renderChecked{}, errRenderDown
-	case g.full():
+	case slot == newPicture && g.full():
 		return renderChecked{}, errReplyFull
 	case renderAdvice[kind] == "" || !renderSource(source):
 		return renderChecked{}, errRenderSource
@@ -83,7 +127,17 @@ func (g *replyImages) render(ctx context.Context, r Renderer, kind, source strin
 	if err != nil {
 		return renderChecked{}, err
 	}
-	out.Filename = g.add(kind, "png", data)
-	out.Note = strings.TrimSpace(renderImageNote + " " + out.Note)
+	note := renderImageNote
+	if slot == newPicture {
+		out.Filename = g.add(kind, "png", data)
+	} else {
+		g.files[slot].Data, out.Filename = data, g.files[slot].Name
+		note = renderReplaceNote + " " + note
+	}
+	if g.drawn == nil {
+		g.drawn = map[string]bool{}
+	}
+	g.drawn[out.Filename] = true
+	out.Note = strings.TrimSpace(note + " " + out.Note)
 	return out, nil
 }
