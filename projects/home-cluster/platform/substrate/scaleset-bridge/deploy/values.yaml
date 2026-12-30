@@ -1,6 +1,6 @@
 # invariant: PLAT-1
 # invariant: PLAT-11
-# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.12.0.
+# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.13.0.
 # The published chart pins the signed multi-arch image by digest.
 
 serviceAccount:
@@ -149,6 +149,10 @@ seedRefresh:
     BAZEL_OUTPUT_USER_ROOT: /bazel-out
     LANG: C.UTF-8
     USER: root
+  # Allow remote file pulls (`ate-ci-runner pull` / `exec --output`) to follow
+  # bazel-bin and bazel-testlogs symlinks into /bazel-out.
+  allowFileRoots:
+    - /bazel-out
   # Mount /bazel-out and /ws on host-backed Substrate DurableDir volumes so
   # external repositories and the git checkout stay off gVisor's 50%-RAM tmpfs
   # root overlay while still participating natively in incremental memory Tags.

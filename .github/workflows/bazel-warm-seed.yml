@@ -33,7 +33,7 @@ concurrency:
 
 env:
   IMAGE_REPO: ghcr.io/jomcgi-org/homelab/bazel-seed
-  ATE_CI_RUNNER_BASE_IMAGE: ghcr.io/jomcgi-org/ate-ci-runner-base:v0.12.0@sha256:6dcbc5881b12852aded5d29b2bc26097349b7f52e39df9e754158f3aabd41d77
+  ATE_CI_RUNNER_BASE_IMAGE: ghcr.io/jomcgi-org/ate-ci-runner-base:v0.13.0@sha256:d01e9a652127063ffcb82cc83ca5e106d25c4cdadc3e17b57be8cfc83ffc2cbc
   RUNTIME_SCHEMA_VERSION: v4-repo-warm
 
 jobs:
