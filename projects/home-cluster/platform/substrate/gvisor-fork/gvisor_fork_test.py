@@ -899,6 +899,7 @@ def test_pilot_systrap_pool_scales_to_zero_on_workers_wanted() -> None:
         ("reviewer-v2-systrap", 1, 4),  # REV-6: one warm worker
         ("orchestrator-v2", 0, 2),
         ("evaluator-v2", 0, 1),
+        ("replay-evaluator-v2", 0, 1),
     ],
 )
 def test_v2_systrap_pools_scale_on_workers_wanted(

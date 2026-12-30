@@ -113,6 +113,11 @@ spec:
       jsonPointers: [/spec/replicas]
     - group: ate.dev
       kind: WorkerPool
+      namespace: substrate-replay-evaluator-v2
+      name: replay-evaluator-v2
+      jsonPointers: [/spec/replicas]
+    - group: ate.dev
+      kind: WorkerPool
       namespace: substrate-bazel-rbe
       name: bazel-rbe
       jsonPointers: [/spec/replicas]

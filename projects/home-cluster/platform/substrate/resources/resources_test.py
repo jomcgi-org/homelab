@@ -170,8 +170,13 @@ def test_every_worker_pool_runs_only_on_agent_nodes() -> None:
         "bazel-rbe",
         "pilot-systrap",
         "evaluator-v2",
+        "replay-evaluator-v2",
     }
-    special = {"bazel-rbe": _BAZEL_RBE_NODES, "evaluator-v2": _EVALUATOR_NODES}
+    special = {
+        "bazel-rbe": _BAZEL_RBE_NODES,
+        "evaluator-v2": _EVALUATOR_NODES,
+        "replay-evaluator-v2": _EVALUATOR_NODES,
+    }
     for pool in pools:
         want = special.get(pool["metadata"]["name"], _AGENT_NODES)
         assert pool["spec"]["template"]["nodeAffinity"] == want
@@ -1015,6 +1020,7 @@ _V2_SYSTRAP_POOLS = (
     ("substrate-reviewer-v2-systrap", "reviewer-v2-systrap"),
     ("substrate-orchestrator-v2", "orchestrator-v2"),
     ("substrate-evaluator-v2", "evaluator-v2"),
+    ("substrate-replay-evaluator-v2", "replay-evaluator-v2"),
 )
 _CODE_RUNNER_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/"
@@ -1074,7 +1080,7 @@ _FORK_OBJECTS = {
     ("Job", "ate-system", "code-runner-provision-13"),
     ("CiliumNetworkPolicy", "ate-system", "factory-v2-fork-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-factory-v2-fork-provision"),
-    ("Job", "ate-system", "factory-v2-fork-provision-42"),
+    ("Job", "ate-system", "factory-v2-fork-provision-43"),
 }
 _GVISOR_DEFAULT = "sandboxconfig.ate.dev/is-class-default"
 
@@ -1547,7 +1553,7 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
         ("gvisor-fork-conformance-9", _CONFORMANCE_CLI_TAG),
         ("code-runner-provision-14", _FORK_TAG),
         ("code-runner-provision-13", _FORK_TAG),
-        ("factory-v2-fork-provision-42", _FORK_TAG),
+        ("factory-v2-fork-provision-43", _FORK_TAG),
     ):
         job = _one(docs, "Job", job_name)
         (cli,) = [

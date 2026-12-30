@@ -1,0 +1,49 @@
+# RFC 4 replay evaluator. Keep replay-evaluator-v2.json in sync for the provisioner.
+metadata:
+  atespace: factory-r-homelab-replay-evaluator
+  name: replay-evaluator-v2-r1
+workerSelector:
+  matchLabels:
+    workload: replay-evaluator-v2
+containers:
+  - name: replay-evaluator
+    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/replay-evaluator:2026.12.30.15.24.58-3906bcba6@sha256:284930972b0d683c5703f09eb586192c25431f2f7c1f3aed2e1d7bcde883ce53 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
+    command:
+      - /usr/local/bin/turn-agent
+      - --mode=direct
+    env:
+      - name: TURN_AGENT_WORKSPACE
+        value: /workspace
+      - name: TURN_AGENT_WORK
+        value: /work
+      - name: TURN_AGENT_REPLAY_EVALUATOR
+        value: "true"
+      - name: FACTORY_ARTIFACTS_URL
+        value: http://factory-artifacts.factory.svc.${CLUSTER_DOMAIN}:8080
+      - name: ANTHROPIC_BASE_URL
+        value: http://factory-broker.factory.svc.${CLUSTER_DOMAIN}/anthropic
+      - name: NODE_EXTRA_CA_CERTS
+        value: /etc/substrate/ca/egress-mitm.crt
+    volumeMounts:
+      - name: egress-mitm-ca
+        mountPath: /etc/substrate/ca
+    wakeupProbe:
+      httpGet:
+        path: /healthz
+        port: 80
+      timeoutSeconds: 30
+volumes:
+  - name: egress-mitm-ca
+    systemInfo:
+      dataSources:
+        - trustBundle:
+            names:
+              - egress-mitm.ate.dev
+            path: egress-mitm.crt
+resources:
+  limits:
+    cpuMillicores: 2000
+    memoryBytes: 4294967296
+snapshotConfig:
+  goldenSnapshotConfig:
+    mode: GOLDEN_SNAPSHOT_MODE_DISABLED

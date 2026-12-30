@@ -378,7 +378,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab-evaluator",
-        name="evaluator-v2-r4",
+        name="evaluator-v2-r5",
         workload="evaluator-v2",
         filename="evaluator-v2",
         fork=False,
@@ -394,6 +394,33 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
             (
                 "FACTORY_ARTIFACTS_URL",
                 f"http://factory-artifacts.factory.svc.{CLUSTER_DOMAIN}:8080",
+            ),
+            ("NODE_EXTRA_CA_CERTS", "/etc/substrate/ca/egress-mitm.crt"),
+        ),
+    ),
+    TemplateSpec(
+        atespace="factory-r-homelab-replay-evaluator",
+        name="replay-evaluator-v2-r1",
+        workload="replay-evaluator-v2",
+        filename="replay-evaluator-v2",
+        fork=False,
+        wait_seed=False,
+        expected_cli=None,
+        expected_overlay_bytes=None,
+        expected_max_lifetime=None,
+        expected_probe_timeout=30,
+        expected_command=("/usr/local/bin/turn-agent", "--mode=direct"),
+        expected_env=(
+            ("TURN_AGENT_WORKSPACE", "/workspace"),
+            ("TURN_AGENT_WORK", "/work"),
+            ("TURN_AGENT_REPLAY_EVALUATOR", "true"),
+            (
+                "FACTORY_ARTIFACTS_URL",
+                f"http://factory-artifacts.factory.svc.{CLUSTER_DOMAIN}:8080",
+            ),
+            (
+                "ANTHROPIC_BASE_URL",
+                f"http://factory-broker.factory.svc.{CLUSTER_DOMAIN}/anthropic",
             ),
             ("NODE_EXTRA_CA_CERTS", "/etc/substrate/ca/egress-mitm.crt"),
         ),
@@ -784,11 +811,13 @@ def fixed_command_checks(spec: TemplateSpec, text: str) -> list[str]:
     if not spec.expected_command or not spec.expected_env:
         return [f"{spec.name}: a template without a CLI needs a command and env"]
     problems: list[str] = []
-    if spec.workload == "evaluator-v2":
-        env = "".join(
-            f"      - name: {name}\n        value: {value}\n"
-            for name, value in spec.expected_env
-        )
+    if spec.workload in ("evaluator-v2", "replay-evaluator-v2"):
+        env = ""
+        for name, value in spec.expected_env:
+            # Keep boolean-looking values as strings in YAML.
+            if value in ("true", "false"):
+                value = json.dumps(value)
+            env += f"      - name: {name}\n        value: {value}\n"
         if f"    env:\n{env}    volumeMounts:" not in text:
             problems.append(f"{spec.name}: unexpected evaluator environment")
     elif "turn-agent" in text or "TURN_AGENT_" in text:

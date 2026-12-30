@@ -1,5 +1,5 @@
 """Validate Factory v2 Agent Substrate provisioning (Slice 1 + Slice 2):
-- all five v2 ActorTemplates match their JSON copies and pin published v2 seed digests
+- all v2 ActorTemplates match their JSON copies and pin published v2 seed digests
 - the two KVM fork templates satisfy fork-d2077e5332da validation rules
 - pilot-systrap-v2 is a non-fork Systrap template
 - pool capacity fits every provisioned seed plus one active child
@@ -67,8 +67,13 @@ _CLAUDE_RESIDENT_SEED_IMAGE = (
 )
 _EVALUATOR_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/evaluator:"
-    "2026.12.30.13.23.52-e03a3aebc"
-    "@sha256:2b52901d4d7d6a22543b3f202bbe89c1c4963d92b513dc8a70fae8890af68550"
+    "2026.12.30.15.24.58-3906bcba6"
+    "@sha256:888ebf0c5f6abdc16ad3189719fe30a7da35f55b4c5cca9f8fad845ed143c546"
+)
+_REPLAY_EVALUATOR_SEED_IMAGE = (
+    "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/replay-evaluator:"
+    "2026.12.30.15.24.58-3906bcba6"
+    "@sha256:284930972b0d683c5703f09eb586192c25431f2f7c1f3aed2e1d7bcde883ce53"
 )
 _T3_OPERATOR_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:"
@@ -84,7 +89,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-42"
+_PROVISION_JOB = "factory-v2-fork-provision-43"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -102,6 +107,7 @@ _TEMPLATE_NAMES = (
     "orchestrator-v2",
     "factory-orchestrator-v2",
     "evaluator-v2",
+    "replay-evaluator-v2",
     "t3-operator",
     "live-app",
     "bosun-app",
@@ -282,9 +288,16 @@ def _pool(filename: str, pool_name: str) -> dict:
         (
             "evaluator-v2",
             "factory-r-homelab-evaluator",
-            "evaluator-v2-r4",
+            "evaluator-v2-r5",
             "evaluator-v2",
             _EVALUATOR_SEED_IMAGE,
+        ),
+        (
+            "replay-evaluator-v2",
+            "factory-r-homelab-replay-evaluator",
+            "replay-evaluator-v2-r1",
+            "replay-evaluator-v2",
+            _REPLAY_EVALUATOR_SEED_IMAGE,
         ),
     ],
 )
@@ -590,7 +603,8 @@ def test_rule_check_rejects_disallowed_volumes_and_secret_env() -> None:
 def test_template_checks_pass_and_catch_edits() -> None:
     mod = _load()
     loaded = mod.load_and_validate_templates(_HERE)
-    assert len(loaded) == len(mod.TEMPLATES) == 24
+    assert len(loaded) == len(mod.TEMPLATES) == len(_TEMPLATE_NAMES)
+    assert {spec.filename for spec, _, _ in loaded} == set(_TEMPLATE_NAMES)
 
     coder_spec = next(s for s in mod.TEMPLATES if s.name == "coder-v2-r13")
     coder_text = (_HERE / "coder-v2.yaml").read_text()
@@ -636,10 +650,52 @@ def test_evaluator_runs_without_model_or_mesh_access() -> None:
         )
 
 
+def test_replay_evaluator_uses_only_the_anthropic_broker_and_artifacts() -> None:
+    mod = _load()
+    spec = next(s for s in mod.TEMPLATES if s.filename == "replay-evaluator-v2")
+    assert not spec.wait_seed
+    text = mod.render_template_text((_HERE / "replay-evaluator-v2.yaml").read_text())
+    assert mod.template_checks(spec, text) == []
+    template = yaml.safe_load(text)
+    (container,) = template["containers"]
+    assert container["command"] == ["/usr/local/bin/turn-agent", "--mode=direct"]
+    assert [(e["name"], e["value"]) for e in container["env"]] == [
+        ("TURN_AGENT_WORKSPACE", "/workspace"),
+        ("TURN_AGENT_WORK", "/work"),
+        ("TURN_AGENT_REPLAY_EVALUATOR", "true"),
+        (
+            "FACTORY_ARTIFACTS_URL",
+            f"http://factory-artifacts.factory.svc.{mod.CLUSTER_DOMAIN}:8080",
+        ),
+        (
+            "ANTHROPIC_BASE_URL",
+            f"http://factory-broker.factory.svc.{mod.CLUSTER_DOMAIN}/anthropic",
+        ),
+        ("NODE_EXTRA_CA_CERTS", "/etc/substrate/ca/egress-mitm.crt"),
+    ]
+    assert template["resources"]["limits"] == {
+        "cpuMillicores": 2000,
+        "memoryBytes": 4 * (1 << 30),
+    }
+    for old, new in (
+        ('value: "true"', "value: true"),
+        (
+            "    env:\n",
+            "    env:\n      - name: SESSION_MESH_URL\n        value: unexpected\n",
+        ),
+        ("svc." + mod.CLUSTER_DOMAIN + "/anthropic", "svc.other/anthropic"),
+    ):
+        assert old in text
+        assert f"{spec.name}: unexpected evaluator environment" in mod.template_checks(
+            spec, text.replace(old, new, 1)
+        )
+
+
 def test_server_template_checks_catch_edits_and_keep_the_cli_checks() -> None:
     mod = _load()
     assert [s.name for s in mod.TEMPLATES if s.expected_cli is None] == [
-        "evaluator-v2-r4",
+        "evaluator-v2-r5",
+        "replay-evaluator-v2-r1",
         "live-app-r4",
         "bosun-app-r1",
     ]
@@ -757,6 +813,7 @@ def test_worker_pools_fit_provisioned_seeds_and_children() -> None:
         ("orchestrator-v2", "orchestrator-v2"),
         ("factory-orchestrator-v2", "orchestrator-v2"),
         ("evaluator-v2", "evaluator-v2"),
+        ("replay-evaluator-v2", "replay-evaluator-v2"),
     ):
         pool = _pool(f"{pool_name}-pool.yaml", pool_name)
         tmpl = json.loads((_HERE / f"{name}.json").read_text())

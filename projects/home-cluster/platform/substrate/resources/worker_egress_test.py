@@ -48,6 +48,7 @@ def check_gateway(policy, expressions):
         "../gvisor-fork/reviewer-v2-systrap-pool.yaml",
         "../gvisor-fork/orchestrator-v2-pool.yaml",
         "../gvisor-fork/evaluator-v2-pool.yaml",
+        "../gvisor-fork/replay-evaluator-v2-pool.yaml",
     ],
 )
 def test_pool_egress(path):
