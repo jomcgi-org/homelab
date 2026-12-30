@@ -170,6 +170,29 @@ def test_factory_social_flows_and_application_grants():
         )
         users.objects.filter.assert_called_with(email__iexact="friend@example.org")
 
+        # Discord users may enroll without a verified email; discord-properties
+        # clears unverified addresses so they never collide with existing emails.
+        discord_req = SimpleNamespace(
+            context={
+                "source": SimpleNamespace(slug="discord"),
+                "oauth_userinfo": {
+                    "id": 13,
+                    "email": "friend@example.org",
+                    "verified": False,
+                },
+                "prompt_data": {"username": "discord-13", "email": ""},
+            }
+        )
+        assert expression(
+            "social-enrollment-gate", request=discord_req, ak_message=Mock()
+        )
+        # Verified Discord email still rejects duplicates.
+        discord_req.context["oauth_userinfo"]["verified"] = True
+        discord_req.context["prompt_data"]["email"] = "friend@example.org"
+        assert not expression(
+            "social-enrollment-gate", request=discord_req, ak_message=Mock()
+        )
+
         user = Mock(pk=2, email="friend@example.org")
         request.context["pending_user"] = user
         for duplicate in (False, True):
@@ -177,6 +200,12 @@ def test_factory_social_flows_and_application_grants():
             assert expression("duplicate-email-check", request=request) is duplicate
             users.objects.filter.assert_called_with(email__iexact=user.email, pk__lt=2)
             assert user.delete.call_count == int(duplicate)
+
+        blank_user = Mock(pk=3, email="")
+        request.context["pending_user"] = blank_user
+        users.objects.filter.return_value.exists.return_value = True
+        assert not expression("duplicate-email-check", request=request)
+        assert blank_user.delete.call_count == 0
 
     admins = ["authentik_core.group", ["name", "authentik Admins"]]
     operators = ["authentik_core.group", ["name", "factory-operators"]]
