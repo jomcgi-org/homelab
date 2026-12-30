@@ -367,7 +367,14 @@ func TestApplyOverridesSlice234Fields(t *testing.T) {
 		remoteExecPort:         8080,
 		remoteExecAudience:     "factory-bazel-remote",
 		remoteExecAtespaces:    "factory-r-homelab, factory-r-homelab-review,",
+		observeActorHost:       "factory-observe.factory-discord.svc.example.test",
+		observeAudience:        "factory-observe-repository",
+		observeAtespaces:       "factory-r-homelab,",
 	})
+	if cfg.FactoryObserveActorHost == "" || cfg.FactoryObserveAudience != "factory-observe-repository" ||
+		!slices.Equal(cfg.FactoryObserveAtespaces, []string{"factory-r-homelab"}) {
+		t.Fatalf("applyOverrides did not set factoryObserve fields: %+v", cfg)
+	}
 	if cfg.RemoteExecActorHost == "" || cfg.RemoteExecPort != 8080 || cfg.RemoteExecAudience != "factory-bazel-remote" ||
 		!slices.Equal(cfg.RemoteExecAtespaces, []string{"factory-r-homelab", "factory-r-homelab-review"}) {
 		t.Fatalf("applyOverrides did not set remoteExec fields: %+v", cfg)

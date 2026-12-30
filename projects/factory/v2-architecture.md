@@ -138,7 +138,7 @@ sequenceDiagram
 ```
 
 1. **Name before create:** the runner derives `actor_name` from the turn ID and the generation, and reserves it before `CreateActor`. After a crash, the retry finds the actor by its name.
-2. **Egress policy over gRPC:** `CreateActorEgressPolicy` opens two hosts, `factory-artifacts` on port 8080 and `factory-broker` on ports 80 and 8080. For the atespaces in `v2.sessionMesh` and `v2.remoteExec` it also opens `session-mesh` on port 4000 and the Bazel session server `factory-bazel-remote` on port 8080 ([sessions](../home-cluster/platform/substrate/scaleset-bridge/ARCHITECTURE.md#sessions-of-factory-actors)). The gateway adds an actor JWT with a lifetime of 900 seconds for each audience. The runner needs no Kubernetes API access.
+2. **Egress policy over gRPC:** `CreateActorEgressPolicy` opens two hosts, `factory-artifacts` on port 8080 and `factory-broker` on ports 80 and 8080. For the atespaces in `v2.sessionMesh` and `v2.remoteExec` it also opens `session-mesh` on port 4000 and the Bazel session server `factory-bazel-remote` on port 8080 ([sessions](../home-cluster/platform/substrate/scaleset-bridge/ARCHITECTURE.md#sessions-of-factory-actors)). For the atespaces in `v2.factoryRun` it opens `factory-run` and, for a caller with repository reads, `factory-observe`, both on port 8080. The gateway adds an actor JWT with a lifetime of 900 seconds for each audience. The runner needs no Kubernetes API access.
 3. **Actor UID required (`FACT-5`):** `factory-artifacts` and the broker reject an actor JWT without an actor UID. `factory-artifacts` compares the atespace, UID and name with the active grant.
 4. **Seed boot rules (KVM pools):** a seed boots offline and holds no credential. Before the checkpoint it checks its open files: descriptors 0 to 3 and those of the Go runtime, and no TCP or UDP socket. It then waits on `/proc/gvisor/checkpoint`. The child serves `/healthz` on port 80 after the restore.
 5. **Live streams:** in an interactive turn, `turn-agent` sends text, thought, tool and usage events to `POST /v1/events`. `t3-ate-bridge` and `discord-bridge` read them from `GET /v1/turns/{turn_id}/stream`.
@@ -397,7 +397,7 @@ Delete a row when its work is live.
 | Old seeds | No seed in use has the retries of protocol rule 8. The templates of all Systrap pools except `pilot-systrap` pin the seed of 2026-12-14. Its CLIs keep their own sandbox and permission prompts, so a turn there cannot write files | HOME-2509 |
 | Control-plane passes | Three passes have no effect | HOME-2508 |
 | INTSEC passes | No pass imports security findings, so new ones get no triage. An audit records nothing | HOME-2507 |
-| Tools in a turn | A coder or reviewer turn cannot read the cluster, CI, the tracker or GitHub. Only a coder turn has a route to the code runner | HOME-2512 |
+| Tools in a turn | No turn can read the tracker or GitHub. Only a coder turn has a route to the code runner, and through it to the cluster and CI reads of `factory-observe` | HOME-2512 |
 | Shared memory | No turn reads or writes Hindsight | HOME-1717 |
 | Old turn files | No rule deletes the files of `factory-bundles` and `factory-intsec-bundles` | HOME-2520 |
 | Semgrep evidence | `staged off`: `semgrepAppId` is 0 | HOME-121 |

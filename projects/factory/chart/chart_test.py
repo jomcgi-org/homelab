@@ -440,6 +440,9 @@ def test_factory_run_flavors_attach_endpoints_to_callers() -> None:
             "factory-r-homelab": ["docs"],
             "factory-unused": [],
         },
+        # A v2 coder has no egress rule for the endpoint of this flavour.
+        "--set",
+        "v2.factoryRun.enabled=false",
     )
     assert res.returncode == 0, res.stderr
     docs = [d for d in yaml.safe_load_all(res.stdout) if d]
@@ -574,7 +577,11 @@ def _v2_worker_configs(docs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 
 
 def _factory_run_route(config: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in config.items() if k.startswith("factoryRun")}
+    return {
+        k: v
+        for k, v in config.items()
+        if k.startswith(("factoryRun", "factoryObserve"))
+    }
 
 
 def test_v2_factory_run_route_is_off_by_chart_default() -> None:
@@ -594,6 +601,9 @@ def test_only_coders_get_the_v2_factory_run_route() -> None:
         "factoryRunActorHost": "factory-run.factory.svc.homelab.local",
         "factoryRunAudience": env["ACTOR_JWT_AUDIENCE"],
         "factoryRunAtespaces": ["factory-r-homelab"],
+        "factoryObserveActorHost": "factory-observe.factory-discord.svc.homelab.local",
+        "factoryObserveAudience": "factory-observe-repository",
+        "factoryObserveAtespaces": ["factory-r-homelab"],
     }
     assert "factory-r-homelab" in env["ACTOR_JWT_ATESPACES"].split(",")
     for role, config in _v2_worker_configs(docs).items():
@@ -601,7 +611,80 @@ def test_only_coders_get_the_v2_factory_run_route() -> None:
         assert _factory_run_route(config) == want, role
 
 
-def test_the_egress_gateway_reaches_factory_run() -> None:
+def test_a_v2_coder_has_an_egress_rule_for_each_factory_run_endpoint() -> None:
+    docs = _render()
+    catalog = yaml.safe_load(
+        _one(docs, "ConfigMap", "factory-run-catalog", "factory")["data"][
+            "catalog.yaml"
+        ]
+    )
+    (endpoint,) = catalog["callers"]["factory-r-homelab"]["endpoints"]
+    config = _v2_worker_configs(docs)["author-runner"]
+    host = config["factoryObserveActorHost"]
+    assert endpoint["url"] == f"http://{host}:8080/repository/mcp"
+
+    server = _one(docs, "Deployment", "factory-observe", "factory-discord")
+    env = {
+        e["name"]: e.get("value")
+        for e in server["spec"]["template"]["spec"]["containers"][0]["env"]
+    }
+    assert "factory-r-homelab" in env["OBSERVE_READ_ATESPACES"].split(",")
+    policy = _one(docs, "CiliumNetworkPolicy", "factory-observe", "factory-discord")
+    (ingress,) = policy["spec"]["ingress"]
+    assert {
+        "matchLabels": {
+            "k8s:io.kubernetes.pod.namespace": "ate-system",
+            "app": "atenet-egress",
+        }
+    } in ingress["fromEndpoints"]
+    assert ingress["toPorts"] == [{"ports": [{"port": "8080", "protocol": "TCP"}]}]
+
+
+def test_a_v2_coder_without_repository_reads_gets_only_factory_run() -> None:
+    docs = _render("observe.enabled=false")
+    config = _v2_worker_configs(docs)["author-runner"]
+    assert _factory_run_route(config) == {
+        "factoryRunActorHost": "factory-run.factory.svc.cluster.local",
+        "factoryRunAudience": "factory-run",
+        "factoryRunAtespaces": ["factory-r-homelab"],
+    }
+
+
+@pytest.mark.parametrize(
+    ("url", "overrides", "message"),
+    [
+        (
+            "http://factory-observe.factory-discord.svc.cluster.local:8080/repository/mcp",
+            ["observe.enabled=false"],
+            "needs observe.enabled",
+        ),
+        (
+            "http://factory-observe.factory-discord.svc.cluster.local:8080/mcp",
+            ["observe.enabled=false"],
+            "no egress rule for the factory-run endpoint",
+        ),
+        ("https://docs.example.com/mcp", [], "no egress rule for the factory-run"),
+    ],
+)
+def test_a_v2_caller_with_an_unreachable_endpoint_fails_the_render(
+    url: str, overrides: list[str], message: str
+) -> None:
+    res = _render_flavors(
+        {"f": {"endpoints": [_endpoint("extra", "x", url)]}},
+        {"factory-r-homelab": ["f"]},
+        *(arg for override in overrides for arg in ("--set", override)),
+    )
+    assert res.returncode != 0
+    assert message in res.stderr, res.stderr
+
+
+@pytest.mark.parametrize(
+    ("namespace", "name"),
+    [("factory", "factory-run"), ("factory-discord", "factory-observe")],
+)
+def test_the_egress_gateway_reaches_the_code_mode_servers(
+    namespace: str, name: str
+) -> None:
     policies = yaml.safe_load_all(
         Path(
             os.environ.get(
@@ -620,8 +703,8 @@ def test_the_egress_gateway_reaches_factory_run() -> None:
         "toEndpoints": [
             {
                 "matchLabels": {
-                    "k8s:io.kubernetes.pod.namespace": "factory",
-                    "app.kubernetes.io/name": "factory-run",
+                    "k8s:io.kubernetes.pod.namespace": namespace,
+                    "app.kubernetes.io/name": name,
                 }
             }
         ],

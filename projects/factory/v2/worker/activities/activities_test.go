@@ -1072,6 +1072,7 @@ func TestEvaluatorEgressHoldsOnlyArtifacts(t *testing.T) {
 		ArtifactsActorHost: "artifacts.example.test", BrokerActorHost: "broker.example.test",
 		SessionMeshActorHost: "mesh.example.test", SessionMeshAtespaces: []string{activities.EvaluatorAtespace},
 		FactoryRunActorHost: "run.example.test", FactoryRunAtespaces: []string{activities.EvaluatorAtespace},
+		FactoryObserveActorHost: "observe.example.test", FactoryObserveAtespaces: []string{activities.EvaluatorAtespace},
 	}
 	if _, err := acts.ReserveGrant(t.Context(), activities.ReserveGrantInput{
 		TurnID: "turn-1", Atespace: activities.EvaluatorAtespace, Role: "evaluator", Assignment: &activities.TurnAssignment{CLI: "command"},
@@ -1181,6 +1182,79 @@ func TestFactoryRunRouteFailsClosed(t *testing.T) {
 			if len(hdrs) != 1 || hdrs[0].GetHeader() != "Authorization" || hdrs[0].GetPrefix() != "Bearer " ||
 				!slices.Equal(hdrs[0].GetActorJwt().GetAudiences(), []string{tc.wantAudience}) || hdrs[0].GetActorJwt().GetExpirationSeconds() != 900 {
 				t.Errorf("replace_headers = %v", hdrs)
+			}
+		})
+	}
+}
+
+// A run of factory-run starts a child that inherits the rules of the turn, so the
+// turn needs its own rule for factory-observe.
+// invariant: HOME-2512-1
+func TestFactoryObserveRouteFailsClosed(t *testing.T) {
+	ateSrv := &fakeATE{}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	grpcSrv := grpc.NewServer()
+	ateapi.RegisterControlServer(grpcSrv, ateSrv)
+	go func() { _ = grpcSrv.Serve(lis) }()
+	defer grpcSrv.Stop()
+	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	const (
+		coder       = "factory-r-homelab"
+		reviewer    = "factory-r-homelab-review"
+		runHost     = "factory-run.factory.svc.example.test"
+		observeHost = "factory-observe.factory-discord.svc.example.test"
+	)
+	run := []string{runHost, "factory-run.factory.svc"}
+	observe := []string{observeHost, "factory-observe.factory-discord.svc"}
+	all := []string{coder, reviewer, activities.EvaluatorAtespace, "factory-intsec"}
+	type route struct {
+		hosts    []string
+		audience string
+	}
+	for _, tc := range []struct {
+		name, atespace, host, audience string
+		run, observe                   []string
+		want                           []route
+	}{
+		{"coder", coder, observeHost, "", []string{coder}, []string{coder}, []route{{run, "factory-run"}, {observe, "factory-observe-repository"}}},
+		{"own audience", coder, observeHost, "other", []string{coder}, []string{coder}, []route{{run, "factory-run"}, {observe, "other"}}},
+		{"no host", coder, " ", "", []string{coder}, []string{coder}, []route{{run, "factory-run"}}},
+		{"not on the observe list", coder, observeHost, "", []string{coder}, []string{reviewer}, []route{{run, "factory-run"}}},
+		{"no route to factory-run", coder, observeHost, "", nil, []string{coder}, nil},
+		{"reviewer not on a list", reviewer, observeHost, "", []string{coder}, []string{coder}, nil},
+		{"evaluator on each list", activities.EvaluatorAtespace, observeHost, "", all, all, nil},
+		{"intsec on each list", "factory-intsec", observeHost, "", all, all, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			acts := &activities.RunnerActivities{
+				ATEClient: ateapi.NewControlClient(conn), ArtifactsActorHost: "artifacts.example.test",
+				FactoryRunActorHost: runHost, FactoryRunAtespaces: tc.run,
+				FactoryObserveActorHost: tc.host, FactoryObserveAudience: tc.audience, FactoryObserveAtespaces: tc.observe,
+			}
+			seen := len(ateSrv.egressPolicies)
+			if err := acts.CreateActorEgressPolicy(t.Context(), activities.CreateActorEgressPolicyInput{Atespace: tc.atespace, ActorName: "a"}); err != nil {
+				t.Fatal(err)
+			}
+			rules := ateSrv.egressPolicies[seen].GetEgressPolicy().GetRules()
+			if len(rules) != 1+len(tc.want) {
+				t.Fatalf("rules = %v, want factory-artifacts and %v", rules, tc.want)
+			}
+			for i, want := range tc.want {
+				rule := rules[i+1].GetHttp()
+				hdrs := rule.GetEffects().GetReplaceHeaders()
+				if !slices.Equal(rule.GetHostnames(), want.hosts) || !slices.Equal(rule.GetPorts().GetNumbers(), []int32{8080}) ||
+					len(hdrs) != 1 || hdrs[0].GetHeader() != "Authorization" || hdrs[0].GetPrefix() != "Bearer " ||
+					!slices.Equal(hdrs[0].GetActorJwt().GetAudiences(), []string{want.audience}) || hdrs[0].GetActorJwt().GetExpirationSeconds() != 900 {
+					t.Errorf("rule %d = %v, want %v", i+1, rule, want)
+				}
 			}
 		})
 	}

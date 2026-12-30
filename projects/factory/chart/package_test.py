@@ -128,7 +128,13 @@ def test_packaged_render_matches_the_source_with_published_images(
     settings = (
         []
         if enable_repository_reads
-        else ["--set", "observe.repositoryReads.homelab=false"]
+        else [
+            "--set",
+            "observe.repositoryReads.homelab=false",
+            # Without these reads, a v2 coder has no egress rule for its catalog.
+            "--set",
+            "v2.factoryRun.enabled=false",
+        ]
     )
     overrides = settings.copy()
     pinned = settings.copy()

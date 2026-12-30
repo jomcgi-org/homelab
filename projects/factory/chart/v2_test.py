@@ -772,6 +772,7 @@ def test_v2_no_full_cluster_domain_suffix_in_any_v2_manifest() -> None:
                     "sessionMeshActorHost",
                     "remoteExecActorHost",
                     "factoryRunActorHost",
+                    "factoryObserveActorHost",
                 }
             }
             assert _FORBIDDEN_CLUSTER_SUFFIX not in yaml.safe_dump(scrubbed), (
