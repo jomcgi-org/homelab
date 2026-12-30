@@ -6,14 +6,14 @@
 # No forkConfig: a standard Systrap actor, whose /data survives a suspend.
 metadata:
   atespace: live-apps
-  name: live-app-r4
+  name: live-app-r5
 workerSelector:
   matchLabels:
     ate.dev/worker-pool-name: live-apps
     ate.dev/worker-pool-namespace: live-apps
 containers:
   - name: live-app
-    image: ghcr.io/jomcgi/homelab/projects/live-app:2026.12.27.21.21.34-5cb4aedce@sha256:6106ec2c94e6b90b93dd2642d3e66ad2f9c31f1af87a6b9dc418fdfccbec7d93 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published live-app image)
+    image: ghcr.io/jomcgi/homelab/projects/live-app:2026.12.30.19.19.49-3ddb83fa3@sha256:7c30e15fe9dee6ba4900dd125c31b6d194172b64785484f92d0e9c7ff76e4e76 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published live-app image)
     command:
       - /usr/bin/node
       - /app/projects/live-app/server.runfiles/_main/projects/live-app/server.mjs
@@ -32,6 +32,8 @@ containers:
         value: http://roam-broker.roam-broker.svc.${CLUSTER_DOMAIN}:8081/api/v1/v1/messages
       - name: LIVE_APP_MESH_URL
         value: http://session-mesh-session-mesh.session-mesh.svc.${CLUSTER_DOMAIN}:4000/mcp
+      - name: LIVE_APP_STATE_URL
+        value: http://live-app-state.live-apps.svc.${CLUSTER_DOMAIN}:8080/v1/state
       - name: LIVE_APP_EGRESS_AUTH_PLACEHOLDER
         value: "true"
       - name: NODE_EXTRA_CA_CERTS

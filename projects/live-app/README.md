@@ -124,10 +124,11 @@ An actor that `kubectl ate create actor` makes has no egress policy, so its mode
 | Each page answers 401 | The request did not come through the ingress | Open the route of the ingress, or set `LIVE_APP_DEV_USER` on your machine |
 | A write answers 403 `origin_not_allowed` | A proxy changed the `Host` | Make the proxy keep the `Host` |
 | 503 `llm_token_unavailable` or `mesh_token_unavailable` | The token file is absent or empty | Check the mount of the file |
-| A change of the state answers 503 `state_unavailable` | `live-app-state` or Garage does not answer. The change is not in the memory of the app | Read the logs of `deploy/live-app-state` in `live-apps`, then send the change again |
+| A change of the state answers 503 `state_unavailable` | `live-app-state` or Garage does not answer. The change is not in the memory of the app | Read the logs of `statefulset/live-app-state` in `live-apps`, then send the change again |
 | A change of the state answers 409 `state_conflict` | The stored state was newer. Each page reads it again | Send the change again |
 | The app does not start, and logs `state GET failed` | The app does not start without its stored state | Repair `live-app-state`, then open the app again |
-| `live-app-state` restarts with `the S3 region, bucket and key pair are required` | `garage-init` did not fill `live-app-state-s3` yet. It runs every 10 minutes | Wait for its next run, then read its log |
+| `live-app-state-0` waits in `CreateContainerConfigError` | `garage-init` did not fill `live-app-state-s3` yet. It runs every 10 minutes | Wait for its next run, then read its log |
+| A chart revert does not replace an unready `live-app-state-0` | `OrderedReady` waits for the pod to become ready before rolling the template | Delete the broken pod: `kubectl -n live-apps delete pod live-app-state-0` |
 | A mutation answers 502 `llm_error` with `upstream_unreachable` after 60 s | `roam-broker` waits 60 s for the first header of an answer | Ask for a smaller change |
 | A model call answers 401 `unauthorized` from `roam-broker` | The actor has no egress policy, so the gateway wrote no token | Call `EnsureActor` for the actor |
 | An actor does not wake | The pool reached `maxReplicas` or no agent node has room for a worker | Check `kubectl -n live-apps describe hpa live-apps` and worker pod events, or suspend an unused actor |

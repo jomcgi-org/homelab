@@ -5,17 +5,18 @@
 # makes for a Discord server, on the scale-to-zero Systrap pool
 # bosun-apps/bosun-apps (projects/live-app/ARCHITECTURE.md).
 # The image is the one of live-app.yaml. Only an Authentik admin and the Discord
-# bridge are admins here. The actor has no egress, so it gets no LLM or mesh URL.
+# bridge are admins here. The actor reaches only live-app-state for its own
+# state, so it gets no LLM or mesh URL.
 metadata:
   atespace: bosun-apps
-  name: bosun-app-r1
+  name: bosun-app-r2
 workerSelector:
   matchLabels:
     ate.dev/worker-pool-name: bosun-apps
     ate.dev/worker-pool-namespace: bosun-apps
 containers:
   - name: live-app
-    image: ghcr.io/jomcgi/homelab/projects/live-app:2026.12.27.21.21.34-5cb4aedce@sha256:6106ec2c94e6b90b93dd2642d3e66ad2f9c31f1af87a6b9dc418fdfccbec7d93 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published live-app image)
+    image: ghcr.io/jomcgi/homelab/projects/live-app:2026.12.30.19.19.49-3ddb83fa3@sha256:7c30e15fe9dee6ba4900dd125c31b6d194172b64785484f92d0e9c7ff76e4e76 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published live-app image)
     command:
       - /usr/bin/node
       - /app/projects/live-app/server.runfiles/_main/projects/live-app/server.mjs
@@ -34,6 +35,10 @@ containers:
         value: authentik Admins,mesh-zone:bosun_bridge
       - name: LIVE_APP_ALLOW_MEMBER_LLM
         value: "false"
+      - name: LIVE_APP_STATE_URL
+        value: http://live-app-state.live-apps.svc.${CLUSTER_DOMAIN}:8080/v1/state
+      - name: LIVE_APP_EGRESS_AUTH_PLACEHOLDER
+        value: "true"
       - name: NODE_EXTRA_CA_CERTS
         value: /etc/substrate/ca/egress-mitm.crt
     volumeMounts:
