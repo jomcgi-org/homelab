@@ -104,6 +104,49 @@ func (s *Server) handleWaitGrant(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// requestWaitResponse is the number of the last complete request on a grant.
+type requestWaitResponse struct {
+	Request int `json:"request"`
+}
+
+// handleActorWaitRequest is GET /v1/requests/wait. A resident actor calls it in
+// the grace window of its park. It answers when the grant has a request after the
+// after parameter, or after the timeout parameter with the last request of that
+// moment. It checks the actor again after each wake, so a revoke of the grant ends
+// the wait with a refusal. The actor sees its own grant only.
+func (s *Server) handleActorWaitRequest(w http.ResponseWriter, r *http.Request) {
+	timeout, err := waitTime(r)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_timeout")
+		return
+	}
+	after, err := strconv.Atoi(r.URL.Query().Get("after"))
+	if err != nil || after < 1 {
+		writeJSONError(w, http.StatusBadRequest, "invalid_request_number")
+		return
+	}
+	_, grant, ok := s.authenticateActor(w, r, false)
+	if !ok {
+		return
+	}
+	turnID := grant.TurnID
+	s.wait(r, wake.TurnTopic(turnID), timeout, func(last bool) bool {
+		_, grant, ok := s.authenticateActor(w, r, false)
+		if !ok {
+			return true
+		}
+		names := make([]string, len(grant.InputKeys))
+		for i, in := range grant.InputKeys {
+			names[i] = in.Name
+		}
+		if newest := wake.NewestRequest(names); last || newest > after || grant.TurnID != turnID {
+			writeJSON(w, http.StatusOK, requestWaitResponse{Request: newest})
+			return true
+		}
+		return false
+	})
+}
+
 // handleReviewAdmissionWait is the acquire endpoint that answers when the caller
 // has the slot, or after the timeout parameter with its place in the queue.
 func (s *Server) handleReviewAdmissionWait(w http.ResponseWriter, r *http.Request) {

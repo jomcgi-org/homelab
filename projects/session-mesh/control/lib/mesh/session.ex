@@ -59,6 +59,9 @@ defmodule Mesh.Session do
   def mesh_inbox(pid, limit), do: mesh_inbox(pid, limit, [])
   def mesh_inbox(pid, limit, opts),
     do: unary(pid, {:inbox, limit, opts[:mcp_activity] == true}, opts)
+
+  @doc "Count the messages of a session that is attached or in the grace window of its park."
+  def arrivals(pid, principal, opts), do: unary(pid, {:arrivals, principal}, opts)
   def ack(pid, ids, opts \\ []), do: unary(pid, {:ack, List.wrap(ids)}, opts)
   def set_topics(pid, topics, opts \\ []), do: unary(pid, {:topics, topics}, opts)
   def expose(pid, route, opts \\ []), do: unary(pid, {:expose, route}, opts)
@@ -1122,6 +1125,19 @@ defmodule Mesh.Session do
       commit(from, {:ok, public_batch}, %{data | followup_hops: hops, followup_until: until})
     else
       respond(from, {:ok, public_batch})
+    end
+  end
+
+  # This changes nothing, so the suspend of a parked session stays due.
+  defp dispatch({:arrivals, principal}, from, data) do
+    count = :queue.len(data.inbox) + length(data.backlog)
+    in_grace = data.wake == :awake or (is_integer(data.suspend_at) and is_nil(data.suspend_ref))
+
+    cond do
+      not current_owner?(data, principal) -> respond(from, {:error, :not_found})
+      data.wake == :attached -> respond(from, {:ok, {:attached, count}})
+      in_grace -> respond(from, {:ok, {:parked, count}})
+      true -> respond(from, {:error, :not_found})
     end
   end
 

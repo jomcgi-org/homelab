@@ -68,3 +68,21 @@ func TestAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestNewestRequest(t *testing.T) {
+	for want, inputs := range map[int][]string{
+		1:     {"prompt.md", "base.bundle", "requests/0002/base.bundle", "requests/02/prompt.md", "x/requests/0003/prompt.md", "requests/0004/prompt.md.bak"},
+		3:     {"requests/0003/prompt.md", "requests/0002/prompt.md", "requests/0004/base.bundle"},
+		10000: {"requests/9999/prompt.md", "requests/10000/prompt.md"},
+	} {
+		if got := NewestRequest(inputs); got != want {
+			t.Errorf("NewestRequest(%v) = %d, want %d", inputs, got, want)
+		}
+	}
+	if n, ok := Request("requests/0002/prompt.md"); !ok || n != 2 {
+		t.Errorf("Request = %d, %t", n, ok)
+	}
+	if _, ok := Request("requests/0002/base.bundle"); ok {
+		t.Error("a bundle is no complete request")
+	}
+}

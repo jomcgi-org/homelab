@@ -18,21 +18,31 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/wake"
 )
 
 // Resident mode (RFC 2 section 3.4) keeps this small process for the life of a
 // work item. The model CLI runs for one bounded turn per wake, and then exits:
 //
 //	boot -> turn -> commit the wake -> drop caches -> park -> suspend
-//	          ^                                                  |
-//	          +---- attach, read the inbox, hydrate <--- resume -+
+//	          ^                                        |         |
+//	          |               work in the grace window |         | resume
+//	          +---- attach, read the inbox, hydrate <--+---------+
+//
+// A park has a grace window, in which the actor stays in memory. Work that comes
+// in this window starts the next turn at once, and the attach cancels the suspend.
 //
 // A wake has work when the inbox has a message, or when the workflow added a
 // request to the inputs of the grant:
 //
-//	requests/NNNN/base.bundle   the current base, optional
-//	requests/NNNN/prompt.md     the task, uploaded last
+//	requests/NNNN/base.bundle        the current base, optional
+//	requests/NNNN/patch.bundle       the commits of a change on it, optional
+//	requests/NNNN/untracked.tar.gz   files besides the commits, optional
+//	requests/NNNN/target_files.json  the files that the turn must read, optional
+//	requests/NNNN/prompt.md          the task, uploaded last
 //
 // The inputs of the assignment are request 1. The wake that carries request MMMM
 // has the marker wakes/NNNN/request-MMMM. The workflow takes only that wake as
@@ -50,6 +60,13 @@ const (
 	// reads the inbox. A suspend that comes in time freezes the process first.
 	parkMargin = 15 * time.Second
 	parkTick   = time.Second
+
+	// The grace window ends while a wait is open, so each wait is short. The mesh
+	// takes at most 10 s. A failed call and a poll have a pause after them.
+	graceRequestWait = 20 * time.Second
+	graceInboxWait   = 8 * time.Second
+	graceMinPause    = 200 * time.Millisecond
+	gracePoll        = 2 * time.Second
 
 	// meshCallTimeout bounds one call. meshOutage bounds the retries: with no
 	// mesh the actor can neither park nor wake.
@@ -99,9 +116,14 @@ func residentOptionsFor(cfg Config, a *Assignment) (residentOptions, bool) {
 		}
 		return fallback
 	}
+	grace := seconds("TURN_AGENT_PARK_GRACE_SEC", defaultParkGrace)
+	if ms, err := strconv.Atoi(assignmentEnv(a, "TURN_AGENT_PARK_GRACE_MS")); err == nil {
+		// The clamp comes before the conversion, which can overflow.
+		grace = time.Duration(min(max(ms, 0), int(maxParkGrace.Milliseconds()))) * time.Millisecond
+	}
 	return residentOptions{
 		meshURL:       meshURL,
-		parkGrace:     min(seconds("TURN_AGENT_PARK_GRACE_SEC", defaultParkGrace), maxParkGrace),
+		parkGrace:     min(grace, maxParkGrace),
 		parkedTTL:     seconds("TURN_AGENT_PARKED_TTL_SEC", 0),
 		stripIdle:     seconds("TURN_AGENT_STRIP_IDLE_SEC", defaultStripIdle),
 		inboxInterval: seconds("TURN_AGENT_INBOX_POLL_SEC", defaultInboxInterval),
@@ -417,28 +439,10 @@ func (r *resident) shrink() error {
 	return nil
 }
 
-// newestRequest returns the last request whose prompt is in the inputs. It is 1
-// without a later one.
-func newestRequest(inputs []string) int {
-	newest := 1
-	for _, name := range inputs {
-		number, ok := strings.CutPrefix(name, "requests/")
-		if !ok {
-			continue
-		}
-		if number, ok = strings.CutSuffix(number, "/prompt.md"); !ok {
-			continue
-		}
-		if n, err := strconv.Atoi(number); err == nil {
-			newest = max(newest, n)
-		}
-	}
-	return newest
-}
-
-// loadRequest replaces the task, and the workspace when the request has a base.
-// The factory drops the changes of an orchestrator, so they do not come along.
-// The CLI session stays.
+// loadRequest replaces the task, and the workspace when the request has one. No
+// file of the last workspace stays: the factory drops the changes of an
+// orchestrator, and a reviewer must not see a file that the new head deleted. The
+// CLI session stays.
 func (r *resident) loadRequest(ctx context.Context) error {
 	dir := fmt.Sprintf("requests/%04d/", r.request)
 	var prompt bytes.Buffer
@@ -450,7 +454,17 @@ func (r *resident) loadRequest(ctx context.Context) error {
 		return err
 	}
 	r.base.Prompt = prompt.String()
-	if !slices.Contains(r.base.Inputs, dir+"base.bundle") {
+	if r.base.TargetFiles, err = r.targetFiles(ctx, dir+"target_files.json"); err != nil {
+		return err
+	}
+
+	var workspace StringOrNamedInputList
+	for _, name := range []string{"base.bundle", "patch.bundle", "untracked.tar.gz"} {
+		if slices.Contains(r.base.Inputs, dir+name) {
+			workspace = append(workspace, name)
+		}
+	}
+	if len(workspace) == 0 {
 		return nil
 	}
 
@@ -466,20 +480,55 @@ func (r *resident) loadRequest(ctx context.Context) error {
 	if err := removeContents(r.cfg.WorkspaceDir); err != nil {
 		return err
 	}
+	r.stripped = false
 	r.bundle, r.base.BaseSHA = dir+"base.bundle", ""
 	a := *r.base
-	a.Inputs = StringOrNamedInputList{"base.bundle"}
-	if err := HydrateWorkspace(ctx, r.cfg.WorkspaceDir, r.scratchDir(), &a, wakeInputs{r.client, r.last, r.bundle}); err != nil {
+	a.Inputs = workspace
+	if err := HydrateWorkspace(ctx, r.cfg.WorkspaceDir, r.scratchDir(), &a, requestInputs{r.client, dir}); err != nil {
 		return err
 	}
+	if workspace[0] != "base.bundle" {
+		return nil // files with no repository
+	}
 	// The patch of this request has the commits after its own base.
-	head, err := runGit(ctx, r.cfg.WorkspaceDir, "rev-parse", "HEAD")
+	head, err := runGit(ctx, r.cfg.WorkspaceDir, "rev-parse", "refs/factory/base")
 	if err != nil {
 		return err
 	}
 	r.base.BaseSHA = strings.TrimSpace(head)
-	r.stripped = false
 	return nil
+}
+
+// targetFiles reads the list of the files that the turn must read. A request
+// without the list has no target files: those of an earlier request are not its
+// own.
+func (r *resident) targetFiles(ctx context.Context, name string) ([]string, error) {
+	if !slices.Contains(r.base.Inputs, name) {
+		return nil, nil
+	}
+	var raw bytes.Buffer
+	found, err := r.client.GetInput(ctx, name, &raw)
+	if err == nil && !found {
+		err = errors.New("it is gone")
+	}
+	var files []string
+	if err == nil {
+		err = json.Unmarshal(raw.Bytes(), &files)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", name, err)
+	}
+	return files, nil
+}
+
+// requestInputs reads the inputs of one request by their plain names.
+type requestInputs struct {
+	client *ArtifactsClient
+	dir    string
+}
+
+func (q requestInputs) GetInput(ctx context.Context, name string, dst io.Writer) (bool, error) {
+	return q.client.GetInput(ctx, q.dir+name, dst)
 }
 
 // parkUntilWork parks until the inbox has a message or the grant has a new
@@ -517,7 +566,7 @@ func (r *resident) parkUntilWork(ctx context.Context) ([]meshMessage, error) {
 		if err == nil {
 			// An abort before this point is not for the next turn.
 			r.base.AbortGeneration = a.AbortGeneration
-			if n := newestRequest(a.Inputs); n > r.taken {
+			if n := wake.NewestRequest(a.Inputs); n > r.taken {
 				r.request, r.taken, r.base.Inputs = n, n, a.Inputs
 			}
 		}
@@ -572,11 +621,16 @@ func (r *resident) park(ctx context.Context) (bool, error) {
 	return parked, err
 }
 
-// awaitWake returns when the actor runs after its grace window. A suspend
-// freezes this process, so the wall clock is past the window when it resumes.
-// It makes no mesh call before that: an attach would cancel the suspend.
+// awaitWake returns when there is work in the grace window, or when the actor runs
+// after this window. A suspend freezes this process, so the wall clock is past the
+// window when it resumes. It does not attach before that: an attach without work
+// would cancel the suspend.
 func (r *resident) awaitWake(ctx context.Context) {
 	due := r.now().Add(r.opts.parkGrace)
+	ctx, arrived := context.WithCancel(ctx)
+	defer arrived()
+	defer r.watchGrace(ctx, arrived)()
+
 	probes := healthzProbes.Load()
 	for ctx.Err() == nil {
 		now := r.now()
@@ -588,6 +642,70 @@ func (r *resident) awaitWake(ctx context.Context) {
 		}
 		r.sleep(ctx, parkTick)
 	}
+}
+
+// watchGrace calls arrived when a message or a request comes in the grace window,
+// or when the grant ended. Its calls change nothing, so the suspend stays due. The
+// caller must call stop, which ends the calls.
+func (r *resident) watchGrace(ctx context.Context, arrived func()) (stop func()) {
+	ctx, cancel := context.WithTimeout(ctx, r.opts.parkGrace)
+	var watches sync.WaitGroup
+	watch := func(next func() (work bool, pause time.Duration)) {
+		watches.Go(func() {
+			for ctx.Err() == nil {
+				work, pause := next()
+				if work {
+					arrived()
+					return
+				}
+				sleepWithContext(ctx, pause)
+			}
+		})
+	}
+	if r.opts.meshURL != "" {
+		watch(func() (bool, time.Duration) { return r.messageArrived(ctx) })
+	}
+	if r.client != nil {
+		once := *r.client
+		once.giveUp = time.Time{} // One try: the watch has its own pace.
+		taken, polls := r.taken, false
+		watch(func() (bool, time.Duration) {
+			if !polls {
+				newest, err := once.WaitRequest(ctx, taken, graceRequestWait)
+				if err == nil {
+					return newest > taken, graceMinPause
+				}
+				// An older factory-artifacts does not have the route. A grant that
+				// ended refuses each call, and the assignment says so too.
+				polls = errors.Is(err, errRefused)
+				if !polls {
+					return false, gracePoll
+				}
+			}
+			a, err := once.GetAssignment(ctx)
+			if err != nil {
+				return errors.Is(err, errRefused), gracePoll
+			}
+			return wake.NewestRequest(a.Inputs) > taken, gracePoll
+		})
+	}
+	return func() {
+		cancel()
+		watches.Wait()
+	}
+}
+
+// messageArrived waits for a message to the parked session. An older session-mesh
+// refuses this call, and then a message waits for the end of the grace window.
+func (r *resident) messageArrived(ctx context.Context) (bool, time.Duration) {
+	var answer struct {
+		Messages []meshMessage `json:"messages"`
+		Pending  int           `json:"pending_count"`
+	}
+	if err := r.callMesh(ctx, "mesh_inbox", map[string]any{"wait_ms": graceInboxWait.Milliseconds()}, &answer); err != nil {
+		return false, gracePoll
+	}
+	return answer.Pending > 0 || len(answer.Messages) > 0, graceMinPause
 }
 
 // attach opens or refreshes the mesh session, with its topics, and reads the

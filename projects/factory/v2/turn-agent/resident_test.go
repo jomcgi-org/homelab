@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -402,15 +403,69 @@ func TestResidentLifecycle(t *testing.T) {
 
 // request adds a request of the workflow to the inputs of the grant.
 func (rig *residentRig) request(n int, prompt string, bundle []byte) {
+	files := map[string][]byte{"prompt.md": []byte(prompt)}
+	if bundle != nil {
+		files["base.bundle"] = bundle
+	}
+	rig.stage(n, files)
+}
+
+func (rig *residentRig) stage(n int, files map[string][]byte) {
 	rig.store.mu.Lock()
 	defer rig.store.mu.Unlock()
-	dir := fmt.Sprintf("requests/%04d/", n)
-	for name, data := range map[string][]byte{"base.bundle": bundle, "prompt.md": []byte(prompt)} {
-		if data != nil {
-			rig.store.inputs[dir+name] = data
-			rig.store.assignment.Inputs = append(slices.Clone(rig.store.assignment.Inputs), dir+name)
+	inputs := slices.Clone(rig.store.assignment.Inputs)
+	for name, data := range files {
+		name = fmt.Sprintf("requests/%04d/%s", n, name)
+		rig.store.inputs[name] = data
+		inputs = append(inputs, name)
+	}
+	rig.store.assignment.Inputs = inputs
+}
+
+// patchBundle returns a bundle with one commit on the head of base.
+func patchBundle(t *testing.T, base []byte, readme string) []byte {
+	t.Helper()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "base.bundle")
+	if err := os.WriteFile(file, base, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(dir, "repo")
+	if err := os.Mkdir(repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := initWorkspaceFromBundle(t.Context(), repo, file, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte(readme), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "patch.bundle")
+	for _, args := range [][]string{{"commit", "--quiet", "-am", "patch"}, {"bundle", "create", "--quiet", out, "refs/factory/base..HEAD"}} {
+		if _, err := runGit(t.Context(), repo, args...); err != nil {
+			t.Fatal(err)
 		}
 	}
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func tarGz(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	dir := t.TempDir()
+	for name, text := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := CreateValidatedUntrackedTarGz(dir, slices.Sorted(maps.Keys(files)), MaxUntrackedTarGzBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
 
 // The workflow and a mesh message wake the same process. A request brings its
@@ -844,6 +899,125 @@ func TestAwaitWakeUsesTheProbeOnlyAfterTheGraceWindow(t *testing.T) {
 				t.Errorf("returned after %s, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// The actor stays in memory in the grace window. Work that comes in it starts the
+// next turn at once, and does not wait for the suspend.
+func TestResidentTakesWorkInTheGraceWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		waits  bool // factory-artifacts has the wait route.
+		work   func(*residentRig)
+		prompt string
+		limit  time.Duration
+	}{
+		{"a mesh message", true, func(rig *residentRig) { rig.mesh.send("m-1", "reviewer", "hello") }, "m-1", time.Second},
+		{"a request", true, func(rig *residentRig) { rig.request(2, "THE SECOND TASK", nil) }, "THE SECOND TASK", time.Second},
+		{"a request on an older server", false, func(rig *residentRig) { rig.request(2, "THE SECOND TASK", nil) }, "THE SECOND TASK", gracePoll + time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newResidentRig(t, map[string]string{"TURN_AGENT_PARK_GRACE_MS": "120000"})
+			rig.store.requestWaits = tc.waits
+			rig.now, rig.sleep = time.Now, sleepWithContext
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+
+			var parks int
+			var staged time.Time
+			var took time.Duration
+			rig.mesh.onCall = func(tool string) {
+				switch {
+				case tool == "park" && len(rig.mesh.inbox) == 0:
+					if parks++; parks > 1 {
+						cancel()
+						return
+					}
+					time.AfterFunc(50*time.Millisecond, func() {
+						rig.mesh.mu.Lock()
+						staged = time.Now()
+						rig.mesh.mu.Unlock()
+						tc.work(rig)
+					})
+				case tool == "attach" && !staged.IsZero() && took == 0:
+					took = time.Since(staged)
+				}
+			}
+			if err := rig.run(ctx); !errors.Is(err, context.Canceled) {
+				t.Fatalf("run: %v", err)
+			}
+			if rig.turns() != 2 || took == 0 || took > tc.limit {
+				t.Fatalf("%d turns, the attach came after %s, want 2 turns and at most %s", rig.turns(), took, tc.limit)
+			}
+			contains(t, "prompt", rig.file("prompt", 2), tc.prompt)
+			if got := rig.mesh.parkArgs["grace_ms"]; got != float64(120000) {
+				t.Errorf("grace_ms = %v", got)
+			}
+		})
+	}
+}
+
+// The next head of a pull request replaces the whole workspace of a reviewer.
+func TestResidentRequestReplacesTheWorkspace(t *testing.T) {
+	rig := newResidentRig(t, nil)
+	newer, newerSHA := createGitBundle(t, "newer base\n")
+	patch := patchBundle(t, newer, "patched\n")
+	untracked := tarGz(t, map[string]string{"extra.txt": "extra"})
+	rig.base.TargetFiles = []string{"old.go"}
+	var targets [][]string
+	rig.simulate(3, func(n int) {
+		targets = append(targets, rig.base.TargetFiles)
+		switch n {
+		case 1:
+			if err := os.WriteFile(filepath.Join(rig.cfg.WorkspaceDir, "deleted.go"), nil, 0o600); err != nil {
+				t.Error(err)
+			}
+			rig.stage(2, map[string][]byte{
+				"base.bundle": newer, "patch.bundle": patch, "untracked.tar.gz": untracked,
+				"target_files.json": []byte(`["README.md"]`), "prompt.md": []byte("SECOND"),
+			})
+		case 2: // A workspace with no repository.
+			rig.stage(3, map[string][]byte{"untracked.tar.gz": tarGz(t, map[string]string{"README.md": "archive\n"}), "prompt.md": []byte("THIRD")})
+		}
+	})
+	if got := rig.file("readme", 2); got != "patched\n" {
+		t.Errorf("the second task has the README %q", got)
+	}
+	if got := strings.Fields(rig.file("files", 2)); len(got) != 2 || !slices.Contains(got, "extra.txt") {
+		t.Errorf("the second task has the files %q", got)
+	}
+	if m := rig.manifest(2); m.BaseSHA != newerSHA {
+		t.Errorf("the base of the second manifest = %s, want %s", m.BaseSHA, newerSHA)
+	}
+	if got := rig.file("files", 3); got != "README.md\n" {
+		t.Errorf("the third task has the files %q", got)
+	}
+	if want := [][]string{{"old.go"}, {"README.md"}, nil}; !reflect.DeepEqual(targets, want) {
+		t.Errorf("target files = %v, want %v", targets, want)
+	}
+}
+
+func TestParkGrace(t *testing.T) {
+	for _, tc := range []struct {
+		env  map[string]string
+		want time.Duration
+	}{
+		{nil, 30 * time.Second},
+		{map[string]string{"TURN_AGENT_PARK_GRACE_SEC": "45"}, 45 * time.Second},
+		{map[string]string{"TURN_AGENT_PARK_GRACE_SEC": "500"}, 2 * time.Minute},
+		{map[string]string{"TURN_AGENT_PARK_GRACE_SEC": "45", "TURN_AGENT_PARK_GRACE_MS": "1500"}, 1500 * time.Millisecond},
+		{map[string]string{"TURN_AGENT_PARK_GRACE_MS": "0"}, 0},
+		{map[string]string{"TURN_AGENT_PARK_GRACE_MS": "-5"}, 0},
+		{map[string]string{"TURN_AGENT_PARK_GRACE_MS": "120001"}, 2 * time.Minute},
+		{map[string]string{"TURN_AGENT_PARK_GRACE_MS": "9223372036854775807"}, 2 * time.Minute},
+		{map[string]string{"TURN_AGENT_PARK_GRACE_MS": "soon"}, 30 * time.Second},
+	} {
+		env := map[string]string{"TURN_AGENT_RESIDENT": "1", "SESSION_MESH_URL": "http://mesh/mcp"}
+		maps.Copy(env, tc.env)
+		opts, ok := residentOptionsFor(Config{Mode: "direct"}, &Assignment{CLI: "claude", Env: env})
+		if !ok || opts.parkGrace != tc.want {
+			t.Errorf("%v: grace %s, want %s", tc.env, opts.parkGrace, tc.want)
+		}
 	}
 }
 

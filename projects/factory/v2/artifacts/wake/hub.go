@@ -3,7 +3,7 @@ package wake
 import "sync"
 
 // TurnTopic is the topic of a turn: its commit, the manifest of each resident
-// wake, and its revoke.
+// wake, each later request to a resident actor, and its revoke.
 func TurnTopic(turnID string) string { return "turn:" + turnID }
 
 // ReviewTopic is the topic of a review pool: each slot or queue place that ends.

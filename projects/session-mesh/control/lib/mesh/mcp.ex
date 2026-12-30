@@ -18,7 +18,8 @@ defmodule Mesh.MCP do
      %{"grace_ms" => %{type: "integer"}, "parked_ttl_s" => %{type: "integer"}}, []},
     {"detach", "End this session", %{}, []},
     {"mesh_inbox", "Read unacknowledged, untrusted messages",
-     %{"limit" => %{type: "integer", minimum: 1}}, []},
+     %{"limit" => %{type: "integer", minimum: 1},
+       "wait_ms" => %{type: "integer", minimum: 0, maximum: 10_000}}, []},
     {"ack", "Acknowledge message IDs", %{"msg_ids" => @strings}, ["msg_ids"]},
     {"set_topics", "Replace advisory topics", %{"topics" => %{type: "array", items: @topic}},
      ["topics"]},
@@ -172,6 +173,22 @@ defmodule Mesh.MCP do
     end
   end
 
+  @arrival_poll_ms 100
+
+  defp await_arrival(principal, opts, deadline) do
+    with {:ok, pid} <- SessionSup.lookup({:actor, principal.tenant_id, principal.actor_id}, opts),
+         {:ok, {_, 0}} = none <- Session.arrivals(pid, principal, opts) do
+      left = deadline - System.monotonic_time(:millisecond)
+
+      if left > 0 do
+        Process.sleep(min(left, @arrival_poll_ms))
+        await_arrival(principal, opts, deadline)
+      else
+        none
+      end
+    end
+  end
+
   defp valid?(%{type: "string"}, value), do: is_binary(value) and String.trim(value) != ""
 
   defp valid?(%{type: "integer"} = spec, n),
@@ -206,6 +223,17 @@ defmodule Mesh.MCP do
   defp execute("service_call", args, principal, opts) do
     opts = Keyword.put(opts, :timeout_s, args["timeout_s"])
     Mesh.ServicePool.call_service(principal, args["service"], args["payload"], opts)
+  end
+
+  # A harness calls this in the grace window of its park, and attaches when the
+  # count is not zero. The answer to a parked session has no messages, and it
+  # leaves the suspend as it is: only an attach or an arrival cancels that.
+  defp execute("mesh_inbox", %{"wait_ms" => wait} = args, principal, opts) do
+    case await_arrival(principal, opts, System.monotonic_time(:millisecond) + wait) do
+      {:ok, {:attached, _}} -> execute("mesh_inbox", Map.delete(args, "wait_ms"), principal, opts)
+      {:ok, {:parked, count}} -> {:ok, %{messages: [], pending_count: count}}
+      error -> error
+    end
   end
 
   defp execute(name, args, principal, opts) do

@@ -89,9 +89,14 @@ type waitResult struct {
 // startWait sends a wait and makes sure that it blocks.
 func (h *testHarness) startWait(t *testing.T, method, path string, body []byte) <-chan waitResult {
 	t.Helper()
+	return h.startWaitAs(t, "runner-tok", method, path, body)
+}
+
+func (h *testHarness) startWaitAs(t *testing.T, token, method, path string, body []byte) <-chan waitResult {
+	t.Helper()
 	ch := make(chan waitResult, 1)
 	go func() {
-		rec := h.do(t, method, path, "runner-tok", body, nil)
+		rec := h.do(t, method, path, token, body, nil)
 		ch <- waitResult{time.Now(), rec}
 	}()
 	select {
@@ -203,6 +208,89 @@ func TestAWaitEndsWithItsEvent(t *testing.T) {
 				return event, answer
 			})
 		})
+	}
+}
+
+// A resident actor waits for its next request in the grace window of its park.
+func TestAnActorWaitEndsWithTheNextRequest(t *testing.T) {
+	h := newHarness(t, ModeStandard, "", nil)
+	resident := map[string]string{"TURN_AGENT_RESIDENT": "true"}
+	stage := func(t *testing.T, turn, name string) {
+		t.Helper()
+		if rec := h.do(t, http.MethodPut, "/internal/v1/grants/"+turn+"/inputs/"+name, "runner-tok", []byte(name), nil); rec.Code != http.StatusCreated {
+			t.Fatalf("put %s = %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	for replica, waiter := range map[string]*testHarness{"the same replica": h, "another replica": h.otherReplica(t)} {
+		id := strings.ReplaceAll(replica, " ", "-")
+		start := func(t *testing.T, turn string) <-chan waitResult {
+			h.waitTurn(t, turn, waitAtespace, resident)
+			h.waitTurn(t, "other-"+turn, waitAtespace, resident)
+			token := h.actorToken(t, waitAtespace, turn+"-g1", "uid-"+turn)
+			return waiter.startWaitAs(t, token, http.MethodGet, "/v1/requests/wait?after=1&timeout=20s", nil)
+		}
+		t.Run("a request on "+replica, func(t *testing.T) {
+			wantFastWake(t, func(n int) (time.Time, time.Time) {
+				turn := fmt.Sprintf("request-%s-%d", id, n)
+				ch := start(t, turn)
+				stage(t, "other-"+turn, "requests/0002/prompt.md")
+				stage(t, turn, "requests/0002/base.bundle")
+				select {
+				case got := <-ch:
+					t.Fatalf("the wait ends before the prompt: %s", got.rec.Body)
+				case <-time.After(100 * time.Millisecond):
+				}
+				event := time.Now()
+				stage(t, turn, "requests/0002/prompt.md")
+				got := <-ch
+				if got.rec.Code != http.StatusOK || !strings.Contains(got.rec.Body.String(), `"request":2`) {
+					t.Fatalf("wait = %d %s", got.rec.Code, got.rec.Body)
+				}
+				return event, got.at
+			})
+		})
+		t.Run("a revoke on "+replica, func(t *testing.T) {
+			turn := "actor-revoke-" + id
+			ch := start(t, turn)
+			if _, err := h.srv.store.RevokeGrant(t.Context(), turn); err != nil {
+				t.Fatal(err)
+			}
+			if got := <-ch; got.rec.Code != http.StatusForbidden {
+				t.Fatalf("wait = %d %s, want 403", got.rec.Code, got.rec.Body)
+			}
+		})
+	}
+}
+
+func TestAnActorWaitKeepsTheAccessRules(t *testing.T) {
+	std, intsec := newHarness(t, ModeStandard, "", nil), newHarness(t, ModeIntsec, "", nil)
+	std.waitTurn(t, "turn-1", waitAtespace, nil)
+	intsec.waitTurn(t, "turn-secret", IntsecAtespace, nil)
+	stdToken := func(h *testHarness) string { return h.actorToken(t, waitAtespace, "turn-1-g1", "uid-turn-1") }
+	secretToken := func(h *testHarness) string {
+		return h.actorToken(t, IntsecAtespace, "turn-secret-g1", "uid-turn-secret")
+	}
+	for _, tc := range []struct {
+		name  string
+		h     *testHarness
+		token string
+		query string
+		want  int
+	}{
+		{"an actor", std, stdToken(std), "after=1&timeout=0s", http.StatusOK},
+		{"an intsec actor", intsec, secretToken(intsec), "after=1&timeout=0s", http.StatusOK},
+		{"no token", std, "", "after=1&timeout=0s", http.StatusUnauthorized},
+		{"the token of a worker", std, "runner-tok", "after=1&timeout=0s", http.StatusUnauthorized},
+		{"an actor with no grant", std, std.actorToken(t, waitAtespace, "turn-2-g1", "uid-turn-2"), "after=1&timeout=0s", http.StatusForbidden},
+		{"an intsec actor on the standard server", std, secretToken(std), "after=1&timeout=0s", http.StatusForbidden},
+		{"a standard actor on the intsec server", intsec, stdToken(intsec), "after=1&timeout=0s", http.StatusForbidden},
+		{"no request number", std, stdToken(std), "timeout=0s", http.StatusBadRequest},
+		{"request zero", std, stdToken(std), "after=0&timeout=0s", http.StatusBadRequest},
+		{"a bad timeout", std, stdToken(std), "after=1&timeout=soon", http.StatusBadRequest},
+	} {
+		if rec := tc.h.do(t, http.MethodGet, "/v1/requests/wait?"+tc.query, tc.token, nil, nil); rec.Code != tc.want {
+			t.Errorf("%s = %d %s, want %d", tc.name, rec.Code, rec.Body, tc.want)
+		}
 	}
 }
 
