@@ -76,6 +76,47 @@ test("parallel MCP calls and limits", async (t) => {
     /100 tool call/,
   );
 });
+
+test("console methods format arguments like print", async () => {
+  const script = `
+    for (const log of [print, console.log, console.info, console.warn, console.error, console.debug]) {
+      log("raw", 42, true, null, [1, 2], { ok: false });
+    }
+  `;
+  assert.equal(
+    await run({ script }),
+    'raw 42 true null [1,2] {"ok":false}\n'.repeat(6),
+  );
+});
+
+for (const method of ["log", "info", "warn", "error", "debug"]) {
+  test(`console.${method} shares the UTF-8 budget with print`, async () => {
+    const script = `
+      print("é".repeat(32767));
+      try { console.${method}("x"); } catch {}
+    `;
+    await assert.rejects(run({ script }), /64 KiB output limit exceeded/);
+  });
+}
+
+test("print handles BigInts, undefined and circular objects", async () => {
+  const script = `
+    print(42n);
+    console.log({ n: 42n });
+    print([9007199254740993n]);
+    print(undefined);
+    const circular = {};
+    circular.self = circular;
+    console.log(circular);
+    circular.toString = null;
+    print(circular, "done");
+  `;
+  assert.equal(
+    await run({ script }),
+    '42\n{"n":"42"}\n["9007199254740993"]\nundefined\n[object Object]\n[Unprintable] done\n',
+  );
+});
+
 test("UTF-8 output budget", async () => {
   await assert.rejects(
     run({

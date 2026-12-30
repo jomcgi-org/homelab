@@ -16,13 +16,32 @@ export async function execute(code, providers, stop) {
     vm.setProp(object, name, handle);
     handle.dispose();
   }
+  // Format inside QuickJS before vm.dump loses objects with nested BigInts.
+  const format = vm.unwrapResult(
+    vm.evalCode(`(value) => {
+      if (typeof value === "string") return value;
+      if (typeof value === "bigint" || value === undefined) return String(value);
+      try {
+        return JSON.stringify(value, (_, item) =>
+          typeof item === "bigint" ? String(item) : item
+        ) ?? String(value);
+      } catch {
+        try {
+          return String(value);
+        } catch {
+          return "[Unprintable]";
+        }
+      }
+    }`),
+  );
   function print(...args) {
     const line =
       args
-        .map((arg) => {
-          const value = vm.dump(arg);
-          return typeof value === "string" ? value : JSON.stringify(value);
-        })
+        .map((arg) =>
+          vm
+            .unwrapResult(vm.callFunction(format, vm.undefined, arg))
+            .consume((text) => vm.getString(text)),
+        )
         .join(" ") + "\n";
     outputBytes += Buffer.byteLength(line);
     if (outputBytes > 65536) {
@@ -31,7 +50,9 @@ export async function execute(code, providers, stop) {
     output += line;
   }
   const consoleObject = vm.newObject();
-  bind(consoleObject, "log", print);
+  for (const name of ["log", "info", "warn", "error", "debug"]) {
+    bind(consoleObject, name, print);
+  }
   vm.setProp(vm.global, "console", consoleObject);
   consoleObject.dispose();
   bind(vm.global, "print", print);
