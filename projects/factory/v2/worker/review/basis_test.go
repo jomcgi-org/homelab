@@ -277,6 +277,16 @@ func TestBuildReviewPromptAsksForTheReportAsText(t *testing.T) {
 	}
 }
 
+func TestBuildReviewPromptRequiresResidentReportWithoutPeerReply(t *testing.T) {
+	const rule = "Your last message in every review turn must be the JSON findings report, even if a `session-mesh` peer did not answer."
+	for _, resident := range []bool{false, true} {
+		prompt := review.BuildReviewPrompt(review.PromptInput{Repository: "o/r", Resident: resident})
+		if strings.Contains(prompt, rule) != resident {
+			t.Errorf("Resident=%t: expected the peer reply rule only for resident reviews", resident)
+		}
+	}
+}
+
 // Tool output is as untrusted as the change, and a finding is a public comment.
 func TestBuildReviewPromptLimitsClusterReads(t *testing.T) {
 	for _, cli := range []string{"claude", "codex"} {

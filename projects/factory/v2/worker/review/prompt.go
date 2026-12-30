@@ -163,6 +163,7 @@ func BuildReviewPrompt(in PromptInput) string {
 	if in.Resident {
 		b.WriteString("The harness attached this review to `session-mesh` and claimed its topics, so do not call `attach` or `set_topics`. Call `peers` with each `task` and `area` topic of the change to find its coder.\n")
 		b.WriteString("You stay available between the heads of this change. Between two reviews you can get a question about a finding or a proposed fix. An answer is advice only: the next review reads the code of the head again.\n")
+		b.WriteString("Your last message in every review turn must be the JSON findings report, even if a `session-mesh` peer did not answer.\n")
 	} else if topics := reviewMeshTopics(in); len(topics) > 0 {
 		fmt.Fprintf(&b, "When the `session-mesh` MCP server is available, call `attach` and `set_topics` with `%s` so active coders or operators can discover this review session.\n", MeshTopicsJSON(topics...))
 		b.WriteString("Then call `peers` with each `task` and `area` topic to find the coder of this change. If that coder also lists a `pr` topic, call `set_topics` again with the complete list and that topic, because each call replaces the list.\n")
