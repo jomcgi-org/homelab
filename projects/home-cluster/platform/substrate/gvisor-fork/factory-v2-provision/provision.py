@@ -117,7 +117,7 @@ ATESPACES: tuple[tuple[str, str], ...] = (
 # direct-ATE bridges, and the ate-bridge of session-mesh. The bridge is editor of
 # the wakeable factory atespaces, because ResumeActor and SuspendActor need it
 # (RFC 2 section 4.4). It is viewer of the other atespaces in
-# projects/session-mesh/homelab/ate-bridge/chart/values.yaml.
+# projects/session-mesh/homelab/ate-bridge/deploy/application.yaml.
 EXTRA_ROLE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("t3-operator", "editor", "user:system:serviceaccount:t3-ate:t3-ate-bridge"),
     ("live-apps", "viewer", "user:system:serviceaccount:factory:author-runner"),
