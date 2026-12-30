@@ -64,17 +64,22 @@ if grep -Fq -- '--pool-map' <<<"$no_pools"; then
 	exit 1
 fi
 
-# The bridge gives each new live app exactly these two destinations. An app of
-# Bosun gets a policy without rules, which denies all egress.
+# The bridge gives each live app exactly these three destinations. An app of
+# Bosun reaches only the store of its own state.
 policy=$("$YQ_BIN" -r '
 	select(.kind == "Deployment") | .spec.template.spec.containers[0].args[] |
 	select(test("^--egress-policy-map=")) | sub("^--egress-policy-map=", "")
 ' <<<"$rendered")
-want='{"bosun_app":{"rules":[]},"coder":{"rules":[
+want='{"bosun_app":{"rules":[
+	{"http":{"hostnames":["live-app-state.live-apps.svc"],"ports":{"numbers":[8080]},
+		"effects":{"replaceHeaders":[{"header":"authorization","prefix":"Bearer ","actorJwt":{"audiences":["live-app-state"],"expirationSeconds":900}}]}}}
+]},"coder":{"rules":[
 	{"http":{"hostnames":["session-mesh-session-mesh.session-mesh.svc"],"ports":{"numbers":[4000]},
 		"effects":{"replaceHeaders":[{"header":"x-mesh-authorization","prefix":"Bearer ","actorJwt":{"audiences":["session-mesh"],"expirationSeconds":900}}]}}},
 	{"http":{"hostnames":["roam-broker.roam-broker.svc"],"ports":{"numbers":[8081]},
-		"effects":{"replaceHeaders":[{"header":"authorization","prefix":"Bearer ","actorJwt":{"audiences":["roam-broker"],"expirationSeconds":900}}]}}}
+		"effects":{"replaceHeaders":[{"header":"authorization","prefix":"Bearer ","actorJwt":{"audiences":["roam-broker"],"expirationSeconds":900}}]}}},
+	{"http":{"hostnames":["live-app-state.live-apps.svc"],"ports":{"numbers":[8080]},
+		"effects":{"replaceHeaders":[{"header":"authorization","prefix":"Bearer ","actorJwt":{"audiences":["live-app-state"],"expirationSeconds":900}}]}}}
 ]}}'
 canonical() { "$YQ_BIN" -p=json -o=json -I=0 'sort_keys(..)' <<<"$1"; }
 if [[ "$(canonical "$policy")" != "$(canonical "$want")" ]]; then

@@ -1,4 +1,5 @@
-# The worker pool of the live-app actors (projects/live-app/ARCHITECTURE.md).
+# The worker pool of the live-app actors and the store of their state
+# (projects/live-app/ARCHITECTURE.md).
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -20,6 +21,9 @@ spec:
       valuesObject:
         pool:
           minReplicas: 0
+        stateProxy:
+          enabled: true
+          replicas: 1
   destination:
     server: https://kubernetes.default.svc
     namespace: live-apps
@@ -30,6 +34,11 @@ spec:
       namespace: live-apps
       name: live-apps
       jsonPointers: [/spec/replicas]
+    # garage-init fills the Garage key of live-app-state.
+    - kind: Secret
+      namespace: live-apps
+      name: live-app-state-s3
+      jsonPointers: [/data]
   syncPolicy:
     automated:
       prune: true

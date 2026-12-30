@@ -20,6 +20,7 @@
   "hikes": { "factory-public": "read", "hikes": "readwrite" },
   "hikes-state": { "hikes": "readwrite" },
   "home-assistant-backups": {},
+  "live-app-state": { "live-apps": "readwrite" },
   "nativelink-cas": {},
   "roadworks": { "factory-public": "read", "hikes": "readwrite" },
   "roam-backups": {},

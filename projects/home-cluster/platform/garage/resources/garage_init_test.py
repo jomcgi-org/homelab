@@ -1832,6 +1832,18 @@ def test_factory_v2_buckets_are_static_private_grants():
     } in endpoints
 
 
+# invariant: PLAT-8
+def test_only_the_live_apps_namespace_may_claim_the_live_app_state():
+    import json
+
+    owners = json.loads(Path(__file__).with_name("bucket-owners.json").read_text())
+    assert owners["live-app-state"] == {"live-apps": "readwrite"}
+    # The claim makes the bucket. It is private, and its objects do not expire.
+    assert "live-app-state" not in INIT.BUCKETS
+    assert "live-app-state" not in INIT.WEBSITES
+    assert "live-app-state" not in INIT.LIFECYCLE
+
+
 def test_bazel_and_go_pull_through_cache_buckets_have_limits_lifecycle_and_ingress(
     monkeypatch,
 ):
