@@ -24,7 +24,8 @@ import (
 //	bosun_usage                turns, tokens and cost of Bosun (stats.go)
 //	remind_create/list/cancel  the author's reminders (reminders.go)
 //	web_search                 one search of the web (web_search.go)
-//	web_fetch                  a summary of one named web page (web_fetch.go)
+//	web_fetch                  a summary of one named web page or PDF (web_fetch.go)
+//	pdf_read                   a summary of one attached PDF (pdf_tool.go)
 //	research_start             a report that comes later (research.go)
 //	code_run                   a script in a sandbox without network (code_run.go)
 //	peers_list, peer_ask/post  linked servers (peers.go)
@@ -56,6 +57,8 @@ type toolTurn struct {
 	scope                         RecallScope
 	// urls are the URLs that web_fetch may open from the start (turnURLs).
 	urls []string
+	// pdfs are the attached PDFs that pdf_read may read (turnPDFs).
+	pdfs []turnPDF
 }
 
 type toolTurnKey struct{}
@@ -170,6 +173,7 @@ func (t *turnTools) addWithin(limit time.Duration, name, description string, sch
 // invariant: HOME-2799-4
 // invariant: HOME-2799-5
 // invariant: HOME-2799-6
+// invariant: HOME-2799-7
 func (b *Bridge) turnTools(ctx context.Context) turnTools {
 	turn, _ := ctx.Value(toolTurnKey{}).(toolTurn)
 	t := turnTools{log: b.Log.With("guild", turn.guildID, "channel", turn.channelID, "message", turn.messageID)}
@@ -185,7 +189,10 @@ func (b *Bridge) turnTools(ctx context.Context) turnTools {
 		b.addResearchTool(&t, turn)
 	}
 	if c := b.Config.OpenRouter; c != nil && c.WebFetch != nil && c.ExternalInspect != nil {
-		addWebFetchTool(&t, c.WebFetch, c.ExternalInspect, urls, maxTurnFetches)
+		addWebFetchTool(&t, c.WebFetch, c.PDF, c.ExternalInspect, urls, maxTurnFetches)
+	}
+	if c := b.Config.OpenRouter; c.readsPDFs() && b.Images != nil {
+		addPDFTool(&t, b.Images, c.PDF, c.ExternalInspect, turn.pdfs, maxTurnPDFReads)
 	}
 	if c := b.Config.OpenRouter; c != nil && c.CodeRun != nil {
 		addCodeRunTool(&t, c.CodeRun, maxTurnCodeRuns)

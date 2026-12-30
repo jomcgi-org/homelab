@@ -132,6 +132,11 @@ render:
 webFetch:
   enabled: true
 
+# PDFs of OpenRouter turns, attached or linked: a screened summary of their text.
+# invariant: HOME-2799-7
+pdfRead:
+  enabled: true
+
 # Bosun makes no static web pages (HOME-2799). To turn them on again, set
 # `enabled`, list `agent` in `pools` and in `pools.agent.mcpServers`, and turn
 # `bridge.openrouter` off, because only a direct-ATE turn has MCP page tools.

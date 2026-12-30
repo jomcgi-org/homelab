@@ -10,6 +10,8 @@ import (
 	"path"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/jomcgi/homelab/projects/factory/discord/fetch"
 )
 
 // Text file limits of one turn. A longer file keeps its start.
@@ -51,8 +53,12 @@ func textExtension(filename string) string {
 	return ""
 }
 
-// isTextFile reports whether a says that it is a text file. Fetch handles image/*.
+// isTextFile reports whether a says that it is a text file. Fetch handles image/*,
+// and pdf_read each PDF, so no part of a PDF is text for the prompt.
 func isTextFile(a Attachment) bool {
+	if isPDFFile(a) {
+		return false
+	}
 	mediaType, _, _ := mime.ParseMediaType(a.ContentType)
 	return !strings.HasPrefix(mediaType, "image/") && (textMediaType(mediaType) || textExtension(a.Filename) != "")
 }
@@ -120,6 +126,9 @@ func (f *ImageFetcher) fetchText(ctx context.Context, a Attachment, limit int) (
 	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil {
 		return "", false, err
+	}
+	if fetch.IsPDF(data) {
+		return "", false, errors.New("discord: text file is a PDF")
 	}
 	return plainText(data, limit)
 }

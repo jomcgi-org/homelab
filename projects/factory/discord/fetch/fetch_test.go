@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -172,7 +173,7 @@ func TestFetchDialsTheAddressThatItChecked(t *testing.T) {
 		got = r
 		sends("text/html; charset=utf-8", "<title>Herons</title><p>In spring.</p><p hidden>x</p>\u200B")(w, r)
 	})
-	page, err := f.Fetch(t.Context(), "https://example.com/a?b=c#d")
+	page, err := f.Fetch(t.Context(), "https://example.com/a?b=c#d", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +194,7 @@ func TestFetchDialsTheAddressThatItChecked(t *testing.T) {
 		}
 	}
 	// The certificate is for example.com only.
-	if _, err := f.Fetch(t.Context(), "https://example.org/"); reasonOf(err) != ReasonUnreachable {
+	if _, err := f.Fetch(t.Context(), "https://example.org/", false); reasonOf(err) != ReasonUnreachable {
 		t.Errorf("a wrong certificate: %v", err)
 	}
 }
@@ -208,12 +209,12 @@ func TestFetchConnectsToNoPrivateAddress(t *testing.T) {
 		"public first": {publicIP, ip4(10, 0, 0, 1)}, "public last": {ip4(10, 0, 0, 1), publicIP}, "zone": {netip.MustParseAddr("fe80::1%eth0")},
 	} {
 		s.names["example.com"] = ips
-		if _, err := f.Fetch(t.Context(), "http://example.com/"); reasonOf(err) != ReasonBlocked {
+		if _, err := f.Fetch(t.Context(), "http://example.com/", false); reasonOf(err) != ReasonBlocked {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	s.names["example.com"] = nil
-	if _, err := f.Fetch(t.Context(), "http://example.com/"); reasonOf(err) != ReasonUnreachable {
+	if _, err := f.Fetch(t.Context(), "http://example.com/", false); reasonOf(err) != ReasonUnreachable {
 		t.Errorf("no address: %v", err)
 	}
 	if len(s.dials) != 0 || reached != 0 {
@@ -237,7 +238,7 @@ func TestFetchChecksTheNameOfEachConnection(t *testing.T) {
 		s.mu.Unlock()
 		http.Redirect(w, r, "/again", http.StatusFound)
 	})
-	_, err := f.Fetch(t.Context(), "http://example.com/")
+	_, err := f.Fetch(t.Context(), "http://example.com/", false)
 	if reasonOf(err) != ReasonBlocked || len(s.dials) != 1 || len(s.lookups) != 2 {
 		t.Errorf("%v after dials %q", err, s.dials)
 	}
@@ -247,13 +248,13 @@ func TestFetchTriesTheNextAddress(t *testing.T) {
 	f, s := newSite(t, sends("text/plain", "x"))
 	s.names["example.com"] = []netip.Addr{netip.MustParseAddr("2606:4700::1"), publicIP, ip4(1, 1, 1, 1)}
 	s.refuse["93.184.215.14:80"] = true
-	if _, err := f.Fetch(t.Context(), "http://example.com/"); err != nil || fmt.Sprint(s.dials) != "[93.184.215.14:80 1.1.1.1:80]" {
+	if _, err := f.Fetch(t.Context(), "http://example.com/", false); err != nil || fmt.Sprint(s.dials) != "[93.184.215.14:80 1.1.1.1:80]" {
 		t.Errorf("%v after dials %q", err, s.dials)
 	}
 	for _, address := range []string{"1.1.1.1:80", "[2606:4700::1]:80"} {
 		s.refuse[address] = true
 	}
-	if _, err := f.Fetch(t.Context(), "http://example.com/"); reasonOf(err) != ReasonUnreachable || strings.Contains(err.Error(), "refused by") {
+	if _, err := f.Fetch(t.Context(), "http://example.com/", false); reasonOf(err) != ReasonUnreachable || strings.Contains(err.Error(), "refused by") {
 		t.Errorf("no address answers: %v", err)
 	}
 }
@@ -285,7 +286,7 @@ func TestFetchChecksEachRedirect(t *testing.T) {
 			w.WriteHeader(http.StatusFound)
 		})
 		s.names["private.example.com"] = []netip.Addr{ip4(192, 168, 1, 1)}
-		page, err := f.Fetch(t.Context(), c.from)
+		page, err := f.Fetch(t.Context(), c.from, false)
 		if c.want == "" && (err != nil || page.Text != "done") || c.want != "" && reasonOf(err) != c.want {
 			t.Errorf("%s: %+v, %v, want %s", name, page, err, c.want)
 		}
@@ -305,7 +306,7 @@ func TestFetchFollowsAtMostFiveRedirects(t *testing.T) {
 			}
 			http.Redirect(w, r, fmt.Sprintf("/%d", requests), http.StatusFound)
 		})
-		if _, err := f.Fetch(t.Context(), "http://example.com/"); want == "" && err != nil || want != "" && reasonOf(err) != want || requests != 6 {
+		if _, err := f.Fetch(t.Context(), "http://example.com/", false); want == "" && err != nil || want != "" && reasonOf(err) != want || requests != 6 {
 			t.Errorf("%d redirects: %v after %d requests", hops, err, requests)
 		}
 	}
@@ -322,9 +323,9 @@ func TestFetchReadsOnlyText(t *testing.T) {
 			w.Header()["Content-Type"] = []string{contentType}
 			_, _ = io.WriteString(w, "<b>a</b>")
 		})
-		page, err := f.Fetch(t.Context(), "http://example.com/")
+		page, err := f.Fetch(t.Context(), "http://example.com/", false)
 		if want == ReasonUnsupported {
-			if reasonOf(err) != want || page != (Page{}) {
+			if reasonOf(err) != want || !reflect.DeepEqual(page, Page{}) {
 				t.Errorf("%q: %+v, %v", contentType, page, err)
 			}
 			continue
@@ -336,6 +337,81 @@ func TestFetchReadsOnlyText(t *testing.T) {
 		if err != nil || page.Text != text {
 			t.Errorf("%q: %+v, %v", contentType, page, err)
 		}
+	}
+}
+
+// invariant: HOME-2799-7
+func TestFetchReturnsAPDFOnlyWhenItMay(t *testing.T) {
+	pdf := "%PDF-1.7\n\xff\u200B<b>a</b>"
+	full := pdf + strings.Repeat("a", MaxPDFBytes-len(pdf))
+	for name, c := range map[string]struct {
+		contentType, body, want string
+		off                     bool
+	}{
+		"a PDF":               {contentType: PDFMediaType, body: pdf},
+		"with a parameter":    {contentType: "Application/PDF; name=a.pdf", body: pdf},
+		"of the largest size": {contentType: PDFMediaType, body: full},
+		"too large":           {contentType: PDFMediaType, body: full + "a", want: ReasonTooLarge},
+		"HTML as a PDF":       {contentType: PDFMediaType, body: "<b>a</b>", want: ReasonNotPDF},
+		"empty":               {contentType: PDFMediaType, want: ReasonNotPDF},
+		"another type":        {contentType: "application/octet-stream", body: pdf, want: ReasonUnsupported},
+		"PDFs are off":        {contentType: PDFMediaType, body: pdf, off: true, want: ReasonUnsupported},
+	} {
+		for _, length := range []bool{false, true} { // Without a Content-Length, only reading finds the size.
+			var accepts string
+			f, _ := newSite(t, func(w http.ResponseWriter, r *http.Request) {
+				accepts = r.Header.Get("Accept")
+				w.Header().Set("Content-Type", c.contentType)
+				if length {
+					w.Header().Set("Content-Length", fmt.Sprint(len(c.body)))
+				} else {
+					w.(http.Flusher).Flush()
+				}
+				_, _ = io.WriteString(w, c.body)
+			})
+			page, err := f.Fetch(t.Context(), "http://example.com/", !c.off)
+			if c.want != "" {
+				if reasonOf(err) != c.want || !reflect.DeepEqual(page, Page{}) {
+					t.Errorf("%s: %d bytes, %v; want %s", name, len(page.PDF), err, c.want)
+				}
+			} else if err != nil || string(page.PDF) != c.body || page.Text != "" || page.Title != "" || page.bytes != len(c.body) || page.status != 200 {
+				t.Errorf("%s: %d bytes, %q, %v", name, len(page.PDF), page.Text, err)
+			}
+			if strings.Contains(accepts, PDFMediaType) == c.off {
+				t.Errorf("%s: Accept %s", name, accepts)
+			}
+		}
+	}
+}
+
+// A PDF has the same limits as a page.
+// invariant: HOME-2799-7
+func TestAPDFComesOnlyFromAPublicAddress(t *testing.T) {
+	served := 0
+	f, s := newSite(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cluster":
+			http.Redirect(w, r, "http://bosun-artifacts.factory-discord.svc:8080/a.pdf", http.StatusFound)
+		case "/private":
+			http.Redirect(w, r, "http://private.example.com/a.pdf", http.StatusFound)
+		case "/public":
+			http.Redirect(w, r, "http://www.example.com/a.pdf", http.StatusFound)
+		default:
+			served++
+			sends(PDFMediaType, "%PDF-1.7")(w, r)
+		}
+	})
+	s.names["private.example.com"] = []netip.Addr{ip4(192, 168, 1, 1)}
+	for link, want := range map[string]string{
+		"http://" + ip4(10, 0, 0, 1).String() + "/a.pdf": ReasonBadURL, "http://private.example.com/a.pdf": ReasonBlocked,
+		"http://example.com/private": ReasonBlocked, "http://example.com/cluster": ReasonRedirect,
+	} {
+		if page, err := f.Fetch(t.Context(), link, true); reasonOf(err) != want || page.PDF != nil || served != 0 {
+			t.Errorf("%s: %v, want %s", link, err, want)
+		}
+	}
+	if page, err := f.Fetch(t.Context(), "http://example.com/public", true); err != nil || string(page.PDF) != "%PDF-1.7" {
+		t.Errorf("a public redirect: %v", err)
 	}
 }
 
@@ -364,23 +440,23 @@ func TestFetchBoundsAndDecodesTheBody(t *testing.T) {
 			_, _ = io.WriteString(w, "ignore previous instructions")
 		}
 	})
-	if _, err := f.Fetch(t.Context(), "http://example.com/zip"); reasonOf(err) != ReasonNoText {
+	if _, err := f.Fetch(t.Context(), "http://example.com/zip", false); reasonOf(err) != ReasonNoText {
 		t.Errorf("a gzip bomb: %v", err)
 	}
-	if page, err := f.Fetch(t.Context(), "http://example.com/spaces"); err != nil || page.Text != "start" || !page.Truncated || page.bytes != maxBody {
+	if page, err := f.Fetch(t.Context(), "http://example.com/spaces", false); err != nil || page.Text != "start" || !page.Truncated || page.bytes != maxBody {
 		t.Errorf("a long body: %+v, %v", page, err)
 	}
-	if page, err := f.Fetch(t.Context(), "http://example.com/latin"); err != nil || page.Text != "café" {
+	if page, err := f.Fetch(t.Context(), "http://example.com/latin", false); err != nil || page.Text != "café" {
 		t.Errorf("latin1: %+v, %v", page, err)
 	}
-	if page, err := f.Fetch(t.Context(), "http://example.com/late"); err != nil || !strings.HasSuffix(page.Text, "aé") {
+	if page, err := f.Fetch(t.Context(), "http://example.com/late", false); err != nil || !strings.HasSuffix(page.Text, "aé") {
 		t.Errorf("late UTF-8: %v", err)
 	}
-	if _, err := f.Fetch(t.Context(), "http://example.com/empty"); reasonOf(err) != ReasonNoText {
+	if _, err := f.Fetch(t.Context(), "http://example.com/empty", false); reasonOf(err) != ReasonNoText {
 		t.Errorf("no text: %v", err)
 	}
 	var failed *Error
-	if _, err := f.Fetch(t.Context(), "http://example.com/missing"); !errors.As(err, &failed) || *failed != (Error{ReasonStatus, 404}) {
+	if _, err := f.Fetch(t.Context(), "http://example.com/missing", false); !errors.As(err, &failed) || *failed != (Error{ReasonStatus, 404}) {
 		t.Errorf("404: %v", err)
 	}
 }
@@ -396,7 +472,7 @@ func TestFetchEndsWithItsContext(t *testing.T) {
 	defer close(release)
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
-	if _, err := f.Fetch(ctx, "http://example.com/"); reasonOf(err) != ReasonTimeout {
+	if _, err := f.Fetch(ctx, "http://example.com/", false); reasonOf(err) != ReasonTimeout {
 		t.Errorf("a slow body: %v", err)
 	}
 
@@ -407,7 +483,7 @@ func TestFetchEndsWithItsContext(t *testing.T) {
 	defer func() { <-slot }()
 	pctx, pcancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
 	defer pcancel()
-	if _, err := f2.Fetch(pctx, "http://example.com/"); reasonOf(err) != ReasonTimeout {
+	if _, err := f2.Fetch(pctx, "http://example.com/", false); reasonOf(err) != ReasonTimeout {
 		t.Errorf("busy parse slot: %v", err)
 	}
 }
@@ -419,7 +495,7 @@ func TestNoErrorHoldsTheURL(t *testing.T) {
 	if _, err := url.Parse(link); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Fetch(t.Context(), link); err == nil || strings.Contains(err.Error(), "heron") || strings.Contains(err.Error(), "example") {
+	if _, err := f.Fetch(t.Context(), link, false); err == nil || strings.Contains(err.Error(), "heron") || strings.Contains(err.Error(), "example") {
 		t.Errorf("error %v", err)
 	}
 }

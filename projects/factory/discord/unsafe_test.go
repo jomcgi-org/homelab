@@ -603,9 +603,10 @@ func TestAGlovesOffShareCarriesTheFooter(t *testing.T) {
 }
 
 // A gloves-off turn sends no images, since its model reads text only, and
-// tells the model which ones it cannot see.
+// tells the model which ones it cannot see. It gets no text file and no PDF either.
+// invariant: HOME-2799-7
 func TestAGlovesOffTurnSendsNoImages(t *testing.T) {
-	for name, openRouter := range map[string]*OpenRouterConfig{"server agent": nil, "OpenRouter": {}} {
+	for name, openRouter := range map[string]*OpenRouterConfig{"server agent": nil, "OpenRouter": {PDF: &fakePDFs{}, ExternalInspect: &fakeInspector{}}} {
 		t.Run(name, func(t *testing.T) { glovesOffAttachments(t, openRouter) })
 	}
 }
@@ -622,14 +623,14 @@ func glovesOffAttachments(t *testing.T, openRouter *OpenRouterConfig) {
 	b.Handle(ctx, byJoe(tagged("1", "gloves off")))
 	waitFor(t, func() bool { return len(rep.texts()) == 1 })
 	m := byJoe(tagged("2", "what is this?"))
-	m.Attachments = []Attachment{{Filename: "cat.png", ContentType: "image/png", URL: "https://cdn.discordapp.com/x/cat.png"}, textFile("notes.txt", "text/plain")}
+	m.Attachments = []Attachment{{Filename: "cat.png", ContentType: "image/png", URL: "https://cdn.discordapp.com/x/cat.png"}, textFile("notes.txt", "text/plain"), pdfFile("a.pdf")}
 	b.Handle(ctx, m)
 	waitFor(t, func() bool { return len(rep.texts()) == 2 })
 	cancel()
 	b.Wait()
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if p := g.prompts[0]; !strings.Contains(p, "could not be attached") || !strings.Contains(p, "cat.png") {
+	if p := g.prompts[0]; !strings.Contains(p, "could not be attached") || !strings.Contains(p, "cat.png") || namesPDFs(p) {
 		t.Errorf("gloves-off prompt = %s", p)
 	}
 	if len(cdn.seen) != 0 {

@@ -29,8 +29,8 @@ import (
 //	bridge <- answer, tokens and cost <-
 //
 // The bridge gives each turn its tools (Bridge.turnTools, openrouter_tools.go):
-// memory, message history, reminders, web search, web_fetch, research, code_run, the
-// peer tools and the tools of live apps.
+// memory, message history, reminders, web search, web_fetch, pdf_read, research,
+// code_run, the peer tools and the tools of live apps.
 // Without a tool, the model gets text and returns text in one call.
 //
 //	call with tools -> tool calls -> turnTools.call -> results -> next call
@@ -87,6 +87,17 @@ type OpenRouterConfig struct {
 	// invariant: HOME-2799-6
 	WebFetch        WebFetcher        `json:"-"`
 	ExternalInspect ExternalInspector `json:"-"`
+	// PDF and ExternalInspect together give pdf_read (pdf_tool.go) to the default
+	// agent's turns, and let web_fetch read a PDF. The bridge sets PDF as it sets
+	// WebFetch.
+	// invariant: HOME-2791-2
+	// invariant: HOME-2799-7
+	PDF PDFExtractor `json:"-"`
+}
+
+// readsPDFs reports whether the default agent's turns can read a PDF.
+func (c *OpenRouterConfig) readsPDFs() bool {
+	return c != nil && c.PDF != nil && c.ExternalInspect != nil
 }
 
 // OpenRouterProvider pins the providers that may serve the model. It has no

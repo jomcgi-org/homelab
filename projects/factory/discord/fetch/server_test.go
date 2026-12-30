@@ -22,7 +22,7 @@ func post(h http.Handler, method, path, body string) *httptest.ResponseRecorder 
 func TestTheServerTakesOneURLAndLogsNoText(t *testing.T) {
 	var asked []string
 	var log bytes.Buffer
-	h := NewHandler(func(_ context.Context, url string) (Page, error) {
+	h := NewHandler(func(_ context.Context, url string, _ bool) (Page, error) {
 		asked = append(asked, url)
 		switch {
 		case strings.Contains(url, "pdf"):
@@ -49,7 +49,7 @@ func TestTheServerTakesOneURLAndLogsNoText(t *testing.T) {
 	}
 	asked = nil
 	for _, body := range []string{
-		"", "{}", "null", "[]", `"x"`, `{"url":1}`, `{"url":""}`, `{"url":"https://example.com/heron","method":"PUT"}`, `{"url":"https://example.com/heron"}{}`,
+		"", "{}", "null", "[]", `"x"`, `{"url":1}`, `{"url":""}`, `{"url":"https://example.com/heron","method":"PUT"}`, `{"url":"https://example.com/heron","allow_pdf":true}`, `{"url":"https://example.com/heron"}{}`,
 		`{"url":"https://example.com/heron"} x`, `{"url":"https://example.com/` + strings.Repeat("a", maxRequest) + `"}`,
 	} {
 		if w := post(h, "POST", "/fetch", body); w.Code != 400 || len(asked) != 0 {
@@ -69,9 +69,46 @@ func TestTheServerTakesOneURLAndLogsNoText(t *testing.T) {
 	}
 }
 
+// invariant: HOME-2799-7
+func TestTheServerSendsAPDFWithoutReadingIt(t *testing.T) {
+	const pdf = "%PDF-1.7\nheron"
+	var log bytes.Buffer
+	var allowed bool
+	h := NewHandler(func(_ context.Context, _ string, allowPDF bool) (Page, error) {
+		if allowed = allowPDF; !allowPDF {
+			return Page{}, &Error{ReasonUnsupported, 200}
+		}
+		return Page{PDF: []byte(pdf), status: 200, bytes: len(pdf)}, nil
+	}, slog.New(slog.NewTextHandler(&log, nil)))
+	ask := func(accept ...string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/fetch", strings.NewReader(`{"url":"https://example.com/heron.pdf"}`))
+		r.Header["Accept"] = accept
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	w := ask("application/pdf, application/json")
+	if w.Code != 200 || w.Body.String() != pdf || w.Header().Get("Content-Type") != PDFMediaType || w.Header().Get("Content-Length") != "14" {
+		t.Errorf("%d %q %v", w.Code, w.Body, w.Header())
+	}
+	for _, accept := range [][]string{{"application/pdf"}, {"application/json", "Application/PDF;q=0.5"}, {"text/html,application/pdf ; q=1"}} {
+		if w := ask(accept...); w.Code != 200 || !allowed {
+			t.Errorf("Accept %q: %d %s", accept, w.Code, w.Body)
+		}
+	}
+	for _, accept := range [][]string{nil, {""}, {"*/*"}, {"application/*"}, {"application/json"}, {"application/pdf;q=0"}, {"application/pdf;q=x"}, {"application/pdfx"}, {"text/html;a=application/pdf"}} {
+		if w := ask(accept...); w.Code != 422 || allowed || w.Body.String() != `{"error":"unsupported_type"}`+"\n" {
+			t.Errorf("Accept %q: %d %s", accept, w.Code, w.Body)
+		}
+	}
+	if out := log.String(); !strings.Contains(out, "outcome=ok status=200 bytes=14") || strings.Contains(out, "heron") {
+		t.Errorf("log %s", out)
+	}
+}
+
 func TestTheServerRunsFourFetchesAtOnce(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
-	h := NewHandler(func(context.Context, string) (Page, error) {
+	h := NewHandler(func(context.Context, string, bool) (Page, error) {
 		started <- struct{}{}
 		<-release
 		return Page{Text: "x"}, nil

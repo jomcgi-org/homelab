@@ -15,6 +15,7 @@ streams from factory-artifacts (/v1/turns/{turn_id}/stream).
 {{- $or := $b.openrouter | default dict }}
 {{- $apps := $b.apps | default dict }}
 {{- $webFetch := .Values.webFetch | default dict }}
+{{- $pdfRead := .Values.pdfRead | default dict }}
 {{- range $guild, $settings := ($b.policy.guilds | default dict) }}
 {{- if ($settings | default dict).apps }}
 {{- if not $apps.enabled }}
@@ -325,6 +326,10 @@ spec:
             {{- if $webFetch.enabled }}
             - name: BOSUN_FETCH_URL
               value: {{ printf "http://bosun-fetch.%s.svc:8080" $ns | quote }}
+            {{- end }}
+            {{- if $pdfRead.enabled }}
+            - name: DISCORD_PDF_URL
+              value: {{ printf "http://bosun-pdf.%s.svc:8080" $ns | quote }}
             {{- end }}
             {{- if $or.enabled }}
             - name: OPENROUTER_API_KEY_FILE
@@ -678,6 +683,22 @@ spec:
         - ports:
             - port: "8080"
               protocol: TCP
+    {{- end }}
+    {{- if $pdfRead.enabled }}
+    # pdf_read and web_fetch: POST /extract of bosun-pdf (templates/pdf.yaml).
+    # invariant: HOME-2799-7
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app.kubernetes.io/name: bosun-pdf
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+          rules:
+            http:
+              - method: POST
+                path: "^/extract$"
     {{- end }}
     - toEndpoints:
         - matchLabels:

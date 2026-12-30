@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -198,6 +199,38 @@ var pScopeStop = map[atom.Atom]bool{
 	atom.Blockquote: true, atom.Pre: true, atom.Template: true, atom.Svg: true,
 }
 
+// optionalEnd are the elements whose end tag a page may leave out. A start tag of the
+// same kind, or the end tag of an element around them, closes them.
+var optionalEnd = map[atom.Atom]bool{
+	atom.Li: true, atom.P: true, atom.Dt: true, atom.Dd: true,
+	atom.Td: true, atom.Th: true, atom.Tr: true, atom.Tbody: true, atom.Thead: true, atom.Tfoot: true,
+}
+
+// headings close each other.
+var headings = map[atom.Atom]bool{atom.H1: true, atom.H2: true, atom.H3: true, atom.H4: true, atom.H5: true, atom.H6: true}
+
+// tableParts are the elements inside which HTML moves other content out of the table.
+var tableParts = map[atom.Atom]bool{atom.Table: true, atom.Tbody: true, atom.Thead: true, atom.Tfoot: true, atom.Tr: true}
+
+// closesInner reports whether the end tag of tag closes the elements of optionalEnd
+// inside it. That of a formatting element, such as </b>, leaves them open, and so
+// does that of an inline element.
+func closesInner(tag atom.Atom) bool { return closesP[tag] || optionalEnd[tag] }
+
+// outOfReach reports whether an open element of kind around keeps the end tag of tag
+// from the elements outside it. A browser ignores such an end tag.
+func outOfReach(tag, around atom.Atom) bool {
+	switch around {
+	case atom.Table:
+		return true
+	case atom.Td, atom.Th, atom.Caption:
+		return tag != atom.Table && !tableParts[tag]
+	case atom.Ul, atom.Ol:
+		return tag == atom.Li || !closesInner(tag)
+	}
+	return !closesInner(tag) && closesInner(around)
+}
+
 // maxHTMLDepth bounds the open-element stack during streaming tokenization.
 const maxHTMLDepth = 512
 
@@ -208,11 +241,77 @@ type htmlFrame struct {
 	tag     atom.Atom
 	custom  string
 	skipped bool
+	foreign bool
 	hidden  bool
 	pre     bool
 	head    bool
 	title   bool
 	gap     string
+}
+
+// impliedEnd is the index of the first of the open elements that the start tag of tag
+// closes, or len(stack) when it closes none. It closes elements of optionalEnd only.
+func impliedEnd(stack []htmlFrame, tag atom.Atom) int {
+	at := len(stack)
+	take := func(tags ...atom.Atom) bool {
+		if at > 0 && slices.Contains(tags, stack[at-1].tag) {
+			at--
+			return true
+		}
+		return false
+	}
+	paragraph := take(atom.P)
+	found := false
+	switch tag {
+	case atom.Li:
+		found = take(atom.Li) || paragraph
+	case atom.Dt, atom.Dd:
+		found = take(atom.Dt, atom.Dd) || paragraph
+	case atom.Td, atom.Th:
+		found = take(atom.Td, atom.Th)
+	case atom.Tr:
+		cell := take(atom.Td, atom.Th)
+		found = take(atom.Tr) || cell
+	case atom.Tbody, atom.Thead, atom.Tfoot:
+		cell := take(atom.Td, atom.Th)
+		row := take(atom.Tr)
+		found = take(atom.Tbody, atom.Thead, atom.Tfoot) || row || cell
+	default:
+		found = paragraph && closesP[tag]
+	}
+	if !found {
+		return len(stack)
+	}
+	return at
+}
+
+// surprising reports whether a browser can have other open elements than stack after
+// the start tag of tag, because it moves, ignores or closes one of them.
+func surprising(stack []htmlFrame, tag atom.Atom) bool {
+	open := func(tags ...atom.Atom) bool {
+		return slices.ContainsFunc(stack, func(f htmlFrame) bool { return slices.Contains(tags, f.tag) })
+	}
+	var parent atom.Atom
+	if len(stack) > 0 {
+		parent = stack[len(stack)-1].tag
+	}
+	switch tag {
+	case atom.Li:
+		return tableParts[parent] || open(atom.P) || parent != atom.Ul && parent != atom.Ol && open(atom.Li)
+	case atom.Dt, atom.Dd:
+		return tableParts[parent] || open(atom.P) || parent != atom.Dl && open(atom.Dt, atom.Dd)
+	case atom.Td, atom.Th:
+		return !tableParts[parent]
+	case atom.Tr:
+		return !tableParts[parent] || parent == atom.Tr
+	case atom.Tbody, atom.Thead, atom.Tfoot:
+		return parent != atom.Table
+	case atom.Caption, atom.Colgroup:
+		return parent != atom.Table
+	case atom.Form:
+		return tableParts[parent] || open(atom.Form)
+	}
+	return tableParts[parent] || headings[tag] && headings[parent] || closesP[tag] && open(atom.P)
 }
 
 // ExtractHTML returns the title of an HTML page and the text that a reader sees.
@@ -235,12 +334,17 @@ func ExtractHTML(r io.Reader, maxBytes int) (out SanitizeResult, err error) {
 		title         string
 		captureTitle  bool
 		skipDepth     int
+		foreignDepth  int // The open elements that are the root of SVG or MathML.
 		hiddenDepth   int
 		hiddenHasText bool
 		preDepth      int
 		headDepth     int
 		titleDepth    int
 		hidden        int
+		// sloppy says that the open elements of a browser can differ from stack. Then
+		// only its own end tag closes a hidden element, because text that shows by
+		// mistake is worse than text that is missing.
+		sloppy bool
 	)
 
 	popOne := func() {
@@ -251,6 +355,9 @@ func ExtractHTML(r io.Reader, maxBytes int) (out SanitizeResult, err error) {
 		}
 		if f.skipped {
 			skipDepth--
+		}
+		if f.foreign {
+			foreignDepth--
 		}
 		if f.hidden {
 			hiddenDepth--
@@ -295,62 +402,41 @@ func ExtractHTML(r io.Reader, maxBytes int) (out SanitizeResult, err error) {
 	}
 
 	implicitClose := func(tag atom.Atom) {
-		if skipDepth > 0 || hiddenDepth > 0 || titleDepth > 0 {
+		if skipDepth > 0 || titleDepth > 0 {
+			return
+		}
+		if hiddenDepth > 0 {
+			// A page without a doctype keeps a paragraph open around a table, and a
+			// browser ignores a form in another form.
+			if !sloppy && tag != atom.Table && tag != atom.Form {
+				popTo(impliedEnd(stack, tag))
+			}
 			return
 		}
 		if headDepth > 0 && (tag == atom.Body || closesP[tag]) {
 			closeHead()
 		}
-		if len(stack) == 0 {
+		if at := impliedEnd(stack, tag); at < len(stack) {
+			sloppy = sloppy || tag == atom.Table
+			popTo(at)
 			return
 		}
 		if closesP[tag] {
 			for i := len(stack) - 1; i >= 0; i-- {
 				f := stack[i]
 				if f.tag == atom.P {
+					// A browser opens the formatting elements inside it again.
+					sloppy = true
 					popTo(i)
 					break
 				}
-				if f.hidden || f.skipped || f.head || f.title || pScopeStop[f.tag] {
+				if f.head || f.title || pScopeStop[f.tag] {
 					break
 				}
 			}
 		}
-		if len(stack) == 0 {
-			return
-		}
-		top := stack[len(stack)-1]
-		if top.hidden || top.skipped {
-			return
-		}
-		switch tag {
-		case atom.Li:
-			if top.tag == atom.Li {
-				popOne()
-			}
-		case atom.Dt, atom.Dd:
-			if top.tag == atom.Dt || top.tag == atom.Dd {
-				popOne()
-			}
-		case atom.Td, atom.Th:
-			if top.tag == atom.Td || top.tag == atom.Th {
-				popOne()
-			}
-		case atom.Tr:
-			for len(stack) > 0 {
-				t := stack[len(stack)-1]
-				if t.hidden || t.skipped || (t.tag != atom.Td && t.tag != atom.Th) {
-					break
-				}
-				popOne()
-			}
-			if len(stack) > 0 && !stack[len(stack)-1].hidden && !stack[len(stack)-1].skipped && stack[len(stack)-1].tag == atom.Tr {
-				popOne()
-			}
-		case atom.Option:
-			if top.tag == atom.Option {
-				popOne()
-			}
+		if tag == atom.Option && len(stack) > 0 && stack[len(stack)-1].tag == atom.Option {
+			popOne()
 		}
 	}
 
@@ -391,9 +477,19 @@ func ExtractHTML(r io.Reader, maxBytes int) (out SanitizeResult, err error) {
 		case html.StartTagToken, html.SelfClosingTagToken:
 			name, hasAttr := z.TagName()
 			tag := atom.Lookup(name)
-			// Void HTML elements never open a subtree. Inside a skipped subtree
-			// (such as SVG), self-closing tags like <path/> also stay flat.
-			if voidElements[tag] || (tt == html.SelfClosingTagToken && skipDepth > 0) {
+			hides := skipDepth == 0 && hidesToken(z, hasAttr)
+			// Void HTML elements never open a subtree. SVG and MathML elements close
+			// themselves with a slash, such as <svg/> and the <path/> inside one. For an
+			// HTML element, a browser ignores the slash.
+			root := tag == atom.Svg || tag == atom.Math
+			empty := voidElements[tag]
+			if tt == html.SelfClosingTagToken && !empty {
+				// SVG and MathML can hold HTML again, such as in <foreignObject>. So an
+				// element there that keeps text out stays open, as it does in HTML.
+				keepsOut := skipped[tag] || tag == atom.Title || hides || skipDepth == 0 && hiddenDepth > 0
+				empty = root || foreignDepth > 0 && !keepsOut
+			}
+			if empty {
 				if skipDepth == 0 && hiddenDepth == 0 && headDepth == 0 && titleDepth == 0 {
 					if gap := breaks[tag]; gap != "" {
 						text.WriteString(gap)
@@ -402,10 +498,16 @@ func ExtractHTML(r io.Reader, maxBytes int) (out SanitizeResult, err error) {
 				continue
 			}
 			implicitClose(tag)
+			if !sloppy && skipDepth == 0 && titleDepth == 0 && !skipped[tag] && surprising(stack, tag) {
+				sloppy = true
+			}
 			if len(stack) >= maxHTMLDepth {
 				return SanitizeResult{}, errors.New("fetch: HTML nesting exceeds limit")
 			}
-			f := htmlFrame{tag: tag}
+			f := htmlFrame{tag: tag, foreign: root}
+			if root {
+				foreignDepth++
+			}
 			if tag == 0 {
 				f.custom = string(name)
 			}
@@ -430,7 +532,7 @@ func ExtractHTML(r io.Reader, maxBytes int) (out SanitizeResult, err error) {
 					captureTitle = true
 					titleBuf.Reset()
 				}
-			case hidesToken(z, hasAttr):
+			case hides:
 				f.hidden = true
 				hiddenDepth++
 			case tag == atom.Head:
@@ -457,16 +559,24 @@ func ExtractHTML(r io.Reader, maxBytes int) (out SanitizeResult, err error) {
 			if tag == 0 {
 				custom = string(name)
 			}
+			// inner says that tag closes each element above the current one.
+			found, inner, passed := false, closesInner(tag), false
 			for i := len(stack) - 1; i >= 0; i-- {
 				f := stack[i]
 				if f.tag == tag && (tag != 0 || f.custom == custom) {
+					found = true
+					sloppy = sloppy || skipDepth == 0 && !inner && i < len(stack)-1
 					popTo(i)
 					break
 				}
-				if f.skipped || f.hidden {
+				inner = inner && optionalEnd[f.tag]
+				passed = passed || f.hidden
+				if f.skipped || passed && (sloppy || !inner) || hiddenDepth > 0 && outOfReach(tag, f.tag) {
 					break
 				}
 			}
+			// A browser can close another element here. For </p> it never does.
+			sloppy = sloppy || !found && skipDepth == 0 && titleDepth == 0 && tag != atom.P
 		}
 	}
 }
