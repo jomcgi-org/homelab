@@ -318,7 +318,10 @@ def test_configmap_and_operator_pool_default_to_systrap_t3_operator() -> None:
 
     agent_ids = [a["id"] for a in cfg["agents"]]
     assert "factory-r-homelab/coder-v2" in agent_ids
-    assert "factory-r-homelab-review/reviewer-v2" in agent_ids
+    reviewer = cfg["agents"][agent_ids.index("factory-r-homelab-review/reviewer-v2")]
+    assert reviewer["poolClass"] == "systrap"
+    assert reviewer["pool"] == "reviewer-v2-systrap"
+    assert reviewer["actorTemplate"] == "reviewer-v2-systrap-claude-r4"
     for agent in cfg["agents"]:
         assert agent["id"] == f"{agent['namespace']}/{agent['name']}"
         assert agent["atespace"] == agent["namespace"]
@@ -347,7 +350,7 @@ def test_each_agent_agrees_with_its_actor_template(use_deploy_values: bool) -> N
         for template in map(json.loads, map(Path.read_text, provision.glob("*.json")))
     }
     pools = {}
-    for path in _GVISOR_FORK.glob("*-v2-pool.yaml"):
+    for path in _GVISOR_FORK.glob("*-v2*-pool.yaml"):
         for doc in yaml.safe_load_all(path.read_text()):
             if doc and doc["kind"] == "WorkerPool":
                 meta = doc["metadata"]

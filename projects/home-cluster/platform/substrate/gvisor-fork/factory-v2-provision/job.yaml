@@ -1,19 +1,5 @@
-# Provisioning of Factory v2 Agent Substrate atespaces, AccessPolicies, and
-# ActorTemplates (projects/factory/v2-architecture.md, Slice 1):
-#   1. Ensure atespaces exist (idempotent; never clobbers v1 objects):
-#      factory-r-homelab, factory-r-homelab-review, factory-intsec, pilot-systrap
-#   2. Ensure AccessPolicies grant editor to the role-scoped v2 runners
-#      (preserving all existing bindings and members):
-#      author-runner, reviewer-runner, intsec-runner
-#   3. Create distinct v2 ActorTemplates with distinct workerSelector labels:
-#      - factory-r-homelab/coder-v2 (Codex 0.169.1 KVM fork)
-#      - factory-r-homelab/coder-v2-claude (Claude 2.1.329 KVM fork)
-#      - factory-r-homelab-review/reviewer-v2 (Codex 0.169.1 KVM fork)
-#      - factory-r-homelab-review/reviewer-v2-claude (Claude 2.1.329 KVM fork)
-#      - pilot-systrap/pilot-systrap-v2 (scale-to-zero Systrap direct-ATE)
-#   4. Wait for coder-v2, coder-v2-claude, reviewer-v2, and reviewer-v2-claude
-#      seeds to report RUNNING on WorkerPool/coder-v2 and WorkerPool/reviewer-v2
-#      (skips pools that scale to zero).
+# Provision Factory v2 atespaces, runner access policies and actor templates.
+# Remove retired templates and wait for the two coder-v2 KVM seeds.
 #
 # Runs once as ate-system/ate-client (global owner, set in
 # ../../resources/kustomization.yaml).
@@ -23,7 +9,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: factory-v2-fork-provision-40
+  name: factory-v2-fork-provision-41
   namespace: ate-system
   annotations:
     argocd.argoproj.io/sync-wave: "5"

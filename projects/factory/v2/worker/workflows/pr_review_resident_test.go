@@ -46,7 +46,7 @@ func (a residentActivities) PrepareReview(_ context.Context, in review.PrepareRe
 	res := review.PrepareReviewResult{
 		Action: review.ActionReview, HeadSHA: p.head, BasisHash: "basis-" + p.head, MergeBase: p.base,
 		RulesDigest: p.rules, InvariantBaseDigest: p.inv, TargetFiles: []string{"a.go"},
-		ReviewerPool: "reviewer-v2", ReviewerTemplate: "kvm", ReviewerModel: "model", ReviewerCLI: "claude",
+		ReviewerPool: "systrap", ReviewerTemplate: "systrap-r1", ReviewerModel: "model", ReviewerCLI: "claude",
 	}
 	switch {
 	case p.state == "closed":
@@ -56,7 +56,7 @@ func (a residentActivities) PrepareReview(_ context.Context, in review.PrepareRe
 	case in.LastReviewedHeadSHA == p.head:
 		res.Action, res.ReusedCandidateID = review.ActionReuse, "stored"
 	case p.codex:
-		res.ReviewerModel, res.ReviewerCLI = "codex-model", "codex"
+		res.ReviewerModel, res.ReviewerCLI, res.ReviewerTemplate = "codex-model", "codex", "systrap-codex"
 	default:
 		res.Resident = &review.ResidentTurn{Pool: "systrap", Template: "systrap-r1", Topics: `[{"kind":"pr","key":"o/r#1"}]`}
 		if c := in.Coverage; c != nil && c.Name == p.base+p.rules+p.inv {
@@ -209,7 +209,7 @@ func TestPRReviewKeepsItsReviewer(t *testing.T) {
 				return []func(){func() { p.head, p.codex = "h2", true }, func() { p.head, p.codex = "h3", false }}
 			},
 			// A review without a record leaves none for the next head.
-			want: "h1 1, h2 0, h3 1\n" + newReviewer + ", reviewer-v2 codex kvm, " + newReviewer + "\ncreated 3, deleted 3, reserved 3, revoked 3",
+			want: "h1 1, h2 0, h3 1\n" + newReviewer + ", systrap codex systrap-codex, " + newReviewer + "\ncreated 3, deleted 3, reserved 3, revoked 3",
 		},
 		"after one failure": {
 			steps: func(p *residentPR) []func() { return []func(){func() { p.head, p.reject = "h2", 1 }} },
@@ -337,7 +337,7 @@ func TestPRReviewWithoutAResidentActor(t *testing.T) {
 	if err := p.run(workflows.PRReviewInput{HeadSHA: "h1"}, func() { p.head = "h2" }); err != nil {
 		t.Error(err)
 	}
-	p.check(t, "h1 0, h2 0\nreviewer-v2 claude kvm, reviewer-v2 claude kvm\n"+twoReviewers)
+	p.check(t, "h1 0, h2 0\nsystrap claude systrap-r1, systrap claude systrap-r1\n"+twoReviewers)
 }
 
 // A turn of a new actor that fails after its model started counts as one without

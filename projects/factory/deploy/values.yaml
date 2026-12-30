@@ -243,7 +243,8 @@ v2:
   review:
     shadowMode: false
     quotaPauseEnabled: true
-    actorTemplate: reviewer-v2-claude-r14
+    actorTemplate: reviewer-v2-systrap-claude-r4
+    pool: reviewer-v2-systrap
     fullCheckout: true
     residentEnabled: true
     residentPool: reviewer-v2-systrap

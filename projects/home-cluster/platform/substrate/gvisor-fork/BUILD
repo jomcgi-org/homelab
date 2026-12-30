@@ -23,7 +23,6 @@ exports_files([
     "orchestrator-v2-pool.yaml",
     "pilot-systrap-pool.yaml",
     "planner-v2-pool.yaml",
-    "reviewer-v2-pool.yaml",
     "reviewer-v2-systrap-pool.yaml",
     "storyboard-agent-v2-pool.yaml",
 ])

@@ -59,7 +59,7 @@ func TestReviewAdmissionPollingAndReleaseCancel(t *testing.T) {
 
 	in := activities.AcquireReviewSlotInput{
 		AdmissionID:        "adm-1",
-		PoolKey:            "reviewer-v2",
+		PoolKey:            "reviewer-v2-systrap",
 		RepoKey:            "jomcgi-org/homelab",
 		PRNumber:           9001,
 		HeadSHA:            "sha-111",
@@ -130,7 +130,7 @@ func TestAcquireReviewSlotStopsImmediatelyOnCancel(t *testing.T) {
 
 	_, err := acts.AcquireReviewSlot(ctx, activities.AcquireReviewSlotInput{
 		AdmissionID:  "adm-cancel",
-		PoolKey:      "reviewer-v2",
+		PoolKey:      "reviewer-v2-systrap",
 		RepoKey:      "jomcgi-org/homelab",
 		PRNumber:     42,
 		HeadSHA:      "sha-old",

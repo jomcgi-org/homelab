@@ -114,11 +114,9 @@ The in-cluster `ate-ci-runner` server writes one immutable row to `factory_v2.ca
 
 ### Pool consolidation (`REV-6`)
 
-The cluster currently runs two idle KVM pods in [`reviewer-v2-pool.yaml`](../projects/home-cluster/platform/substrate/gvisor-fork/reviewer-v2-pool.yaml) (which cannot suspend or resume) alongside a scale-to-zero [`reviewer-v2-systrap-pool.yaml`](../projects/home-cluster/platform/substrate/gvisor-fork/reviewer-v2-systrap-pool.yaml) (`minReplicas: 0`).
+[The Systrap pool](../projects/home-cluster/platform/substrate/gvisor-fork/reviewer-v2-systrap-pool.yaml) keeps one warm worker and scales to four. After the resident review on [PR #11292](https://github.com/jomcgi-org/homelab/pull/11292), pre-push reviews and Codex fallback share this pool with resident reviewers. The provision Job retires the KVM templates.
 
-- Set `reviewer-v2-systrap` to `minReplicas: 1` (or `2` under load) and `maxReplicas: 4`.
-- Retire the KVM `reviewer-v2` pool and its warm seeds once `reviewer-v2-systrap` passes live verification. Net cluster RAM stays flat or drops.
-- Have the reviewer `turn-agent` request `grace_ms: 120000` (2 minutes, the ceiling enforced by [`config.ex`](../projects/session-mesh/control/lib/mesh/config.ex)) on `park`, and keep `parkedTtlS: 86400` (24 hours) for the `reviewer` zone in [`projects/session-mesh/deploy/application.yaml`](../projects/session-mesh/deploy/application.yaml).
+The reviewer `turn-agent` requests `grace_ms: 120000` (2 minutes, the ceiling enforced by [`config.ex`](../projects/session-mesh/control/lib/mesh/config.ex)) on `park`. The mesh keeps `parkedTtlS: 86400` (24 hours) for the `reviewer` zone in [`projects/session-mesh/deploy/application.yaml`](../projects/session-mesh/deploy/application.yaml).
 
 ### Resident reviewer lifecycle
 

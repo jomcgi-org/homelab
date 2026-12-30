@@ -1037,9 +1037,9 @@ def test_v2_review_apply_shadow_config_and_egress() -> None:
     on_cfg = _one(on, "ConfigMap", "review-apply-config")["data"]["config.yaml"]
     assert yaml.safe_load(on_cfg)["reviewCandidateCIEnabled"] is True
     assert cfg["reviewCheckName"] == "factory review"
-    assert cfg["reviewerTemplate"] == "reviewer-v2-claude-r14"
+    assert cfg["reviewerTemplate"] == "reviewer-v2-systrap-claude-r4"
     assert cfg["reviewerAtespace"] == "factory-r-homelab-review"
-    assert cfg["reviewerPool"] == "reviewer-v2"
+    assert cfg["reviewerPool"] == "reviewer-v2-systrap"
     assert cfg["reviewerModel"] == "claude-sonnet-5-6"
     assert cfg["reviewerCli"] == "claude"
     assert cfg["semgrepCheckName"] == "semgrep-cloud-platform/scan"

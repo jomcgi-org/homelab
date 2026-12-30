@@ -166,7 +166,7 @@ def test_every_worker_pool_runs_only_on_agent_nodes() -> None:
         "gvisor-fork",
         "code-runner",
         "coder-v2",
-        "reviewer-v2",
+        "reviewer-v2-systrap",
         "bazel-rbe",
         "pilot-systrap",
         "evaluator-v2",
@@ -1001,7 +1001,6 @@ def test_ate_client_has_no_extra_role_bindings() -> None:
 _FORK_NS = "substrate-gvisor-fork"
 _CODE_RUNNER_NS = "substrate-code-runner"
 _CODER_V2_NS = "substrate-coder-v2"
-_REVIEWER_V2_NS = "substrate-reviewer-v2"
 _BAZEL_RBE_NS = "substrate-bazel-rbe"
 _PILOT_SYSTRAP_NS = "substrate-pilot-systrap"
 _V2_SYSTRAP_POOLS = (
@@ -1045,10 +1044,6 @@ _FORK_OBJECTS = {
     ("Namespace", None, _CODER_V2_NS),
     ("ServiceAccount", _CODER_V2_NS, "fork-worker"),
     ("WorkerPool", _CODER_V2_NS, "coder-v2"),
-    ("CiliumNetworkPolicy", _REVIEWER_V2_NS, "substrate-workers"),
-    ("Namespace", None, _REVIEWER_V2_NS),
-    ("ServiceAccount", _REVIEWER_V2_NS, "fork-worker"),
-    ("WorkerPool", _REVIEWER_V2_NS, "reviewer-v2"),
     ("CiliumNetworkPolicy", _BAZEL_RBE_NS, "substrate-workers"),
     ("HorizontalPodAutoscaler", _BAZEL_RBE_NS, "bazel-rbe"),
     ("Namespace", None, _BAZEL_RBE_NS),
@@ -1078,7 +1073,7 @@ _FORK_OBJECTS = {
     ("Job", "ate-system", "code-runner-provision-13"),
     ("CiliumNetworkPolicy", "ate-system", "factory-v2-fork-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-factory-v2-fork-provision"),
-    ("Job", "ate-system", "factory-v2-fork-provision-40"),
+    ("Job", "ate-system", "factory-v2-fork-provision-41"),
 }
 _GVISOR_DEFAULT = "sandboxconfig.ate.dev/is-class-default"
 
@@ -1301,7 +1296,6 @@ def test_fork_seed_gate_is_on() -> None:
         "code-runner",
         "coder-v2",
         "gvisor-fork",
-        "reviewer-v2",
     ]
     # ForkSeed is nowhere else: no other container argument or variable of a
     # rendered workload names it.
@@ -1533,7 +1527,6 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
         "gvisor-fork",
         "code-runner",
         "coder-v2",
-        "reviewer-v2",
     ):
         refs[f"workerpool/{pool_name}"] = _one(docs, "WorkerPool", pool_name)["spec"][
             "workerImage"
@@ -1547,7 +1540,7 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
         ("gvisor-fork-conformance-9", _CONFORMANCE_CLI_TAG),
         ("code-runner-provision-14", _FORK_TAG),
         ("code-runner-provision-13", _FORK_TAG),
-        ("factory-v2-fork-provision-40", _FORK_TAG),
+        ("factory-v2-fork-provision-41", _FORK_TAG),
     ):
         job = _one(docs, "Job", job_name)
         (cli,) = [

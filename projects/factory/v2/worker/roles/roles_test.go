@@ -92,9 +92,9 @@ reviewResidentEnabled: true
 reviewResidentPool: reviewer-v2-systrap
 reviewResidentTemplate: reviewer-v2-systrap-claude
 reviewCheckName: factory review
-reviewerTemplate: reviewer-v2
+reviewerTemplate: reviewer-v2-systrap-r4
 reviewerAtespace: factory-r-homelab
-reviewerPool: reviewer-v2
+reviewerPool: reviewer-v2-systrap
 reviewerModel: gpt-5.4
 reviewerCli: codex
 semgrepApiKeyFile: /var/run/secrets/semgrep/api-key
@@ -133,7 +133,7 @@ requiredChecks:
 	if cfg.SemgrepAppID != 12345 || len(cfg.HumanApprovers) != 1 || len(cfg.RequiredChecks) != 1 {
 		t.Fatalf("review policy fields not parsed: %+v", cfg)
 	}
-	if cfg.ReviewerCLI != "codex" || cfg.ReviewerModel != "gpt-5.4" || cfg.ReviewerTemplate != "reviewer-v2" || cfg.ReviewerAtespace != "factory-r-homelab" || cfg.ReviewerPool != "reviewer-v2" {
+	if cfg.ReviewerCLI != "codex" || cfg.ReviewerModel != "gpt-5.4" || cfg.ReviewerTemplate != "reviewer-v2-systrap-r4" || cfg.ReviewerAtespace != "factory-r-homelab" || cfg.ReviewerPool != "reviewer-v2-systrap" {
 		t.Fatalf("reviewer runtime fields not parsed: %+v", cfg)
 	}
 	if !slices.Equal(cfg.HumanGatePaths, []string{"AGENTS.md", "**/INVARIANTS.yaml"}) {

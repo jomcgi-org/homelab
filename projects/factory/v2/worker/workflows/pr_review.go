@@ -29,9 +29,8 @@ const (
 	defaultReviewMaxTurnDuration = 15 * time.Minute
 	defaultReviewStarveSeconds   = 600
 
-	// defaultReviewMaxConcurrency is the room of the pool reviewer-v2: two
-	// workers with one active child each (reviewer-v2-pool.yaml). A review above it finds no worker and fails
-	// after SystrapPlacementWindow, and a review in the queue waits.
+	// All review turns share two slots. A parked reviewer can hold a worker
+	// during its grace window without holding a slot.
 	defaultReviewMaxConcurrency = 2
 
 	// reviewLeaseMargin is the time that a turn holds its slot besides the time
@@ -161,7 +160,7 @@ type PRReviewResult struct {
 	ShadowMode   bool   `json:"shadow_mode,omitempty"`
 }
 
-// PRReviewWorkflow coordinates head tracking, shared admission, KVM fork review
+// PRReviewWorkflow coordinates head tracking, shared admission, Systrap review
 // turns, FACT-10/FACT-11 verification, and shadow/active publishing for one PR.
 // Version-gated so Slice 1 golden histories replay identically.
 func PRReviewWorkflow(ctx workflow.Context, in PRReviewInput) (PRReviewResult, error) {
@@ -526,7 +525,7 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (_ PRReviewResult, re
 		return pub, err
 	}
 
-	// runTurn runs the KVM fork review turn on reviewer-runner, racing against
+	// runTurn runs the Systrap review turn on reviewer-runner, racing against
 	// newer heads. It leaves the turn in state.Turn. passes says that the PR has
 	// a passing check meanwhile.
 	runTurn := func(turnID string, roundNum int, prep review.PrepareReviewResult, passes bool) (roundEnd, error) {
@@ -868,7 +867,7 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (_ PRReviewResult, re
 }
 
 // executeReviewTurn acquires a shared admission slot on reviewer-runner, runs
-// the KVM fork review turn (ReserveGrant -> StageReviewInputs -> CreateActor ->
+// the Systrap review turn (ReserveGrant -> StageReviewInputs -> CreateActor ->
 // ActivateGrant -> CreateActorEgressPolicy -> ResumeActor -> AwaitTurnCommit),
 // and guarantees disconnected cleanup of both the actor/grant and the admission
 // slot even when ctx is cancelled by a newer HeadSHA (FACT-11).
@@ -895,12 +894,12 @@ func executeReviewTurn(
 	}
 
 	resident := prep.Resident
-	poolKey := firstNonEmpty(state.PoolKey, prep.ReviewerPool, "reviewer-v2")
+	poolKey := firstNonEmpty(state.PoolKey, prep.ReviewerPool, "reviewer-v2-systrap")
 	if resident != nil {
 		poolKey = resident.Pool
 	}
 	atespace := firstNonEmpty(state.Atespace, prep.ReviewerAtespace, "factory-r-homelab-review")
-	actorTemplate := firstNonEmpty(state.ActorTemplate, prep.ReviewerTemplate, "reviewer-v2-claude-r14")
+	actorTemplate := firstNonEmpty(state.ActorTemplate, prep.ReviewerTemplate, "reviewer-v2-systrap-claude-r4")
 	reviewerModel := firstNonEmpty(state.ReviewerModel, prep.ReviewerModel)
 	cli := firstNonEmpty(state.ReviewerCLI, prep.ReviewerCLI, "claude")
 	maxConc := state.MaxConcurrency

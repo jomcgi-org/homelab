@@ -1601,9 +1601,9 @@ func executePrePushReviewTurn(
 		},
 	}
 
-	poolKey := firstNonEmpty(state.ReviewerPool, "reviewer-v2")
+	poolKey := firstNonEmpty(state.ReviewerPool, "reviewer-v2-systrap")
 	atespace := firstNonEmpty(state.ReviewerAtespace, "factory-r-homelab-review")
-	template := firstNonEmpty(state.ReviewerTemplate, "reviewer-v2-claude-r14")
+	template := firstNonEmpty(state.ReviewerTemplate, "reviewer-v2-systrap-claude-r4")
 	cli := firstNonEmpty(state.ReviewerCLI, "claude")
 	model := state.ReviewerModel
 	maxConc := state.PrePushMaxConcurrency

@@ -9,8 +9,7 @@
 #
 # This is not the class default: gvisor-default keeps that annotation, so every
 # existing WorkerPool resolves gvisor-default as before. Only a pool that names
-# configRef gvisor-fork (kvm-pool.yaml, code-runner-pool.yaml, coder-v2-pool.yaml,
-# reviewer-v2-pool.yaml) uses this one.
+# configRef gvisor-fork (kvm-pool.yaml, code-runner-pool.yaml, coder-v2-pool.yaml) uses this one.
 #
 # atelet fetches the tarball through its objectstore plugin from Garage, at a
 # digest-keyed path outside /atespaces/. gvisor-assets-job.yaml stages it there

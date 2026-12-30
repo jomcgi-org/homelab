@@ -7,33 +7,9 @@ fork-d2077e5332da build). ate-client is a global owner of the ate API
 atespace and a fork template requires global owner rights
 (can_create_fork_template).
 
-This script is strictly additive and idempotent so coexisting v1 atespaces,
-AccessPolicies, and Systrap ActorTemplates are never deleted or clobbered:
-
-  1. Wait for ACTIVE workers on WorkerPool/coder-v2 and WorkerPool/reviewer-v2
-     (does NOT wait for scale-to-zero WorkerPool/pilot-systrap).
-  2. Ensure atespaces exist:
-       - factory-r-homelab
-       - factory-r-homelab-review
-       - factory-intsec
-       - pilot-systrap
-  3. Ensure each atespace's AccessPolicy grants editor to its v2 runner
-     ServiceAccount while keeping all existing bindings and members:
-       - factory-r-homelab        -> factory:author-runner
-       - factory-r-homelab-review -> factory:reviewer-runner
-       - factory-intsec           -> factory:intsec-runner
-       - pilot-systrap            -> factory:author-runner
-  4. Create distinct v2 ActorTemplates (or confirm an existing one matches
-     without drift; templates are replaced blue/green, never edited in place):
-       - factory-r-homelab/coder-v2           (Codex 0.169.1 KVM fork)
-       - factory-r-homelab/coder-v2-claude    (Claude 2.1.329 KVM fork)
-       - factory-r-homelab-review/reviewer-v2        (Codex 0.169.1 KVM fork)
-       - factory-r-homelab-review/reviewer-v2-claude (Claude 2.1.329 KVM fork)
-       - pilot-systrap/pilot-systrap-v2              (Systrap direct-ATE, no fork)
-  5. Wait for coder-v2, coder-v2-claude, reviewer-v2, and reviewer-v2-claude
-     seeds to report ACTOR_STATE_RUNNING on WorkerPool/coder-v2 and
-     WorkerPool/reviewer-v2. Skips seed waiting for pilot-systrap-v2
-     (scale-to-zero Systrap).
+The Job preserves existing atespaces and policy members. It deletes only
+templates in RETIRED_TEMPLATES. It waits for active coder-v2 workers and
+their KVM seeds. Systrap actors start directly and need no seed.
 
 Every result line starts with "PROVISION " and holds key=value pairs, so
 `kubectl -n ate-system logs job/<name> | grep '^PROVISION '` reads the run.
@@ -238,30 +214,6 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
         expected_cli="claude",
         expected_overlay_bytes="8589934592",
         expected_max_lifetime=1800,
-        expected_probe_timeout=20,
-    ),
-    TemplateSpec(
-        atespace="factory-r-homelab-review",
-        name="reviewer-v2-r13",
-        workload="reviewer-v2",
-        filename="reviewer-v2",
-        fork=True,
-        wait_seed=True,
-        expected_cli="codex",
-        expected_overlay_bytes="4294967296",
-        expected_max_lifetime=1200,
-        expected_probe_timeout=20,
-    ),
-    TemplateSpec(
-        atespace="factory-r-homelab-review",
-        name="reviewer-v2-claude-r14",
-        workload="reviewer-v2",
-        filename="reviewer-v2-claude",
-        fork=True,
-        wait_seed=True,
-        expected_cli="claude",
-        expected_overlay_bytes="4294967296",
-        expected_max_lifetime=1200,
         expected_probe_timeout=20,
     ),
     TemplateSpec(
@@ -634,6 +586,8 @@ RETIRED_TEMPLATES: tuple[tuple[str, str], ...] = (
     ("factory-r-homelab", "coder-v2-claude-r12"),
     ("factory-r-homelab-review", "reviewer-v2-r12"),
     ("factory-r-homelab-review", "reviewer-v2-claude-r13"),
+    ("factory-r-homelab-review", "reviewer-v2-r13"),
+    ("factory-r-homelab-review", "reviewer-v2-claude-r14"),
     ("factory-r-homelab-planner", "planner-v2"),
     ("factory-intsec", "intsec-v2"),
     ("live-apps", "live-app-r1"),
@@ -643,7 +597,7 @@ RETIRED_TEMPLATES: tuple[tuple[str, str], ...] = (
 
 # Only the warm KVM pools must have ACTIVE workers before provisioning;
 # pilot-systrap is scale-to-zero Systrap.
-KVM_POOLS: tuple[str, ...] = ("coder-v2", "reviewer-v2")
+KVM_POOLS: tuple[str, ...] = ("coder-v2",)
 
 
 def log(**fields: object) -> None:

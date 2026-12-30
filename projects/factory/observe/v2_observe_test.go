@@ -115,7 +115,7 @@ INSERT INTO factory_v2.turn_commit (turn_id, manifest_sha256, manifest_json) VAL
 INSERT INTO factory_v2.review_admission (
     admission_id, pool_key, repo_key, pr_number, head_sha, kind, state, workflow_id
 ) VALUES
-    ('adm-1', 'reviewer-v2', 'jomcgi-org/homelab', 101, 'head101', 'post_push', 'admitted', 'pr-review/jomcgi-org/homelab/101');
+    ('adm-1', 'reviewer-v2-systrap', 'jomcgi-org/homelab', 101, 'head101', 'post_push', 'admitted', 'pr-review/jomcgi-org/homelab/101');
 
 INSERT INTO factory_v2.review_shadow_diff (
     repo_key, pr_number, head_sha, v2_verdict, v2_round_class, v2_findings_count, parity_ok

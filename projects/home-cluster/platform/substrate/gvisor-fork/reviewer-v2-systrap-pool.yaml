@@ -1,10 +1,8 @@
 # invariant: PLAT-6
 # Factory v2 Systrap worker pool for wakeable reviewers (RFC 2 section 4.1,
-# HOME-2784, and REV-6 in docs/rfc-005-fast-event-driven-pr-review.md). It runs
-# beside the KVM fork pool reviewer-v2: no turn runs here until a caller names a
-# reviewer-v2-systrap template or v2.review.residentEnabled is on. Runs the
-# upstream v1.1.0 worker image against gvisor-default, because a fork child
-# cannot suspend and resume.
+# HOME-2784, and REV-6 in docs/rfc-005-fast-event-driven-pr-review.md).
+# Resident reviews, pre-push reviews and Codex fallback share this pool.
+# The upstream worker uses gvisor-default so resident actors can suspend and resume.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -22,37 +20,6 @@ metadata:
   name: systrap-worker
   namespace: substrate-reviewer-v2-systrap
 automountServiceAccountToken: false
----
-# The same allowlist every binding namespace has: actor traffic arrives only
-# from the router and leaves only through the egress gateway.
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata:
-  name: substrate-workers
-  namespace: substrate-reviewer-v2-systrap
-spec:
-  endpointSelector:
-    matchExpressions:
-      - key: ate.dev/worker-pool
-        operator: Exists
-  ingress:
-    - fromEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: ate-system
-            app: atenet-router
-      toPorts:
-        - ports:
-            - port: "8443"
-              protocol: TCP
-  egress:
-    - toEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: ate-system
-            app: atenet-egress
-      toPorts:
-        - ports:
-            - port: "8443"
-              protocol: TCP
 ---
 # The HPA keeps one warm worker, so that a review does not wait for a node, and it
 # adds up to three on factory_worker_pool_workers_wanted. Two reviews run at a time,

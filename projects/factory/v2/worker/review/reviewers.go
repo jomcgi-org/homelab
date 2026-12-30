@@ -21,8 +21,8 @@ const (
 	// Renovate. v2.review.model names the model for Renovate PRs.
 	CodeReviewModel = "claude-opus-5-6"
 
-	// The warm Codex seed of the pool reviewer-v2, and its model.
-	CodexFallbackTemplate = "reviewer-v2-r13"
+	// The Systrap template and model for one-shot Codex reviews.
+	CodexFallbackTemplate = "reviewer-v2-systrap-r4"
 	CodexFallbackModel    = "gpt-6.3-astra"
 
 	// codexFallbackMaxUsedPercent leaves the rest of the Codex window to the
