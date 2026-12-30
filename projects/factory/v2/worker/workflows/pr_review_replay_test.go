@@ -515,7 +515,7 @@ func TestPRReviewWaitsForQuota(t *testing.T) {
 // While Claude has no quota, the warm Codex seed reviews the head at once. Its
 // review stays when Claude has quota again (HOME-2786).
 func TestPRReviewFallsBackToCodex(t *testing.T) {
-	const claudeSeed, codexSeed = "reviewer-v2-claude-r13", "reviewer-v2-r12"
+	const claudeSeed, codexSeed = "reviewer-v2-claude-r14", "reviewer-v2-r13"
 	warns := func(w *reviewWorld) { w.warns(100 * time.Hour) }
 	claudeIsBack := func(w *reviewWorld) { w.warned = false }
 	for _, tr := range []struct {

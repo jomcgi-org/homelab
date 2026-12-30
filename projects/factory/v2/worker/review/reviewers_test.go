@@ -30,7 +30,7 @@ func tieredReviewer(gh *fakeGitHubReader, store review.ArtifactsStore, shed time
 	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
 	acts, _ := reviewerOf(gh, store)
 	acts.Now = func() time.Time { return now }
-	acts.ReviewerAtespace, acts.ReviewerTemplate, acts.ReviewerCLI = reviewAtespace, "reviewer-v2-claude-r13", "claude"
+	acts.ReviewerAtespace, acts.ReviewerTemplate, acts.ReviewerCLI = reviewAtespace, "reviewer-v2-claude-r14", "claude"
 	acts.ReviewerModel, acts.CodeReviewerModel = "claude-sonnet-5-6", review.CodeReviewModel
 	acts.ClaudeQuota = shedFor{reviewAtespace, now.Add(shed)}
 	acts.CodexFallback = &review.CodexFallback{Template: review.CodexFallbackTemplate, Model: review.CodexFallbackModel, Quota: codexQuota(codexUsed)}
@@ -42,7 +42,7 @@ func prepareOf(turnBasis string) review.PrepareReviewInput {
 }
 
 func TestReviewerChoice(t *testing.T) {
-	const claudeSeed, codexSeed = "reviewer-v2-claude-r13", "reviewer-v2-r12"
+	const claudeSeed, codexSeed = "reviewer-v2-claude-r14", "reviewer-v2-r13"
 	const opus, sonnet, codex = "claude-opus-5-6", "claude-sonnet-5-6", "gpt-6.3-astra"
 	for name, tc := range map[string]struct {
 		author         string

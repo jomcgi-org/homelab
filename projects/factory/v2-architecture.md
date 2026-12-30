@@ -266,13 +266,13 @@ stateDiagram-v2
 - **Reuse:** `candidate_review_v1` stores the findings of a review. It reuses findings only, and never a verdict or an approval. One prompt builder serves both reviews, and it leaves out the PR number, the URL and the pull ref. The review after the push uses the findings of the review before it when both have the same `basis_hash`. A review before the push does not know the open findings of the last head, so it fits only when there are none. A trusted comment on the PR, or a change of its rules on `main`, starts a new review.
 - **Rules (`FACT-9`):** the root `AGENTS.md` and `REVIEW.md`, and the `REVIEW.md` of each directory above a changed path, also above the old path of a rename. An `Includes:` line adds more files, 10 for each file and five levels deep. All are from the base branch. A failed read stops the review, and so does a changed path with `..` or a control character.
 - **Files of the reviewer:** `/workspace` has the changed files, and `.factory-review/pr.patch` has the diff. With `v2.review.fullCheckout`, `/workspace` is a checkout of the whole repository at the head. Then `review-apply` fetches the commits from `github.com` and stages them as `base.bundle` (the merge base) and `patch.bundle`. When the PR contains a merge, or its merge base is too far away, `base.bundle` is the head itself, and there is no `patch.bundle`. A PR that has its own `.factory-review` gets no `pr.patch`.
-- **Rollout of the checkout:** The chart sets `v2.review.fullCheckout` to `false` by default. `deploy/values.yaml` enables it with `reviewer-v2-claude-r13`, which pins the isolated `seeds/claude` image. The review before the push always has the checkout.
+- **Rollout of the checkout:** The chart sets `v2.review.fullCheckout` to `false` by default. `deploy/values.yaml` enables it with `reviewer-v2-claude-r14`, which pins the isolated `seeds/claude` image. The review before the push always has the checkout.
 - **Limits of the reviewer:** a checkout can have hooks, MCP servers and skills. So Claude Code loads only the settings of the image (`--setting-sources user`, with hooks off) and the MCP servers of the turn (`--strict-mcp-config`), and it has no Bash, Edit, Write or NotebookEdit (`v2/turn-agent/runner.go`). The Codex reviewer has none of these limits, so its workspace has nothing that can control it: only the changed files, also with `v2.review.fullCheckout`, and none of `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.codex`, `.agents` and `.claude`.
 - **Choice of the reviewer (HOME-2786):** `PrepareReview` picks it (`v2/worker/review/reviewers.go`), and each choice has its own `basis_hash`. So no review counts for another model.
 
   | PR | Claude has quota | Claude has none |
   | --- | --- | --- |
-  | Code | `claude-opus-5-6` | Codex: `gpt-6.3-astra` on the seed `reviewer-v2-r12` |
+  | Code | `claude-opus-5-6` | Codex: `gpt-6.3-astra` on the seed `reviewer-v2-r13` |
   | Renovate | `v2.review.model` (`claude-sonnet-5-6`) | The same Codex reviewer |
   | Changes a file that can control Codex | As above | Waits for Claude |
 

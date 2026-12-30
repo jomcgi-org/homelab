@@ -5,17 +5,17 @@
 # KVM fork reviewer children (projects/factory/v2-architecture.md, Slice 2).
 #
 # Shares WorkerPool/reviewer-v2 (workload: reviewer-v2) inside
-# factory-r-homelab-review alongside reviewer-v2-r12 (2 seeds * 1 GiB + 1 active
+# factory-r-homelab-review alongside reviewer-v2-r13 (2 seeds * 1 GiB + 1 active
 # child * 3 GiB <= 6 GiB, 2 * 1 CPU + 2 CPU <= 4 CPU).
 metadata:
   atespace: factory-r-homelab-review
-  name: reviewer-v2-claude-r13
+  name: reviewer-v2-claude-r14
 workerSelector:
   matchLabels:
     workload: reviewer-v2
 containers:
   - name: reviewer
-    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:2026.12.29.01.49.01-bd26542fe@sha256:8807e2ffc8eeac7e509c5e8961971f22c2c115efd59fcec4e6ea17f2d989321d # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
+    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:2026.12.30.10.00.54-2679babca@sha256:655a0b4d659cedc7582279a54f53edd5f568b5972b4792149aaff85fb58c2262 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
     command:
       - /usr/local/bin/turn-agent
       - --mode=seed

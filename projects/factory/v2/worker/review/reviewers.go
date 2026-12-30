@@ -22,7 +22,7 @@ const (
 	CodeReviewModel = "claude-opus-5-6"
 
 	// The warm Codex seed of the pool reviewer-v2, and its model.
-	CodexFallbackTemplate = "reviewer-v2-r12"
+	CodexFallbackTemplate = "reviewer-v2-r13"
 	CodexFallbackModel    = "gpt-6.3-astra"
 
 	// codexFallbackMaxUsedPercent leaves the rest of the Codex window to the
