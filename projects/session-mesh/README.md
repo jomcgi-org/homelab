@@ -45,9 +45,10 @@ The [`ate-mesh` deployment guide](https://github.com/jomcgi-org/ate-mesh/blob/ma
 ### Test
 
 ```bash
-python3 projects/session-mesh/deploy/deploy_test.py
-go test ./projects/session-mesh/homelab/...
+ci test -- //projects/session-mesh/deploy:deploy_test //projects/session-mesh/homelab/...
 ```
+
+Or run locally with `python3 -m pytest projects/session-mesh/deploy/deploy_test.py` and `go test ./projects/session-mesh/homelab/...`.
 
 ## Alerts
 
