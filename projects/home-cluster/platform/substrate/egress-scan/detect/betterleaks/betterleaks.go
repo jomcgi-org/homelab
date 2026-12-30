@@ -25,6 +25,7 @@ import (
 	"regexp"
 	"regexp/syntax"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"unicode"
@@ -247,7 +248,37 @@ func newRule(pattern string, cache *dfaCache) (*rule, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &rule{Regexp: re, dfa: dfa{pattern: pattern, cache: cache}}, nil
+	parsed, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return nil, err
+	}
+	return &rule{Regexp: re, dfa: dfa{pattern: pattern, literal: requiredLiteral(parsed), cache: cache}}, nil
+}
+
+// requiredLiteral returns the longest ASCII text that this walk finds in each
+// match of re with the same case, or "".
+func requiredLiteral(re *syntax.Regexp) string {
+	switch re.Op {
+	case syntax.OpLiteral:
+		if re.Flags&syntax.FoldCase != 0 || slices.ContainsFunc(re.Rune, func(r rune) bool { return r >= utf8.RuneSelf }) {
+			return ""
+		}
+		return string(re.Rune)
+	case syntax.OpRepeat:
+		if re.Min == 0 {
+			return ""
+		}
+	case syntax.OpCapture, syntax.OpConcat, syntax.OpPlus:
+	default:
+		return ""
+	}
+	longest := ""
+	for _, sub := range re.Sub {
+		if literal := requiredLiteral(sub); len(literal) > len(longest) {
+			longest = literal
+		}
+	}
+	return longest
 }
 
 func (r *rule) remember(s string, excluded bool) {
@@ -305,6 +336,7 @@ type dfaCache struct {
 // package does, and groups the runes that no instruction tells apart.
 type dfa struct {
 	pattern string
+	literal string // see requiredLiteral
 	cache   *dfaCache
 	ready   atomic.Bool
 	start   atomic.Pointer[dfaState]
@@ -325,6 +357,9 @@ type dfa struct {
 }
 
 type dfaState struct {
+	// bytes repeats next for each ASCII byte, so that a search needs one load for
+	// most bytes. All other entries are unknown.
+	bytes [256]atomic.Pointer[dfaState]
 	// next has one entry for each class and one for the end of the text. It is
 	// nil until a search needs it.
 	next []atomic.Pointer[dfaState]
@@ -335,9 +370,26 @@ type dfaState struct {
 	prev rune
 }
 
+// unknown stands for a transition in dfaState.bytes that a search must look up in
+// next. It leads only to itself, so a search can take some steps before it looks.
+var unknown = func() *dfaState {
+	state := &dfaState{}
+	state.forgetBytes(state)
+	return state
+}()
+
+func (s *dfaState) forgetBytes(unknown *dfaState) {
+	for b := range s.bytes {
+		s.bytes[b].Store(unknown)
+	}
+}
+
 // excludes says that the pattern has no match in s. False says nothing. The
 // error is that of the context.
 func (d *dfa) excludes(ctx context.Context, s string) (bool, error) {
+	if !strings.Contains(s, d.literal) {
+		return true, nil
+	}
 	if len(s) < minDFAText {
 		return false, nil
 	}
@@ -353,12 +405,39 @@ func (d *dfa) excludes(ctx context.Context, s string) (bool, error) {
 			return false, nil
 		}
 	}
+	unknown := unknown // a register in the loop, not a global
 	misses := len(s)/dfaMissRatio + dfaMinMisses
 	for i := 0; i < len(s); {
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
 		for stop := min(i+contextInterval, len(s)); i < stop; {
+			for ; i+8 <= stop; i += 8 {
+				b := s[i : i+8]
+				next := state.bytes[b[0]].Load()
+				next = next.bytes[b[1]].Load()
+				next = next.bytes[b[2]].Load()
+				next = next.bytes[b[3]].Load()
+				next = next.bytes[b[4]].Load()
+				next = next.bytes[b[5]].Load()
+				next = next.bytes[b[6]].Load()
+				next = next.bytes[b[7]].Load()
+				if next == unknown {
+					break
+				}
+				state = next
+			}
+			for i < stop {
+				next := state.bytes[s[i]].Load()
+				if next == unknown {
+					break
+				}
+				state = next
+				i++
+			}
+			if i == stop {
+				break
+			}
 			var class uint8
 			if b := s[i]; b < utf8.RuneSelf {
 				class = d.ascii[b]
@@ -566,7 +645,7 @@ func (d *dfa) build(from *dfaState, class int) *dfaState {
 	}
 	state := d.states[string(key)]
 	if state == nil {
-		size := 8*len(d.sample) + 2*len(key) + 128
+		size := int(unsafe.Sizeof(dfaState{})) + 8*len(d.sample) + 2*len(key) + 128
 		if d.cache.size+size > maxDFABytes {
 			d.cache.clear()
 			return nil
@@ -577,7 +656,15 @@ func (d *dfa) build(from *dfaState, class int) *dfaState {
 			d.cache.dfas = append(d.cache.dfas, d)
 		}
 		state = &dfaState{next: make([]atomic.Pointer[dfaState], len(d.sample)), insts: slices.Clip(insts), prev: prev}
+		state.forgetBytes(unknown)
 		d.states[string(key)] = state
+	}
+	if from != nil {
+		for b, c := range d.ascii {
+			if int(c) == class {
+				from.bytes[b].Store(state)
+			}
+		}
 	}
 	link.Store(state)
 	return state
