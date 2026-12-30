@@ -14,7 +14,7 @@ spec:
   sources:
     - repoURL: ghcr.io/jomcgi/homelab/charts
       chart: bazel-runner-reaper
-      targetRevision: 0.1.0
+      targetRevision: 0.1.1
       helm:
         releaseName: bazel-runner-reaper
         valueFiles:
