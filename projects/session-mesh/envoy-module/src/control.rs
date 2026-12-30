@@ -13,6 +13,7 @@
 use crate::fast_path::Snapshot;
 use crate::protocol::{self, Command, Secret, MAX_LINE};
 use crate::state::{Cut, Facts, LeaseError, Mesh};
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
@@ -407,12 +408,58 @@ pub fn own_uid() -> u32 {
     unsafe { libc::geteuid() }
 }
 
+/// The bytes of one call to the kernel: 32 requests of 48 bytes.
+const RANDOM_BYTES: usize = 1536;
+
+struct Random {
+    bytes: [u8; RANDOM_BYTES],
+    /// The bytes before this place are fresh. The others are used.
+    fresh: usize,
+}
+
+thread_local! {
+    static RANDOM: RefCell<Random> = const { RefCell::new(Random { bytes: [0; RANDOM_BYTES], fresh: 0 }) };
+}
+
 /// Fresh random bytes from the kernel. None if it has none.
+///
+/// A system call for each request is slow, so each thread reads some bytes ahead.
+/// It hands out each byte once. A fork would repeat them, and Envoy does not fork.
 pub fn random<const N: usize>() -> Option<[u8; N]> {
-    let mut bytes = [0; N];
-    // Safety: the pointer and the size name `bytes`.
-    let got = unsafe { libc::getrandom(bytes.as_mut_ptr().cast(), N, 0) };
-    (got == N as isize).then_some(bytes)
+    const { assert!(N <= RANDOM_BYTES) };
+    RANDOM.with_borrow_mut(|random| {
+        if random.fresh < N {
+            // Safety: the pointer and the size name `random.bytes`.
+            let got = unsafe { libc::getrandom(random.bytes.as_mut_ptr().cast(), RANDOM_BYTES, 0) };
+            // An error is negative, and a signal can make the read short.
+            random.fresh = usize::try_from(got).unwrap_or(0);
+        }
+        let start = random.fresh.checked_sub(N)?;
+        let bytes: [u8; N] = random.bytes[start..random.fresh].try_into().ok()?;
+        random.fresh = start;
+        Some(bytes)
+    })
+}
+
+#[cfg(test)]
+mod random_tests {
+    use super::*;
+
+    #[test]
+    fn no_random_bytes_come_twice() {
+        // More than one read ahead on each thread, and sizes that do not divide it.
+        let draw = || {
+            let draws = (0..200).flat_map(|_| {
+                let long: [u8; 48] = random().expect("random bytes");
+                let short: [u8; 17] = random().expect("random bytes");
+                [long[..16].to_vec(), long[16..32].to_vec(), long[32..].to_vec(), short[..16].to_vec()]
+            });
+            draws.collect::<Vec<_>>()
+        };
+        let other = std::thread::spawn(draw).join().expect("the other thread");
+        let all: Vec<Vec<u8>> = draw().into_iter().chain(other).collect();
+        assert_eq!(all.iter().collect::<HashSet<_>>().len(), 2 * 200 * 4);
+    }
 }
 
 #[cfg(test)]
