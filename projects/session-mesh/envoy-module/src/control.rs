@@ -412,27 +412,31 @@ pub fn own_uid() -> u32 {
 const RANDOM_BYTES: usize = 1536;
 
 struct Random {
+    pid: libc::pid_t,
     bytes: [u8; RANDOM_BYTES],
     /// The bytes before this place are fresh. The others are used.
     fresh: usize,
 }
 
 thread_local! {
-    static RANDOM: RefCell<Random> = const { RefCell::new(Random { bytes: [0; RANDOM_BYTES], fresh: 0 }) };
+    static RANDOM: RefCell<Random> = const { RefCell::new(Random { pid: 0, bytes: [0; RANDOM_BYTES], fresh: 0 }) };
 }
 
 /// Fresh random bytes from the kernel. None if it has none.
 ///
 /// A system call for each request is slow, so each thread reads some bytes ahead.
-/// It hands out each byte once. A fork would repeat them, and Envoy does not fork.
+/// After a fork, the child discards the bytes it inherited from the parent.
 pub fn random<const N: usize>() -> Option<[u8; N]> {
     const { assert!(N <= RANDOM_BYTES) };
     RANDOM.with_borrow_mut(|random| {
-        if random.fresh < N {
+        // Safety: getpid has no arguments or preconditions.
+        let pid = unsafe { libc::getpid() };
+        if random.pid != pid || random.fresh < N {
             // Safety: the pointer and the size name `random.bytes`.
             let got = unsafe { libc::getrandom(random.bytes.as_mut_ptr().cast(), RANDOM_BYTES, 0) };
             // An error is negative, and a signal can make the read short.
             random.fresh = usize::try_from(got).unwrap_or(0);
+            random.pid = pid;
         }
         let start = random.fresh.checked_sub(N)?;
         let bytes: [u8; N] = random.bytes[start..random.fresh].try_into().ok()?;
@@ -444,6 +448,19 @@ pub fn random<const N: usize>() -> Option<[u8; N]> {
 #[cfg(test)]
 mod random_tests {
     use super::*;
+
+    #[test]
+    fn a_new_pid_discards_buffered_bytes() {
+        RANDOM.with_borrow_mut(|random| {
+            random.pid = 0;
+            random.fresh = 24;
+        });
+        let _: [u8; 24] = random().expect("charge handle");
+        RANDOM.with_borrow(|random| {
+            assert_eq!(random.pid as u32, std::process::id());
+            assert!(random.fresh > 0);
+        });
+    }
 
     #[test]
     fn no_random_bytes_come_twice() {
