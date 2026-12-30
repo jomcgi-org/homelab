@@ -8,8 +8,10 @@ flowchart LR
   Agent["Agents"] -- "Remote MCP" --> Mesh["ate-mesh (3 replicas)"]
   Browser["Browsers"] -- "edge" --> Mesh
   Broker["factory-broker"] -- "admit / settle" --> Mesh
+  Collector["cgroup-collector (ate-system)"] -- "HTTPS :8443" --> Bridge
   Mesh -- "mesh.v1, mTLS" --> Bridge["ate-bridge"]
   Mesh -- "mesh.v1, TLS" --> Meter["broker-meter"]
+  Bridge -- "InfraUsage, TLS" --> Meter
   Bridge --> Substrate["Agent Substrate"]
   Meter --> DB[("factory_v2 ledger")]
 ```
@@ -21,10 +23,10 @@ flowchart LR
 | Path | Contents |
 | --- | --- |
 | [`deploy/application.yaml`](deploy/application.yaml) | Argo CD Application: the version of the `ate-mesh` chart, its values and the zone policy |
-| [`deploy/resources/`](deploy/resources/kustomization.yaml) | Certificates, Secrets and the Job that fills them, RBAC, network policy and the ReferenceGrant |
+| [`deploy/resources/`](deploy/resources/kustomization.yaml) | Certificates, Secrets and the Job that fills them, RBAC, `session-mesh-cgroup-collector`, network policy and the ReferenceGrant |
 | [`deploy/onepassword/`](deploy/onepassword/Chart.yaml) | Image pull Secret from 1Password |
-| [`homelab/ate-bridge`](homelab/ate-bridge/main.go) | `RuntimeService` and `ProvisionerService` for Agent Substrate |
-| [`homelab/broker-meter`](homelab/broker-meter/main.go) | `MeterService` for the `factory_v2` ledger |
+| [`homelab/ate-bridge`](homelab/ate-bridge/chart/values.yaml) | Helm chart deploying upstream `ate-mesh-substrate-adapter` (`RuntimeService`, `ProvisionerService`, wake demand, compute ingest) |
+| [`homelab/broker-meter`](homelab/broker-meter/main.go) | `MeterService` for the `factory_v2` ledger and `InfraUsage` rollups |
 
 ## Operate
 
