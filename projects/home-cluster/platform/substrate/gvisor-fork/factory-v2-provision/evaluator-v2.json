@@ -1,7 +1,7 @@
 {
   "metadata": {
     "atespace": "factory-r-homelab-evaluator",
-    "name": "evaluator-v2-r3"
+    "name": "evaluator-v2-r4"
   },
   "workerSelector": {
     "matchLabels": {
@@ -11,7 +11,7 @@
   "containers": [
     {
       "name": "evaluator",
-      "image": "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/evaluator:2026.12.30.13.01.46-61def896b@sha256:1604c00b3266ffa3a4271db2aad10e7e2ca649dd43282a6d2dffebdb318ea860",
+      "image": "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/evaluator:2026.12.30.13.23.52-e03a3aebc@sha256:2b52901d4d7d6a22543b3f202bbe89c1c4963d92b513dc8a70fae8890af68550",
       "command": ["/usr/local/bin/turn-agent", "--mode=direct"],
       "env": [
         {

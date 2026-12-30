@@ -282,7 +282,7 @@ The contract is [`experiment.yaml`](../projects/factory/v2/worker/review/experim
 - **Baseline on 2026-12-30:** 10837.05 tokens, 28803.55 bytes and 2661 allocations for each pull request, the same in each run. The tokens come from a fixed rule, not from the tokenizer of a model.
 - **Build:** `/opt/factory-eval` has the Go compiler and the archives of all dependencies. A gate compiles the whole package of the candidate in a few seconds.
 - **Limit:** Gate 1 shows that a prompt keeps its content and its named instructions. It does not show that a model reviews as well with it, which broker-mediated reviewer replay ([HOME-2829](https://factory-plan.jomcgi.dev/factory/issue/HOME-2829), Slice 2 of [HOME-2831](https://factory-plan.jomcgi.dev/factory/issue/HOME-2831)) measures.
-- **Activation:** `evaluator-v2-r3` pins the `61def896b` seed with `/opt/factory-eval`, `/opt/discord-render-oracle`, and `/opt/envoy-oracle`.
+- **Activation:** `evaluator-v2-r4` pins the `e03a3aebc` seed with `/opt/egress-scan-oracle`, `/opt/factory-eval`, `/opt/discord-render-oracle`, and `/opt/envoy-oracle`.
 
 ### Follow-on targets after the pilot
 
