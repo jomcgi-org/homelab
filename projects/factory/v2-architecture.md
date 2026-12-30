@@ -423,7 +423,7 @@ Delete a row when its work is live.
 | Old seeds | No seed in use has the retries of protocol rule 8. The templates of all Systrap pools except `pilot-systrap` pin the seed of 2026-12-14. Its CLIs keep their own sandbox and permission prompts, so a turn there cannot write files | HOME-2509 |
 | Control-plane passes | Three passes have no effect | HOME-2508 |
 | INTSEC passes | No pass imports security findings, so new ones get no triage. An audit records nothing | HOME-2507 |
-| Tools in a turn | No turn can read the tracker or GitHub. Only a coder turn has a route to the code runner, and through it to the cluster and CI reads of `factory-observe` | HOME-2512 |
+| Tools in a turn | No turn can read the tracker or GitHub. Coder and reviewer turns reach the code runner and the cluster reads of `factory-observe`, and only the coder gets the CI reads | HOME-2512 |
 | Shared memory | No turn reads or writes Hindsight | HOME-1717 |
 | Old turn files | No rule deletes the files of `factory-bundles` and `factory-intsec-bundles` | HOME-2520 |
 | Semgrep evidence | `staged off`: `semgrepAppId` is 0 | HOME-121 |
