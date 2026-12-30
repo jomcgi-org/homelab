@@ -21,13 +21,24 @@ export async function execute(code, providers, stop) {
     vm.evalCode(`(() => {
       const stringify = JSON.stringify;
       const toString = String;
+      const ErrorCtor = Error;
+      const errorToString = Function.prototype.call.bind(ErrorCtor.prototype.toString);
+      function formatError(error) {
+        try {
+          return errorToString(error);
+        } catch {
+          return "[Unprintable]";
+        }
+      }
       return (value) => {
         if (typeof value === "string") return value;
         if (typeof value === "bigint" || value === undefined) return toString(value);
         try {
-          return stringify(value, (_, item) =>
-            typeof item === "bigint" ? toString(item) : item
-          ) ?? toString(value);
+          if (value instanceof ErrorCtor) return formatError(value);
+          return stringify(value, (_, item) => {
+            if (item instanceof ErrorCtor) return formatError(item);
+            return typeof item === "bigint" ? toString(item) : item;
+          }) ?? toString(value);
         } catch {
           try {
             return toString(value);

@@ -109,6 +109,35 @@ test("formatting survives guest changes to JSON.stringify and String", async () 
   assert.equal(await run({ script }), '{"ok":true}\n42 undefined\n');
 });
 
+test("print and console preserve error names and messages", async () => {
+  const script = `
+    print(new Error("boom"));
+    console.error(new TypeError("bad"));
+    console.log({ err: new Error("nested") });
+    const saved = new Error("saved");
+    globalThis.Error = null;
+    print(saved, [saved]);
+  `;
+  assert.equal(
+    await run({ script }),
+    'Error: boom\nTypeError: bad\n{"err":"Error: nested"}\nError: saved ["Error: saved"]\n',
+  );
+});
+
+test("throwing error getters leave other output intact", async () => {
+  const script = `
+    for (const key of ["name", "message"]) {
+      const error = new Error("boom");
+      Object.defineProperty(error, key, { get() { throw new Error("broken"); } });
+      print(error, { error, ok: true });
+    }
+  `;
+  assert.equal(
+    await run({ script }),
+    '[Unprintable] {"error":"[Unprintable]","ok":true}\n'.repeat(2),
+  );
+});
+
 test("print handles BigInts, undefined and circular objects", async () => {
   const script = `
     print(42n);
