@@ -76,6 +76,24 @@ func TestPollsTakesTheFirstValidBlockOnly(t *testing.T) {
 	}
 }
 
+func TestPollsReadsAWrappedPoll(t *testing.T) {
+	for _, in := range []string{wrappedPoll, strings.Replace(wrappedPoll, "json", "", 1)} {
+		rest, p := Polls("Vote:\n" + in + "\nend")
+		if p == nil || p.Question.Text != "Pub?" || len(p.Answers) != 2 || rest != "Vote:\n"+pollMark+"\nend" {
+			t.Errorf("Polls(%q) = %q, %+v", in, rest, p)
+		}
+	}
+	// One poll for each answer.
+	if rest, p := Polls(wrappedPoll + "\n" + wrappedPoll); p == nil || rest != pollMark+"\n"+wrappedPoll {
+		t.Errorf("two polls = %q, %+v", rest, p)
+	}
+	for _, in := range append([]string{wrappedReact}, plainBlocks...) {
+		if rest, p := Polls(in); p != nil || rest != in {
+			t.Errorf("Polls(%q) = %q, %+v", in, rest, p)
+		}
+	}
+}
+
 func TestAPollMessageBodyHasNoComponentsV2Flag(t *testing.T) {
 	var got map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

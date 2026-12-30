@@ -191,11 +191,12 @@ func (b *Bridge) startPeer(key string, limit Limit) error {
 	return nil
 }
 
-// stripActions removes each block that acts in Discord, valid or not. A removal
-// can join the parts of another block, so it goes on until none is left.
+// stripActions removes each block that acts in Discord: a tagged one, valid or
+// not, and a valid wrapped one (unwrapBlock). A removal can join the parts of
+// another block, so it goes on until none is left.
 func stripActions(text string) string {
 	for {
-		next := pollBlock.ReplaceAllString(actionBlock.ReplaceAllString(text, ""), "")
+		next := dropWrapped(pollBlock.ReplaceAllString(actionBlock.ReplaceAllString(text, ""), ""))
 		if next == text {
 			return strings.TrimSpace(text)
 		}

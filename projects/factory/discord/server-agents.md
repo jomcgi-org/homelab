@@ -32,7 +32,9 @@ names mentions (`mentions.go`): `@username (nick)`, `@role`, `#channel`,
 who the bot answers today. Actions: when
 the agent's answer holds a fenced `poll` block (JSON, Discord's poll
 limits), the bridge posts it as a Discord poll after the text reply
-(`poll.go`). Memory stores `[poll: <question>]`, not the JSON. Fenced
+(`poll.go`). A `json` or untagged block that holds one object with the kind as
+its only key, such as `{"react": {...}}`, counts as that block when its value
+passes the same parser (`unwrapBlock`). Memory stores `[poll: <question>]`, not the JSON. Fenced
 `react`, `thread` and `pin` blocks (`actions.go`, at most one of each) react
 to the tagged message with 1 to 3 emoji, start a public thread from it that
 gets the reply, and pin the reply. The bot's role needs Add Reactions, Create

@@ -64,6 +64,76 @@ func TestTakeActionsTakesOneOfEachKind(t *testing.T) {
 	}
 }
 
+// plainBlocks are fenced blocks that look like a wrapped action and are none.
+var plainBlocks = []string{
+	"```json\n{\"react\": \"18.2.0\"}\n```",
+	"```json\n{\"foo\": \"bar\"}\n```",
+	"```json\n{\"foo\": {}}\n```",
+	"```json\n{}\n```",
+	"```json\n{\"pin\": null}\n```",
+	"```json\n{\"pin\": {}, \"foo\": 1}\n```",
+	"```json\n{\"pin\": {}, \"react\": {\"emoji\": [\"👍\"]}}\n```",
+	"```json\n{\"pin\": {}, \"pin\": {}}\n```",
+	"```json\n{\"pin\": {}} {}\n```",
+	"```json\n{\"pin\": {}\n```",
+	"```json\n[{\"pin\": {}}]\n```",
+	"```json\n{\"pin\": {\"id\": \"1\"}}\n```",
+	"```json\n{\"react\": {\"emoji\": [\"ok\"]}}\n```",
+	"```json\n{\"poll\": {\"question\": \"q\", \"answers\": [\"a\"]}}\n```",
+	"```\n{\"react\": \"18.2.0\"}\n```",
+	"```js\n{\"pin\": {}}\n```",
+	// The JSON is between two blocks, not in one.
+	"```go\nx()\n```\n{\"pin\": {}}\n```go\ny()\n```",
+}
+
+const (
+	wrappedReact = "```json\n{\"react\": {\"emoji\": [\"🫠\"], \"target\": \"replied\"}}\n```"
+	wrappedPoll  = "```json\n{\"poll\": {\"question\": \"Pub?\", \"answers\": [\"yes\", \"no\"]}}\n```"
+)
+
+func TestTakeActionsReadsAWrappedAction(t *testing.T) {
+	for in, want := range map[string]string{
+		wrappedReact:                                   "",
+		"Ha.\n" + wrappedReact:                         "Ha.",
+		"Ha.\n" + wrappedReact + "\nDone":              "Ha.\n\nDone",
+		strings.Replace(wrappedReact, "json", "", 1):   "",
+		strings.ReplaceAll(wrappedReact, "\n", "\r\n"): "",
+		"```go\nx()\n```\nHi\n" + wrappedReact:         "```go\nx()\n```\nHi",
+		"Use ```x``` here.\n" + wrappedReact:           "Use ```x``` here.",
+	} {
+		text, a := TakeActions(in)
+		if text != want || strings.Join(a.React, ",") != "🫠" || a.ReactTarget != TargetReplied {
+			t.Errorf("TakeActions(%q) = %q, %+v; want %q", in, text, a, want)
+		}
+	}
+
+	// Each other kind passes through its own parser.
+	_, a := TakeActions("```json\n{\"thread\": {\"name\": \"Plans\"}}\n```\n```json\n{\"pin\": {}}\n```\n```json\n{\"reply\": {\"target\": \"m3\"}}\n```\n" +
+		"```json\n{\"explore\": {\"repo\": \"jomcgi-org/homelab\", \"question\": \"why\", \"research\": \"new\"}}\n```\n" +
+		"```json\n{\"event\": {\"name\": \"Quiz\", \"start\": \"2026-11-20T19:30:00Z\", \"location\": \"The Crown\"}}\n```\n" +
+		"```json\n{\"share\": {\"path\": \"a/b.html\"}}\n```")
+	if a.Thread != "Plans" || !a.Pin || a.ReplyTarget != "m3" || a.Explore == nil || a.Event == nil || a.Share == nil {
+		t.Errorf("actions = %+v", a)
+	}
+
+	// One of each kind, whichever way each is written.
+	tagged := "```react\n{\"emoji\":[\"👍\"]}\n```"
+	if text, a := TakeActions(tagged + "\n" + wrappedReact); text != wrappedReact || strings.Join(a.React, ",") != "👍" {
+		t.Errorf("tagged first: %q, %+v", text, a)
+	}
+	if text, a := TakeActions(wrappedReact + "\n" + tagged); text != tagged || strings.Join(a.React, ",") != "🫠" {
+		t.Errorf("wrapped first: %q, %+v", text, a)
+	}
+}
+
+func TestPlainJSONIsNoAction(t *testing.T) {
+	for _, in := range append([]string{wrappedPoll}, plainBlocks...) {
+		if text, a := TakeActions(in); text != in || a.Any() || a.ReplyTarget != "" {
+			t.Errorf("TakeActions(%q) = %q, %+v", in, text, a)
+		}
+	}
+}
+
 func TestRESTActionCalls(t *testing.T) {
 	var mu sync.Mutex
 	var calls []string
@@ -320,12 +390,21 @@ func TestAMemberStartsNoResearchAndAsksForNoShareLink(t *testing.T) {
 	}
 }
 
+// A wrapped action has the same limits as a tagged one.
+// invariant: HOME-2799-3
 func TestAnAnswerOfOnlyOperatorActionsSaysWhy(t *testing.T) {
-	b, _, _ := newBridge(&fakeAgent{answer: "```pin\n{}\n```"})
-	rep := &actingReplies{}
-	b.Replies = rep
-	b.Turn(context.Background(), tagged("1", "pin this"))
-	if len(rep.sent) != 1 || replyText(rep.sent[0]) != ReplyOperatorAction || len(rep.actions) != 0 {
-		t.Errorf("sent %+v, actions %v", rep.sent, rep.actions)
+	for _, answer := range []string{
+		"```pin\n{}\n```",
+		"```json\n{\"pin\": {}}\n```",
+		"```\n{\"thread\": {\"name\": \"Plans\"}}\n```",
+		"```json\n{\"event\": {\"name\": \"Quiz\", \"start\": \"2026-11-20T19:30:00Z\", \"location\": \"The Crown\"}}\n```",
+	} {
+		b, _, _ := newBridge(&fakeAgent{answer: answer})
+		rep := &eventReplies{}
+		b.Replies = rep
+		b.Turn(context.Background(), tagged("1", "pin this"))
+		if len(rep.sent) != 1 || replyText(rep.sent[0]) != ReplyOperatorAction || len(rep.actions) != 0 || len(rep.events) != 0 {
+			t.Errorf("%q: sent %+v, actions %v, events %+v", answer, rep.sent, rep.actions, rep.events)
+		}
 	}
 }

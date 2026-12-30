@@ -93,6 +93,7 @@ func PreviewText(answer string) string {
 	for _, block := range []*regexp.Regexp{actionBlock, pollBlock, visualBlock} {
 		answer = block.ReplaceAllString(answer, "")
 	}
+	answer = dropWrapped(answer)
 	if strings.Count(answer, "```")%2 == 1 {
 		answer = answer[:strings.LastIndex(answer, "```")]
 	}
