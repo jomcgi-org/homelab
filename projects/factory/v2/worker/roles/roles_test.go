@@ -427,17 +427,42 @@ func TestRemoteExecConfigValidation(t *testing.T) {
 		t.Fatalf("RemoteExecAtespaces = %v", valid.RemoteExecAtespaces)
 	}
 	for name, change := range map[string]func(*roles.Config){
-		"no host":        func(c *roles.Config) { c.RemoteExecActorHost = "" },
-		"no audience":    func(c *roles.Config) { c.RemoteExecAudience = " " },
-		"port":           func(c *roles.Config) { c.RemoteExecPort = 65536 },
+		"no host":         func(c *roles.Config) { c.RemoteExecActorHost = "" },
+		"no audience":     func(c *roles.Config) { c.RemoteExecAudience = " " },
+		"port":            func(c *roles.Config) { c.RemoteExecPort = 65536 },
 		"empty atespace":  func(c *roles.Config) { c.RemoteExecAtespaces = []string{" "} },
 		"intsec space":    func(c *roles.Config) { c.RemoteExecAtespaces = []string{" factory-intsec "} },
 		"evaluator space": func(c *roles.Config) { c.RemoteExecAtespaces = []string{" factory-r-homelab-evaluator "} },
 		"intsec-runner":   func(c *roles.Config) { c.Role = roles.RoleIntsecRunner },
-		"intsec-apply":   func(c *roles.Config) { c.Role = roles.RoleIntsecApply },
+		"intsec-apply":    func(c *roles.Config) { c.Role = roles.RoleIntsecApply },
 	} {
 		if err := config(change).NormalizeAndValidate(); err == nil || !strings.Contains(err.Error(), "remoteExec") {
 			t.Errorf("%s: err = %v, want a remoteExec error", name, err)
+		}
+	}
+}
+
+func TestFactoryRunConfigValidation(t *testing.T) {
+	const host = "factory-run.factory.svc.example.test"
+	for _, tc := range []struct {
+		name string
+		cfg  roles.Config
+		ok   bool
+	}{
+		{"author-runner", roles.Config{Role: roles.RoleAuthorRunner, FactoryRunActorHost: host, FactoryRunAtespaces: []string{" factory-r-homelab "}}, true},
+		{"empty atespace", roles.Config{Role: roles.RoleAuthorRunner, FactoryRunActorHost: host, FactoryRunAtespaces: []string{" "}}, false},
+		{"intsec atespace", roles.Config{Role: roles.RoleAuthorRunner, FactoryRunActorHost: host, FactoryRunAtespaces: []string{"factory-intsec"}}, false},
+		{"intsec-runner with a host", roles.Config{Role: roles.RoleIntsecRunner, FactoryRunActorHost: host}, false},
+		{"intsec-runner with a list", roles.Config{Role: roles.RoleIntsecRunner, FactoryRunAtespaces: []string{"factory-intsec"}}, false},
+		{"intsec-apply with a host", roles.Config{Role: roles.RoleIntsecApply, FactoryRunActorHost: host}, false},
+	} {
+		tc.cfg.TemporalAddress = "temporal.example.test:7233"
+		err := tc.cfg.NormalizeAndValidate()
+		if (err == nil) != tc.ok || !tc.ok && !strings.Contains(err.Error(), "factoryRun") {
+			t.Errorf("%s: %v, want valid %v", tc.name, err, tc.ok)
+		}
+		if tc.ok && !slices.Equal(tc.cfg.FactoryRunAtespaces, []string{"factory-r-homelab"}) {
+			t.Errorf("%s: atespaces = %q", tc.name, tc.cfg.FactoryRunAtespaces)
 		}
 	}
 }

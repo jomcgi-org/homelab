@@ -131,13 +131,15 @@ func PrepareEphemeralConfigDir(workDir, workspaceDir, cli, staticConfigPath, ses
 }
 
 // WriteClaudeMCPConfig writes an ephemeral Claude CLI --mcp-config JSON file
-// inside configDir. It registers the cluster-internal session-mesh MCP server
-// and the loopback T3 Code MCP server, each only when its URL is not empty.
+// inside configDir. It registers the cluster-internal session-mesh and
+// factory-run MCP servers and the loopback T3 Code MCP server, each only when
+// its URL is not empty.
 // Substrate's atenet-egress replaces existing headers via replace_headers, so
-// session-mesh gets the x-mesh-authorization placeholder (never Authorization)
-// and the config holds zero real credentials. alwaysLoad shows the tools from
-// the first step: without it Claude Code hides them behind its ToolSearch tool.
-func WriteClaudeMCPConfig(configDir, meshURL, t3MCPURL string) (string, error) {
+// session-mesh gets the x-mesh-authorization placeholder (never Authorization),
+// factory-run gets the Authorization placeholder, and the config holds zero real
+// credentials. alwaysLoad shows the tools from the first step: without it Claude
+// Code hides them behind its ToolSearch tool.
+func WriteClaudeMCPConfig(configDir, meshURL, factoryRunURL, t3MCPURL string) (string, error) {
 	if strings.TrimSpace(configDir) == "" {
 		return "", errors.New("claude mcp config: empty config dir")
 	}
@@ -147,12 +149,20 @@ func WriteClaudeMCPConfig(configDir, meshURL, t3MCPURL string) (string, error) {
 		Headers    map[string]string `json:"headers,omitempty"`
 		AlwaysLoad bool              `json:"alwaysLoad"`
 	}
-	servers := make(map[string]server, 2)
+	servers := make(map[string]server, 3)
 	if meshURL = strings.TrimSpace(meshURL); meshURL != "" {
 		servers["session-mesh"] = server{
 			Type:       "http",
 			URL:        meshURL,
 			Headers:    map[string]string{"x-mesh-authorization": actorJWTPlaceholder},
+			AlwaysLoad: true,
+		}
+	}
+	if factoryRunURL = strings.TrimSpace(factoryRunURL); factoryRunURL != "" {
+		servers["factory-run"] = server{
+			Type:       "http",
+			URL:        factoryRunURL,
+			Headers:    map[string]string{"Authorization": factoryRunPlaceholder},
 			AlwaysLoad: true,
 		}
 	}

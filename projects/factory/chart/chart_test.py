@@ -557,6 +557,106 @@ def test_factory_run_rejects_unknown_and_overlapping_flavors() -> None:
     assert "duplicate endpoint name" in res.stderr
 
 
+def _v2_worker_configs(docs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {
+        role: yaml.safe_load(
+            _one(docs, "ConfigMap", f"{role}-config", "factory")["data"]["config.yaml"]
+        )
+        for role in (
+            "author-runner",
+            "reviewer-runner",
+            "intsec-runner",
+            "author-apply",
+            "review-apply",
+            "intsec-apply",
+        )
+    }
+
+
+def _factory_run_route(config: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in config.items() if k.startswith("factoryRun")}
+
+
+def test_v2_factory_run_route_is_off_by_chart_default() -> None:
+    docs = _render("v2.enabled=true", "broker.enabled=true", use_deploy=False)
+    for role, config in _v2_worker_configs(docs).items():
+        assert _factory_run_route(config) == {}, role
+
+
+def test_only_coders_get_the_v2_factory_run_route() -> None:
+    docs = _render("clusterDomain=homelab.local")
+    server = _one(docs, "Deployment", "factory-run", "factory")
+    env = {
+        e["name"]: e.get("value")
+        for e in server["spec"]["template"]["spec"]["containers"][0]["env"]
+    }
+    route = {
+        "factoryRunActorHost": "factory-run.factory.svc.homelab.local",
+        "factoryRunAudience": env["ACTOR_JWT_AUDIENCE"],
+        "factoryRunAtespaces": ["factory-r-homelab"],
+    }
+    assert "factory-r-homelab" in env["ACTOR_JWT_ATESPACES"].split(",")
+    for role, config in _v2_worker_configs(docs).items():
+        want = route if role in ("author-runner", "reviewer-runner") else {}
+        assert _factory_run_route(config) == want, role
+
+
+def test_the_egress_gateway_reaches_factory_run() -> None:
+    policies = yaml.safe_load_all(
+        Path(
+            os.environ.get(
+                "SUBSTRATE_NETWORK_POLICY",
+                _CHART.parents[1]
+                / "home-cluster/platform/substrate/resources/network-policy.yaml",
+            )
+        ).read_text()
+    )
+    (gateway,) = [
+        p
+        for p in policies
+        if p and p["metadata"]["name"] == "atenet-egress" and "egress" in p["spec"]
+    ]
+    assert {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "factory",
+                    "app.kubernetes.io/name": "factory-run",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+    } in gateway["spec"]["egress"]
+
+
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        ("factoryRun.enabled=false", "v2.factoryRun.enabled requires"),
+        ("v2.factoryRun.allowedAtespaces=null", "allowedAtespaces is empty"),
+        (
+            "v2.factoryRun.allowedAtespaces={factory-r-homelab,factory-r-homelab-review}",
+            "no entry in the factory-run catalog",
+        ),
+        # The catalog has an entry for factory-intsec, and its turns get no route.
+        (
+            "v2.factoryRun.allowedAtespaces={factory-intsec}",
+            'must not include "factory-intsec"',
+        ),
+        (
+            "v2.factoryRun.allowedAtespaces={factory-r-homelab-evaluator}",
+            'must not include "factory-r-homelab-evaluator"',
+        ),
+    ],
+)
+def test_wrong_values_of_the_v2_factory_run_route_fail_the_render(
+    override: str, message: str
+) -> None:
+    res = _render_raw("-f", str(_DEPLOY), "--set", override)
+    assert res.returncode != 0
+    assert message in res.stderr
+
+
 def _factory_run_eval(docs: list[dict[str, Any]]) -> dict[str, Any]:
     """Each place where a render turns on POST /eval of factory-run."""
     pod = _one(docs, "Deployment", "factory-run", "factory")["spec"]["template"]["spec"]

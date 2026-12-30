@@ -17,6 +17,24 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $ate := .Values.v2.ate }}
 {{- $sm := .Values.v2.sessionMesh | default dict }}
 {{- $re := .Values.v2.remoteExec | default dict }}
+{{- $runRoute := .Values.v2.factoryRun | default dict }}
+{{- if $runRoute.enabled }}
+{{- if not .Values.factoryRun.enabled }}
+{{- fail "v2.factoryRun.enabled requires factoryRun.enabled: the turns would get a URL without a server" }}
+{{- end }}
+{{- if empty $runRoute.allowedAtespaces }}
+{{- fail "v2.factoryRun.allowedAtespaces is empty: with v2.factoryRun.enabled, name each atespace that gets the route" }}
+{{- end }}
+{{- $callers := (include "factory.factoryRunCatalog" . | fromJson).callers }}
+{{- range $runRoute.allowedAtespaces }}
+{{- if has . (list "factory-intsec" "factory-r-homelab-evaluator") }}
+{{- fail (printf "v2.factoryRun.allowedAtespaces must not include %q" .) }}
+{{- end }}
+{{- if not (hasKey $callers .) }}
+{{- fail (printf "v2.factoryRun.allowedAtespaces names %q, which has no entry in the factory-run catalog (factoryRun.callers)" .) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- $rev := .Values.v2.review }}
 {{- $aut := .Values.v2.author }}
 {{- $sched := .Values.v2.schedules }}
@@ -81,6 +99,11 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- if $re.allowedAtespaces }}
 {{- $_ := set $workerCfg "remoteExecAtespaces" $re.allowedAtespaces }}
 {{- end }}
+{{- end }}
+{{- if and $runRoute.enabled (not $spec.isIntsec) }}
+{{- $_ := set $workerCfg "factoryRunActorHost" (printf "%s.%s.svc.%s" (include "factory.factoryRunName" $) $ns $.Values.clusterDomain) }}
+{{- $_ := set $workerCfg "factoryRunAudience" $.Values.factoryRun.audience }}
+{{- $_ := set $workerCfg "factoryRunAtespaces" $runRoute.allowedAtespaces }}
 {{- end }}
 {{- $_ := set $workerCfg "ateEndpoint" $ate.endpoint }}
 {{- $_ := set $workerCfg "ateServerName" $ate.serverName }}

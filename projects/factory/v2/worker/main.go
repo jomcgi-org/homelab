@@ -72,6 +72,9 @@ func main() {
 		remoteExecPortFlag         = flag.Int("remote-exec-port", 0, "Port of factory-bazel-remote for the egress policy (default 8080)")
 		remoteExecAudienceFlag     = flag.String("remote-exec-audience", envOr("FACTORY_V2_REMOTE_EXEC_AUDIENCE", ""), "Actor JWT audience for factory-bazel-remote egress policy")
 		remoteExecAtespacesFlag    = flag.String("remote-exec-atespaces", envOr("FACTORY_V2_REMOTE_EXEC_ATESPACES", ""), "Comma-separated atespaces allowed to access factory-bazel-remote")
+		factoryRunActorHostFlag    = flag.String("factory-run-actor-host", envOr("FACTORY_V2_FACTORY_RUN_ACTOR_HOST", ""), "Actor-facing FQDN for factory-run egress policy")
+		factoryRunAudienceFlag     = flag.String("factory-run-audience", envOr("FACTORY_V2_FACTORY_RUN_AUDIENCE", ""), "Actor JWT audience for factory-run egress policy")
+		factoryRunAtespacesFlag    = flag.String("factory-run-atespaces", envOr("FACTORY_V2_FACTORY_RUN_ATESPACES", ""), "Comma-separated atespaces allowed to access factory-run")
 		ateEndpointFlag            = flag.String("ate-endpoint", envOr("FACTORY_V2_ATE_ENDPOINT", ""), "Agent Substrate ate-api-server gRPC endpoint")
 		ateServerNameFlag          = flag.String("ate-server-name", envOr("FACTORY_V2_ATE_SERVER_NAME", ""), "Agent Substrate TLS server name")
 		ateCAFlag                  = flag.String("ate-ca-file", envOr("FACTORY_V2_ATE_CA_FILE", ""), "Agent Substrate ClusterTrustBundle PEM path")
@@ -137,6 +140,9 @@ func main() {
 		remoteExecPort:         *remoteExecPortFlag,
 		remoteExecAudience:     *remoteExecAudienceFlag,
 		remoteExecAtespaces:    *remoteExecAtespacesFlag,
+		factoryRunActorHost:    *factoryRunActorHostFlag,
+		factoryRunAudience:     *factoryRunAudienceFlag,
+		factoryRunAtespaces:    *factoryRunAtespacesFlag,
 		ateEndpoint:            *ateEndpointFlag,
 		ateServerName:          *ateServerNameFlag,
 		ateCA:                  *ateCAFlag,
@@ -329,6 +335,9 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 		RemoteExecPort:         cfg.RemoteExecPort,
 		RemoteExecAudience:     cfg.RemoteExecAudience,
 		RemoteExecAtespaces:    cfg.RemoteExecAtespaces,
+		FactoryRunActorHost:    cfg.FactoryRunActorHost,
+		FactoryRunAudience:     cfg.FactoryRunAudience,
+		FactoryRunAtespaces:    cfg.FactoryRunAtespaces,
 	}
 
 	switch cfg.Role {
@@ -930,6 +939,9 @@ type overrideValues struct {
 	remoteExecPort         int
 	remoteExecAudience     string
 	remoteExecAtespaces    string
+	factoryRunActorHost    string
+	factoryRunAudience     string
+	factoryRunAtespaces    string
 	ateEndpoint            string
 	ateServerName          string
 	ateCA                  string
@@ -1028,6 +1040,15 @@ func applyOverrides(cfg *roles.Config, o overrideValues) {
 	}
 	if o.remoteExecAtespaces != "" {
 		cfg.RemoteExecAtespaces = splitList(o.remoteExecAtespaces)
+	}
+	if o.factoryRunActorHost != "" {
+		cfg.FactoryRunActorHost = o.factoryRunActorHost
+	}
+	if o.factoryRunAudience != "" {
+		cfg.FactoryRunAudience = o.factoryRunAudience
+	}
+	if o.factoryRunAtespaces != "" {
+		cfg.FactoryRunAtespaces = splitList(o.factoryRunAtespaces)
 	}
 	if o.ateEndpoint != "" {
 		cfg.ATEEndpoint = o.ateEndpoint

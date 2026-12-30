@@ -210,9 +210,31 @@ format stage, the lint stage and the Bazel tests for a coder's change
 
 ### Read tools for agents
 
-`factory-observe` and `factory-run` are live and serve MCP tools. No turn has
-a route to them yet: HOME-2512 covers the factory turns, and HOME-2501 covers
-Bosun. The chart admits these callers by the atespace in their actor JWT:
+`factory-observe` and `factory-run` are live and serve MCP tools. The deploy
+values give the turns of the coder atespace `factory-r-homelab` a route to
+`factory-run` (`v2.factoryRun`). An experiment explorer uses the same atespace,
+so it gets the same route. The other routes of the factory turns (HOME-2512)
+and of Bosun (HOME-2501) do not exist yet.
+
+```mermaid
+flowchart LR
+  cli["Coder CLI: placeholder"] -->|"POST /mcp"| gate["atenet-egress"]
+  gate -->|"actor JWT, audience factory-run"| run["factory-run"]
+  run -->|"one child for each script"| child["code-runner child"]
+  child -->|"allowed models"| ai["Workers AI"]
+  child -.->|"no rule in the coder's policy"| obs["factory-observe"]
+```
+
+- **Runner.** `author-runner` puts `FACTORY_RUN_URL` in the assignment and adds
+  the rule for `factory-run` to the actor's egress policy (`HOME-2512-1`).
+  `turn-agent` then registers the MCP server in Claude Code or Codex. A seed
+  with an older `turn-agent` ignores the URL.
+- **Observe tools (`designed`).** A child inherits only the MCP rules of its
+  caller's egress policy. The coder's policy has no rule for `factory-observe`,
+  so `find_tools` lists `metrics`, `logs` and the other observe tools, but a
+  call to one fails (HOME-2512).
+
+The chart admits these callers by the atespace in their actor JWT:
 
 | Caller | Server | Tools |
 | --- | --- | --- |
@@ -296,8 +318,8 @@ flowchart LR
 
 Joe decided that every factory agent gets this route
 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666),
-HOME-1458). No v2 turn has it, because no turn reaches `factory-run`
-(HOME-2512).
+HOME-1458). Only the turns of the coder atespace have it
+([route](#read-tools-for-agents)). HOME-2512 covers the other turns.
 
 ### Memory
 

@@ -292,7 +292,7 @@ func TestEvaluatorTurn(t *testing.T) {
 // token of a service. The workflow measures the baseline with the same commit on
 // both sides.
 func TestEvaluatorCommandsGetNoServiceEnvironment(t *testing.T) {
-	for _, name := range []string{"FACTORY_ARTIFACTS_URL", "FACTORY_ARTIFACTS_TOKEN_FILE", "SESSION_MESH_URL", "MESH_TOKEN", "TURN_AGENT_MODE"} {
+	for _, name := range []string{"FACTORY_ARTIFACTS_URL", "FACTORY_ARTIFACTS_TOKEN_FILE", "SESSION_MESH_URL", "FACTORY_RUN_URL", "MESH_TOKEN", "TURN_AGENT_MODE"} {
 		t.Setenv(name, "leak")
 	}
 	r := newEvaluationRepo(t)

@@ -645,6 +645,9 @@ func TestAuthorApplyStageInputsBaseBundlePriorWorkspace(t *testing.T) {
 	if !strings.Contains(prompt, "## Live Session Mesh Coordination") || !strings.Contains(prompt, topics) || !strings.Contains(prompt, `"kind":"area"`) {
 		t.Fatalf("prompt.md missing session-mesh coordination guidance: %s", prompt)
 	}
+	if !strings.Contains(prompt, "When the `factory-run` MCP server is available, call `find_tools`") {
+		t.Fatalf("prompt.md missing factory-run guidance: %s", prompt)
+	}
 }
 
 // A prompt without the issue costs a turn that does nothing.

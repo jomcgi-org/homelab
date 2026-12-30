@@ -7,6 +7,7 @@ package activities
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -56,6 +57,9 @@ func DeterministicActorName(turnID string, generation int) string {
 // EvaluatorAtespace holds the evaluator actors of RFC 4. They get a token only
 // for factory-artifacts (OPT-1).
 const EvaluatorAtespace = "factory-r-homelab-evaluator"
+
+// DefaultFactoryRunAudience is the actor JWT audience that factory-run verifies.
+const DefaultFactoryRunAudience = "factory-run"
 
 // InputRef names one staged input artifact readable by the actor via /v1/inputs/{name}.
 type InputRef struct {
@@ -231,6 +235,9 @@ type RunnerActivities struct {
 	RemoteExecPort         int
 	RemoteExecAudience     string
 	RemoteExecAtespaces    []string
+	FactoryRunActorHost    string
+	FactoryRunAudience     string // empty means DefaultFactoryRunAudience
+	FactoryRunAtespaces    []string
 	HTTPClient             *http.Client
 }
 
@@ -269,6 +276,17 @@ func clusterHostnames(host string) []string {
 		return []string{host, host[:idx+len(".svc")]}
 	}
 	return []string{host}
+}
+
+// factoryRunEnabledFor reports whether the actors of an atespace get a route to
+// factory-run. No list admits an evaluator (OPT-1) or factory-intsec.
+// invariant: HOME-2512-1
+func (a *RunnerActivities) factoryRunEnabledFor(atespace string) bool {
+	sp := strings.TrimSpace(atespace)
+	if strings.TrimSpace(a.FactoryRunActorHost) == "" || sp == "" || sp == EvaluatorAtespace || sp == "factory-intsec" {
+		return false
+	}
+	return slices.Contains(a.FactoryRunAtespaces, sp)
 }
 
 type reserveGrantWireRequest struct {
@@ -367,6 +385,12 @@ func (a *RunnerActivities) ReserveGrant(ctx context.Context, in ReserveGrantInpu
 				cp.Env = make(map[string]string, 1)
 			}
 			cp.Env["SESSION_MESH_URL"] = "http://" + strings.TrimSpace(a.SessionMeshActorHost) + ":4000/mcp"
+		}
+		if a.factoryRunEnabledFor(in.Atespace) && cp.Env["FACTORY_RUN_URL"] == "" {
+			if cp.Env == nil {
+				cp.Env = make(map[string]string, 1)
+			}
+			cp.Env["FACTORY_RUN_URL"] = "http://" + strings.TrimSpace(a.FactoryRunActorHost) + ":8080/mcp"
 		}
 		// An orchestrator reads its inbox during the turn, and it cannot park
 		// without the mesh. Set here, the mode is not in a workflow history.
@@ -615,6 +639,27 @@ func (a *RunnerActivities) CreateActorEgressPolicy(ctx context.Context, in Creat
 							Prefix: "Bearer ",
 							ActorJwt: &ateapi.ActorJwtSource{
 								Audiences:         []string{strings.TrimSpace(a.RemoteExecAudience)},
+								ExpirationSeconds: 900,
+							},
+						},
+					},
+				},
+			},
+		})
+	}
+
+	if a.factoryRunEnabledFor(in.Atespace) {
+		rules = append(rules, &ateapi.EgressRule{
+			Http: &ateapi.HttpRule{
+				Hostnames: clusterHostnames(strings.TrimSpace(a.FactoryRunActorHost)),
+				Ports:     &ateapi.Ports{Numbers: []int32{8080}},
+				Effects: &ateapi.HttpRuleEffects{
+					ReplaceHeaders: []*ateapi.CredentialHeader{
+						{
+							Header: "Authorization",
+							Prefix: "Bearer ",
+							ActorJwt: &ateapi.ActorJwtSource{
+								Audiences:         []string{cmp.Or(strings.TrimSpace(a.FactoryRunAudience), DefaultFactoryRunAudience)},
 								ExpirationSeconds: 900,
 							},
 						},

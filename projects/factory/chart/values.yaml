@@ -464,6 +464,12 @@ v2:
     port: 8080
     audience: factory-bazel-remote
     allowedAtespaces: []
+  # Gives the turns of allowedAtespaces the MCP server factory-run. It needs
+  # factoryRun.enabled, and each atespace needs an entry in factoryRun.callers.
+  # The Service name and the token audience come from factoryRun.
+  factoryRun:
+    enabled: false
+    allowedAtespaces: []
   review:
     shadowMode: true
     # Let a PR review wait while Claude quota is shed (HOME-2778). Turn it on only

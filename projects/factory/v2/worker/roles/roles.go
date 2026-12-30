@@ -157,6 +157,9 @@ type Config struct {
 	RemoteExecPort       int      `yaml:"remoteExecPort"`
 	RemoteExecAudience   string   `yaml:"remoteExecAudience"`
 	RemoteExecAtespaces  []string `yaml:"remoteExecAtespaces"`
+	FactoryRunActorHost  string   `yaml:"factoryRunActorHost"`
+	FactoryRunAudience   string   `yaml:"factoryRunAudience"`
+	FactoryRunAtespaces  []string `yaml:"factoryRunAtespaces"`
 
 	ATEEndpoint   string `yaml:"ateEndpoint"`
 	ATEServerName string `yaml:"ateServerName"`
@@ -317,6 +320,9 @@ func (c *Config) NormalizeAndValidate() error {
 				return fmt.Errorf("worker config: intsec role %s allows sessionMeshAtespaces [%q] only, got %v", c.Role, NamespaceFactoryIntsec, c.SessionMeshAtespaces)
 			}
 		}
+		if strings.TrimSpace(c.FactoryRunActorHost) != "" || len(c.FactoryRunAtespaces) > 0 {
+			return fmt.Errorf("worker config: intsec role %s forbids factoryRun configuration", c.Role)
+		}
 		if strings.TrimSpace(c.IntsecBundleBucket) == "" {
 			c.IntsecBundleBucket = "factory-intsec-bundles"
 		}
@@ -384,6 +390,16 @@ func (c *Config) NormalizeAndValidate() error {
 			return fmt.Errorf("worker config: remoteExecAtespaces forbids %q", sp)
 		}
 		c.RemoteExecAtespaces[i] = sp
+	}
+	for i, sp := range c.FactoryRunAtespaces {
+		sp = strings.TrimSpace(sp)
+		if sp == "" {
+			return fmt.Errorf("worker config: factoryRunAtespaces[%d] must be non-empty", i)
+		}
+		if sp == NamespaceFactoryIntsec {
+			return fmt.Errorf("worker config: factoryRunAtespaces forbids %q", sp)
+		}
+		c.FactoryRunAtespaces[i] = sp
 	}
 	for i, target := range c.CensusTargets {
 		if strings.TrimSpace(target.Atespace) == "" || strings.TrimSpace(target.PoolNamespace) == "" || strings.TrimSpace(target.Pool) == "" {

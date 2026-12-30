@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -161,17 +162,18 @@ func TestCallT3MCPDoesNotTryAgain(t *testing.T) {
 }
 
 func TestWriteClaudeMCPConfigServers(t *testing.T) {
-	const mesh, t3 = "http://mesh.example/mcp", "http://127.0.0.1:4100/mcp"
+	const mesh, run, t3 = "http://mesh.example/mcp", "http://run.example:8080/mcp", "http://127.0.0.1:4100/mcp"
 	for _, tc := range []struct {
-		name, mesh, t3 string
-		want           []string
+		name, mesh, run, t3 string
+		want                []string
 	}{
-		{"mesh only", mesh, "", []string{"session-mesh"}},
-		{"t3 only", "", t3, []string{"t3-code"}},
-		{"both", mesh, t3, []string{"session-mesh", "t3-code"}},
+		{"mesh only", mesh, "", "", []string{"session-mesh"}},
+		{"factory-run only", "", run, "", []string{"factory-run"}},
+		{"t3 only", "", "", t3, []string{"t3-code"}},
+		{"all", mesh, run, t3, []string{"factory-run", "session-mesh", "t3-code"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			path, err := WriteClaudeMCPConfig(t.TempDir(), tc.mesh, tc.t3)
+			path, err := WriteClaudeMCPConfig(t.TempDir(), tc.mesh, tc.run, tc.t3)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -193,6 +195,15 @@ func TestWriteClaudeMCPConfigServers(t *testing.T) {
 			if !slices.Equal(names, tc.want) {
 				t.Fatalf("servers = %v, want %v", names, tc.want)
 			}
+			if s, ok := cfg.MCPServers["factory-run"]; ok {
+				want := map[string]any{
+					"type": "http", "url": run, "alwaysLoad": true,
+					"headers": map[string]any{"Authorization": "Bearer placeholder"},
+				}
+				if !reflect.DeepEqual(s, want) {
+					t.Fatalf("factory-run = %v, want %v", s, want)
+				}
+			}
 			if s, ok := cfg.MCPServers["t3-code"]; ok {
 				if s["type"] != "http" || s["url"] != t3 || s["alwaysLoad"] != true || s["headers"] != nil {
 					t.Fatalf("t3-code = %v, want an http server without headers", s)
@@ -200,7 +211,7 @@ func TestWriteClaudeMCPConfigServers(t *testing.T) {
 			}
 		})
 	}
-	if _, err := WriteClaudeMCPConfig(t.TempDir(), "", ""); err == nil {
+	if _, err := WriteClaudeMCPConfig(t.TempDir(), "", "", ""); err == nil {
 		t.Fatal("no error for a config without servers")
 	}
 }
@@ -218,6 +229,79 @@ func TestCodexCommandHasT3MCP(t *testing.T) {
 	a.T3MCPURL = ""
 	if _, args, _ = BuildCLICommand(a); strings.Contains(strings.Join(args, " "), "t3_code") {
 		t.Fatalf("codex args = %q, want no t3_code", args)
+	}
+}
+
+func TestCodexCommandHasFactoryRun(t *testing.T) {
+	t.Setenv("FACTORY_RUN_URL", "")
+	const runURL = "http://run.example:8080/mcp"
+	want := []string{
+		"-c", `mcp_servers.factory_run.url="` + runURL + `"`,
+		"-c", `mcp_servers.factory_run.http_headers.Authorization="Bearer placeholder"`,
+	}
+	argv := func(a *Assignment) string {
+		t.Helper()
+		_, args, err := BuildCLICommand(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(args, "\x00")
+	}
+	if got := argv(&Assignment{CLI: "codex", Env: map[string]string{"FACTORY_RUN_URL": runURL}}); !strings.Contains(got, strings.Join(want, "\x00")) {
+		t.Fatalf("codex args = %q, want %q", got, want)
+	}
+	for _, role := range []string{"coder", "reviewer"} {
+		if got := argv(&Assignment{CLI: "codex", Role: role}); strings.Contains(got, "factory_run") {
+			t.Fatalf("%s without a URL: codex args = %q", role, got)
+		}
+	}
+	t.Setenv("FACTORY_RUN_URL", runURL)
+	if got := argv(&Assignment{CLI: "codex"}); !strings.Contains(got, strings.Join(want, "\x00")) {
+		t.Fatalf("URL of the process: codex args = %q", got)
+	}
+}
+
+func TestResolveFactoryRunURL(t *testing.T) {
+	t.Setenv("FACTORY_RUN_URL", "")
+	for raw, ok := range map[string]bool{
+		"": true, " https://run.example/mcp ": true, "http://run.example:8080/mcp": true,
+		"run.example/mcp": false, "ftp://run.example/mcp": false, "http://:8080/mcp": false, "http:///mcp": false,
+	} {
+		a := &Assignment{CLI: "codex", Env: map[string]string{"FACTORY_RUN_URL": raw}}
+		got, err := resolveFactoryRunURL(a)
+		if (err == nil) != ok || ok && got != strings.TrimSpace(raw) {
+			t.Errorf("resolveFactoryRunURL(%q) = %q, %v", raw, got, err)
+		}
+		if _, _, err := BuildCLICommand(a); (err == nil) != ok {
+			t.Errorf("BuildCLICommand with %q: %v", raw, err)
+		}
+	}
+}
+
+// RunTurn gives Claude the server only when the assignment has its URL.
+func TestRunTurnRegistersFactoryRunForClaude(t *testing.T) {
+	t.Setenv("SESSION_MESH_URL", "")
+	t.Setenv("FACTORY_RUN_URL", "")
+	installFakeClaudeCLI(t, "#!/bin/sh\ncat >/dev/null\nexit 0\n")
+	for _, tc := range []struct{ role, url string }{{"coder", "http://run.example:8080/mcp"}, {"reviewer", ""}} {
+		_, srv := newMockArtifactsServer(Assignment{
+			TurnID: "turn-run", Role: tc.role, CLI: "claude", Prompt: "hello", MaxLifetimeSeconds: 120,
+			Env: map[string]string{"FACTORY_RUN_URL": tc.url},
+		}, nil)
+		work := t.TempDir()
+		err := RunTurn(t.Context(), Config{WorkspaceDir: filepath.Join(work, "workspace"), WorkDir: work, HeartbeatInterval: time.Second}, quickClient(t, srv.URL))
+		srv.Close()
+		if err != nil {
+			t.Fatalf("%s: RunTurn: %v", tc.role, err)
+		}
+		raw, err := os.ReadFile(filepath.Join(work, "cli-config", "claude", "mcp-config.json"))
+		if tc.url == "" {
+			if !os.IsNotExist(err) {
+				t.Fatalf("%s: MCP config = %s, %v, want no file", tc.role, raw, err)
+			}
+		} else if err != nil || !strings.Contains(string(raw), tc.url) {
+			t.Fatalf("%s: MCP config = %s, %v", tc.role, raw, err)
+		}
 	}
 }
 

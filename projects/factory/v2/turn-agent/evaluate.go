@@ -243,9 +243,9 @@ var commandEnvNames = []string{
 	"XDG_CACHE_HOME", "GOROOT", "GOPATH", "GOCACHE", "GOMODCACHE", "GOTOOLCHAIN", "CARGO_HOME", "RUSTUP_HOME", "JAVA_HOME",
 }
 
-// commandEnv drops the address and the token of factory-artifacts, session-mesh
-// and each other service (OPT-2): the candidate is untrusted code. isolate.go
-// hides /proc and the network of the actor.
+// commandEnv drops the address and the token of factory-artifacts, session-mesh,
+// factory-run and each other service (OPT-2): the candidate is untrusted code.
+// isolate.go hides /proc and the network of the actor.
 func commandEnv(environ []string) []string {
 	out := []string{}
 	for _, entry := range environ {
