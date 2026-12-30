@@ -2210,7 +2210,9 @@ def test_the_prompt_says_how_to_draw_a_picture() -> None:
     prompt = _prompt()
     for phrase in (
         "Draw with render_image, at most four for one answer",
-        "Its kinds are svg, mermaid, vega-lite (inline data only) and table",
+        "Its kinds are svg, mermaid, vega-lite (inline data only), table and html",
+        'Tailwind in tw="...", inline SVG; no JS or URLs',
+        "Never write SVG or raw HTML in the answer",
         "so do not repeat the source there",
         "Repair a refused source and call it again",
         "leave the picture out and give its content in text",

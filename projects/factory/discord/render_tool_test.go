@@ -241,6 +241,7 @@ func TestATurnAttachesTheImageThatItDraws(t *testing.T) {
 		"mermaid":   "flowchart TD\n\tA[heron] --> B\n",
 		"vega-lite": `{"mark":"bar","title":"heron"}`,
 		"table":     `{"columns":["heron"],"rows":[["1"]]}`,
+		"html":      `<p tw="p-2">heron</p>`,
 	}
 	for kind, source := range sources {
 		f, r := newRenderCheck(t)
@@ -285,7 +286,7 @@ func TestAnSVGInTheAnswerStaysOutBesideItsPicture(t *testing.T) {
 }
 
 func TestARefusedImageIsNotAttached(t *testing.T) {
-	for _, kind := range []string{"svg", "mermaid", "vega-lite", "table"} {
+	for _, kind := range []string{"svg", "mermaid", "vega-lite", "table", "html"} {
 		f, r := newRenderCheck(t)
 		rep := &fakeReplies{}
 		f.b.Replies, r.err = rep, ErrRenderRefused
@@ -302,9 +303,14 @@ func TestARefusedImageIsNotAttached(t *testing.T) {
 			t.Errorf("the advice on an SVG has no %s", rule)
 		}
 	}
+	for _, rule := range []string{"<script>", "outside URL", "image or font", "64 KiB", "4096"} {
+		if !strings.Contains(renderAdvice["html"], rule) {
+			t.Errorf("the advice on HTML has no %s", rule)
+		}
+	}
 	f, r := newRenderCheck(t)
 	for name, args := range map[string]string{
-		"another kind": renderArgs("html", "heron"),
+		"another kind": renderArgs("png", "heron"),
 		"a path":       renderArgs("../svg", "heron"),
 		"empty":        renderArgs("svg", ""),
 		"NUL":          renderArgs("svg", "a\x00"),
