@@ -896,6 +896,10 @@ namespace `factory`, to upload the token usage of T3
 `factory-node1-storyboard-ingest` names that pod only, and no remote session has
 it ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2748#comment-38856)).
 
+Role `factory-node1-ci-attester` lets the node session forward a port to pod
+`factory-ci-attester-0` in namespace `factory`, for `ci attest`
+([steps](../../docs/agents/reference.md#commands)). No remote session has it.
+
 The node session reads live alert state from Prometheus through the API
 server's service proxy. Its Role in namespace `prometheus` grants only `get`
 on `services/proxy` for the `prometheus` Service. The API server authorizes a

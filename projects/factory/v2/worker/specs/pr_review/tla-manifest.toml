@@ -27,6 +27,12 @@ file = "projects/factory/v2/worker/review/activities.go"
 symbol = "ReviewApplyActivities.PrepareReview"
 
 [[anchor]]
+name = "NoReview"
+kind = "action"
+file = "projects/factory/v2/worker/review/candidate_ci.go"
+symbol = "ReviewApplyActivities.attestedCI"
+
+[[anchor]]
 name = "PrepareFault"
 kind = "action"
 file = "projects/factory/v2/worker/review/clients.go"

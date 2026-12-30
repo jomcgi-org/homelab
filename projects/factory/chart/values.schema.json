@@ -277,6 +277,55 @@
     "v2": {
       "type": "object",
       "properties": {
+        "artifacts": {
+          "type": "object",
+          "properties": {
+            "ciAttesterSubjects": { "$ref": "#/$defs/serviceAccounts" },
+            "ciReaderSubjects": { "$ref": "#/$defs/serviceAccounts" },
+            "ciReaderAtespaces": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "not": { "const": "factory-intsec" }
+              }
+            }
+          }
+        },
+        "ciAttester": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "image": { "$ref": "#/$defs/image" },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "sessionPort": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "callerRoles": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "enum": ["author-apply", "review-apply"] }
+            },
+            "repository": { "type": "string", "pattern": "^[^/]+/[^/]+$" },
+            "seedImage": { "type": "string", "pattern": "^ghcr\\.io/.+:.+$" },
+            "remote": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "serviceName": { "type": "string", "minLength": 1 },
+                "namespace": { "type": "string", "minLength": 1 },
+                "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+                "matchLabels": { "type": "object", "minProperties": 1 }
+              }
+            },
+            "priorityClassName": { "type": "string" },
+            "resources": { "type": "object" }
+          }
+        },
         "artifactsIntsec": {
           "type": "object",
           "additionalProperties": false,
@@ -356,6 +405,14 @@
     }
   },
   "$defs": {
+    "serviceAccounts": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^system:serviceaccount:[a-z0-9-]+:[a-z0-9.-]+$"
+      }
+    },
     "meshService": {
       "type": "object",
       "additionalProperties": false,

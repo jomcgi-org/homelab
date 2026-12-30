@@ -1,0 +1,139 @@
+# invariant: PLAT-1
+# invariant: PLAT-11
+# The sandboxes of attested pr-checks runs (RFC 5, REV-1). Consumes the public OCI
+# chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.13.0, which pins the signed
+# multi-arch image by digest. The bazel-scaleset release (values.yaml) owns the
+# templates, the tags and the worker pool settings. factory-ci-attester
+# (projects/factory/v2/ci-attester) is the one client, so nobody else can put a
+# command or a file into a sandbox whose exit code becomes an attestation.
+
+# The identity that bazel-scaleset creates. This release holds no GitHub App Secret.
+serviceAccount:
+  create: false
+  name: bazel-scaleset-bridge
+
+provider:
+  type: remote
+  remote:
+    port: 8080
+    # The network policy below is the access control: it admits the attester alone.
+    # The attester sends no token, so its ServiceAccount token stays in its pod.
+    allowUnauthenticated: true
+    # The attester makes a new session for each run, and deletes it after the run.
+    # These limits remove what a killed attester leaves behind.
+    idleSuspend: 3m
+    sessionTTL: 60m
+    staleSuspendedTTL: 1m
+    maxSuspended: 0
+    invalidateOnNewTag: always
+    maxBodyMB: 128
+
+runners:
+  cpu: "4"
+  memory: 10Gi
+  # The attester runs one commit at a time.
+  max: 1
+  perWorker: 1
+  workDir: /tmp/runner-work
+  spawnTimeout: 300s
+  wakeupTimeoutSeconds: 300
+  reapInterval: 15s
+  extraEnv:
+    NATIVELINK_ENDPOINT: grpc://nativelink.nativelink.svc:50051
+
+substrate:
+  ateApiEndpoint: api.ate-system.svc:443
+  ateApiServerName: api.ate-system.svc
+  ateApiTokenAudience: api.ate-system.svc
+  routerUrl: https://atenet-router.ate-system.svc:443
+  routerServerName: atenet-router.ate-system.svc
+  atespace: bazel-rbe
+  templatePrefix: bazel-rbe-
+  tagPrefix: bazel-rbe-t-
+  # Unique in the atespace: each controller deletes the actors with its prefix
+  # that it does not know.
+  actorPrefix: attest-bazel-
+  clusterDomain: cluster.local
+
+# The egress of an untrusted PR runner (values.yaml) without factory-artifacts: an
+# attested run always runs all the checks, so it has nothing to look up.
+egress:
+  presets:
+    - github-actions
+    - bazel-bcr
+    - oci-registries
+    - go-proxy
+    - pypi
+    - npm
+    - alpine
+    - rust
+  allowedHosts:
+    - download.pytorch.org
+    - download-r2.pytorch.org
+    - get.helm.sh
+    - nodejs.org
+    - packages.wolfi.dev
+    - builds.hex.pm
+    - repo.hex.pm
+    - ftpmirror.gnu.org
+    - release.ariga.io
+    - registry.build
+    - cache.agilebits.com
+    - huggingface.co
+    - "*.hf.co"
+    - "*.xethub.hf.co"
+    - "*.cdn.hf.co"
+    - "*.aws.cdn.hf.co"
+    - docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com
+  httpRules:
+    - hostnames:
+        - nativelink.nativelink.svc
+      ports:
+        - 50051
+    - hostnames:
+        - bb-remote-asset.nativelink.svc
+      ports:
+        - 8981
+    - hostnames:
+        - oci-mirror.nativelink.svc
+      ports:
+        - 5000
+    - hostnames:
+        - athens.nativelink.svc
+      ports:
+        - 3000
+
+workerPool:
+  enabled: false
+  protectBusyPods: true
+  namespace: substrate-bazel-rbe
+  name: bazel-rbe
+  workloadLabel: bazel-rbe
+
+hpa:
+  enabled: false
+
+seedRefresh:
+  enabled: false
+
+tagRefresh:
+  enabled: false
+
+networkPolicy:
+  mode: cilium
+  substrateNamespace: ate-system
+  allowSubstrateApiIngress: true
+  metricsIngress:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: prometheus
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: prometheus
+  remoteIngress:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: factory
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: factory-ci-attester

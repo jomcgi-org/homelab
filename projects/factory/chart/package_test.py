@@ -24,6 +24,7 @@ _IMAGES = (
     "itsaplan.webImage",
     "observe.image",
     "v2.artifacts.image",
+    "v2.ciAttester.image",
     "v2.seeds.claudeImage",
     "v2.seeds.codexImage",
     "v2.seeds.evaluatorImage",
@@ -157,13 +158,15 @@ def test_packaged_render_matches_the_source_with_published_images(
         ("itsaplan", "factory-itsaplan-web"),
         ("observe", "factory-observe"),
         ("v2.artifacts", "factory-artifacts"),
+        ("v2.ciAttester", "factory-ci-attester"),
         ("v2.temporal", "temporal-server"),
         ("v2.worker", "review-apply"),
     ):
         (deployment,) = [
             doc
             for doc in docs
-            if doc["kind"] == "Deployment" and doc["metadata"]["name"] == name
+            if doc["kind"] in ("Deployment", "StatefulSet")
+            and doc["metadata"]["name"] == name
         ]
         containers = {
             c["name"]: c["image"]

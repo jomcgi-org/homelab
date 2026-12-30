@@ -1,0 +1,12 @@
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/factory/v2/ci-attester"
+entrypoint = ["/usr/local/bin/factory-ci-attester"]
+build_test = true
+
+[system]
+packages = ["git"]
+lock_repo = "factory_v2_ci_attester_lock"
+
+[[binaries]]
+target = "//projects/factory/v2/ci-attester"
+dest = "/usr/local/bin/factory-ci-attester"

@@ -171,6 +171,7 @@ def test_claude_token_is_mounted_only_in_broker() -> None:
         "temporal-server",
         "factory-artifacts",
         "factory-artifacts-intsec",
+        "factory-ci-attester",
         "author-runner",
         "reviewer-runner",
         "intsec-runner",

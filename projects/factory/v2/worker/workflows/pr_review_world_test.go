@@ -128,6 +128,9 @@ type reviewWorld struct {
 	weak     map[string]string // the invariant file that a head weakens
 	green    map[string]bool   // the heads that passed CI
 	quick    bool              // CI passes each head at once
+	records  bool              // the CI attester runs some heads before their push
+	attested map[string]bool   // the heads that have a candidate_ci_v1 record
+	unfound  bool              // the last read of the PR did not get a record
 	checks   []review.CheckRun
 	group    string // the commit of the PR's merge group
 	groups   int
@@ -203,7 +206,7 @@ type reviewWorld struct {
 func newReviewWorld(t testing.TB) *reviewWorld {
 	w := &reviewWorld{
 		world: newWorld(t), blob: map[string][]byte{}, state: "open", body: 1,
-		weak: map[string]string{}, green: map[string]bool{}, saved: map[string][]byte{},
+		weak: map[string]string{}, green: map[string]bool{}, attested: map[string]bool{}, saved: map[string][]byte{},
 		turns: map[string]*worldTurn{}, truth: map[string]*worldTurn{}, tried: map[string][]time.Time{},
 		knows: map[string]bool{}, takes: worldTurnTime,
 	}
@@ -240,7 +243,12 @@ func (w *reviewWorld) newHead(weak string) {
 	w.heads++
 	w.head = worldSHA("head", w.heads)
 	w.weak[w.head], w.green[w.head] = weak, w.quick
+	w.attested[w.head] = w.records && w.heads%3 != 0
 }
+
+// attests gives the present head a candidate_ci_v1 record, and two of each three
+// later ones.
+func (w *reviewWorld) attests() { w.records, w.attested[w.head] = true, true }
 
 // passesAtOnce makes CI pass the present head and each later one.
 func (w *reviewWorld) passesAtOnce() { w.quick, w.green[w.head] = true, true }
@@ -470,6 +478,9 @@ func (w *reviewWorld) routes() *http.ServeMux {
 				out, err = answer(req)
 				return err
 			})
+			if call == "artifacts.ci" {
+				w.unfound = err != nil
+			}
 			if w.onServed != nil {
 				w.onServed(call, w.calls[call])
 			}
@@ -530,8 +541,36 @@ func (w *reviewWorld) routes() *http.ServeMux {
 		return nil, httpStatus(http.StatusNotFound)
 	})
 	serve("PUT /internal/v1/review/candidates/{basis}", "artifacts.save", w.putCandidate)
+	serve("GET /internal/v1/ci-attestations", "artifacts.ci", w.getRecord)
 	serve("POST /verify", "model.verify", w.verifyModel)
 	return mux
+}
+
+// The pr-checks profile of the world has only its own list.
+const worldProfileList = "bazel/tools/ci/ci_profile_files.txt"
+
+// getRecord returns the CI record of a head. The key names the head's commit.
+func (w *reviewWorld) getRecord(req *http.Request) (any, error) {
+	query := req.URL.Query()
+	head := query.Get("head_sha")
+	key := review.CandidateCIKey{
+		Repository: worldOwner + "/" + worldRepo, MergeBase: worldSHA("main"), HeadSHA: head, TreeSHA: worldSHA("tree", head),
+		ProfileDigest: review.ComputeDigest(map[string][]byte{worldProfileList: []byte(worldProfileList + "\n")}),
+	}
+	got := review.CandidateCIKey{
+		Repository: query.Get("repository"), MergeBase: query.Get("merge_base"), HeadSHA: head, TreeSHA: query.Get("tree_sha"),
+		ProfileDigest: query.Get("profile_digest"),
+	}
+	if got != key {
+		w.broken("the run looks for the CI record %+v, want %+v", got, key)
+	}
+	if !w.attested[head] {
+		return nil, httpStatus(http.StatusNotFound)
+	}
+	return review.CandidateCI{
+		AttestationID: "cci-" + head, Schema: review.CandidateCISchema, CandidateCIKey: key,
+		ExpiresAt: w.now().Add(time.Hour),
+	}, nil
 }
 
 // verifyModel follows projects/factory/harness/codex/model-server.
@@ -604,6 +643,8 @@ func (w *reviewWorld) getFile(req *http.Request) (any, error) {
 		data = []byte("Rules.")
 	case strings.HasSuffix(name, "INVARIANTS.yaml") && !atHead:
 		data = []byte(worldInvariants)
+	case name == worldProfileList && !atHead:
+		data = []byte(worldProfileList + "\n")
 	case strings.HasPrefix(name, "projects/factory/connector/specs/work_item_writer"):
 		data = []byte(name)
 	}
@@ -832,7 +873,7 @@ func (w *reviewWorld) startModel(id string) error {
 		t.result = "shed"
 	}
 	w.note("model: turn %d starts, and it ends with %q", w.models, t.result)
-	if !w.green[t.head] {
+	if !w.green[t.head] && !w.attested[t.head] {
 		w.broken("ChecksFirst: the model reviews %.7s, and CI did not pass it", t.head)
 	}
 	if w.truth[t.input] != nil {
@@ -1057,7 +1098,9 @@ func (w *reviewWorld) run(sig workflows.PRHeadSignal) {
 			ModelVerifier: &review.HTTPModelVerifier{Endpoint: "http://verifier/verify", HTTPClient: client},
 			ClaudeQuota:   w,
 			CodexFallback: fallback,
-			ReviewerModel: "model", ReviewerCLI: "claude",
+			// Without a record the calls are the ones of a worker that looks for none.
+			CandidateCIEnabled: w.records,
+			ReviewerModel:      "model", ReviewerCLI: "claude",
 			Policy: review.GatePolicy{
 				HumanApprovers: []string{worldPerson}, TrustedCommenters: []string{worldPerson},
 				HumanGateLabels: []string{"hold"}, RequiredChecks: []string{"pr-checks"},
@@ -1101,6 +1144,9 @@ func (w *reviewWorld) stops(err error) {
 func (w *reviewWorld) start(name string, attempt int) {
 	w.act, w.attempt, w.read = name, attempt, worldRead{}
 	w.idle, w.worked = false, true
+	if name == "PrepareReview" {
+		w.unfound = true
+	}
 	if w.dark {
 		w.quiet = 0
 	}
@@ -1212,6 +1258,9 @@ func (w *reviewWorld) shows() string {
 // After a turn without a report, the run reads the PR again for the next one,
 // also when the PR is a draft by then or has another input.
 func (w *reviewWorld) done() bool {
+	if w.awaitsChecks() {
+		return false
+	}
 	verdict := w.verdict()
 	return w.state == "draft" && len(w.tried) == 0 ||
 		w.shows() == verdict && verdict != "nothing" && verdict != review.VerdictWaitingCI && verdict != review.VerdictNoReport
@@ -1236,12 +1285,21 @@ func (w *reviewWorld) hears(workflowID, signalName string, arg any) error {
 	return nil
 }
 
+// awaitsChecks says that no turn can start: CI did not pass the head, and the run
+// found no record of it.
+func (w *reviewWorld) awaitsChecks() bool {
+	return w.truth[w.input()] == nil && !w.green[w.head] && (!w.attested[w.head] || w.unfound)
+}
+
 // verdict is what the review, the holds and CI say now. A head that did not pass
-// CI gets no review.
+// CI gets no review without a CI record. A head with a record can have a check of
+// an earlier input when the last lookup failed. That check does not pass.
 func (w *reviewWorld) verdict() string {
 	t := w.truth[w.input()]
 	switch {
-	case t == nil && !w.green[w.head]:
+	case w.awaitsChecks() && w.attested[w.head] && w.shows() != review.VerdictApproved:
+		return w.shows()
+	case w.awaitsChecks():
 		return "nothing"
 	case t == nil && len(w.tried[w.input()]) >= worldTries:
 		return review.VerdictNoReport

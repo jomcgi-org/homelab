@@ -205,8 +205,15 @@ v2:
     allowedAtespaces:
       - factory-r-homelab
       - factory-r-homelab-review
+  # RFC 5 slice 3b: one writer of candidate_ci_v1, and read access for the PR
+  # runners of the atespace bazel-rbe (step 1c of pr-checks.yml).
+  ciAttester:
+    enabled: true
   artifacts:
     otlpEndpoint: http://otel-collector.otel-collector.svc:4318/v1/traces
+    ciAttesterSubjects: ["system:serviceaccount:factory:factory-ci-attester"]
+    ciReaderSubjects: ["system:serviceaccount:factory:factory-ci-attester"]
+    ciReaderAtespaces: ["bazel-rbe"]
     ownedPools:
       - poolNamespace: substrate-orchestrator-v2
         pool: orchestrator-v2
@@ -255,6 +262,7 @@ v2:
     residentEnabled: true
     residentPool: reviewer-v2-systrap
     residentTemplate: reviewer-v2-systrap-claude-r4
+    candidateCIEnabled: true
     cli: claude
     model: claude-sonnet-5-6
     modelChecks: true

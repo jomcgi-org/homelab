@@ -65,11 +65,14 @@ type Config struct {
 	// CIReaderSubjects can read candidate_ci_v1, as each internal caller can, and
 	// nothing else.
 	CIReaderSubjects []string
-	OTLPEndpoint     string
-	OTLPClient       *http.Client
-	Metrics          *Metrics
-	MetricsHandler   http.Handler
-	MaxBlobBytes     int64
+	// CIReaderAtespaces are the atespaces whose actors can read candidate_ci_v1
+	// at GET /v1/ci-attestations. Empty: no actor can. No actor can ever write.
+	CIReaderAtespaces []string
+	OTLPEndpoint      string
+	OTLPClient        *http.Client
+	Metrics           *Metrics
+	MetricsHandler    http.Handler
+	MaxBlobBytes      int64
 	// MCPCallTimeout is the longest wait for one MCP response. Zero means
 	// DefaultMCPCallTimeout.
 	MCPCallTimeout time.Duration
@@ -105,7 +108,7 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Mode == ModeIntsec && strings.TrimSpace(cfg.OTLPEndpoint) != "" {
 		return nil, errors.New("otlp relay is forbidden in intsec mode")
 	}
-	if cfg.Mode == ModeIntsec && len(cfg.CIAttesterSubjects)+len(cfg.CIReaderSubjects) > 0 {
+	if cfg.Mode == ModeIntsec && len(cfg.CIAttesterSubjects)+len(cfg.CIReaderSubjects)+len(cfg.CIReaderAtespaces) > 0 {
 		return nil, errors.New("CI attestations are forbidden in intsec mode")
 	}
 	if cfg.Store == nil {
@@ -205,10 +208,11 @@ func New(cfg Config) (*Server, error) {
 
 		// candidate_ci_v1 of the trusted CI runner (RFC 5, REV-1).
 		ciReaders := slices.Concat(cfg.AllowedInternalSubjects, cfg.CIReaderSubjects)
-		s.mux.Handle("POST /internal/v1/ci-attestations", s.refuseActors(
+		s.mux.Handle("POST /internal/v1/ci-attestations", auth.RefuseActors(logger,
 			s.internalAuth.Require(cfg.CIAttesterSubjects, nil, http.HandlerFunc(s.handlePutCIAttestation))))
-		s.mux.Handle("GET /internal/v1/ci-attestations", s.refuseActors(
+		s.mux.Handle("GET /internal/v1/ci-attestations", auth.RefuseActors(logger,
 			s.internalAuth.Require(ciReaders, cfg.AllowedInternalSPIFFEIDs, http.HandlerFunc(s.handleGetCIAttestation))))
+		s.mux.Handle("GET /v1/ci-attestations", s.requireCIReaderActor(cfg.CIReaderAtespaces, http.HandlerFunc(s.handleGetCIAttestation)))
 
 		// Work-item stop_generation fencing and external_write_intent API (HOME-138-1).
 		s.mux.Handle("POST /internal/v1/work-items/{key}/stop", internal(s.handleStopWorkItem))
@@ -953,12 +957,13 @@ func (s *Server) handleTurnStream(w http.ResponseWriter, r *http.Request) {
 
 // --- Actor Outbound API ---
 
-func (s *Server) authenticateActor(w http.ResponseWriter, r *http.Request, allowCommitted bool) (actorjwt.Identity, store.Grant, bool) {
+// verifyActor checks the actor JWT and its atespace. It does not look for a grant.
+func (s *Server) verifyActor(w http.ResponseWriter, r *http.Request) (actorjwt.Identity, bool) {
 	raw, ok := auth.BearerToken(r)
 	if !ok {
 		s.metrics.ActorRejections.WithLabelValues(s.mode, actorjwt.ReasonMalformed).Inc()
 		writeJSONError(w, http.StatusUnauthorized, "actor_unauthenticated")
-		return actorjwt.Identity{}, store.Grant{}, false
+		return actorjwt.Identity{}, false
 	}
 	id, err := s.actorVerifier.Verify(r.Context(), raw)
 	if err != nil {
@@ -972,20 +977,28 @@ func (s *Server) authenticateActor(w http.ResponseWriter, r *http.Request, allow
 		if reason == actorjwt.ReasonKeysUnavailable {
 			w.Header().Set("Retry-After", "30")
 			writeJSONError(w, http.StatusServiceUnavailable, "actor_keys_unavailable")
-			return actorjwt.Identity{}, store.Grant{}, false
+			return actorjwt.Identity{}, false
 		}
 		writeJSONError(w, http.StatusUnauthorized, "actor_unauthenticated")
-		return actorjwt.Identity{}, store.Grant{}, false
+		return actorjwt.Identity{}, false
 	}
 	// Fail closed on empty ActorUID regardless of ActorVerifier options.
 	if strings.TrimSpace(id.ActorUID) == "" {
 		s.metrics.ActorRejections.WithLabelValues(s.mode, "missing_actor_uid").Inc()
 		writeJSONError(w, http.StatusUnauthorized, "actor_uid_required")
-		return actorjwt.Identity{}, store.Grant{}, false
+		return actorjwt.Identity{}, false
 	}
 	if !s.atespaceAllowed(id.Atespace) {
 		s.metrics.ActorRejections.WithLabelValues(s.mode, "atespace_forbidden").Inc()
 		writeJSONError(w, http.StatusForbidden, "atespace_forbidden")
+		return actorjwt.Identity{}, false
+	}
+	return id, true
+}
+
+func (s *Server) authenticateActor(w http.ResponseWriter, r *http.Request, allowCommitted bool) (actorjwt.Identity, store.Grant, bool) {
+	id, ok := s.verifyActor(w, r)
+	if !ok {
 		return actorjwt.Identity{}, store.Grant{}, false
 	}
 

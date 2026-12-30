@@ -80,8 +80,8 @@ jobs:
           INPUT_BASE_REF: ${{ inputs.base_ref }}
           INPUT_TARGET: ${{ inputs.target }}
           # RFC 5: accept the pass of the trusted CI runner for the head of a PR.
-          # Off until that runner writes candidate_ci_v1.
-          CANDIDATE_CI_ENABLED: "false"
+          # factory-ci-attester runs these steps itself, with this set to "false".
+          CANDIDATE_CI_ENABLED: "true"
         run: |
           set -euo pipefail
 
@@ -244,10 +244,11 @@ jobs:
               names = ("repository", "merge_base", "head_sha", "tree_sha", "profile_digest")
               key = dict(zip(names, [*sys.argv[1:], digest], strict=True))
               base = os.environ["FACTORY_ARTIFACTS_URL"].rstrip("/")
-              request = urllib.request.Request(f"{base}/internal/v1/ci-attestations?{urllib.parse.urlencode(key)}")
-              if token_file := os.environ.get("FACTORY_ARTIFACTS_TOKEN_FILE"):
-                  with open(token_file, encoding="utf-8") as token:
-                      request.add_header("Authorization", f"Bearer {token.read().strip()}")
+              # The egress gateway puts the actor JWT of this runner in place of this value.
+              request = urllib.request.Request(
+                  f"{base}/v1/ci-attestations?{urllib.parse.urlencode(key)}",
+                  headers={"Authorization": "Bearer actor-jwt"},
+              )
               with urllib.request.urlopen(request, timeout=10) as response:
                   record = json.load(response)
               if record["schema"] != "candidate_ci_v1" or any(record[name] != key[name] for name in names):

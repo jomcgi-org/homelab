@@ -17,6 +17,8 @@ import (
 
 const (
 	ciPath          = "/internal/v1/ci-attestations"
+	actorCIPath     = "/v1/ci-attestations"
+	ciAtespace      = "bazel-rbe"
 	testAttester    = "system:serviceaccount:t3-ate:t3-ate-bridge" // bridge-tok
 	testCIReader    = "system:serviceaccount:default:rogue"        // unknown-tok
 	internalSPIFFE  = "spiffe://cluster.local/ns/factory/sa/author-runner"
@@ -39,6 +41,7 @@ func newCIHarness(t *testing.T) *testHarness {
 		AllowedInternalSPIFFEIDs: []string{internalSPIFFE},
 		CIAttesterSubjects:       []string{testAttester},
 		CIReaderSubjects:         []string{testCIReader},
+		CIReaderAtespaces:        []string{ciAtespace},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -187,6 +190,49 @@ func TestCIAttestationRefusesOtherCallers(t *testing.T) {
 	}
 }
 
+func actorCIQuery() string { return strings.Replace(ciQuery(nil), ciPath, actorCIPath, 1) }
+
+func TestCIRunnerActorOnlyReads(t *testing.T) {
+	h := newCIHarness(t)
+	runner := h.actorToken(t, ciAtespace, "gh-bazel-1", "uid-1")
+	body := ciAttestation(nil)
+	h.wantCI(t, "read of nothing", h.do(t, http.MethodGet, actorCIQuery(), runner, nil, nil), http.StatusNotFound)
+	h.wantCI(t, "write", h.do(t, http.MethodPost, ciPath, runner, body, nil), http.StatusForbidden)
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+		if rec := h.do(t, method, actorCIPath, runner, body, nil); rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s %s = %d, want 405", method, actorCIPath, rec.Code)
+		}
+	}
+	want := h.wantCI(t, "seed", h.do(t, http.MethodPost, ciPath, ciAttesterToken, body, nil), http.StatusCreated)
+
+	for name, tc := range map[string]struct {
+		token string
+		want  int
+	}{
+		"runner":           {runner, http.StatusOK},
+		"another atespace": {h.actorToken(t, "factory", "coder-1", "uid-2"), http.StatusForbidden},
+		"intsec":           {h.actorToken(t, IntsecAtespace, "coder-1", "uid-3"), http.StatusForbidden},
+		"no actor UID":     {h.actorToken(t, ciAtespace, "gh-bazel-1", ""), http.StatusUnauthorized},
+		"other audience":   {h.idp.signActor(t, "another", ciAtespace, "gh-bazel-1", "uid-1"), http.StatusUnauthorized},
+		"ServiceAccount":   {ciReaderToken, http.StatusUnauthorized},
+		"CI attester":      {ciAttesterToken, http.StatusUnauthorized},
+		"no token":         {"", http.StatusUnauthorized},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := h.wantCI(t, "read", h.do(t, http.MethodGet, actorCIQuery(), tc.token, nil, nil), tc.want)
+			if tc.want == http.StatusOK && got != want {
+				t.Fatalf("read = %+v, want %+v", got, want)
+			}
+		})
+	}
+
+	// The runner has no grant, so it reaches no other actor route.
+	h.wantCI(t, "assignment", h.do(t, http.MethodGet, "/v1/assignment", runner, nil, nil), http.StatusForbidden)
+
+	h = newHarness(t, ModeStandard, "", nil) // CIReaderAtespaces is empty.
+	h.wantCI(t, "read with no atespace listed", h.do(t, http.MethodGet, actorCIQuery(), h.actorToken(t, ciAtespace, "gh-bazel-1", "uid-1"), nil, nil), http.StatusForbidden)
+}
+
 func TestCIAttestationWithNoAttesterFailsClosed(t *testing.T) {
 	h := newHarness(t, ModeStandard, "", nil) // CIAttesterSubjects is empty.
 	for _, token := range []string{internalToken, ciAttesterToken, ciReaderToken, h.actorToken(t, "ate-ci", "ci-runner-1", "uid-1")} {
@@ -217,10 +263,12 @@ func TestIntsecModeHasNoCIAttestations(t *testing.T) {
 	h := newHarness(t, ModeIntsec, "", nil)
 	h.wantCI(t, "write", h.do(t, http.MethodPost, ciPath, internalToken, ciAttestation(nil), nil), http.StatusNotFound)
 	h.wantCI(t, "read", h.do(t, http.MethodGet, ciQuery(nil), internalToken, nil, nil), http.StatusNotFound)
+	h.wantCI(t, "read by an actor", h.do(t, http.MethodGet, actorCIQuery(), h.actorToken(t, IntsecAtespace, "ci-runner-1", "uid-1"), nil, nil), http.StatusNotFound)
 
 	for name, change := range map[string]func(*Config){
 		"attester": func(c *Config) { c.CIAttesterSubjects = []string{testAttester} },
 		"reader":   func(c *Config) { c.CIReaderSubjects = []string{testCIReader} },
+		"atespace": func(c *Config) { c.CIReaderAtespaces = []string{ciAtespace} },
 	} {
 		cfg := Config{
 			Mode: ModeIntsec, Store: &store.Store{DB: h.roleDB}, Objects: h.objects,

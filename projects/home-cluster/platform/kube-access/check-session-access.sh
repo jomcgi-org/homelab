@@ -95,7 +95,13 @@ if [[ $whoami == system:serviceaccount:kube-system:factory-node1-sessions ]]; th
 		"${session[@]}" -n ate-system "$verb" pods/bazel-scaleset-ate-ci-runner-remote-0 --subresource=portforward --quiet
 		expect_denied -n ate-system "$verb" pods/other --subresource=portforward
 	done
+	# It reaches the loopback listener of the CI attester (`ci attest`).
+	for verb in get create; do
+		"${session[@]}" -n factory "$verb" pods/factory-ci-attester-0 --subresource=portforward --quiet
+		expect_denied -n factory "$verb" pods/factory-ci-attester-0 --subresource=exec
+	done
 else
+	expect_denied -n factory create pods/factory-ci-attester-0 --subresource=portforward
 	expect_denied -n nativelink create pods/nativelink-session-forward-0 --subresource=portforward
 	expect_denied -n ate-system create pods/bazel-scaleset-ate-ci-runner-remote-0 --subresource=portforward
 fi

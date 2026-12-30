@@ -20,6 +20,10 @@ flowchart LR
   EG -- "HTTP :8080" --> FRC["factory-bazel-remote (ate-ci-runner)"]
   FRC -- "CreateActor, SuspendActor" --> API
   FRC -- "POST /exec (mTLS)" --> R
+  AT["factory-ci-attester"] -- "HTTP :8080" --> ARC["attest-bazel-remote (ate-ci-runner)"]
+  ARC -- "CreateActor, DeleteActor" --> API
+  ARC -- "POST /exec (mTLS)" --> R
+  PR -- "GET /v1/ci-attestations (actor JWT)" --> ART["factory-artifacts"]
   R -- "mTLS CONNECT" --> RS["Session actor (untrusted)"]
   RS -- "gRPC :50051 (read-only AC, MAIN_SCHEDULER)" --> NL
   PR -- "gRPC :50051 (read-only AC, MAIN_SCHEDULER)" --> NL["nativelink (verified CAS + AC)<br/>5.5 GiB RAM over local PVC"]
@@ -42,6 +46,7 @@ flowchart LR
 | `bazel-scaleset-ate-ci-runner-trigger` | `ate-system` | `deploy/values.yaml` (`trigger`) | Loopback-only (`127.0.0.1:8080`, zero ingress) on-demand trigger for `seedRefresh` and `tagRefresh` CronJobs via `kubectl port-forward` from `factory-node1-sessions`. Enforces single-flight and accepts zero user inputs. | None (fixed CronJob allowlist only) | `bazel-scaleset-ate-ci-runner-trigger` SA (`get` on the two CronJobs, `get`/`list`/`create` on `batch/jobs` in `ate-system`), egress to the Kubernetes API only |
 | `bazel-scaleset-ate-ci-runner-remote` | `ate-system` | `deploy/remote-values.yaml` | Runs commands of `ate-ci-runner exec` in warm session actors (`sess-bazel-*`) forked from the newest ready `bazel-rbe-t-*` tag. Holds at most 3 workers, suspends a session after 3 minutes idle and deletes it after 30. Accepts requests without credentials, so it listens on `127.0.0.1:8080` only: `kubectl port-forward` from `factory-node1-sessions` is the one way in. | Commands, commits and changed files from the session host | ate API token (`bazel-rbe` editor), router mTLS cert, pod token (`get`, `list`, `patch` on pods in `substrate-bazel-rbe`); no GitHub credential |
 | `factory-bazel-remote` | `ate-system` | `deploy/factory-remote-application.yaml`, `deploy/factory-remote-values.yaml` | The session server for factory turns, with its own actors (`factory-bazel-*`) and the same limits as `bazel-scaleset-ate-ci-runner-remote`. It verifies the actor JWT of each request, so each actor owns its sessions alone, with at most one active and one suspended. Its network policy admits only `atenet-egress` to `:8080`. | Commands, commits and changed files from factory actors | The same as `bazel-scaleset-ate-ci-runner-remote` |
+| `attest-bazel-remote` | `ate-system` | `deploy/attest-remote-application.yaml`, `deploy/attest-remote-values.yaml` | The session server for attested `pr-checks` runs, with its own actors (`attest-bazel-*`). Runs one session at a time, and keeps none suspended. It accepts requests without credentials, and its network policy admits only `factory-ci-attester` to `:8080`. | Commits from the attester, and the fixed `pr-checks` command | The same as `bazel-scaleset-ate-ci-runner-remote` |
 | `nativelink` | `nativelink` | `../../nativelink/resources/` | Stays on `factory.jomcgi.dev/bazel-rbe=true` with its `local-path` PVC (`nativelink-cache-v2`). Caches 5 GiB of CAS objects under 4 MiB and 512 MiB of build AC entries in RAM above 17.25 GiB of PVC caches. Serves SHA-256 hash-verified CAS (`verify_size`, `verify_hash`), read-only AC + `MAIN_SCHEDULER` on `:50051`, writable AC on `:50052`, and the WorkerApi on `:50062`. | Remote execution and CAS/AC gRPC requests | None (`automountServiceAccountToken: false`) |
 | `nativelink-worker` | `nativelink` | `../../nativelink/resources/worker.yaml` | Runs 2 to 6 replicas on non-bazel-rbe agent nodes for up to 48 concurrent actions (`max_inflight_tasks: 8`). Each uses a 14 GiB memory-backed work `emptyDir` (4 GiB worker CAS). Runs the actions of every client (PR, `merge_group`, `tagRefresh`, sessions) and uploads the result of each successful action to `AC_MAIN_STORE`. | Bazel actions and inputs from `nativelink`, PR code included | None (`automountServiceAccountToken: false`, egress `:50051` + `:50052` + `:50062` only) |
 | `nativelink-session-forward` | `nativelink` | `../../nativelink/resources/session-forward.yaml` | Loopback-only (`127.0.0.1:50051`, zero ingress) TCP relay to `nativelink:50051` for `ci test` on the session host, via `kubectl port-forward` from `factory-node1-sessions`. | Bazel requests from operator sessions | None (`automountServiceAccountToken: false`, egress `:50051` + DNS only) |
@@ -64,8 +69,8 @@ kubectl -n ate-system port-forward pod/bazel-scaleset-ate-ci-runner-remote-0 808
 ATE_REMOTE_SERVER=http://127.0.0.1:8080 ate-ci-runner exec -- <command>
 ```
 
-The session server is a second pod of the `bazel-scaleset` release. It and
-`factory-bazel-remote` share the service account of that release, and so its
+The session server is a second pod of the `bazel-scaleset` release. It,
+`factory-bazel-remote` and `attest-bazel-remote` share the service account of that release, and so its
 `bazel-rbe` editor role and router SPIFFE ID. `remote.actorPrefix` and
 `substrate.actorPrefix` must stay unique in the
 atespace, because each controller deletes the actors with its prefix that it
@@ -90,6 +95,14 @@ reads two claims:
 | `factory-r-homelab`, `factory-r-homelab-review`, `factory-r-homelab-orchestrator` | Create, use, list and delete its own sessions |
 | `factory-r-homelab-factory-orchestrator` | Also list all sessions, and delete a stuck one with `?owner=`. `POST /exec` stays with the owner. |
 | All others, `factory-intsec` and `factory-r-homelab-evaluator` included | None |
+
+### CI records
+
+`pr-checks` of a PR head looks for a [`candidate_ci_v1`](../../../../factory/v2-architecture.md#candidate_ci_v1)
+record at `FACTORY_ARTIFACTS_URL`. The egress of the `bazel-scaleset` release
+adds the actor JWT, and `factory-artifacts` gives atespace `bazel-rbe` this read
+only. The sessions of the session host and `tagRefresh` have the same egress.
+Without a record, or when the lookup fails, the job runs each check.
 
 ## Read-only external repositories
 
