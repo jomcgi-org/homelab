@@ -14,6 +14,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author/featuretest"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
 )
 
 const (
@@ -559,6 +560,32 @@ func TestFeatureChoiceFallsBackWhenLabelCreationForbidden(t *testing.T) {
 	}
 	if _, err := f.RequestFeatureChoice(t.Context(), in); err == nil {
 		t.Fatal("503 CreateLabel: want error, got nil")
+	}
+}
+
+func TestThePlanJoinsTheGatedEdits(t *testing.T) {
+	f := newFeature(t)
+	for _, purpose := range []string{author.PurposePlan, author.PurposeCoordinate, author.PurposeVerify} {
+		if _, err := f.StageOrchestratorInputs(t.Context(), author.StageOrchestratorInputsInput{
+			TurnID: purpose, Purpose: purpose, Project: "HOME", FeatureKey: featureKey, FeatureIssueID: featureID,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		hasGateRules(t, string(f.artifacts.Inputs[purpose+"/prompt.md"]),
+			"Put all gated edits of the feature in one sub-issue", "Do not chain gated sub-issues with `blocked_by`", "Put work that needs no gated path in its own sub-issues")
+	}
+}
+
+// hasGateRules checks that a prompt names each gated path and keeps the gate.
+func hasGateRules(t *testing.T, prompt string, rules ...string) {
+	t.Helper()
+	for _, p := range roles.DefaultHumanGatePaths {
+		rules = append(rules, "`"+p+"`")
+	}
+	for _, want := range append(rules, "merges only after Joe approves its exact head", "Never plan a way around the gate") {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("the instructions do not have %q", want)
+		}
 	}
 }
 

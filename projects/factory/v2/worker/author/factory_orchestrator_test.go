@@ -360,6 +360,7 @@ func TestStagePortfolio(t *testing.T) {
 			t.Errorf("the instructions do not have %q", want)
 		}
 	}
+	hasGateRules(t, prompt, "Keep the gated edits of an issue in one pull request", "Start gated issues whose areas do not overlap in parallel")
 	for _, no := range []string{"Not ready to plan", "A sub-issue"} {
 		if strings.Contains(prompt, no) {
 			t.Errorf("the instructions have %q", no)

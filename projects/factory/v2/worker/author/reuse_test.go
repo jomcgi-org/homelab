@@ -342,7 +342,7 @@ func TestFindingsReachTheAuthor(t *testing.T) {
 	if _, err := acts.StageAuthorInputs(context.Background(), stage); err != nil {
 		t.Fatal(err)
 	}
-	const want = "> - [high] a:race (a.go:12): Lost update\n>   Take the lock.\n>   Then write.\n> - [medium] x0 (b.go): "
+	const want = "> - [high] a:race (a.go:12): Lost update\n>   Take the lock.\n> \n>   Then write.\n> - [medium] x0 (b.go): "
 	if prompt := string(art.inputs["a2/prompt.md"]); !strings.Contains(prompt, want) || !strings.Contains(prompt, "> - [medium] x1 (b.go:1): ") {
 		t.Errorf("the prompt does not have %q:\n%s", want, prompt)
 	}

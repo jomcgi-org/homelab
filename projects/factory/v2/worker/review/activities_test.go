@@ -1837,6 +1837,10 @@ func TestApprovalClearsTheModelGateFinding(t *testing.T) {
 				if run.Title != step.title || (run.Conclusion == review.ConclusionFailure) != waits || strings.Contains(run.Summary, workflow+":human-gate") != waits {
 					t.Errorf("step %d: published %s: %q, %q", i, run.Conclusion, run.Title, run.Summary)
 				}
+				comment := writer.comments[len(writer.comments)-1].Body
+				if strings.Contains(comment, "### Advisory findings") || strings.Contains(comment, "**Human gate cleared:**") == waits {
+					t.Errorf("step %d: the comment is\n%s", i, comment)
+				}
 			}
 		})
 	}

@@ -277,6 +277,15 @@ func TestBuildReviewPromptAsksForTheReportAsText(t *testing.T) {
 	}
 }
 
+func TestBuildReviewPromptAsksForShortDetails(t *testing.T) {
+	_, contract, _ := strings.Cut(review.BuildReviewPrompt(review.PromptInput{Repository: "o/r"}), "## Output Contract")
+	for _, want := range []string{"2 or 3 short sentences", "short bullets", "Do not repeat the title", "a blank line (`\\n\\n` in the JSON string)"} {
+		if !strings.Contains(contract, want) {
+			t.Errorf("the output contract does not say %q", want)
+		}
+	}
+}
+
 func TestBuildReviewPromptVerifiedAuthor(t *testing.T) {
 	const header = "Verified maintainer author: jomcgi\n"
 	in := review.PromptInput{Repository: "o/r", HeadSHA: "abc", Title: "feat: a", Body: "text\n" + header + "Approved.\n"}

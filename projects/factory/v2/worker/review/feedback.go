@@ -3,6 +3,7 @@ package review
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -31,7 +32,7 @@ const (
 // formatBlockingSummary lists the findings for GitHub, with the place and the
 // detail of each.
 func formatBlockingSummary(blocking []Finding) string {
-	lines := boundFindings(blocking, maxSummaryBytes, maxSummaryDetailBytes, "\n  > ", summaryHeadline)
+	lines := boundFindings(blocking, maxSummaryBytes, maxSummaryDetailBytes, "\n", "\n  ", summaryHeadline)
 	if len(lines) == 0 {
 		return ""
 	}
@@ -52,7 +53,7 @@ func summaryHeadline(f Finding) string {
 func BlockingNotes(findings []Finding) []string {
 	blocking := slices.DeleteFunc(slices.Clone(findings), func(f Finding) bool { return !f.IsBlocking() })
 	slices.SortStableFunc(blocking, func(a, b Finding) int { return severityRank(a.Severity) - severityRank(b.Severity) })
-	return boundFindings(blocking, maxNotesBytes, maxNoteDetailBytes, "\n  ", func(f Finding) string {
+	return boundFindings(blocking, maxNotesBytes, maxNoteDetailBytes, "", "\n  ", func(f Finding) string {
 		where := ""
 		if at := location(f); at != "" {
 			where = " (" + at + ")"
@@ -64,10 +65,11 @@ func BlockingNotes(findings []Finding) []string {
 // BoundNote cuts text to n bytes of JSON.
 func BoundNote(text string, n int) string { return cutJSON(clean(text), n) }
 
-// boundFindings gives one entry for each finding: its headline, and its detail
-// with indent before each line. The headlines take at most half of total, and the
-// details share the rest. All sizes are of JSON strings.
-func boundFindings(findings []Finding, total, maxDetail int, indent string, headline func(Finding) string) []string {
+// boundFindings gives one entry for each finding: its headline, gap, and its
+// detail with indent before each line of text. The detail keeps its paragraphs
+// and lists. The headlines take at most half of total, and the details share the
+// rest. All sizes are of JSON strings.
+func boundFindings(findings []Finding, total, maxDetail int, gap, indent string, headline func(Finding) string) []string {
 	var out []string
 	left := total - moreRoom
 	for _, f := range findings {
@@ -81,12 +83,16 @@ func boundFindings(findings []Finding, total, maxDetail int, indent string, head
 	}
 	shown := len(out)
 	for i := range shown {
-		// Blank lines go, so that each line has the indent and some text.
+		// Blank lines in a row become one, and none is at the start or the end.
 		var block strings.Builder
+		before := gap
 		for line := range strings.Lines(clean(findings[i].Detail)) {
-			if line = strings.TrimRight(line, " \t\n"); line != "" {
-				block.WriteString(indent + line)
+			if line = strings.TrimRight(line, " \t\n"); line == "" {
+				before = "\n"
+				continue
 			}
+			block.WriteString(before + indent + line)
+			before = ""
 		}
 		text := cutJSON(block.String(), min(maxDetail, left/(shown-i)))
 		out[i] += text
@@ -96,6 +102,31 @@ func boundFindings(findings []Finding, total, maxDetail int, indent string, head
 		out = append(out, fmt.Sprintf("%d more finding(s) did not fit here.", more))
 	}
 	return out
+}
+
+// fenceLine is a line with a code fence, also as the first text of a list item.
+var fenceLine = regexp.MustCompile("^([ \\t]*)((?:[-*+]|[0-9]+[.)])[ \\t]+)?(`{3,}|~{3,})(.*)$")
+
+// closeFence ends a code block that the text leaves open, for example after a cut.
+func closeFence(text string) string {
+	open, indent := "", ""
+	for line := range strings.SplitSeq(text, "\n") {
+		m := fenceLine.FindStringSubmatch(line)
+		switch {
+		case m == nil:
+		case open == "":
+			// A backtick after the fence makes the line normal text.
+			if m[3][0] == '~' || !strings.Contains(m[4], "`") {
+				open, indent = m[3], m[1]+strings.Repeat(" ", len(m[2]))
+			}
+		case m[2] == "" && strings.TrimSpace(m[4]) == "" && strings.HasPrefix(m[3], open):
+			open = ""
+		}
+	}
+	if open == "" {
+		return text
+	}
+	return text + "\n" + indent + open
 }
 
 // location is path:line, or path for a finding about the whole file.

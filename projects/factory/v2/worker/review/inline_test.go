@@ -83,8 +83,8 @@ func TestAFindingInTheDiffGetsALineComment(t *testing.T) {
 		review.Finding{ID: "goal", Severity: "medium", Title: "Goal", Detail: "A detail of goal"}))
 
 	want := []review.LineComment{
-		{FindingID: "a.go:race", Path: "a.go", Line: 11, Side: "RIGHT", Body: "**[high]** Ask ＠someone\n\n`a.go:race`\n> Two writers. &lt;!-- x -->\n> See ＠someone."},
-		{FindingID: "a.go:first", Path: "a.go", Line: 10, Side: "RIGHT", Body: "**[low]** A title of a.go:first\n\n`a.go:first`\n> A detail of a.go:first"},
+		{FindingID: "a.go:race", Path: "a.go", Line: 11, Side: "RIGHT", Body: "**[high]** Ask ＠someone\n\nTwo writers. &lt;!-- x -->\n\nSee ＠someone.\n\n<sub>`a.go:race`</sub>"},
+		{FindingID: "a.go:first", Path: "a.go", Line: 10, Side: "RIGHT", Body: "**[low]** A title of a.go:first\n\nA detail of a.go:first\n\n<sub>`a.go:first`</sub>"},
 	}
 	if !slices.Equal(l.writer.last, want) {
 		t.Errorf("the line comments are\n%+v, want\n%+v", l.writer.last, want)
@@ -111,7 +111,7 @@ func TestAFindingWithoutALineCommentStaysInFull(t *testing.T) {
 			if check, _ := l.reviews(found(finding("a.go:race", "high", 11))); passes(check) || l.writer.calls != 1 {
 				t.Errorf("the check is %+v after %d calls", check, l.writer.calls)
 			}
-			wants(t, l.visible(), []string{"- [high] `a.go:race` `a.go:11`: A title of a.go:race\n  > A detail of a.go:race"}, []string{"line comment"})
+			wants(t, l.visible(), []string{"- [high] `a.go:race` `a.go:11`: A title of a.go:race\n\n  A detail of a.go:race"}, []string{"line comment"})
 		})
 	}
 

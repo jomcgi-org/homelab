@@ -69,27 +69,18 @@
     "humanApprovers": ["jomcgi"],
     "humanGateLabels": ["human", "needs-human", "hold"],
     "humanGatePaths": [],
-    "metricsAddr": ":9090",
     "modelVerifierUrl": "http://127.0.0.1:8085",
-    "namespace": "factory",
     "requiredChecks": ["pr-checks"],
     "reviewBrokerTokenFile": "/var/run/review-broker/token",
     "reviewBrokerUrl": "http://factory-review-broker.factory-review-broker.svc:8081",
     "reviewCheckName": "factory review",
-    "reviewFullCheckout": true,
-    "reviewQuotaPauseEnabled": true,
     "reviewShadowMode": false,
-    "role": "review-apply",
     "semgrepAppId": 0,
     "semgrepCheckName": "semgrep-cloud-platform/scan",
-    "taskQueue": "review-apply",
-    "temporalAddress": "temporal-server.factory.svc:7233",
-    "temporalServerName": "temporal-server.factory.svc",
     "temporalTlsCa": "/run/servicedns.podcert.ate.dev/trust-bundle.pem",
     "temporalTlsCert": "/run/podidentity.podcert.ate.dev/credential-bundle.pem",
     "temporalTlsKey": "/run/podidentity.podcert.ate.dev/credential-bundle.pem",
-    "trustedCommenters": ["jomcgi"],
-    "useBuildIdForVersioning": false
+    "trustedCommenters": ["jomcgi"]
   },
   "reviewBroker": {
     "githubReview": {
