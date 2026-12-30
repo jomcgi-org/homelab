@@ -108,6 +108,16 @@ def test_deploy_renders_zero_kagent_or_v1_runtime_resources() -> None:
             }
 
 
+def test_deploy_values_leave_the_bosun_agents_off() -> None:
+    # HOME-2825: the values follow the chart version that has these fields.
+    assert not [
+        d["metadata"]["name"]
+        for d in _render()
+        if d["metadata"]["name"].startswith(("bosun-requests", "bosun-operator"))
+        and d["metadata"].get("namespace") == "factory-discord"
+    ]
+
+
 def test_broker_runs_one_replica_with_substrate_issuer_and_kept_state() -> None:
     docs = _render()
     deploy = _one(docs, "Deployment", "factory-broker", "factory")

@@ -17,7 +17,10 @@ import (
 	"testing"
 	"time"
 
+	commonpb "go.temporal.io/api/common/v1"
+	querypb "go.temporal.io/api/query/v1"
 	"go.temporal.io/api/serviceerror"
+	updatepb "go.temporal.io/api/update/v1"
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/server/common/authorization"
 	"go.temporal.io/server/common/log"
@@ -62,6 +65,9 @@ func TestDefaultPolicyNamespaceIsolationUnit(t *testing.T) {
 		"spiffe://cluster.local/ns/factory/sa/factory-connector",
 		"spiffe://cluster.local/ns/default/sa/default",
 		"spiffe://cluster.local/ns/factory-r-homelab/sa/coder",
+		// Another account of the namespace of the Bosun bridge gets nothing.
+		"spiffe://cluster.local/ns/factory-discord/sa/default",
+		"spiffe://cluster.local/ns/factory/sa/factory-discord-bridge",
 	}
 
 	workflowMethods := []string{
@@ -168,6 +174,140 @@ func TestDefaultPolicyNamespaceIsolationUnit(t *testing.T) {
 	}
 }
 
+const (
+	bosunFlow   = "factory-orchestrator/homelab"
+	bosunStatus = "factory-orchestrator-status"
+	bosunSteer  = "factory-orchestrator-human-steer"
+)
+
+func bosunQuery(workflowID, queryType string) *workflowservice.QueryWorkflowRequest {
+	return &workflowservice.QueryWorkflowRequest{
+		Namespace: auth.NamespaceFactory,
+		Execution: &commonpb.WorkflowExecution{WorkflowId: workflowID},
+		Query:     &querypb.WorkflowQuery{QueryType: queryType},
+	}
+}
+
+func bosunUpdate(workflowID, name string) *workflowservice.UpdateWorkflowExecutionRequest {
+	return &workflowservice.UpdateWorkflowExecutionRequest{
+		Namespace:         auth.NamespaceFactory,
+		WorkflowExecution: &commonpb.WorkflowExecution{WorkflowId: workflowID},
+		Request:           &updatepb.Request{Input: &updatepb.Input{Name: name}},
+	}
+}
+
+func bosunPoll(workflowID string) *workflowservice.PollWorkflowExecutionUpdateRequest {
+	return &workflowservice.PollWorkflowExecutionUpdateRequest{
+		Namespace: auth.NamespaceFactory,
+		UpdateRef: &updatepb.UpdateRef{WorkflowExecution: &commonpb.WorkflowExecution{WorkflowId: workflowID}, UpdateId: "bosun-1"},
+	}
+}
+
+// The Bosun bridge serves Discord, so it can only read and steer the factory
+// orchestrator (HOME-2825).
+func TestBosunBridgeCallsOnlyTheFactoryOrchestrator(t *testing.T) {
+	const (
+		service = "/temporal.api.workflowservice.v1.WorkflowService/"
+		query   = service + "QueryWorkflow"
+		update  = service + "UpdateWorkflowExecution"
+		poll    = service + "PollWorkflowExecutionUpdate"
+		other   = "feature/homelab/HOME-1"
+	)
+	policy := auth.DefaultPolicy()
+	// The limit also holds if a policy names the bridge as an admin or in
+	// another namespace.
+	wide := auth.DefaultPolicy()
+	wide.SystemAdmins = []string{auth.SPIFFEBosunBridge}
+	wide.Namespaces[auth.NamespaceFactoryIntsec] = append(wide.Namespaces[auth.NamespaceFactoryIntsec], auth.SPIFFEBosunBridge)
+	ca := newTestPKI(t)
+
+	type call struct {
+		name      string
+		method    string
+		namespace string
+		request   any
+		allow     bool
+	}
+	calls := []call{
+		{"status", query, auth.NamespaceFactory, bosunQuery(bosunFlow, bosunStatus), true},
+		{"steer", update, auth.NamespaceFactory, bosunUpdate(bosunFlow, bosunSteer), true},
+		{"poll", poll, auth.NamespaceFactory, bosunPoll(bosunFlow), true},
+
+		{"query of another workflow", query, auth.NamespaceFactory, bosunQuery(other, bosunStatus), false},
+		{"query of another binding", query, auth.NamespaceFactory, bosunQuery(bosunFlow+"-2", bosunStatus), false},
+		{"another query", query, auth.NamespaceFactory, bosunQuery(bosunFlow, "__stack_trace"), false},
+		{"empty query", query, auth.NamespaceFactory, &workflowservice.QueryWorkflowRequest{}, false},
+		{"typed nil query", query, auth.NamespaceFactory, (*workflowservice.QueryWorkflowRequest)(nil), false},
+		{"query without a request", query, auth.NamespaceFactory, nil, false},
+		{"query with the request of an update", query, auth.NamespaceFactory, bosunUpdate(bosunFlow, bosunSteer), false},
+		{"update of another workflow", update, auth.NamespaceFactory, bosunUpdate(other, bosunSteer), false},
+		{"another update", update, auth.NamespaceFactory, bosunUpdate(bosunFlow, "stop"), false},
+		{"update with the name of the query", update, auth.NamespaceFactory, bosunUpdate(bosunFlow, bosunStatus), false},
+		{"empty update", update, auth.NamespaceFactory, &workflowservice.UpdateWorkflowExecutionRequest{}, false},
+		{"update without a request", update, auth.NamespaceFactory, nil, false},
+		{"poll of another workflow", poll, auth.NamespaceFactory, bosunPoll(other), false},
+		{"empty poll", poll, auth.NamespaceFactory, &workflowservice.PollWorkflowExecutionUpdateRequest{}, false},
+		{"poll without a request", poll, auth.NamespaceFactory, nil, false},
+		{"status in factory-intsec", query, auth.NamespaceFactoryIntsec, bosunQuery(bosunFlow, bosunStatus), false},
+		{"status without a namespace", query, "", bosunQuery(bosunFlow, bosunStatus), false},
+	}
+	for _, method := range []string{
+		"StartWorkflowExecution", "SignalWorkflowExecution", "SignalWithStartWorkflowExecution", "ExecuteMultiOperation",
+		"TerminateWorkflowExecution", "RequestCancelWorkflowExecution", "ResetWorkflowExecution", "DeleteWorkflowExecution",
+		"PollWorkflowTaskQueue", "PollActivityTaskQueue", "RespondWorkflowTaskCompleted", "RespondActivityTaskCompleted",
+		"DescribeWorkflowExecution", "GetWorkflowExecutionHistory", "ListWorkflowExecutions", "DescribeNamespace", "RegisterNamespace", "Unknown",
+	} {
+		// A request that is valid for another method opens nothing.
+		calls = append(calls, call{method, service + method, auth.NamespaceFactory, bosunUpdate(bosunFlow, bosunSteer), false})
+	}
+	calls = append(calls, call{
+		"signal of the orchestrator", service + "SignalWorkflowExecution", auth.NamespaceFactory,
+		&workflowservice.SignalWorkflowExecutionRequest{
+			Namespace: auth.NamespaceFactory, WorkflowExecution: &commonpb.WorkflowExecution{WorkflowId: bosunFlow}, SignalName: "factory-orchestrator-stop",
+		}, false,
+	})
+
+	for policyName, p := range map[string]auth.Policy{"default": policy, "wide": wide} {
+		cm, err := auth.NewClaimMapper(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		az, err := auth.NewAuthorizer(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		claims, err := cm.GetClaims(ca.authInfoForURI(t, auth.SPIFFEBosunBridge))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range calls {
+			t.Run(policyName+"/"+c.name, func(t *testing.T) {
+				res, err := az.Authorize(context.Background(), claims, &authorization.CallTarget{APIName: c.method, Namespace: c.namespace, Request: c.request})
+				want := authorization.DecisionDeny
+				if c.allow {
+					want = authorization.DecisionAllow
+				}
+				if err != nil || res.Decision != want {
+					t.Fatalf("decision = %v (%s), %v, want %v", res.Decision, res.Reason, err, want)
+				}
+			})
+		}
+	}
+
+	// A policy without the bridge gives it nothing.
+	none := auth.DefaultPolicy()
+	none.Namespaces[auth.NamespaceFactory] = []string{auth.SPIFFEAuthorRunner}
+	az, err := auth.NewAuthorizer(none)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := az.Authorize(context.Background(), &authorization.Claims{Subject: auth.SPIFFEBosunBridge},
+		&authorization.CallTarget{APIName: query, Namespace: auth.NamespaceFactory, Request: bosunQuery(bosunFlow, bosunStatus)})
+	if err != nil || res.Decision != authorization.DecisionDeny {
+		t.Fatalf("decision = %v, %v, want a denial", res.Decision, err)
+	}
+}
+
 func TestClaimMapperRejectsInvalidCertificates(t *testing.T) {
 	cm, err := auth.NewClaimMapper(auth.DefaultPolicy())
 	if err != nil {
@@ -229,6 +369,11 @@ type stubWorkflowServer struct {
 func (s *stubWorkflowServer) StartWorkflowExecution(_ context.Context, _ *workflowservice.StartWorkflowExecutionRequest) (*workflowservice.StartWorkflowExecutionResponse, error) {
 	s.executions.Add(1)
 	return &workflowservice.StartWorkflowExecutionResponse{RunId: "run-1"}, nil
+}
+
+func (s *stubWorkflowServer) QueryWorkflow(_ context.Context, _ *workflowservice.QueryWorkflowRequest) (*workflowservice.QueryWorkflowResponse, error) {
+	s.executions.Add(1)
+	return &workflowservice.QueryWorkflowResponse{}, nil
 }
 
 func (s *stubWorkflowServer) GetSystemInfo(_ context.Context, _ *workflowservice.GetSystemInfoRequest) (*workflowservice.GetSystemInfoResponse, error) {
@@ -328,7 +473,11 @@ func TestMTLSGRPCAuthorizationIntegration(t *testing.T) {
 	}
 
 	// 1. Every allowed factory SPIFFE ID succeeds on factory and gets PermissionDenied on factory-intsec.
+	// The Bosun bridge starts nothing (1b).
 	for _, id := range policy.Namespaces[auth.NamespaceFactory] {
+		if id == auth.SPIFFEBosunBridge {
+			continue
+		}
 		cert := ca.issueClientCert(t, []string{id})
 		client := dialWithClientCert(&cert)
 
@@ -348,6 +497,27 @@ func TestMTLSGRPCAuthorizationIntegration(t *testing.T) {
 		if wfSvc.executions.Load() != before {
 			t.Errorf("factory caller %s executed handler on factory-intsec despite PermissionDenied", id)
 		}
+	}
+
+	// 1b. The real interceptor gives the request to the Authorizer, so the Bosun
+	// bridge reaches the status query and nothing else.
+	bosunCert := ca.issueClientCert(t, []string{auth.SPIFFEBosunBridge})
+	bosun := dialWithClientCert(&bosunCert)
+	before := wfSvc.executions.Load()
+	if _, err := bosun.QueryWorkflow(context.Background(), bosunQuery(bosunFlow, bosunStatus)); err != nil {
+		t.Errorf("Bosun status query: %v", err)
+	}
+	if wfSvc.executions.Load() != before+1 {
+		t.Error("the Bosun status query did not reach the handler")
+	}
+	if _, err := bosun.QueryWorkflow(context.Background(), bosunQuery("feature/homelab/HOME-1", bosunStatus)); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("Bosun query of another workflow: %v, want PermissionDenied", err)
+	}
+	if err := callStart(bosun, auth.NamespaceFactory); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("Bosun start: %v, want PermissionDenied", err)
+	}
+	if wfSvc.executions.Load() != before+1 {
+		t.Error("a denied Bosun call reached the handler")
 	}
 
 	// 2. Every allowed factory-intsec SPIFFE ID succeeds on factory-intsec and gets PermissionDenied on factory.

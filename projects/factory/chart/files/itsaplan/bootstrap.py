@@ -718,11 +718,21 @@ TLA_ROLE = ("TLA check tickets", ("read", "create", "edit"))
 GRIMOIRE_AGENT = "grimoire-feedback"
 GRIMOIRE_ROLE = ("Grimoire feedback tickets", ("read", "create"))
 
+# Bosun's two identities in HOME (HOME-2825). bosun-requests files a feature
+# request for any person on Discord, and it never edits or comments.
+# bosun-operator serves only Joe's sessions, and may also edit and comment.
+BOSUN_REQUESTS_AGENT = "bosun-requests"
+BOSUN_REQUESTS_ROLE = ("Bosun feature requests", ("read", "create"))
+BOSUN_OPERATOR_AGENT = "bosun-operator"
+BOSUN_OPERATOR_ROLE = ("Bosun operator sessions", ("read", "create", "edit"))
+
 # Agents with one scoped grant in the bootstrap project, and their roles.
 HOME_SCOPED = {
     FIX_AGENT: FIX_ROLE,
     TLA_AGENT: TLA_ROLE,
     GRIMOIRE_AGENT: GRIMOIRE_ROLE,
+    BOSUN_REQUESTS_AGENT: BOSUN_REQUESTS_ROLE,
+    BOSUN_OPERATOR_AGENT: BOSUN_OPERATOR_ROLE,
 }
 
 
@@ -771,7 +781,7 @@ def ensure_agents(session, team_id, project_id):
         ensure_scoped_role(
             session, team_id, INTSEC_AGENTS["homelab-intsec"][0], ("read",)
         )
-    # A disabled triage or TLA job keeps its agent, so drop its role to read.
+    # A disabled caller in HOME keeps its agent, so drop its role to read.
     for scoped, (role_name, _) in HOME_SCOPED.items():
         if scoped in existing and not any(
             a["username"] == scoped for a in CONFIG["agents"]

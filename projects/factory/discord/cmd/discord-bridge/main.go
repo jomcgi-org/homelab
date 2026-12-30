@@ -473,6 +473,9 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 
 	notifyAuth, notifySubjects := notifyAuthenticator(log)
 	mux := http.NewServeMux()
+	if err := wireFactoryTools(ctx, log, mux, bridge, rest, archiveStore); err != nil {
+		return err
+	}
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	mux.Handle("POST /notify", discord.NotificationHandler(policy.NotificationChannels, notifyAuth, notifySubjects, rest))
 	mux.Handle("GET /sessions/{id}", bridge.SessionPlaces)

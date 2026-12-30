@@ -367,7 +367,10 @@ def test_each_pool_names_an_actor_template_that_the_provision_job_makes() -> Non
 def test_the_agent_pool_has_what_a_turn_needs() -> None:
     """The bridge refuses a turn on a pool without a model."""
     pools = _policy_pools(_render(use_deploy_values=True))
-    assert [name for name, pool in pools.items() if "model" in pool] == ["agent"]
+    assert [name for name, pool in pools.items() if "model" in pool] == [
+        "agent",
+        "operator",
+    ]
     agent = pools["agent"]
     assert agent["model"] == "claude-opus-5-5"
     assert agent["effort"] == "low"
@@ -422,11 +425,12 @@ def test_each_pool_gets_only_its_deployed_mcp_servers() -> None:
         name: pool["mcpServers"] for name, pool in pools.items() if "mcpServers" in pool
     } == {
         "homelab": ["personal-mcp"],
+        "operator": ["bosun-operator", "factory-observe"],
     }
     assert len(pools) == len(_EXPECTED_POOLS)
 
-    # The chart itself grants nothing: a deployment names each server.
-    assert not any("mcpServers" in pool for pool in _policy_pools(_render()).values())
+    defaults = _policy_pools(_render())
+    assert [k for k, v in defaults.items() if "mcpServers" in v] == ["operator"]
 
 
 _NO_PAGE_TOOLS = "pools.agent.mcpServers=null"
@@ -2305,3 +2309,44 @@ def test_wrong_values_of_the_artifact_service_fail_the_render() -> None:
         res = _helm("--values", str(_DEPLOY_VALUES), *args)
         assert res.returncode != 0, sets
         assert message in res.stderr
+
+
+def test_request_and_operator_tools_have_separate_credentials() -> None:
+    _, off = _bridge(_render())
+    assert "REQUESTS_ITSAPLAN_KEY_FILE" not in off
+    assert "OPERATOR_MCP_AUDIENCE" not in off
+    assert "TEMPORAL_ADDRESS" not in off
+    docs = _render(
+        "bridge.requests.enabled=true",
+        "bridge.operatorTools.enabled=true",
+        "bridge.policy.operator.session=true",
+        use_deploy_values=True,
+    )
+    pool = _policy_pools(docs)["operator"]
+    assert pool["actorTemplate"] == "bosun-operator-r4"
+    assert pool["model"] == "claude-opus-5-6" and pool["effort"] == "medium"
+    pod, env = _bridge(docs)
+    assert env["OPERATOR_MCP_AUDIENCE"] == "bosun-operator-mcp"
+    assert env["REQUESTS_LABEL"] == "bosun-fr"
+    assert env["FACTORY_ORCHESTRATOR_WORKFLOW_ID"] == "factory-orchestrator/homelab"
+    assert env["TEMPORAL_ADDRESS"] == "temporal-server.factory.svc:7233"
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    for role in ("requests", "operator"):
+        name = f"bosun-{role}"
+        assert volumes[name]["secret"]["secretName"] == f"{name}-itsaplan"
+        assert env[f"{role.upper()}_ITSAPLAN_KEY_FILE"] == f"/run/{name}/apiKey"
+    assert "podidentity.podcert.ate.dev/identity" in str(volumes["podidentity"])
+    assert "servicedns.podcert.ate.dev/identity" in str(volumes["substrate-servicedns"])
+    spec = _one(
+        docs, "CiliumNetworkPolicy", "discord-bridge", namespace="factory-discord"
+    )["spec"]
+    ingress = next(r for r in spec["ingress"] if "atenet-egress" in str(r))
+    assert ingress["toPorts"][0]["rules"]["http"] == [
+        {"method": "POST", "path": "^/operator/mcp$"}
+    ]
+    for target, port in [
+        ("factory-itsaplan", "3000"),
+        ("temporal-server", "7233"),
+        ("ate-idp-server", "8443"),
+    ]:
+        assert any(target in str(r) and port in str(r) for r in spec["egress"])

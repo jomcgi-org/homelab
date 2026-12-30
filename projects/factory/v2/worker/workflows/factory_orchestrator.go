@@ -136,6 +136,11 @@ type FactoryOrchestratorInput struct {
 	PerfAsk      *author.PerfBudgetAsk   `json:"perf_ask,omitempty"` // for the next turn
 	Metrics      author.PortfolioMetrics `json:"metrics,omitzero"`
 	Resident     *ResidentActor          `json:"resident,omitempty"` // the orchestrator, parked between turns
+
+	// FRAdmittedCount is how many feature requests the factory admitted in the UTC
+	// day FRAdmittedDay.
+	FRAdmittedDay   string `json:"fr_admitted_day,omitempty"`
+	FRAdmittedCount int    `json:"fr_admitted_count,omitempty"`
 }
 
 // FactoryOrchestratorStatus answers the factory-orchestrator-status query.
@@ -511,6 +516,7 @@ func (f *factoryRun) portfolioInput(turnID string) author.PortfolioInput {
 	in := author.PortfolioInput{
 		TurnID: turnID, Binding: s.Binding, Project: s.Project, Repository: s.Repository, BaseRef: s.BaseRef, MaxActive: s.MaxActive,
 		Active: s.Active, Outcomes: author.SummarizeOutcomes(s.Days, workflow.Now(f.ctx)), PerfAsk: s.PerfAsk, Notes: s.Notes,
+		AdmittedToday: f.admittedToday(),
 	}
 	for _, a := range s.Attempts {
 		in.Watch = append(in.Watch, a.IssueKey)
@@ -547,7 +553,8 @@ func (f *factoryRun) wake() error {
 	defer f.askAboutOldEscalations()
 
 	open := slices.ContainsFunc(s.Escalations, func(e FactoryEscalation) bool { return !e.Asked })
-	if s.Metrics.Ready == 0 && !open && !s.Steered && s.PerfAsk == nil {
+	requests := s.Metrics.PendingRequests > 0 && f.triagesRequests()
+	if s.Metrics.Ready == 0 && !open && !s.Steered && s.PerfAsk == nil && !requests {
 		s.LastDecision = "Nothing to decide."
 		return nil
 	}
@@ -727,6 +734,8 @@ func (f *factoryRun) applyIntents(ref author.FactoryTurnRef, turn author.ReadFac
 			err = f.cancelRun(in)
 		case author.IntentRequestHumanChoice:
 			err = f.ask(ref, in)
+		case author.IntentTriageFeatureRequest:
+			err = f.triage(ref, in)
 		}
 		if err == nil {
 			applied++
@@ -868,6 +877,42 @@ func (f *factoryRun) ask(ref author.FactoryTurnRef, in author.FactoryIntentSumma
 	return f.do(f.apply.RequestPortfolioChoice, author.RequestPortfolioChoiceInput{
 		Turn: &ref, Index: in.Index, Project: f.state.Project, IssueKey: in.IssueKey, RequestKey: f.request(in.IssueKey),
 	}, nil)
+}
+
+// triagesRequests keeps the commands of a history from before HOME-2825. The apply
+// worker can roll out first, so a history of the old code can have a snapshot with
+// requests.
+func (f *factoryRun) triagesRequests() bool {
+	return workflow.GetVersion(f.ctx, "factory-orchestrator-bosun-fr-v1", workflow.DefaultVersion, 1) >= 1
+}
+
+func (f *factoryRun) today() string { return workflow.Now(f.ctx).UTC().Format(time.DateOnly) }
+
+func (f *factoryRun) admittedToday() int {
+	if f.state.FRAdmittedDay != f.today() {
+		return 0
+	}
+	return f.state.FRAdmittedCount
+}
+
+// triage applies the decision on a feature request. An admitted request is normal
+// work in Todo, so the next wake checks it against the gates of a start.
+func (f *factoryRun) triage(ref author.FactoryTurnRef, in author.FactoryIntentSummary) error {
+	if !f.triagesRequests() {
+		return errors.New("this run cannot triage feature requests yet")
+	}
+	s := &f.state
+	var res author.TriageFeatureRequestResult
+	if err := f.do(f.apply.TriageFeatureRequest, author.TriageFeatureRequestInput{
+		Turn: ref, Index: in.Index, Project: s.Project, IssueKey: in.IssueKey, RequestKey: f.request(in.IssueKey), AdmittedToday: f.admittedToday(),
+	}, &res); err != nil {
+		return err
+	}
+	if res.Admitted {
+		s.FRAdmittedDay, s.FRAdmittedCount = f.today(), f.admittedToday()+1
+		s.Due = true
+	}
+	return nil
 }
 
 // --- The outcome of a delivery run. ------------------------------------------

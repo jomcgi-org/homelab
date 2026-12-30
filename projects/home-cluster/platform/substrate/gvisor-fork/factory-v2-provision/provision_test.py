@@ -1408,3 +1408,11 @@ def test_delete_retired_template_retries_aborted_and_accepts_not_found(
         mod.delete_retired_template(
             "factory-r-homelab", "coder-v2-r7", limit=30.0, poll=0.0
         )
+
+
+def test_bosun_operator_uses_factory_claude_seed() -> None:
+    template = yaml.safe_load((_HERE / "bosun-operator.yaml").read_text())
+    factory = yaml.safe_load((_HERE / "factory-orchestrator-v2.yaml").read_text())
+    assert template["metadata"]["name"] == "bosun-operator-r4"
+    assert template["containers"][0]["image"] == factory["containers"][0]["image"]
+    assert template["containers"][0]["env"] == factory["containers"][0]["env"]

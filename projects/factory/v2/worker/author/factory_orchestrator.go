@@ -215,6 +215,8 @@ func parseFactoryIntents(text string) (summary string, intents []any, err error)
 			intent = &cancelWorkItemIntent{}
 		case IntentRequestHumanChoice:
 			intent = &portfolioChoiceIntent{}
+		case IntentTriageFeatureRequest:
+			intent = &featureRequestIntent{}
 		default:
 			return "", nil, fmt.Errorf("intent %d: the factory orchestrator cannot use %q", i, CutText(head.Kind, 64))
 		}
@@ -232,9 +234,11 @@ func parseFactoryIntents(text string) (summary string, intents []any, err error)
 			key = in.IssueKey
 		case *cancelWorkItemIntent:
 			key = in.IssueKey
+		case *featureRequestIntent:
+			key = in.IssueKey
 		}
 		if key != "" && used[key] {
-			return "", nil, fmt.Errorf("%s has two intents that start it, cancel it or ask about it", key)
+			return "", nil, fmt.Errorf("%s has two intents that start it, cancel it, triage it or ask about it", key)
 		}
 		used[key] = true
 		intents = append(intents, intent)
@@ -253,6 +257,8 @@ type FactoryIntentSummary struct {
 	Areas       []string `json:"areas,omitempty"`
 	AmountUnits uint64   `json:"amount_units,omitempty"`
 	Mode        string   `json:"mode,omitempty"`
+	Decision    string   `json:"decision,omitempty"` // of a feature request
+	Priority    string   `json:"priority,omitempty"`
 	Reason      string   `json:"reason,omitempty"`
 }
 
@@ -281,6 +287,9 @@ func (a *AuthorApplyActivities) ReadFactoryIntents(ctx context.Context, ref Fact
 			s.Kind, s.IssueKey, s.Mode, s.Reason = in.Kind, in.IssueKey, in.Mode, in.Reason
 		case *portfolioChoiceIntent:
 			s.Kind, s.IssueKey, s.Reason = in.Kind, in.IssueKey, in.Question
+		case *featureRequestIntent:
+			// The specification and the question stay in the committed result.
+			s.Kind, s.IssueKey, s.Decision, s.Areas, s.Priority, s.Reason = in.Kind, in.IssueKey, in.Decision, in.Areas, in.Priority, in.Reason
 		}
 		s.Reason = CutText(oneLine(s.Reason), 300)
 		out.Intents = append(out.Intents, s)
@@ -389,6 +398,9 @@ type PortfolioInput struct {
 	Outcomes    OutcomeSummary        `json:"outcomes"`
 	PerfAsk     *PerfBudgetAsk        `json:"perf_ask,omitempty"`
 	Notes       string                `json:"notes,omitempty"`
+	// AdmittedToday counts the feature requests that the factory admitted in this
+	// UTC day.
+	AdmittedToday int `json:"admitted_today,omitempty"`
 }
 
 // PerfBudgetAsk is an open ask of the perf orchestrator for units of the pool.
@@ -411,6 +423,8 @@ type PortfolioMetrics struct {
 	QuotaPercent  int    `json:"quota_percent"` // the highest window of the providers
 	Peers         int    `json:"peers"`
 	PeersLive     bool   `json:"peers_live"` // false: only the open runs show busy areas
+	// PendingRequests counts the feature requests that wait for their triage.
+	PendingRequests int `json:"pending_requests,omitempty"`
 }
 
 // PortfolioState is the compact result of a snapshot.
@@ -459,16 +473,20 @@ type portfolio struct {
 	Escalations []PortfolioEscalation    `json:"escalations"`
 	Outcomes    OutcomeSummary           `json:"outcomes"`
 
+	FeatureRequests []portfolioIssue `json:"feature_requests,omitempty"`
+
 	state PortfolioState
 }
 
-// board is the tracker's view of the work that the factory can touch. Backlog
-// is not in it (VAL-1).
+// board is the tracker's view of the work that the factory can touch. From
+// Backlog it has only the feature requests that wait for their triage, and find
+// does not return them (VAL-1).
 type board struct {
-	tracker FeatureTracker
-	project *TrackerProject
-	todo    []TrackerIssue
-	started []TrackerIssue
+	tracker  FeatureTracker
+	project  *TrackerProject
+	todo     []TrackerIssue
+	started  []TrackerIssue
+	requests []TrackerIssue // the oldest first
 }
 
 func (a *AuthorApplyActivities) board(ctx context.Context, projectKey string) (*board, error) {
@@ -486,6 +504,11 @@ func (a *AuthorApplyActivities) board(ctx context.Context, projectKey string) (*
 		case "unstarted":
 		case "started":
 			into = &b.started
+		case "backlog":
+			if b.project.labelID(labelFeatureRequest) == 0 {
+				continue // no request can exist
+			}
+			into = &b.requests
 		default:
 			continue
 		}
@@ -498,6 +521,8 @@ func (a *AuthorApplyActivities) board(ctx context.Context, projectKey string) (*
 	byPriority := func(x, y TrackerIssue) int { return priorityRank(x.Priority) - priorityRank(y.Priority) }
 	slices.SortStableFunc(b.todo, byPriority)
 	slices.SortStableFunc(b.started, byPriority)
+	b.requests = slices.DeleteFunc(b.requests, func(i TrackerIssue) bool { return !b.project.isRequest(&i) })
+	slices.SortFunc(b.requests, func(x, y TrackerIssue) int { return cmp.Compare(x.ID, y.ID) })
 	return b, nil
 }
 
@@ -712,6 +737,9 @@ func (a *AuthorApplyActivities) portfolio(ctx context.Context, in PortfolioInput
 		}
 		p.Candidates = append(p.Candidates, b.entry(issue, wait))
 	}
+	if p.FeatureRequests, m.PendingRequests, err = b.pendingRequests(ctx); err != nil {
+		return nil, err
+	}
 
 	for _, run := range p.Active {
 		if run.Kind != OutcomeFeature {
@@ -776,7 +804,8 @@ const factoryIntentHelp = "- `{\"kind\": \"start_feature\", \"issue_key\": \"HOM
 	"  Only for an issue under Open Runs that no person owns. `hard_stop` ends the run and returns its unspent budget, and then only an operator can start the issue again. " +
 	"`abort_turn` ends only the current turn of the orchestrator of a feature.\n" +
 	"- `{\"kind\": \"request_human_choice\", \"issue_key\": \"HOME-N\", \"question\": \"...\", \"options\": [{\"label\": \"...\", \"detail\": \"...\", \"recommended\": true}, {\"label\": \"...\", \"detail\": \"...\"}]}`\n" +
-	"  2 to 4 options, one of them recommended.\n"
+	"  2 to 4 options, one of them recommended.\n" +
+	requestIntentHelp
 
 // StagePortfolio writes the snapshot, the base bundle and the instructions of a
 // turn of the factory orchestrator.
@@ -866,6 +895,7 @@ func (a *AuthorApplyActivities) portfolioText(in PortfolioInput, p *portfolio) s
 			b.WriteString(quoted(i.Description) + "\n")
 		}
 	}
+	b.WriteString(requestSection(p.FeatureRequests, in.AdmittedToday))
 	section("Held Issues", len(p.Held))
 	for _, i := range p.Held {
 		line(i)
@@ -997,6 +1027,11 @@ func (a *AuthorApplyActivities) StartPortfolioIssue(ctx context.Context, in Star
 		return none, refuse(RefusedIntent, "%s has no area: name the areas that it changes", in.IssueKey)
 	case len(blocked) > 0:
 		return none, refuse(RefusedForNow, "%s waits for %s", in.IssueKey, strings.Join(blocked, ", "))
+	}
+	if why, err := b.requestStartBlocked(ctx, issue, in.Areas); err != nil {
+		return none, err
+	} else if why != "" {
+		return none, refuse(RefusedIntent, "%s is a feature request and cannot start without Joe, because of %s", in.IssueKey, why)
 	}
 	res := StartPortfolioIssueResult{Run: PortfolioRun{IssueKey: in.IssueKey, IssueID: issue.ID, Kind: OutcomePR, Areas: areas}}
 	other := a.WorkItems.WorkItemRunning

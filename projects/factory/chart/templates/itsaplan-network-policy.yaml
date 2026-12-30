@@ -46,6 +46,17 @@ spec:
             k8s:io.kubernetes.pod.namespace: {{ .Values.grimoireFeedback.namespace }}
             io.cilium.k8s.policy.serviceaccount: {{ .Values.grimoireFeedback.serviceAccount }}
         {{- end }}
+        {{- $bosun := list }}
+        {{- range list .Values.bosunRequests .Values.bosunOperator }}
+        {{- if .enabled }}
+        {{- $bosun = append $bosun (dict "k8s:io.kubernetes.pod.namespace" .namespace "io.cilium.k8s.policy.serviceaccount" .serviceAccount) }}
+        {{- end }}
+        {{- end }}
+        {{- range uniq $bosun }}
+        # The Discord bridge files requests and serves Joe's sessions (HOME-2825).
+        - matchLabels:
+            {{- toYaml . | nindent 12 }}
+        {{- end }}
         {{- if include "factory.trackerReader" . }}
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}

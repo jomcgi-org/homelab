@@ -152,6 +152,14 @@ func (h *PeersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusForbidden, rpcInvalidRequest, "the token names no place of this service")
 		return
 	}
+	serveBridgeMCP(w, r, "bosun-peers", peerInstructions, PeerTools, func(params json.RawMessage) any { return h.call(r.Context(), id, place, params) })
+}
+
+// Both endpoints use the same stateless transport after authenticating their caller.
+func serveBridgeMCP(w http.ResponseWriter, r *http.Request, name, instructions string, tools []artifacts.Tool, call func(json.RawMessage) any) {
+	refuse := func(status, code int, message string) {
+		writePeer(w, status, peerResponse{Error: &peerRPCError{code, message}})
+	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxPeerBody+1))
 	if err != nil || len(body) > maxPeerBody {
 		refuse(http.StatusRequestEntityTooLarge, rpcInvalidRequest, "request too large")
@@ -190,15 +198,15 @@ func (h *PeersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		resp.Result = map[string]any{
 			"protocolVersion": version,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]string{"name": "bosun-peers", "version": "1"},
-			"instructions":    peerInstructions,
+			"serverInfo":      map[string]string{"name": name, "version": "1"},
+			"instructions":    instructions,
 		}
 	case "ping":
 		resp.Result = map[string]any{}
 	case "tools/list":
-		resp.Result = map[string]any{"tools": PeerTools}
+		resp.Result = map[string]any{"tools": tools}
 	case "tools/call":
-		resp.Result = h.call(r.Context(), id, place, req.Params)
+		resp.Result = call(req.Params)
 	default:
 		resp.Error = &peerRPCError{rpcMethodNotFound, "Method not found: " + req.Method}
 	}

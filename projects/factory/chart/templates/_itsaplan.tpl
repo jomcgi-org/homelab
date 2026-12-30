@@ -47,6 +47,9 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- if eq (lower .username) "grimoire-feedback" -}}
 {{- fail "grimoire-feedback is reserved for Grimoire's feedback filing" -}}
 {{- end -}}
+{{- if has (lower .username) (list "bosun-requests" "bosun-operator") -}}
+{{- fail (printf "%s is reserved for the Discord bridge of Bosun" .username) -}}
+{{- end -}}
 {{- if eq (lower .username) "factory-reviewer" -}}
 {{- fail "factory-reviewer is reserved for the chart's read-only reviewer identity" -}}
 {{- end -}}
@@ -78,6 +81,17 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- if .Values.grimoireFeedback.enabled -}}
 {{- $g := .Values.grimoireFeedback -}}
 {{- $agents = append $agents (dict "username" "grimoire-feedback" "name" "Grimoire feedback" "labels" (list "feedback") "copyTo" (dict "namespace" $g.namespace "name" $g.secret)) -}}
+{{- end -}}
+{{- /* HOME only: read and create, and also edit for the operator (bootstrap.py, HOME_SCOPED). */ -}}
+{{- with .Values.bosunRequests -}}
+{{- if .enabled -}}
+{{- $agents = append $agents (dict "username" "bosun-requests" "name" "Bosun feature requests" "labels" (list .label) "copyTo" (dict "namespace" .namespace "name" .secret)) -}}
+{{- end -}}
+{{- end -}}
+{{- with .Values.bosunOperator -}}
+{{- if .enabled -}}
+{{- $agents = append $agents (dict "username" "bosun-operator" "name" "Bosun operator sessions" "copyTo" (dict "namespace" .namespace "name" .secret)) -}}
+{{- end -}}
 {{- end -}}
 {{- toJson $agents -}}
 {{- end -}}

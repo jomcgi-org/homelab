@@ -296,8 +296,8 @@ spec:
             sizeLimit: 64Mi
 {{- if .Values.networkPolicy.cilium }}
 ---
-# In: only factory-github-receiver, factory-v2-worker, and t3-ate-bridge on
-# gRPC 7233. Prometheus scrapes 9090 via CiliumClusterwideNetworkPolicy
+# In: only factory-github-receiver, factory-v2-worker, t3-ate-bridge, and with
+# networkPolicy.bosunBridge.enabled factory-discord-bridge on gRPC 7233. Prometheus scrapes 9090 via CiliumClusterwideNetworkPolicy
 # prometheus-scrape-temporal-server.
 # Out: temporal-db PostgreSQL (5432) only; cluster-wide baseline default-deny
 # provides CoreDNS egress on port 53.
@@ -325,6 +325,13 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.networkPolicy.t3AteBridge.namespace }}
             {{- toYaml .Values.networkPolicy.t3AteBridge.matchLabels | nindent 12 }}
+        {{- with .Values.networkPolicy.bosunBridge }}
+        {{- if .enabled }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .namespace }}
+            {{- toYaml .matchLabels | nindent 12 }}
+        {{- end }}
+        {{- end }}
       toPorts:
         - ports:
             - port: {{ $t.port | quote }}

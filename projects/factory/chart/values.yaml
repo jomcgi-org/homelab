@@ -22,8 +22,12 @@ networkPolicy:
     namespace: t3-ate
     matchLabels:
       app.kubernetes.io/name: t3-ate-bridge
+  # The Discord bridge of Bosun. enabled opens only the Temporal frontend to it.
   bosunBridge:
+    enabled: false
     namespace: factory-discord
+    matchLabels:
+      app.kubernetes.io/name: factory-discord-bridge
   otlp:
     endpoints: []
     port: 4317
@@ -281,6 +285,22 @@ grimoireFeedback:
   namespace: grimoire
   secret: grimoire-feedback-itsaplan
   serviceAccount: grimoire-api
+
+# The two itsaplan agents of the Discord bridge (HOME-2825). bosun-requests files
+# a feature request for any person, and bosun-operator serves Joe's sessions.
+bosunRequests:
+  enabled: false
+  namespace: factory-discord
+  serviceAccount: factory-discord-bridge
+  secret: bosun-requests-itsaplan
+  # FactoryOrchestratorWorkflow triages Backlog issues with this label.
+  label: bosun-fr
+
+bosunOperator:
+  enabled: false
+  namespace: factory-discord
+  serviceAccount: factory-discord-bridge
+  secret: bosun-operator-itsaplan
 
 homelabGitToken:
   enabled: false

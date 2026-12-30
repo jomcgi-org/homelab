@@ -60,6 +60,7 @@ type Issue struct {
 	Assignee    string
 	Blockers    []int64
 	Comments    []string
+	Archived    bool
 }
 
 // Key is the identifier of the issue.
@@ -91,7 +92,7 @@ func NewTracker(t testing.TB, feature Issue) *Tracker {
 	mux.HandleFunc("POST /projects/HOME/labels", tr.createLabel)
 	mux.HandleFunc("PUT /projects/HOME/factory-human-gates/{key}", tr.createIssue)
 	mux.HandleFunc("GET /issues/{id}", tr.issue)
-	mux.HandleFunc("GET /issues/{id}/feed", func(w http.ResponseWriter, _ *http.Request) { reply(w, 200, obj{"items": []obj{}}) })
+	mux.HandleFunc("GET /issues/{id}/feed", tr.feed)
 	mux.HandleFunc("PATCH /issues/{id}", tr.patch)
 	mux.HandleFunc("PUT /issues/{id}/factory-comments/{key}", tr.comment)
 	mux.HandleFunc("POST /issues/{id}/links", tr.link)
@@ -188,7 +189,7 @@ func (tr *Tracker) project(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (tr *Tracker) ref(i *Issue) obj {
-	return obj{"id": i.ID, "identifier": i.Key(), "title": i.Title, "columnId": i.Column, "archived": false}
+	return obj{"id": i.ID, "identifier": i.Key(), "title": i.Title, "columnId": i.Column, "archived": i.Archived}
 }
 
 // row is an issue in a list, which has no links and no sub-issues.
@@ -267,6 +268,30 @@ func (tr *Tracker) issue(w http.ResponseWriter, r *http.Request) {
 	}
 	out["subtasks"], out["links"] = subtasks, links
 	reply(w, 200, out)
+}
+
+// feed has the comments of an issue, the newest first.
+func (tr *Tracker) feed(w http.ResponseWriter, r *http.Request) {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	issue := tr.find(w, r)
+	if issue == nil {
+		return
+	}
+	items := []obj{}
+	for _, body := range slices.Backward(issue.Comments) {
+		items = append(items, obj{"body": body, "author": obj{"name": "factory-coordinator"}})
+	}
+	reply(w, 200, obj{"items": items})
+}
+
+// AddLabel adds a label to the project.
+func (tr *Tracker) AddLabel(name string) int64 {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	id := int64(20 + len(tr.labels))
+	tr.labels[id] = name
+	return id
 }
 
 func (tr *Tracker) createLabel(w http.ResponseWriter, r *http.Request) {
@@ -351,6 +376,9 @@ func (tr *Tracker) patch(w http.ResponseWriter, r *http.Request) {
 			_ = json.Unmarshal(raw, &issue.Description)
 		case "columnId":
 			_ = json.Unmarshal(raw, &issue.Column)
+		case "priority":
+			issue.Priority = ""
+			_ = json.Unmarshal(raw, &issue.Priority)
 		case "labelIds":
 			issue.Labels = nil
 			_ = json.Unmarshal(raw, &issue.Labels)

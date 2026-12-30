@@ -71,6 +71,9 @@ func Migrate(ctx context.Context, db *sql.DB, reader, sqlGroup string, joe JoeRe
 	if _, err := db.ExecContext(ctx, Schema); err != nil {
 		return fmt.Errorf("archive schema: %w", err)
 	}
+	if _, err := db.ExecContext(ctx, FeatureRequestSchema); err != nil {
+		return fmt.Errorf("archive feature request schema: %w", err)
+	}
 	if _, err := db.ExecContext(ctx, ProposalSchema); err != nil {
 		return fmt.Errorf("archive proposal schema: %w", err)
 	}
@@ -346,6 +349,9 @@ func (s *Store) Purge(ctx context.Context, guildID string) (int64, error) {
 		return 0, err
 	}
 	if _, err := s.DB.ExecContext(ctx, `DELETE FROM discord_turn_usage WHERE guild_id = $1`, guildID); err != nil {
+		return 0, err
+	}
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM discord_feature_request WHERE guild_id=$1`, guildID); err != nil {
 		return 0, err
 	}
 	if _, err := s.DB.ExecContext(ctx, `DELETE FROM discord_reminder WHERE guild_id = $1::bigint`, guildID); err != nil {

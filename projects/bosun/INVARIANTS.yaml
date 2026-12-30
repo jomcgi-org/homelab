@@ -127,7 +127,7 @@ invariants:
   test: //projects/factory/discord:discord_test
   state: live
 - id: HOME-2683-1
-  statement: Only a default turn that has a place gets an MCP server in its command, with the tools of that server allowed by name. The server entry and its tools come from a fixed map, never from Discord text.
+  statement: Only an operator turn or a default turn that has a place gets an MCP server in its command, with the tools of that server allowed by name. The server entry and its tools come from a fixed map, never from Discord text.
   mechanism:
   - projects/factory/discord/cmd/discord-bridge/operator.go
   - projects/factory/discord/direct_ate_turn.go
@@ -267,5 +267,20 @@ invariants:
   - projects/factory/discord/fetch/sanitize.go
   - projects/factory/discord/note_tools.go
   - projects/factory/discord/openrouter_tools.go
+  test: //projects/factory/discord:discord_test
+  state: live
+- id: HOME-2825-1
+  statement: Only ordinary OpenRouter turns can file requests. The bridge binds the Discord IDs and status scope to the turn. Follow-ups go only to the original conversation, suppress mentions and include only the issue key, status and a marked factory-coordinator summary.
+  mechanism:
+  - projects/factory/discord/feature_requests.go
+  - projects/factory/discord/feature_requests_followups.go
+  - projects/factory/discord/itsaplan.go
+  test: //projects/factory/discord:discord_test
+  state: live
+- id: HOME-2825-2
+  statement: Only the operator runner in factory-discord-operator gets the factory MCP servers. The bridge requires that atespace and the bosun-operator-mcp audience before it serves any operator tool.
+  mechanism:
+  - projects/factory/discord/mcp_servers.go
+  - projects/factory/discord/operator_mcp.go
   test: //projects/factory/discord:discord_test
   state: live
