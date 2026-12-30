@@ -12,7 +12,7 @@ Single-metric optimization loops (the Karpathy `autoresearch` pattern) hill-clim
 On infrastructure code, a single performance metric carries a hazard: an agent can beat the benchmark while breaking concurrency, auth, or protocol invariants on edge cases.
 
 Verification-guided optimization (the AWS Doppio pattern) removes that trade-off by putting a binary correctness oracle in front of the performance ratchet.
-This repository already maintains both sides of that oracle: TLA+ specs (`projects/session-mesh/specs/`, `projects/factory/v2/worker/specs/`), `INVARIANTS.yaml`, shared conformance suites, and isolated benchmark harnesses.
+This repository already maintains both sides of that oracle: TLA+ specs (`projects/factory/v2/worker/specs/`, and [`specs/`](https://github.com/jomcgi-org/ate-mesh/tree/main/specs) of `ate-mesh`), `INVARIANTS.yaml`, shared conformance suites, and isolated benchmark harnesses.
 
 This RFC defines `ExperimentWorkflow`, a Temporal and `ate-mesh` loop that coordinates parallel untrusted explorers under a parent orchestrator, grades every candidate through an isolated two-stage oracle, and hands only verified winning branches to `PRReviewWorkflow`.
 
@@ -23,7 +23,7 @@ This RFC defines `ExperimentWorkflow`, a Temporal and `ate-mesh` loop that coord
 - Route failure escalations and breakthroughs to a parent orchestrator that can softly steer siblings or emit `cancel_work_item` to stop obsolete explorers and reclaim budget (`VAL-7`).
 - Cap total experiment spend in `broker-meter` under `tenant=homelab/factory-pool/exp=<HOME-N>` (`VAL-3`).
 - Isolate the evaluator from the proposer so an explorer can never edit benchmarks, specs, or conformance fixtures, and never grades its own patch.
-- Pilot on `projects/session-mesh/envoy-module` (`libmesh_envoy.so`), where both the correctness oracle and latency benchmarks exist today.
+- Pilot on the Rust Envoy module of `ate-mesh` (`libmesh_envoy.so`), where both the correctness oracle and latency benchmarks exist today.
 
 ### Non-goals
 
@@ -221,18 +221,22 @@ Each trial appends one JSON line:
 - **Operator command:** `worker experiment start|status|stop` is part of the worker binary ([`experimentctl.go`](../projects/factory/v2/worker/experimentctl.go)), so it runs in a worker pod with the certificate and the configuration of that pod. `start` checks the contract first and refuses while another experiment runs.
 - On exit, `ExperimentWorkflow` stops remaining explorers, calls `broker-meter` `Reclaim` for unspent funds, and opens one PR from `best_sha` (if `best_sha != baseline_sha`) with the `experiment_log.jsonl` summary (at most 32 KiB) attached to the PR body for `PRReviewWorkflow` (`OPT-6`).
 
-## 7. First pilot: `projects/session-mesh/envoy-module`
+## 7. First pilot: the Envoy module
 
-The Rust Envoy dynamic module (`libmesh_envoy.so`) is the first pilot target because both gates already exist in this repository:
+The module and its gates moved to [`jomcgi-org/ate-mesh`](https://github.com/jomcgi-org/ate-mesh/tree/main/envoy-module) on 2026-12-30.
+The pilot is finished, and its contract is no longer in this repository.
+The links in this section go to the last commit that had the files.
+
+The Rust Envoy dynamic module (`libmesh_envoy.so`) was the first pilot target because both gates existed in this repository:
 
 | Part | Existing repository asset | Role in pilot |
 | --- | --- | --- |
 | Editable surface | `projects/session-mesh/envoy-module/src/{fast_path,state,headers,grant,control,protocol,lib}.rs` | Bounded optimization target |
-| Gate 1 (correctness) | `projects/session-mesh/control/test/support/fast_path_conformance.json`, `src/conformance_test.rs`, `projects/session-mesh/specs/stream_cut/` | Hard binary oracle; any mismatch or spec violation discards the patch |
-| Gate 2 (benchmark) | [`microbench.rs`](../projects/session-mesh/envoy-module/evaluator/microbench.rs), and before it `//projects/session-mesh/benchmarks:loopback_test` | Counts the instructions of a warm request in `mesh_core`, and guards its time and its allocations |
+| Gate 1 (correctness) | [`fast_path_conformance.json`](https://github.com/jomcgi-org/homelab/blob/9f8dcae7fe/projects/session-mesh/control/test/support/fast_path_conformance.json), `src/conformance_test.rs`, [`specs/stream_cut/`](https://github.com/jomcgi-org/homelab/tree/9f8dcae7fe/projects/session-mesh/specs/stream_cut) | Hard binary oracle; any mismatch or spec violation discards the patch |
+| Gate 2 (benchmark) | [`microbench.rs`](https://github.com/jomcgi-org/homelab/blob/9f8dcae7fe/projects/session-mesh/envoy-module/evaluator/microbench.rs), and before it `//projects/session-mesh/benchmarks:loopback_test` | Counts the instructions of a warm request in `mesh_core`, and guards its time and its allocations |
 | Cost envelope | `tenant=homelab/factory-pool/exp=<HOME-N>` in `broker-meter` | Hard microdollar ceiling |
 
-The checked-in contract is [`experiment.yaml`](../projects/session-mesh/envoy-module/experiment.yaml). `gate bench` still runs `loopback_test`, but no contract uses it.
+The contract was [`experiment.yaml`](https://github.com/jomcgi-org/homelab/blob/9f8dcae7fe/projects/session-mesh/envoy-module/experiment.yaml). `gate bench` ran `loopback_test`, but no contract used it.
 
 ### Live pilot result (`HOME-2806-d710619d8916`)
 
@@ -365,7 +369,7 @@ Slice 1 delivers value directly to RFC 3 (`FeatureWorkflow`) before any experime
 | **1. Eager child cancellation (`VAL-7`)** | RFC 3 Slice 3 (`HOME-2796`), RFC 2 Slice 3 (`HOME-2784`) | Add `cancel_work_item` (`hard_stop` and `abort_turn`) to `projects/factory/v2/worker/author/intents.go` and `FeatureWorkflow`; add `abort_generation` to `factory_v2.turn_grant` and detect it in resident `turn-agent`'s heartbeat loop (`resident.go`) without widening `ate-mesh` trust. | Tests and live pilot prove a parent orchestrator cancels an invalidated child, `factory-broker` denies further calls with `403` on `hard_stop`, `abort_turn` resets a resident actor via `abort_generation`, `broker-meter` reclaims unspent funds, and same-level peers cannot trigger cancellation. |
 | **2. Two-stage immutable evaluator** | Slice 1 | Implement `editable_paths` / `immutable_paths` diff validation in `author-apply`, a dedicated pinned single-benchmark evaluator pool on agent nodes, isolated Gate 1 then Gate 2 runner, `metric.json` schema, and paired A/B `confirm_runs`. | Unit and integration tests prove edits to `immutable_paths` fail before evaluation, Gate 1 failure skips Gate 2, and noisy single-run spikes fail confirmation on the pinned pool. |
 | **3. `ExperimentWorkflow` and `exp:` mesh wiring** | Slice 2, RFC 3 Slice 4 (`HOME-2797`) | Add `ExperimentWorkflow` in Temporal, `exp:<HOME-N>` topic wiring, `exp=` accounts in `broker-meter`, `experiment_log.jsonl` persistence in `factory-artifacts`, and `ExperimentOrchestrator` wake triggers. | Replay test runs a synthetic optimization fixture with 2 parallel explorers, demonstrates a mid-turn soft pivot, a parent-authorized `abort_turn`, plateau termination, budget `Reclaim`, and PR creation from `best_sha`. |
-| **4. `envoy-module` pilot and replay eval suite** | Slice 3 | Run the first live experiment on `projects/session-mesh/envoy-module`, then add the Factory PR replay suite contract. | Pilot completes within its microdollar cap, passes `PRReviewWorkflow` and `pr-checks` if a winner emerges, and publishes a full `experiment_log.jsonl` audit trail. |
+| **4. `envoy-module` pilot and replay eval suite** | Slice 3 | Run the first live experiment on the Envoy module ([section 7](#7-first-pilot-the-envoy-module)), then add the Factory PR replay suite contract. | Pilot completes within its microdollar cap, passes `PRReviewWorkflow` and `pr-checks` if a winner emerges, and publishes a full `experiment_log.jsonl` audit trail. |
 
 ## 9. Decisions
 

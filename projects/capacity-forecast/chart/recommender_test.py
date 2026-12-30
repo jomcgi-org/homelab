@@ -605,7 +605,7 @@ def manifest_resources(workload):
     if "key" in workload:
         (block,) = docs
         for part in workload["key"].split("."):
-            block = block[part]
+            block = block[int(part) if isinstance(block, list) else part]
         return block
     (block,) = [
         container["resources"]

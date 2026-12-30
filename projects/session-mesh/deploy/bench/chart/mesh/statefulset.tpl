@@ -1,1 +1,0 @@
-../../../../chart/templates/statefulset.yaml

@@ -1,1 +1,0 @@
-../../../../chart/templates/service.yaml

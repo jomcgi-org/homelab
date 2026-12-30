@@ -25,7 +25,6 @@ APPLICATIONS = [
     "personal-mcp",
     "roam",
     "scotland-connector",
-    "session-mesh",
     "stars-forecast",
 ]
 
@@ -33,6 +32,8 @@ APPLICATION_MANIFESTS = ["//projects/{}/deploy:content_rules_opt_in".format(a) f
     "//projects/grimoire/data:application.yaml",
     "//projects/jomcgi-site/deploy:content_rules_opt_in_prod",
     "//projects/roam/broker/deploy:content_rules_opt_in",
+    # A registry chart: only the namespace labels are checked here.
+    "//projects/session-mesh/deploy:application.yaml",
 ]
 
 py_library(

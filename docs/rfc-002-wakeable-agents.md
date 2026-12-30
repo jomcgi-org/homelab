@@ -45,7 +45,7 @@ Every implementation and deployment must uphold `MESH-1` through `MESH-12`, `FAC
 ## 3. Generic ATE and ate-mesh contract
 
 This section defines portable primitives for any Agent Substrate cluster running `ate-mesh`.
-No component in `projects/session-mesh/control/`, `proto/`, `adapters/`, or `chart/` may embed cluster-specific names.
+No component in `control/`, `proto/`, `adapters/`, or `chart/` of [`jomcgi-org/ate-mesh`](https://github.com/jomcgi-org/ate-mesh) may embed cluster-specific names.
 
 ### 3.1 Actor lifecycle
 
@@ -90,7 +90,7 @@ Add a `park` tool to `Mesh.MCP` alongside `attach` and `detach`:
 
 Today, `Mesh.Session` stops on `idle_ttl_ms` (60 seconds default) and on `principal.expires_at` (900-second actor JWT lifetime), and homelab runs `mailbox_store` in memory.
 
-Change three behaviors in `projects/session-mesh/control/`:
+Change three behaviors in [`control/`](https://github.com/jomcgi-org/ate-mesh/tree/main/control) of `ate-mesh`:
 
 1. **Enable durable `mailbox_store` (`postgres`):** Persist `:parked` session snapshots (principal metadata, `actor_uid`, last `activation_id`, `runtime_ref`, claimed topics, routes, inbox, pending asks, `parked_until`, and `wake_failures`) in `mesh_mailboxes`.
 2. **Split credential expiry from parked retention (`WAKE-4`):**

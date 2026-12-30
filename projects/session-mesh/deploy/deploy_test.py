@@ -27,7 +27,6 @@ def test_stage_3_live_applications_and_values():
         "kind": "Kustomization",
         "resources": [
             "application.yaml",
-            "bench/deploy/application.yaml",
             "../homelab/ate-bridge/deploy",
             "../homelab/broker-meter/deploy",
         ],
@@ -64,6 +63,11 @@ def test_stage_3_live_applications_and_values():
     assert values["nameOverride"] == "session-mesh"
     assert values["fullnameOverride"] == "session-mesh-session-mesh"
     assert values["replicaCount"] == 3
+    # capacity-forecast reads the request from here.
+    assert values["resources"] == {
+        "requests": {"cpu": "100m", "memory": "256Mi"},
+        "limits": {"cpu": "1", "memory": "512Mi"},
+    }
     assert values["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
     assert values["podDisruptionBudget"] == {"enabled": True, "minAvailable": 2}
     assert values["replyKeys"] == {

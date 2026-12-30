@@ -1,6 +1,6 @@
 # Live Session Mesh (`ate-mesh`): Product Overview
 
-The live product documentation, quickstart, and operational guides live in [`projects/session-mesh/README.md`](../projects/session-mesh/README.md).
+The live product documentation, quickstart, and operational guides live in [`jomcgi-org/ate-mesh`](https://github.com/jomcgi-org/ate-mesh). The homelab deployment is in [`projects/session-mesh`](../projects/session-mesh/README.md).
 
 This summary maps [RFC 1: Live Session Mesh](rfc-001-live-session-mesh.md) and [RFC 1.1: Elixir/OTP and Envoy Implementation](rfc-001.1-elixir-envoy-implementation.md) to the standalone product surface.
 
@@ -26,7 +26,8 @@ This summary maps [RFC 1: Live Session Mesh](rfc-001-live-session-mesh.md) and [
 
 | Document | Audience | Covers |
 | --- | --- | --- |
-| [`projects/session-mesh/README.md`](../projects/session-mesh/README.md) | Operator and platform engineers | Capabilities, measured performance, local quickstart, and full doc map |
-| [`projects/session-mesh/ARCHITECTURE.md`](../projects/session-mesh/ARCHITECTURE.md) | Systems engineers and maintainers | Component inventory, trust boundaries, durability, and decision history |
+| [`ate-mesh` README](https://github.com/jomcgi-org/ate-mesh/blob/main/README.md) | Operator and platform engineers | Capabilities, measured performance, local quickstart, and full doc map |
+| [`ate-mesh` ARCHITECTURE](https://github.com/jomcgi-org/ate-mesh/blob/main/ARCHITECTURE.md) | Systems engineers and maintainers | Component inventory, trust boundaries, and durability |
+| [`projects/session-mesh/ARCHITECTURE.md`](../projects/session-mesh/ARCHITECTURE.md) | Homelab operators | Homelab deployment, bridges, and decision history |
 | [RFC 1: Live Session Mesh](rfc-001-live-session-mesh.md) | Protocol designers | Security invariants (`MESH-1` to `MESH-12`), wire contracts, `Reserve`/`Settle` math, and benchmark gates |
 | [RFC 1.1: Elixir/OTP and Envoy Implementation](rfc-001.1-elixir-envoy-implementation.md) | Implementing engineers | OTP supervision tree, declarative YAML layout, Envoy data plane, and homelab mapping |

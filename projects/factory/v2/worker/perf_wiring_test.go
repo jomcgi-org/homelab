@@ -194,7 +194,7 @@ func TestLiveRunLister(t *testing.T) {
 func TestParsePerfContract(t *testing.T) {
 	raw := pilotContract(t)
 	c, err := parsePerfContract([]byte(raw))
-	if err != nil || c.IssueKey != "HOME-2806" || c.TargetArea == "" || c.BudgetUnits != 15_000_000 || c.Metric == "" || c.Direction == "" || c.MinDeltaPct <= 0 {
+	if err != nil || c.IssueKey != "HOME-2827" || c.TargetArea == "" || c.BudgetUnits != 15_000_000 || c.Metric == "" || c.Direction == "" || c.MinDeltaPct <= 0 {
 		t.Fatalf("contract = %+v, %v", c, err)
 	}
 	if _, err := parsePerfContract([]byte(raw + "extra: 1\n")); err == nil {

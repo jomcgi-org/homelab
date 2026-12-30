@@ -2,7 +2,7 @@
 
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
-load("//projects/session-mesh/envoy-module/evaluator:oracle.bzl", "locked_package")
+load("//projects/factory/v2/seeds/evaluator:oracle.bzl", "locked_package")
 load(":oracle.bzl", "oracle_layer")
 
 # The evaluator of projects/factory/v2 has no network, so it cannot run Bazel. CI

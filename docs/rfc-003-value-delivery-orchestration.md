@@ -109,7 +109,7 @@ tenant=homelab/factory-pool                          (daily rolling budget)
 
 ### `mesh.v1.MeterService` extensions
 
-Add four idempotent, audited RPCs to `projects/session-mesh/proto/mesh/v1/meter.proto` and `projects/session-mesh/homelab/broker-meter/`:
+Add four idempotent, audited RPCs to [`meter.proto`](https://github.com/jomcgi-org/ate-mesh/blob/main/proto/mesh/v1/meter.proto) in `ate-mesh` and `projects/session-mesh/homelab/broker-meter/`:
 
 | RPC | Arguments | Effect (single PostgreSQL transaction) |
 | --- | --- | --- |

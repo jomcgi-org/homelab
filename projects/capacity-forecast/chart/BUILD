@@ -25,7 +25,7 @@ py_test(
         "//projects/home-cluster/platform/prometheus/resources:kube-state-metrics.yaml",
         "//projects/home-cluster/platform/prometheus/resources:prometheus.yaml",
         "//projects/scotland-connector/chart:values.yaml",
-        "//projects/session-mesh/chart:values.yaml",
+        "//projects/session-mesh/deploy:application.yaml",
         "@multitool//tools/helm",
         "@promtool_3_15_1_linux_amd64//:binary",
     ],

@@ -62,7 +62,9 @@ worker showed 5 GiB on 2026-12-18. Commit `2fa7bbef6d` sizes the worker pools
 from anonymous and shared memory, which Prometheus does not collect.
 
 `source` names the file that sets the request. For a chart, `key` is the path to
-the resources block in the Helm values. Three kinds of steady service stay out:
+the resources block in the Helm values. For a chart from another repository, `key`
+is the path in the Argo CD Application, where a number selects a list item.
+Three kinds of steady service stay out:
 
 - Containers with one name and different requests in a namespace, because the Job
   holds them: `otel-collector` and the `worker` of the factory.

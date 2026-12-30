@@ -84,7 +84,7 @@ An actor keeps the template that it started with.
 2. Choose zone `coder` and enter a name (1 to 48 lowercase letters, digits and hyphens), such as `pulse`.
 3. Press **Start app**. If `WorkerPool/live-apps` is scaled to 0, the status page refreshes every 2 seconds while the HPA boots a worker (typically 30 to 60 seconds), then redirects to `https://a-<32 hex digits>.jomcgi.app/.mesh/login`.
 
-Repeating the same name opens the same durable actor and reconciles its egress policy. An operator can also call `ProvisionerService/EnsureActor` directly via `grpcurl` if the browser launcher is unavailable:
+Repeating the same name opens the same durable actor and reconciles its egress policy. An operator can also call `ProvisionerService/EnsureActor` directly via `grpcurl` if the browser launcher is unavailable. Run the command beside a clone of [`jomcgi-org/ate-mesh`](https://github.com/jomcgi-org/ate-mesh) at the version in the [session-mesh Application](../session-mesh/deploy/application.yaml):
 
 ```bash
 umask 077; certs=$(mktemp -d)
@@ -94,7 +94,7 @@ for f in ca.crt tls.crt tls.key; do
 done
 kubectl -n session-mesh port-forward svc/ate-bridge 50051 & forward=$!
 sleep 2
-grpcurl -import-path projects/session-mesh/proto -proto mesh/v1/provisioner.proto \
+grpcurl -import-path ate-mesh/proto -proto mesh/v1/provisioner.proto \
   -cacert "$certs/ca.crt" -cert "$certs/tls.crt" -key "$certs/tls.key" \
   -authority ate-bridge.session-mesh.svc \
   -d '{"tenantId":"homelab","actorId":"coder/pulse","requestId":"start-pulse"}' \

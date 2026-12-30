@@ -1,4 +1,4 @@
-"""Offline Rust layers for the gates of experiment.yaml."""
+"""Offline Rust layers and locked packages for the gates of experiment.yaml."""
 
 load("@rules_rust//rust:rust_common.bzl", "rust_common")
 
@@ -32,25 +32,22 @@ def _sysroot(files):
     return out
 
 def _oracle_layer_impl(ctx):
-    files = _sysroot(ctx.toolchains[_RUST].all_files.to_list()) if ctx.attr.include_rust else {}
+    files = _sysroot(ctx.toolchains[_RUST].all_files.to_list())
 
     def add(path, f):
         if files.get(path, f) != f:
             fail("two files for", path)
         files[path] = f
 
-    for group, deps in {"core": ctx.attr.core, "glue": ctx.attr.glue, "loom": ctx.attr.loom}.items():
-        if not deps:
-            continue
-        externs = []
-        for dep in deps:
-            crate = dep[rust_common.crate_info]
-            externs.append("%s=%s" % (crate.name, crate.output.basename))
-            for f in [crate.output] + dep[rust_common.dep_info].transitive_crate_outputs.to_list():
-                add("crates/" + f.basename, f)
-        listing = ctx.actions.declare_file("%s_%s.externs" % (ctx.label.name, group))
-        ctx.actions.write(listing, "".join([e + "\n" for e in externs]))
-        add(group + ".externs", listing)
+    externs = []
+    for dep in ctx.attr.core:
+        crate = dep[rust_common.crate_info]
+        externs.append("%s=%s" % (crate.name, crate.output.basename))
+        for f in [crate.output] + dep[rust_common.dep_info].transitive_crate_outputs.to_list():
+            add("crates/" + f.basename, f)
+    listing = ctx.actions.declare_file(ctx.label.name + "_core.externs")
+    ctx.actions.write(listing, "".join([e + "\n" for e in externs]))
+    add("core.externs", listing)
     for source in ctx.files.sources:
         add(source.short_path, source)
     for target, path in ctx.attr.files.items():
@@ -85,11 +82,8 @@ oracle_layer = rule(
     doc = "Packs rustc, the third-party crates in opt mode and the prebuilt judges.",
     attrs = {
         "core": attr.label_list(cfg = _opt, providers = [rust_common.crate_info]),
-        "directory": attr.string(default = "envoy-oracle"),
+        "directory": attr.string(mandatory = True, doc = "The directory below /opt"),
         "files": attr.label_keyed_string_dict(allow_files = True, doc = "A file and its path in the layer"),
-        "glue": attr.label_list(cfg = _opt, providers = [rust_common.crate_info]),
-        "include_rust": attr.bool(default = True, doc = "Include the compiler unless another layer provides it."),
-        "loom": attr.label_list(cfg = _opt, providers = [rust_common.crate_info]),
         "sources": attr.label_list(allow_files = True, doc = "Source files to pack at their repository paths."),
     },
     toolchains = [_RUST],

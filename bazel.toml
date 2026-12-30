@@ -2,7 +2,6 @@
 generated_module = "bazel/generated.MODULE.bazel"
 allow_manual_build_files = [
     "BUILD",
-    "bazel/erlang/BUILD",
     "bazel/helm/BUILD",
     "bazel/helm/content_rules/BUILD",
     "bazel/helm/gazelle/BUILD",
@@ -245,29 +244,13 @@ allow_manual_build_files = [
     "projects/scotland-connector/internal/mcp/BUILD",
     "projects/scotland-connector/internal/warnregion/BUILD",
     "projects/scotland-connector/plugin/BUILD",
-    "projects/session-mesh/adapters/kubernetes/BUILD",
-    "projects/session-mesh/adapters/meter/BUILD",
-    "projects/session-mesh/adapters/substrate/BUILD",
-    "projects/session-mesh/benchmarks/BUILD",
-    "projects/session-mesh/chart/BUILD",
-    "projects/session-mesh/control/BUILD",
     "projects/session-mesh/deploy/BUILD",
-    "projects/session-mesh/deploy/bench/chart/BUILD",
-    "projects/session-mesh/envoy-module/BUILD",
-    "projects/session-mesh/envoy-module/evaluator/BUILD",
     "projects/session-mesh/homelab/ate-bridge/BUILD",
     "projects/session-mesh/homelab/ate-bridge/chart/BUILD",
     "projects/session-mesh/homelab/ate-bridge/deploy/BUILD",
     "projects/session-mesh/homelab/broker-meter/BUILD",
     "projects/session-mesh/homelab/broker-meter/chart/BUILD",
     "projects/session-mesh/homelab/broker-meter/deploy/BUILD",
-    "projects/session-mesh/image/BUILD",
-    "projects/session-mesh/image/envoy/BUILD",
-    "projects/session-mesh/observability/BUILD",
-    "projects/session-mesh/proto/mesh/v1/BUILD",
-    "projects/session-mesh/specs/session_lifecycle/BUILD",
-    "projects/session-mesh/specs/spend_conservation/BUILD",
-    "projects/session-mesh/specs/stream_cut/BUILD",
     "projects/shared/design-system/BUILD",
     "projects/shared/design-system/check/BUILD",
     "projects/shared/design-system/kit/BUILD",
@@ -295,7 +278,6 @@ itsaplan_web_lock = "//projects/factory/itsaplan-web:apko.lock.json"
 jomcgi_site_lock = "//projects/jomcgi-site:apko.lock.json"
 live_app_lock = "//projects/live-app:apko.lock.json"
 roam_lock = "//projects/roam:apko.lock.json"
-session_mesh_lock = "//projects/session-mesh/image:apko.lock.json"
 trips_lock = "//projects/trips/image:apko.lock.json"
 wolfi_busybox_base_lock = "//bazel/images/bases:busybox/apko.lock.json"
 wolfi_python313_base_lock = "//bazel/images/bases:python3.13/apko.lock.json"
@@ -708,8 +690,8 @@ test_data = ["//:.github/workflows/pr-checks.yml"]
 
 [go.packages."projects/factory/v2/worker"]
 test_data = [
+    "//projects/factory/discord/render:experiment.yaml",
     "//projects/factory/reviewer/eval:experiment.yaml",
-    "//projects/session-mesh/envoy-module:experiment.yaml",
 ]
 exports_files = ["live_wiring.go"]
 exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"]
@@ -724,7 +706,6 @@ test_data = [
     "//projects/factory/reviewer/eval:experiment.yaml",
     "//projects/factory/v2/worker/review:experiment.yaml",
     "//projects/home-cluster/platform/substrate/egress-scan:experiment.yaml",
-    "//projects/session-mesh/envoy-module:experiment.yaml",
 ]
 
 [go.packages."projects/factory/v2/worker/author"]

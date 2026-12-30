@@ -61,7 +61,3 @@ projects/factory/discord/artifacts/house-3/**
 projects/factory/v2/worker/review/evaluator/corpus/*.json
 # manifest.json has the digest of the exact bytes of each fixture.
 projects/factory/reviewer/eval/fixtures/*.json
-
-# Each line is one request, one route or one principal of the conformance test.
-# Prettier would give each header its own lines.
-projects/session-mesh/control/test/support/fast_path_conformance.json

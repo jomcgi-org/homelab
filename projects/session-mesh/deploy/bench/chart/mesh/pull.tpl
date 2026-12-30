@@ -1,1 +1,0 @@
-../../../onepassword/templates/onepassword.yaml
