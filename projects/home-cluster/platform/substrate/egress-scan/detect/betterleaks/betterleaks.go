@@ -22,6 +22,7 @@ package betterleaks
 import (
 	"context"
 	_ "embed"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"regexp"
@@ -30,6 +31,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unicode"
 	"unicode/utf8"
 	"unsafe"
@@ -186,9 +188,10 @@ func (a *adapter) Detect(ctx context.Context, in detect.Input) ([]detect.Finding
 // that the library decodes from it. Most texts have no match. Then the keyword
 // pass of the library and the search of each rule are not necessary.
 //
-// The library decodes only inside a scan. So the probe has a scanner that decodes
-// as the scanner of the rules does, with one rule in place of all of them. The
-// probe is the regex of that rule.
+// A text with no encoding but Unicode escapes needs no decoder (see onlyEscapes).
+// The library decodes the others, and only inside a scan. So the probe has a
+// scanner that decodes as the scanner of the rules does, with one rule in place of
+// all of them. The probe is the regex of that rule.
 type probe struct {
 	*regexp.Regexp
 	s     *blscan.Scanner
@@ -225,6 +228,9 @@ func newProbe(patterns []string, cache *dfaCache) (*probe, error) {
 // clean says that no rule has a match in text or in a text decoded from it. False
 // says nothing. The error is that of the context.
 func (p *probe) clean(ctx context.Context, text string) (bool, error) {
+	if escapes, ok := onlyEscapes(text); ok {
+		return p.dfa.excludesDecoded(ctx, text, escapes)
+	}
 	excluded, err := p.dfa.excludes(ctx, text)
 	if !excluded || err != nil {
 		return false, err
@@ -253,6 +259,188 @@ func (p *probe) FindAllStringSubmatchIndex(s string, _ int) [][]int {
 		return nil
 	}
 	return [][]int{{0, len(s), 0, 0}}
+}
+
+// escape is a Unicode escape in a text and the character that it stands for.
+type escape struct {
+	start, end int32
+	char       rune
+}
+
+const (
+	minBase64Run = 16 // the library decodes no shorter run
+	minHexRun    = 32
+	notDigit     = 0xff
+)
+
+// base64Digits and hexDigits have the value of each digit, and notDigit for all
+// other bytes. The first has the digits of the standard and the URL alphabet.
+var base64Digits, hexDigits = func() (b64, hex [256]byte) {
+	for i := range b64 {
+		b64[i], hex[i] = notDigit, notDigit
+	}
+	for i, c := range "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/" {
+		b64[c] = byte(i)
+	}
+	b64['-'], b64['_'] = 62, 63
+	for i, c := range "0123456789abcdef" {
+		hex[c] = byte(i)
+	}
+	for i, c := range "ABCDEF" {
+		hex[c] = byte(10 + i)
+	}
+	return b64, hex
+}()
+
+// onlyEscapes says that Unicode escapes are all that the library decodes in text,
+// and that it finds nothing more to decode in the result. It returns the escapes
+// in their order. False says nothing.
+//
+// The library decodes \uXXXX and \\uXXXX, %XX, U+XXXX, and long runs of Base64 or
+// hex digits. Here text has only the first two, and each stands for a character
+// that is in no encoding. Such a character joins nothing around it, so the decoded
+// text has only encodings that text has too, and those are gone. This follows the
+// decoder of the library version in go.mod (internal/codec): compare the two when
+// the version changes.
+func onlyEscapes(text string) (escapes []escape, ok bool) {
+	for rest := text; ; {
+		i := strings.IndexByte(rest, '%')
+		if i < 0 {
+			break
+		}
+		rest = rest[i+1:]
+		if len(rest) >= 2 && hexDigits[rest[0]] != notDigit && hexDigits[rest[1]] != notDigit {
+			return nil, false
+		}
+	}
+	for rest := text; ; {
+		i := strings.Index(rest, "U+")
+		if i < 0 {
+			break
+		}
+		rest = rest[i+2:]
+		if _, isHex := hex4(rest); isHex {
+			return nil, false
+		}
+	}
+	if hasEncodedRun(text) {
+		return nil, false
+	}
+	for at := 0; ; {
+		i := strings.IndexByte(text[at:], '\\')
+		if i < 0 {
+			return escapes, true
+		}
+		at += i
+		marker := at + 1 // of the u
+		if marker < len(text) && text[marker] == '\\' {
+			marker++
+		}
+		if marker == len(text) || text[marker]|0x20 != 'u' {
+			at++
+			continue
+		}
+		char, isHex := hex4(text[marker+1:])
+		if !isHex {
+			at++
+			continue
+		}
+		end := marker + 5
+		if char < utf8.RuneSelf && (base64Digits[char] != notDigit || strings.ContainsRune(`=%\`, char)) {
+			return nil, false
+		}
+		if marker == at+2 && end == len(text) {
+			return nil, false // the library reads this one in two ways
+		}
+		escapes = append(escapes, escape{int32(at), int32(end), char})
+		at = end
+	}
+}
+
+// hex4 reads the four hex digits at the start of s.
+func hex4(s string) (value rune, ok bool) {
+	if len(s) < 4 {
+		return 0, false
+	}
+	for i := range 4 {
+		digit := hexDigits[s[i]]
+		if digit == notDigit {
+			return 0, false
+		}
+		value = value<<4 | rune(digit)
+	}
+	return value, true
+}
+
+// hasEncodedRun says that the library can decode a run of Base64 or hex digits.
+func hasEncodedRun(text string) bool {
+	for i := 0; i+minBase64Run <= len(text); {
+		// Look back from the last byte that a run from i must have. Most texts
+		// have another byte near it, and no run starts before that byte.
+		j := i + minBase64Run - 1
+		for j >= i && base64Digits[text[j]] != notDigit {
+			j--
+		}
+		if j >= i {
+			i = j + 1
+			continue
+		}
+		end := i + minBase64Run
+		for end < len(text) && base64Digits[text[end]] != notDigit {
+			end++
+		}
+		start := i
+		if start > 0 && text[start-1] == '\\' && text[start]|0x20 == 'u' {
+			if _, isHex := hex4(text[start+1:]); isHex {
+				start += 5 // the run is behind an escape
+			}
+		}
+		i = end
+		for padding := 0; padding < 2 && end < len(text) && text[end] == '='; padding++ {
+			end++
+		}
+		if i-start >= minBase64Run && (isHexText(text[start:i]) || isBase64Text(text[start:end], i-start)) {
+			return true
+		}
+	}
+	return false
+}
+
+// isText says that the library accepts b in a decoded run.
+func isText(b byte) bool { return '\b' < b && b < 0x7f }
+
+func isHexText(run string) bool {
+	if len(run) < minHexRun || len(run)%2 != 0 {
+		return false
+	}
+	for i := 0; i < len(run); i += 2 {
+		high, low := hexDigits[run[i]], hexDigits[run[i+1]]
+		if high == notDigit || low == notDigit || !isText(high<<4|low) {
+			return false
+		}
+	}
+	return true
+}
+
+// isBase64Text says that value, which is a number of digits and then the padding,
+// is text in one of the forms of Base64. The library decodes no run of letters.
+func isBase64Text(value string, digits int) bool {
+	for i := 0; i+4 <= digits; i += 4 {
+		a, b, c, d := base64Digits[value[i]], base64Digits[value[i+1]], base64Digits[value[i+2]], base64Digits[value[i+3]]
+		if !isText(a<<2|b>>4) || !isText(b<<4|c>>2) || !isText(c<<6|d) {
+			return false // in each form
+		}
+	}
+	if !strings.ContainsAny(value, "0123456789+/-_") {
+		return false
+	}
+	for _, encoding := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		decoded, err := encoding.DecodeString(value)
+		if err == nil && !slices.ContainsFunc(decoded, func(b byte) bool { return !isText(b) }) {
+			return true
+		}
+	}
+	return false
 }
 
 // eagerRules search a whole text, and the common words of their keywords select
@@ -528,19 +716,115 @@ func (d *dfa) excludes(ctx context.Context, s string) (bool, error) {
 	if d.prog == nil {
 		return false, nil
 	}
-	state := d.start.Load()
-	if state == nil {
-		if state = d.build(nil, 0); state == nil {
-			return false, nil
+	q := &search{ctx: ctx, misses: d.budget.of(s)}
+	state := d.run(q, d.begin(), s)
+	return d.ends(state), q.err
+}
+
+// excludesDecoded says that no pattern has a match in s, nor in s with a character
+// in place of each escape. False says nothing. The error is that of the context.
+//
+// The two texts differ only at the escapes. Some characters after one, the two
+// searches are in the same state again, and then one search serves both texts.
+func (d *dfa) excludesDecoded(ctx context.Context, s string, escapes []escape) (bool, error) {
+	if len(escapes) == 0 {
+		return d.excludes(ctx, s)
+	}
+	if !d.ready.Load() {
+		d.prepare()
+	}
+	if d.prog == nil {
+		return false, nil
+	}
+	q := &search{ctx: ctx, misses: 2 * d.budget.of(s)}
+	raw := d.begin()
+	decoded := raw
+	at := 0
+	for _, e := range escapes {
+		raw, decoded = d.runBoth(q, raw, decoded, s[at:e.start])
+		raw = d.run(q, raw, s[e.start:e.end])
+		decoded = d.run(q, decoded, string(e.char))
+		if raw == nil || decoded == nil {
+			return false, q.err
 		}
+		at = int(e.end)
+	}
+	raw, decoded = d.runBoth(q, raw, decoded, s[at:])
+	return d.ends(raw) && d.ends(decoded), q.err
+}
+
+// runBoth is run from two states.
+func (d *dfa) runBoth(q *search, a, b *dfaState, s string) (*dfaState, *dfaState) {
+	const step = 16
+	for a != b && len(s) > 0 {
+		n := min(step, len(s))
+		for n < len(s) && !utf8.RuneStart(s[n]) {
+			n++
+		}
+		a, b = d.run(q, a, s[:n]), d.run(q, b, s[:n])
+		if a == nil || b == nil {
+			return nil, nil
+		}
+		s = s[n:]
+	}
+	if len(s) > 0 {
+		a = d.run(q, a, s)
+		b = a
+	}
+	return a, b
+}
+
+// search is the work that a search can still do.
+type search struct {
+	ctx    context.Context
+	err    error // of ctx
+	misses int   // new transitions
+	bytes  int   // before the next look at ctx
+}
+
+// ended is ctx.Err, but it also reads the clock. The timer of a context can be more
+// than 1 ms late, which is a large part of a scan.
+func ended(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// begin returns the state at the start of a text, or nil when a search cannot run.
+func (d *dfa) begin() *dfaState {
+	if state := d.start.Load(); state != nil {
+		return state
+	}
+	return d.build(nil, 0)
+}
+
+// ends says that no pattern matches when the text ends in state.
+func (d *dfa) ends(state *dfaState) bool {
+	end := len(d.sample) - 1
+	return state != nil && (state.next[end].Load() != nil || d.build(state, end) != nil)
+}
+
+// run returns the state after s. It returns nil when state is nil, when a pattern
+// matches, and when the search must stop.
+func (d *dfa) run(q *search, state *dfaState, s string) *dfaState {
+	if state == nil {
+		return nil
 	}
 	unknown := unknown // a register in the loop, not a global
-	misses := d.budget.of(s)
 	for i := 0; i < len(s); {
-		if err := ctx.Err(); err != nil {
-			return false, err
+		if q.bytes <= 0 {
+			if q.err = ended(q.ctx); q.err != nil {
+				return nil
+			}
+			q.bytes = contextInterval
 		}
-		for stop := min(i+contextInterval, len(s)); i < stop; {
+		stop := min(i+q.bytes, len(s))
+		q.bytes -= stop - i
+		for i < stop {
 			for ; i+8 <= stop; i += 8 {
 				b := s[i : i+8]
 				next := state.bytes[b[0]].Load()
@@ -578,23 +862,22 @@ func (d *dfa) excludes(ctx context.Context, s string) (bool, error) {
 			}
 			next := state.next[class].Load()
 			if next == nil {
-				if misses--; misses < 0 {
-					return false, nil
+				if q.misses--; q.misses < 0 {
+					return nil
 				}
-				if misses%contextMisses == 0 {
-					if err := ctx.Err(); err != nil {
-						return false, err
+				if q.misses%contextMisses == 0 {
+					if q.err = ended(q.ctx); q.err != nil {
+						return nil
 					}
 				}
 				if next = d.build(state, int(class)); next == nil {
-					return false, nil
+					return nil
 				}
 			}
 			state = next
 		}
 	}
-	end := len(d.sample) - 1
-	return state.next[end].Load() != nil || d.build(state, end) != nil, nil
+	return state
 }
 
 func (d *dfa) class(r rune) uint8 {
