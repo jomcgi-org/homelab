@@ -372,6 +372,7 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 		authorActs.Meter = meter
 		authorActs.WorkItems = &liveWorkItemRunner{Temporal: temporalClient, GitHub: authorActs.GitHub}
 		authorActs.Features = &liveFeatureRunner{Temporal: temporalClient}
+		authorActs.Runs = &liveRunLister{Temporal: temporalClient}
 		authorActs.Experiments, authorActs.Contracts = &liveExperimentRunner{Temporal: temporalClient}, parsePerfContract
 		authorActs.Outcomes = author.NewOutcomeMetrics(reg)
 		authorActs.MaxQuotaPercent = cfg.CodexCoderMaxUsedPercent

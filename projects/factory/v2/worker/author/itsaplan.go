@@ -351,6 +351,7 @@ type FeatureTracker interface {
 	IssueCompleter
 	GetProject(ctx context.Context, projectKey string) (*TrackerProject, error)
 	GetTrackerIssue(ctx context.Context, issueID int64) (*TrackerIssue, error)
+	FindTrackerIssue(ctx context.Context, projectKey, issueKey string) (*TrackerIssue, error)
 	ListTrackerIssues(ctx context.Context, projectKey string, columnID int64) ([]TrackerIssue, error)
 	PatchIssue(ctx context.Context, issueID int64, fields map[string]any) error
 	BlockIssue(ctx context.Context, blockerID, issueID int64) error
@@ -432,6 +433,25 @@ func (c *ItsaplanClient) GetTrackerIssue(ctx context.Context, issueID int64) (*T
 		return nil, err
 	}
 	return &out, nil
+}
+
+// FindTrackerIssue reads an issue of any column by its key, or nil when the
+// project has none. The search ranks an exact key first.
+func (c *ItsaplanClient) FindTrackerIssue(ctx context.Context, projectKey, issueKey string) (*TrackerIssue, error) {
+	if strings.TrimSpace(projectKey) == "" || strings.TrimSpace(issueKey) == "" {
+		return nil, errors.New("itsaplan: projectKey and issueKey are required")
+	}
+	var hits []TrackerIssueRef
+	path := fmt.Sprintf("/projects/%s/issues/search?q=%s&limit=20", url.PathEscape(strings.TrimSpace(projectKey)), url.QueryEscape(issueKey))
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &hits); err != nil {
+		return nil, err
+	}
+	for _, hit := range hits {
+		if hit.Identifier == issueKey {
+			return c.GetTrackerIssue(ctx, hit.ID)
+		}
+	}
+	return nil, nil
 }
 
 // ListTrackerIssues lists the issues of one column. A row has no links and no

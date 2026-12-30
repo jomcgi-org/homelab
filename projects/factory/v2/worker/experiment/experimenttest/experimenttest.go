@@ -106,6 +106,9 @@ func (l *Lab) Activities(apply *author.AuthorApplyActivities) *experiment.Activi
 // Baseline is the commit of main.
 func (l *Lab) Baseline() string { return l.git(l.Dir, "rev-parse", "main") }
 
+// Tree is the tree of a path at a commit.
+func (l *Lab) Tree(rev, path string) string { return l.git(l.Dir, "rev-parse", rev+":"+path) }
+
 func (l *Lab) git(dir string, args ...string) string {
 	l.t.Helper()
 	cmd := exec.Command("git", args...)

@@ -719,3 +719,32 @@ func TestFactoryFillsThePerfPool(t *testing.T) {
 		t.Fatalf("the perf pool has %d units after %d turns, grants = %+v", free, p.turns, p.grants)
 	}
 }
+
+// One turn cannot give the perf pool the units of a feature that it starts, because
+// that feature opens its envelope a little later.
+func TestFactoryKeepsTheUnitsOfANewFeatureFromThePerfPool(t *testing.T) {
+	give := func(units uint64) string {
+		return fmt.Sprintf(`{"kind": "transfer_budget", "from_key": "factory-pool", "to_key": "perf-pool", "amount_units": %d, "reason": "r"}`, units)
+	}
+	const feature = author.FeatureBudgetMicros
+	for name, tc := range map[string]struct {
+		intents string
+		started int
+		perf    uint64
+		checks  int
+	}{
+		"too many units after a feature": {startIntent("start_feature", featKey, "projects/a") + "," + give(poolUnits-feature+1), 1, 0, 1},
+		"the rest after a feature":       {startIntent("start_feature", featKey, "projects/a") + "," + give(poolUnits-feature), 1, poolUnits - feature, 1},
+		"a feature after too many units": {give(poolUnits-feature+1) + "," + startIntent("start_feature", featKey, "projects/a"), 0, poolUnits - feature + 1, 0},
+		"no feature":                     {give(poolUnits), 0, poolUnits, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPortfolioWorld(t)
+			p.brain = func(int, string) string { return tc.intents }
+			p.play(t, 30*time.Minute, nil)
+			if _, _, _, free := p.meter.Balance(author.PerfPool); free != tc.perf || len(p.features) != tc.started || p.started["CheckPoolReserve"] != tc.checks {
+				t.Fatalf("the perf pool has %d units, features = %+v, %d checks", free, p.features, p.started["CheckPoolReserve"])
+			}
+		})
+	}
+}

@@ -22,6 +22,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author/featuretest"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/experiment"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/experiment/experimenttest"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/payloadguard"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
 )
 
@@ -40,6 +41,9 @@ type perfWorld struct {
 	open map[string]author.ExperimentStart
 	runs []author.ExperimentStart
 	asks []workflows.BudgetEscalationSignal
+
+	delivery    []author.PortfolioRun
+	deliveryErr error
 }
 
 type perfRunner struct {
@@ -86,7 +90,7 @@ func (p *perfWorld) fund(units uint64) {
 	}
 }
 
-func (p *perfWorld) StartExperiment(_ context.Context, in author.ExperimentStart) (bool, error) {
+func (p *perfWorld) StartExperiment(_ context.Context, in author.ExperimentStart) (*author.ExperimentRun, error) {
 	if len(p.open) != 0 {
 		p.broken("%s starts next to %v", in.IssueKey, p.open)
 	}
@@ -95,18 +99,31 @@ func (p *perfWorld) StartExperiment(_ context.Context, in author.ExperimentStart
 	}
 	p.open[in.IssueKey] = in
 	p.runs = append(p.runs, in)
-	return true, nil
+	return p.LatestExperiment(context.Background(), in.Binding)
 }
 
-func (p *perfWorld) StopExperiment(_ context.Context, _, _, key, _, _ string) error {
+func (p *perfWorld) StopExperiment(_ context.Context, _, key, _, _ string) error {
 	p.stopped = append(p.stopped, key)
 	p.after(time.Minute, func() { p.ends(workflows.ExperimentStopped) })
 	return nil
 }
 
-func (p *perfWorld) ExperimentRun(_ context.Context, _, _, key string) (bool, string, error) {
-	in, ok := p.open[key]
-	return ok, in.RunKey, nil
+func (p *perfWorld) LatestExperiment(context.Context, string) (*author.ExperimentRun, error) {
+	if len(p.runs) == 0 {
+		return nil, nil
+	}
+	in := p.runs[len(p.runs)-1]
+	_, open := p.open[in.IssueKey]
+	return &author.ExperimentRun{
+		Open: open, RunKey: in.RunKey, IssueKey: in.IssueKey, IssueID: in.IssueID, ContractPath: in.ContractPath, BaselineSHA: in.BaselineSHA,
+	}, nil
+}
+
+func (p *perfWorld) OpenRuns(_ context.Context, id string) ([]author.PortfolioRun, error) {
+	if id != factoryID {
+		p.broken("the factory orchestrator is %q", id)
+	}
+	return slices.Clone(p.delivery), p.deliveryErr
 }
 
 func (p *perfWorld) RunningExperiments(context.Context) (int64, error) {
@@ -129,7 +146,7 @@ func (p *perfWorld) start(in workflows.PerfOrchestratorInput) error {
 	env.RegisterWorkflow(workflows.PerfOrchestratorWorkflow)
 	env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: perfWorkflowID})
 	env.RegisterActivity(&author.AuthorApplyActivities{
-		Meter: p.meter, Artifacts: p.artifacts, WorkItems: p, Features: p, Quota: p, Peers: p, Experiments: p, BaseRepoDir: p.lab.Dir,
+		Meter: p.meter, Artifacts: p.artifacts, WorkItems: p, Features: p, Quota: p, Peers: p, Experiments: p, Runs: p, BaseRepoDir: p.lab.Dir,
 		Now: func() time.Time { return p.env.Now() },
 		Contracts: func(raw []byte) (author.PerfContract, error) {
 			c, err := experiment.ParseContract(raw)
@@ -367,36 +384,154 @@ func TestPerfLivesThroughABadTurn(t *testing.T) {
 	}
 }
 
-func TestPerfContinuesAsNewWithItsState(t *testing.T) {
-	p := newPerfWorld(t)
-	p.history = 40
-	in := workflows.PerfOrchestratorInput{
-		MaxHistoryEvents: 40, Notes: strings.Repeat("n", 1000), LastSteerKey: "k", Revision: 3,
-		Active: &author.PerfRun{IssueKey: featKey, ContractPath: experimenttest.ContractPath, BaselineSHA: strings.Repeat("a", 40)},
-	}
-	for i := range 24 {
-		in.Targets = append(in.Targets, author.PerfTarget{
-			IssueKey: fmt.Sprintf("HOME-%d", 200+i), ContractPath: strings.Repeat("a", 180) + "/experiment.yaml", TargetArea: strings.Repeat("b", 200),
-			BaselineSHA: strings.Repeat("c", 40), Tree: strings.Repeat("d", 40), Outcome: workflows.ExperimentPlateau, CooldownUntil: p.clock,
+// perfTargets are runs that ended. Each has a long path, and none has a contract in
+// the repository.
+func perfTargets(n, long int, outcome string, until time.Time) []author.PerfTarget {
+	var out []author.PerfTarget
+	for i := range n {
+		out = append(out, author.PerfTarget{
+			IssueKey: fmt.Sprintf("HOME-%d", 200+i), ContractPath: fmt.Sprintf("p%02d/%s/experiment.yaml", i, strings.Repeat("a", long)), TargetArea: strings.Repeat("b", long),
+			BaselineSHA: strings.Repeat("c", 40), Tree: strings.Repeat("d", 40), Outcome: outcome, Plateaus: 2, CooldownUntil: until,
 		})
 	}
+	return out
+}
+
+// contracts puts a contract of the issue of each target on main.
+func (p *perfWorld) contracts(targets []author.PerfTarget) {
+	files := map[string]string{}
+	for _, target := range targets {
+		files[target.ContractPath] = strings.Replace(experimenttest.Contract, featKey, target.IssueKey, 1)
+	}
+	p.lab.Push(files)
+}
+
+// continued runs the singleton until ContinueAsNew.
+func (p *perfWorld) continued(t *testing.T, in workflows.PerfOrchestratorInput) (out workflows.PerfOrchestratorInput, size int) {
+	t.Helper()
+	p.history, in.MaxHistoryEvents = 40, 40
 	err := p.start(in)
 	var next *workflow.ContinueAsNewError
 	if !errors.As(err, &next) {
 		t.Fatalf("error = %v, want ContinueAsNew", err)
 	}
-	var out workflows.PerfOrchestratorInput
 	if err := json.Unmarshal(next.Input.Payloads[0].Data, &out); err != nil {
 		t.Fatal(err)
 	}
-	if size := len(next.Input.Payloads[0].Data); size > 13<<10 {
-		t.Errorf("the state has %d bytes", size)
-	}
-	if out.RunID == "" || out.NextWake.IsZero() || out.Revision != 3 || out.LastSteerKey != "k" || out.Notes == "" || *out.Active != *in.Active ||
-		len(out.Targets) < 10 || out.Targets[len(out.Targets)-1] != in.Targets[23] {
-		t.Fatalf("state = %+v", out)
-	}
 	p.check(t)
+	return out, len(next.Input.Payloads[0].Data)
+}
+
+// A state that is too large loses the targets without a contract and then its
+// notes, but no target that has a contract.
+func TestPerfContinuesAsNewWithItsState(t *testing.T) {
+	p := newPerfWorld(t)
+	in := workflows.PerfOrchestratorInput{
+		Notes: strings.Repeat("n", 1000), LastSteerKey: "k", Revision: 3, Targets: perfTargets(24, 150, workflows.ExperimentStopped, p.clock),
+		Active: &author.PerfRun{IssueKey: featKey, ContractPath: experimenttest.ContractPath, BaselineSHA: strings.Repeat("a", 40)},
+	}
+	for i := 12; i < 24; i++ {
+		in.Targets[i].Gone = true
+	}
+	out, size := p.continued(t, in)
+	if size > 12<<10 || out.RunID == "" || out.NextWake.IsZero() || out.Revision != 3 || out.LastSteerKey != "k" || out.Notes != in.Notes || *out.Active != *in.Active ||
+		len(out.Targets) < 13 || len(out.Targets) == 24 || !slices.Equal(out.Targets[:12], in.Targets[:12]) {
+		t.Fatalf("%d bytes, state = %+v", size, out)
+	}
+
+	// All of them have a contract, so only the notes go. They are over the limit of
+	// the state, but one payload holds them.
+	p = newPerfWorld(t)
+	in.Targets = perfTargets(24, 150, workflows.ExperimentStopped, p.clock)
+	out, size = p.continued(t, in)
+	if size <= 12<<10 || size > payloadguard.MaxPayloadBytes || out.Notes != "" || !slices.Equal(out.Targets, in.Targets) {
+		t.Fatalf("%d bytes, %d targets, notes = %q", size, len(out.Targets), out.Notes)
+	}
+}
+
+// Without room for one more target nothing starts, and no target of a contract gets
+// lost. The first snapshot finds the targets whose contract is gone.
+func TestPerfStartsNothingWithoutRoomInItsState(t *testing.T) {
+	for name, gone := range map[string]int{"each target has a contract": 0, "some contracts are gone": 8} {
+		t.Run(name, func(t *testing.T) {
+			p := newPerfWorld(t)
+			targets := perfTargets(22, 160, workflows.ExperimentStopped, p.clock)
+			p.contracts(targets[gone:])
+			p.brain = func(int, string) string { return startPerf }
+			var s workflows.PerfOrchestratorStatus
+			p.onStart = func(activity string, nth, _ int) {
+				if activity == "InspectPerf" && nth == 1 {
+					p.at(30*time.Minute, func() { s = p.status(); p.stop() })
+				}
+			}
+			if err := p.start(workflows.PerfOrchestratorInput{Targets: targets}); err != nil {
+				t.Fatal(err)
+			}
+			p.check(t)
+			for i, target := range targets[gone:] {
+				if !slices.Contains(s.Targets, target) {
+					t.Errorf("the stop of %d is lost", i+gone)
+				}
+			}
+			if full := gone == 0; full != strings.Contains(s.LastDecision, "no room for one more run") || full == (len(p.runs) == 1) {
+				t.Fatalf("%d runs, decision = %q", len(p.runs), s.LastDecision)
+			}
+		})
+	}
+}
+
+// A stop that arrives while author-apply reads or applies the intents stops each
+// intent after it.
+func TestPerfStopBeforeAnIntent(t *testing.T) {
+	for _, activity := range []string{"ReadPerfIntents", "StopPerfExperiment"} {
+		t.Run(activity, func(t *testing.T) {
+			p := newPerfWorld(t)
+			p.brain = func(int, string) string {
+				if activity == "ReadPerfIntents" {
+					return startPerf
+				}
+				return `{"kind": "stop_experiment", "issue_key": "HOME-100", "reason": "r"},{"kind": "request_budget", "amount_units": 5, "reason": "r"}`
+			}
+			in := workflows.PerfOrchestratorInput{Notes: "n"}
+			if activity == "StopPerfExperiment" {
+				run := author.ExperimentStart{RunKey: "r", IssueKey: featKey, IssueID: featID, ContractPath: experimenttest.ContractPath}
+				p.runs, p.open[featKey] = append(p.runs, run), run
+				in.Active, in.Steered = &author.PerfRun{IssueKey: featKey, IssueID: featID, ContractPath: experimenttest.ContractPath}, true
+			}
+			before := len(p.runs)
+			p.onStart = func(name string, _, _ int) {
+				if name == activity {
+					p.stop()
+				}
+			}
+			if err := p.start(in); err != nil {
+				t.Fatal(err)
+			}
+			p.check(t)
+			if p.started[activity] != 1 || p.started["StartPerfExperiment"] != 0 || len(p.runs) != before || len(p.asks) != 0 {
+				t.Fatalf("activities = %v, runs = %+v, asks = %+v", p.started, p.runs, p.asks)
+			}
+		})
+	}
+}
+
+// Without the list of the open runs nothing starts on that wake, and the status
+// says why. The next wake with a list starts the experiment.
+func TestPerfStartsNothingBlind(t *testing.T) {
+	p := newPerfWorld(t)
+	p.deliveryErr = errors.New("no visibility")
+	p.brain = func(int, string) string { return startPerf }
+	p.play(t, 3*time.Hour, func() {
+		p.at(90*time.Minute, func() {
+			if s := p.status(); len(p.runs) != 0 || p.turns != 0 || !strings.Contains(s.LastDecision, "no visibility") {
+				p.broken("%d turns, status = %+v", p.turns, s)
+			}
+			p.deliveryErr = nil
+		})
+	})
+	if len(p.runs) != 1 {
+		t.Fatalf("runs = %+v", p.runs)
+	}
 }
 
 // The actor stays parked between two turns, and the stop deletes it.

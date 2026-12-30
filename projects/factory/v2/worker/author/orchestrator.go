@@ -203,10 +203,16 @@ var areaText = regexp.MustCompile(`\barea:([A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*)
 
 // areas reads the area: labels and the area: scopes of the description.
 func (p *TrackerProject) areas(issue *TrackerIssue) []string {
+	all := p.allAreas(issue)
+	return all[:min(len(all), maxChildAreas)]
+}
+
+// allAreas has no limit, for a check that must miss no area.
+func (p *TrackerProject) allAreas(issue *TrackerIssue) []string {
 	var out []string
 	for _, m := range areaText.FindAllStringSubmatch(strings.Join(p.labels(issue), "\n")+"\n"+issue.Description, -1) {
 		area := strings.TrimRight(m[1], ".")
-		if area != "" && len(area) <= maxAreaBytes && !slices.Contains(out, area) && len(out) < maxChildAreas {
+		if area != "" && len(area) <= maxAreaBytes && !slices.Contains(out, area) {
 			out = append(out, area)
 		}
 	}

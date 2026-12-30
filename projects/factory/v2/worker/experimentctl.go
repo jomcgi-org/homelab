@@ -11,13 +11,13 @@ import (
 	"strings"
 	"time"
 
-	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/evaluation"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/experiment"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
@@ -191,7 +191,8 @@ func (cli experimentCLI) read(name string) ([]byte, error) {
 
 func (cli experimentCLI) startWorkflow(ctx context.Context, t experimentClient, in workflows.ExperimentInput) error {
 	// The evaluator pool has one worker, and a second experiment would share its
-	// node with the benchmark of the first.
+	// node with the benchmark of the first. This check gives a clear message, and
+	// the workflow ID that all experiments share is the lock.
 	res, err := t.CountWorkflow(ctx, &workflowservice.CountWorkflowExecutionsRequest{Query: runningExperiments})
 	if err != nil {
 		return fmt.Errorf("count the running experiments: %w", err)
@@ -199,17 +200,16 @@ func (cli experimentCLI) startWorkflow(ctx context.Context, t experimentClient, 
 	if n := res.GetCount(); n > 0 {
 		return fmt.Errorf("%d experiments run already: stop them or wait", n)
 	}
-	id := workflows.ExperimentWorkflowID(in.Binding, in.Project, in.IssueKey)
-	run, err := t.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
-		ID:                                       id,
-		TaskQueue:                                string(roles.RoleAuthorRunner),
-		WorkflowIDReusePolicy:                    enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
-		WorkflowExecutionErrorWhenAlreadyStarted: true,
-	}, workflows.ExperimentWorkflow, in)
-	if err != nil {
-		return fmt.Errorf("start %s: %w", id, err)
+	options := experimentStart(in, "")
+	run, err := t.ExecuteWorkflow(ctx, options, workflows.ExperimentWorkflow, in)
+	var already *serviceerror.WorkflowExecutionAlreadyStarted
+	if errors.As(err, &already) {
+		return fmt.Errorf("another experiment runs already as %s: stop it or wait", options.ID)
 	}
-	return cli.print(map[string]string{"workflow_id": id, "run_id": run.GetRunID(), "issue_key": in.IssueKey, "baseline_sha": in.BaselineSHA})
+	if err != nil {
+		return fmt.Errorf("start %s: %w", options.ID, err)
+	}
+	return cli.print(map[string]string{"workflow_id": options.ID, "run_id": run.GetRunID(), "issue_key": in.IssueKey, "baseline_sha": in.BaselineSHA})
 }
 
 // issueFlag names the experiment of status and stop.
@@ -220,15 +220,34 @@ func issueFlag(fs *flag.FlagSet) func() (string, error) {
 		if !ok || project == "" || number == "" {
 			return "", errors.New("--issue must be an issue key")
 		}
-		return workflows.ExperimentWorkflowID(experimentBinding, project, *issue), nil
+		return *issue, nil
 	}
+}
+
+// experimentOf checks that the latest experiment is of the issue.
+func experimentOf(ctx context.Context, t experimentClient, issue string) (*author.ExperimentRun, error) {
+	run, err := latestExperiment(ctx, t, experimentBinding)
+	if err != nil {
+		return nil, err
+	}
+	if run == nil {
+		return nil, fmt.Errorf("%s has no experiment", issue)
+	}
+	if run.IssueKey != issue {
+		return nil, fmt.Errorf("%s has no experiment, and the latest one is of %s", issue, run.IssueKey)
+	}
+	return run, nil
 }
 
 func (cli experimentCLI) status(fs *flag.FlagSet) func() (experimentAction, error) {
 	issue := issueFlag(fs)
 	return func() (experimentAction, error) {
-		id, err := issue()
+		key, err := issue()
 		return func(ctx context.Context, t experimentClient) error {
+			if _, err := experimentOf(ctx, t, key); err != nil {
+				return err
+			}
+			id := workflows.ExperimentWorkflowID(experimentBinding)
 			res, err := t.DescribeWorkflowExecution(ctx, id, "")
 			if err != nil {
 				return fmt.Errorf("read %s: %w", id, err)
@@ -256,12 +275,20 @@ func (cli experimentCLI) stop(fs *flag.FlagSet) func() (experimentAction, error)
 	by := fs.String("by", "", "Who stops it")
 	reason := fs.String("reason", "", "Why")
 	return func() (experimentAction, error) {
-		id, err := issue()
+		key, err := issue()
 		if err == nil && (*by == "" || *reason == "") {
 			err = errors.New("--by and --reason are required")
 		}
 		return func(ctx context.Context, t experimentClient) error {
-			err := t.SignalWorkflow(ctx, id, "", workflows.SignalExperimentStop, workflows.ExperimentStopSignal{RequestedBy: *by, Reason: *reason})
+			run, err := experimentOf(ctx, t, key)
+			if err != nil {
+				return err
+			}
+			if !run.Open {
+				return fmt.Errorf("the experiment of %s does not run", key)
+			}
+			id := workflows.ExperimentWorkflowID(experimentBinding)
+			err = t.SignalWorkflow(ctx, id, "", workflows.SignalExperimentStop, workflows.ExperimentStopSignal{IssueKey: key, RequestedBy: *by, Reason: *reason})
 			var notFound *serviceerror.NotFound
 			if errors.As(err, &notFound) {
 				return fmt.Errorf("%s does not run", id)

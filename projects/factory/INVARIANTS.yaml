@@ -544,10 +544,11 @@ invariants:
   test: //projects/factory/v2/turn-agent:turn-agent_isolate_test
   state: live
 - id: HOME-2822-1
-  statement: The perf orchestrator starts an experiment only when no other experiment runs, its target is not saturated, no open run or known peer works in its area, the provider quota has room and the perf pool holds the budget of its contract.
+  statement: At most one experiment of a binding is open, because each start uses one workflow ID. The perf orchestrator starts one only when its last check found that no person or label holds the issue, the target is not saturated, no listed delivery run or known peer has an area that overlaps the target area, the provider quota has room and the perf pool holds the budget of the contract. Without a complete list of the runs and their areas it starts nothing.
   mechanism:
   - projects/factory/v2/worker/author/perf_orchestrator.go
   - projects/factory/v2/worker/workflows/perf_orchestrator.go
+  - projects/factory/v2/worker/perf_wiring.go
   test: //projects/factory/v2/worker/author:author_test
   state: live
 - id: KAGENT-PG-1

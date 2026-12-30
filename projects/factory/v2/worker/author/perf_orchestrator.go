@@ -76,17 +76,37 @@ type ExperimentStart struct {
 	RunKey            string
 }
 
-// ExperimentRunner starts, stops and reads ExperimentWorkflow runs.
+// ExperimentRun is a run of ExperimentWorkflow, as its start recorded it.
+type ExperimentRun struct {
+	Open         bool      `json:"-"`
+	RunKey       string    `json:"-"` // of the request that started it, empty for an operator
+	StartedAt    time.Time `json:"-"`
+	IssueKey     string    `json:"issue_key"`
+	IssueID      int64     `json:"issue_id"`
+	ContractPath string    `json:"contract_path"`
+	BaselineSHA  string    `json:"baseline_sha"`
+}
+
+// ExperimentRunner starts, stops and reads ExperimentWorkflow runs. All runs of a
+// binding have one workflow ID, so Temporal keeps at most one of them open.
 type ExperimentRunner interface {
-	// StartExperiment reports false when a run that this request did not start has
-	// the issue. A second call with the same RunKey starts nothing.
-	StartExperiment(ctx context.Context, in ExperimentStart) (started bool, err error)
-	// StopExperiment does nothing when the issue has no open run.
-	StopExperiment(ctx context.Context, binding, project, issueKey, requestedBy, reason string) error
-	// ExperimentRun reads the latest run of an issue and the request that started it.
-	ExperimentRun(ctx context.Context, binding, project, issueKey string) (open bool, runKey string, err error)
-	// RunningExperiments counts all open runs, also those of an operator.
+	// StartExperiment returns the run of this request, or nil when another run is
+	// open. A second call with the same RunKey starts nothing.
+	StartExperiment(ctx context.Context, in ExperimentStart) (*ExperimentRun, error)
+	// StopExperiment does nothing when the open run has another issue.
+	StopExperiment(ctx context.Context, binding, issueKey, requestedBy, reason string) error
+	// LatestExperiment reads the open run, or the last one, or nil without any.
+	LatestExperiment(ctx context.Context, binding string) (*ExperimentRun, error)
+	// RunningExperiments counts all open runs that Temporal lists.
 	RunningExperiments(ctx context.Context) (int64, error)
+}
+
+// RunLister lists the delivery runs.
+type RunLister interface {
+	// OpenRuns lists each open FeatureWorkflow and WorkItemWorkflow, also those of
+	// sub-issues, with the areas that the factory orchestrator knows. A list that
+	// is not complete is an error.
+	OpenRuns(ctx context.Context, factoryWorkflowID string) ([]PortfolioRun, error)
 }
 
 // --- The intents. ------------------------------------------------------------
@@ -232,6 +252,7 @@ type PerfTarget struct {
 	Plateaus      int       `json:"plateaus,omitempty"` // in sequence
 	CooldownUntil time.Time `json:"cooldown_until,omitzero"`
 	Rerun         bool      `json:"rerun,omitempty"` // an operator asked for one more run
+	Gone          bool      `json:"gone,omitempty"`  // the last snapshot had no such contract
 }
 
 // wait says why the target does not run again now, or "". A plateau or a met
@@ -261,6 +282,8 @@ type PerfInput struct {
 	Active     *PerfRun     `json:"active,omitempty"`
 	Targets    []PerfTarget `json:"targets,omitempty"`
 	Notes      string       `json:"notes,omitempty"`
+	// FactoryWorkflowID knows the areas of the runs that it started.
+	FactoryWorkflowID string `json:"factory_workflow_id,omitempty"`
 }
 
 // PerfMetrics are the numbers of a snapshot in the workflow state and in the
@@ -282,6 +305,10 @@ type PerfState struct {
 	BaseSHA string      `json:"base_sha"`
 	Metrics PerfMetrics `json:"metrics"`
 	Open    bool        `json:"open,omitempty"` // PerfInput.Active still runs
+	// Blind says why the areas of the open work are not known. Nothing starts then.
+	Blind string `json:"blind,omitempty"`
+	// Gone has the paths of PerfInput.Targets that are no contract on the base.
+	Gone []string `json:"gone,omitempty"`
 	// Digest changes when the contracts that a turn can act on change.
 	Digest string `json:"digest"`
 }
@@ -326,6 +353,7 @@ type perfSnapshot struct {
 	PerfPool   uint64                   `json:"perf_pool_available"`
 	Quota      map[string]QuotaPressure `json:"quota"`
 	Busy       []AreaPeer               `json:"busy"`
+	Blind      string                   `json:"blind,omitempty"`
 
 	state  PerfState
 	bundle []byte
@@ -376,8 +404,43 @@ func (a *AuthorApplyActivities) discoverContracts(ctx context.Context, in PerfIn
 	return sha, bundle, found, nil
 }
 
+// deliveryRuns lists the open delivery runs with all their areas: those of the
+// start intent, of the issue and of its parent. blind says why the list cannot
+// show each busy area.
+func (a *AuthorApplyActivities) deliveryRuns(ctx context.Context, b *board, in PerfInput) (runs []PortfolioRun, blind string) {
+	if a.Runs == nil {
+		return nil, "there is no list of the open runs"
+	}
+	runs, err := a.Runs.OpenRuns(ctx, in.FactoryWorkflowID)
+	if err != nil {
+		return nil, "the list of the open runs failed: " + CutText(oneLine(err.Error()), 200)
+	}
+	parents := make([]string, len(runs))
+	for i := range runs {
+		run := &runs[i]
+		issue, err := b.tracker.FindTrackerIssue(ctx, in.Project, run.IssueKey)
+		if err != nil {
+			return runs, "the tracker did not give " + run.IssueKey + ": " + CutText(oneLine(err.Error()), 200)
+		}
+		if issue == nil {
+			continue
+		}
+		run.IssueID, run.Areas = issue.ID, append(slices.Clone(run.Areas), b.project.allAreas(issue)...)
+		if issue.Parent != nil {
+			parents[i] = issue.Parent.Identifier
+		}
+	}
+	for i, run := range runs {
+		covered := slices.ContainsFunc(runs, func(r PortfolioRun) bool { return r.IssueKey == parents[i] && len(r.Areas) > 0 })
+		if len(run.Areas) == 0 && !covered {
+			return runs, run.IssueKey + " has an open run, and it names no area"
+		}
+	}
+	return runs, ""
+}
+
 // perf takes a snapshot and applies each gate of a start: one experiment at a
-// time, no saturated target, an open issue that no person holds, a free area, the
+// time, no saturated target, an issue that no person holds, a free area, the
 // provider quota and the perf pool. Each entry point uses it, so the model can
 // only pick from what passes.
 func (a *AuthorApplyActivities) perf(ctx context.Context, in PerfInput) (*perfSnapshot, error) {
@@ -402,11 +465,17 @@ func (a *AuthorApplyActivities) perf(ctx context.Context, in PerfInput) (*perfSn
 			m.QuotaPercent = max(m.QuotaPercent, *q.MaxUsedPercent)
 		}
 	}
-	if in.Active != nil {
-		if p.state.Open, _, err = a.Experiments.ExperimentRun(ctx, in.Binding, in.Project, in.Active.IssueKey); err != nil {
-			return nil, err
+	for _, t := range in.Targets {
+		if !slices.ContainsFunc(p.Candidates, func(c perfCandidate) bool { return c.ContractPath == t.ContractPath }) {
+			p.state.Gone = append(p.state.Gone, t.ContractPath)
 		}
 	}
+	latest, err := a.Experiments.LatestExperiment(ctx, in.Binding)
+	if err != nil {
+		return nil, err
+	}
+	running := latest != nil && latest.Open
+	p.state.Open = running && in.Active != nil && latest.IssueKey == in.Active.IssueKey
 	if m.Running, err = a.Experiments.RunningExperiments(ctx); err != nil {
 		return nil, err
 	}
@@ -414,14 +483,15 @@ func (a *AuthorApplyActivities) perf(ctx context.Context, in PerfInput) (*perfSn
 	if err != nil {
 		return nil, err
 	}
-	runs, err := a.openPortfolio(ctx, b, in.Binding, in.Project, nil)
-	if err != nil {
-		return nil, err
+	runs, blind := a.deliveryRuns(ctx, b, in)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
+	p.Blind, p.state.Blind = blind, blind
 	busy, live := a.busy(ctx, b, runs)
 	p.Busy, m.PeersLive, m.PoolAvailable = busy[:min(len(busy), 2*maxPortfolioListed)], live, p.PerfPool
 
-	experimentOpen := p.state.Open || m.Running > 0
+	experimentOpen := running || m.Running > 0
 	issues := map[string]string{}
 	digest := sha256.New()
 	for i := range p.Candidates {
@@ -432,7 +502,9 @@ func (a *AuthorApplyActivities) perf(ctx context.Context, in PerfInput) (*perfSn
 				c.Wait = "the contract " + other + " has the same issue"
 			} else {
 				issues[c.IssueKey] = c.ContractPath
-				a.gatePerf(c, in, p, b, runs, busy, experimentOpen)
+				if err := a.gatePerf(ctx, c, in, p, b, runs, busy, experimentOpen); err != nil {
+					return nil, err
+				}
 			}
 		}
 		switch c.Status {
@@ -455,8 +527,9 @@ func (a *AuthorApplyActivities) perf(ctx context.Context, in PerfInput) (*perfSn
 }
 
 // gatePerf sets the status of a valid contract. The perf pool is the last gate, so
-// a contract that is short of units needs nothing else.
-func (a *AuthorApplyActivities) gatePerf(c *perfCandidate, in PerfInput, p *perfSnapshot, b *board, runs []PortfolioRun, busy []AreaPeer, experimentOpen bool) {
+// a contract that is short of units needs nothing else. A contract is a standing
+// goal, and its issue is often Done, so the column of the issue is no gate.
+func (a *AuthorApplyActivities) gatePerf(ctx context.Context, c *perfCandidate, in PerfInput, p *perfSnapshot, b *board, runs []PortfolioRun, busy []AreaPeer, experimentOpen bool) error {
 	if at := slices.IndexFunc(in.Targets, func(t PerfTarget) bool { return t.ContractPath == c.ContractPath }); at >= 0 {
 		t := in.Targets[at]
 		c.LastOutcome, c.Plateaus = t.Outcome, t.Plateaus
@@ -465,30 +538,41 @@ func (a *AuthorApplyActivities) gatePerf(c *perfCandidate, in PerfInput, p *perf
 			c.Status = perfSaturated
 		}
 		if c.Wait != "" {
-			return
+			return nil
 		}
 	}
-	issue := b.find(c.IssueKey)
+	issue, err := b.tracker.FindTrackerIssue(ctx, in.Project, c.IssueKey)
+	if err != nil {
+		return err
+	}
 	if issue == nil {
-		c.Wait = c.IssueKey + " is not in Todo or in progress"
-		return
+		c.Wait = "the tracker has no " + c.IssueKey
+		return nil
 	}
 	c.issueID, c.Title = issue.ID, CutText(oneLine(issue.Title), 200)
-	switch hold := b.project.closeHold(issue); {
+	switch hold := b.project.hold(issue); {
 	case hold != "":
 		c.Wait = c.IssueKey + " is held: " + hold
+	case issue.isArchived():
+		c.Wait = c.IssueKey + " is archived"
+	case b.project.stateType(issue.ColumnID) == "canceled":
+		c.Wait = c.IssueKey + " is canceled"
 	case slices.ContainsFunc(runs, func(r PortfolioRun) bool { return r.IssueKey == c.IssueKey }):
 		c.Wait = c.IssueKey + " has an open delivery run"
 	case experimentOpen:
 		c.Wait = "an experiment runs, and the evaluator takes one at a time"
+	case p.Blind != "":
+		c.Wait = "the busy areas are not known: " + p.Blind
 	}
+	// An issue without a priority has the lowest limit of the quota.
 	c.Wait = cmp.Or(c.Wait, overlap([]string{c.TargetArea}, busy, nobody), quotaBlock(p.Quota, priorityRank(issue.Priority), a.MaxQuotaPercent))
 	if c.Wait != "" {
-		return
+		return nil
 	}
 	if c.Status = perfReady; p.PerfPool < c.BudgetUnits {
 		c.Status, c.Wait = perfShort, fmt.Sprintf("the perf pool has %d free units, and it needs %d", p.PerfPool, c.BudgetUnits)
 	}
+	return nil
 }
 
 // InspectPerf takes a snapshot and stages nothing. The workflow starts no turn
@@ -604,6 +688,9 @@ func perfText(in PerfInput, p *perfSnapshot) string {
 		b.WriteString("None.\n")
 	}
 	b.WriteString("\n## Busy Areas\n\n")
+	if p.Blind != "" {
+		fmt.Fprintf(&b, "This list is not complete, so nothing can start: %s.\n\n", oneLine(p.Blind))
+	}
 	if len(p.Busy) == 0 {
 		b.WriteString("None.\n")
 	}
@@ -631,8 +718,8 @@ type StartPerfExperimentInput struct {
 	RunKey            string `json:"run_key"` // the same for each attempt of one start
 }
 
-// StartPerfExperimentResult reports the run. Started is false when another run
-// has the issue.
+// StartPerfExperimentResult reports the run. Started is false when another
+// experiment was first.
 type StartPerfExperimentResult struct {
 	Started bool    `json:"started"`
 	Run     PerfRun `json:"run"`
@@ -643,11 +730,21 @@ type StartPerfExperimentResult struct {
 // gates saw as its baseline.
 func (a *AuthorApplyActivities) StartPerfExperiment(ctx context.Context, in StartPerfExperimentInput) (StartPerfExperimentResult, error) {
 	var none StartPerfExperimentResult
+	if a.Experiments == nil || a.Contracts == nil {
+		return none, errors.New("author-apply: no experiment runner or no contract parser")
+	}
 	if in.RunKey == "" || in.PerfWorkflowID == "" || in.EvaluatorTemplate == "" {
 		return none, refuse(RefusedIntent, "a start needs a run key, its perf orchestrator and an evaluator template")
 	}
 	if in.Active != nil {
 		return none, refuse(RefusedForNow, "%s runs, and only one experiment runs at a time", in.Active.IssueKey)
+	}
+	latest, err := a.Experiments.LatestExperiment(ctx, in.Binding)
+	if err != nil {
+		return none, err
+	}
+	if latest != nil && latest.RunKey == in.RunKey {
+		return a.startedPerf(ctx, in, latest) // the reply of an earlier attempt got lost
 	}
 	p, err := a.perf(ctx, in.PerfInput)
 	if err != nil {
@@ -658,28 +755,54 @@ func (a *AuthorApplyActivities) StartPerfExperiment(ctx context.Context, in Star
 		return none, refuse(RefusedIntent, "%s is not a contract on %s", CutText(oneLine(in.ContractPath), 200), in.BaseRef)
 	}
 	c := p.Candidates[at]
-	res := StartPerfExperimentResult{Run: PerfRun{
-		IssueKey: c.IssueKey, IssueID: c.issueID, ContractPath: c.ContractPath, TargetArea: c.TargetArea, BaselineSHA: p.BaseSHA, Tree: c.Tree, StartedAt: p.TakenAt,
-	}}
 	if c.Status != perfReady {
-		if homeIssue.MatchString(c.IssueKey) {
-			// The run of an earlier attempt with a lost reply closes the gate too.
-			_, key, err := a.Experiments.ExperimentRun(ctx, in.Binding, in.Project, c.IssueKey)
-			if err != nil {
-				return none, err
-			}
-			if res.Started = key == in.RunKey; res.Started {
-				return res, nil
-			}
-		}
 		return none, refuse(RefusedForNow, "%s waits: %s", in.ContractPath, c.Wait)
 	}
-	res.Started, err = a.Experiments.StartExperiment(ctx, ExperimentStart{
+	run, err := a.Experiments.StartExperiment(ctx, ExperimentStart{
 		Binding: in.Binding, Project: in.Project, IssueKey: c.IssueKey, IssueID: c.issueID, Repository: in.Repository, BaseRef: in.BaseRef,
 		ContractPath: c.ContractPath, BaselineSHA: p.BaseSHA, EvaluatorTemplate: in.EvaluatorTemplate, BudgetPool: PerfPool,
 		PerfWorkflowID: in.PerfWorkflowID, RunKey: in.RunKey,
 	})
-	return res, err
+	if err != nil || run == nil {
+		return none, err
+	}
+	if run.BaselineSHA != p.BaseSHA {
+		return a.startedPerf(ctx, in, run) // an attempt that ran at the same time was first
+	}
+	return StartPerfExperimentResult{Started: true, Run: PerfRun{
+		IssueKey: c.IssueKey, IssueID: c.issueID, ContractPath: c.ContractPath, TargetArea: c.TargetArea, BaselineSHA: p.BaseSHA, Tree: c.Tree, StartedAt: p.TakenAt,
+	}}, nil
+}
+
+// startedPerf reports a run that an earlier attempt started. The target area and
+// its tree come from the baseline of that run, because the base branch can have
+// newer commits, and a plateau counts for the tree that the run had.
+func (a *AuthorApplyActivities) startedPerf(ctx context.Context, in StartPerfExperimentInput, run *ExperimentRun) (StartPerfExperimentResult, error) {
+	var none StartPerfExperimentResult
+	bundle, sha, err := BuildBaseBundle(ctx, a.BaseRepoDir, in.Repository, in.BaseRef, run.BaselineSHA, a.Tokens)
+	if err != nil {
+		return none, fmt.Errorf("read the baseline of %s: %w", run.IssueKey, err)
+	}
+	repo, clean, err := openBundles(ctx, bundle)
+	if err != nil {
+		return none, err
+	}
+	defer clean()
+	raw, err := runGit(ctx, repo.git, "cat-file", "blob", sha+":"+run.ContractPath)
+	if err != nil {
+		return none, err
+	}
+	c, err := a.Contracts([]byte(raw))
+	if err != nil {
+		return none, fmt.Errorf("read %s at its baseline: %w", run.ContractPath, err)
+	}
+	tree, err := repo.line(ctx, "rev-parse", "--verify", sha+":"+c.TargetArea)
+	if err != nil {
+		return none, err
+	}
+	return StartPerfExperimentResult{Started: true, Run: PerfRun{
+		IssueKey: run.IssueKey, IssueID: run.IssueID, ContractPath: run.ContractPath, TargetArea: c.TargetArea, BaselineSHA: sha, Tree: tree, StartedAt: run.StartedAt,
+	}}, nil
 }
 
 // StopPerfExperimentInput stops the open experiment of the perf orchestrator.
@@ -704,9 +827,9 @@ func (a *AuthorApplyActivities) StopPerfExperiment(ctx context.Context, in StopP
 	if hold := project.closeHold(issue); hold != "" {
 		return false, refuse(RefusedIntent, "%s belongs to a person: %s", in.IssueKey, hold)
 	}
-	open, _, err := a.Experiments.ExperimentRun(ctx, in.Binding, in.Project, in.IssueKey)
-	if err != nil || !open {
+	run, err := a.Experiments.LatestExperiment(ctx, in.Binding)
+	if err != nil || run == nil || !run.Open || run.IssueKey != in.IssueKey {
 		return false, err
 	}
-	return true, a.Experiments.StopExperiment(ctx, in.Binding, in.Project, in.IssueKey, "perf orchestrator", in.Reason)
+	return true, a.Experiments.StopExperiment(ctx, in.Binding, in.IssueKey, "perf orchestrator", in.Reason)
 }

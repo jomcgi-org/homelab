@@ -62,9 +62,10 @@ func ScheduledPassWorkflowID(name, bucket string) string {
 	return fmt.Sprintf("pass/%s/%s", name, bucket)
 }
 
-// ExperimentWorkflowID formats exp/{binding}/{project}/{issue_key}.
-func ExperimentWorkflowID(binding, project, issueKey string) string {
-	return fmt.Sprintf("exp/%s/%s/%s", binding, project, issueKey)
+// ExperimentWorkflowID formats exp/{binding}. All experiments share it, because the
+// evaluator takes one at a time and Temporal keeps one open run of a workflow ID.
+func ExperimentWorkflowID(binding string) string {
+	return "exp/" + binding
 }
 
 // PilotTurnWorkflowID formats pilot-turn/{atespace}/{turn_id}.

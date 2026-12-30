@@ -226,7 +226,7 @@ The seeds hold static `settings.json` and `config.toml` files. They turn off plu
 | `PRReviewWorkflow` | `pr-review/{owner}/{repo}/{pr}` | The webhook receiver, and `github-reconcile` | The `factory review` check on each head of a PR |
 | `WorkItemWorkflow` | `wi/{binding}/{project}/{issue_key}` | `itsaplan-reconcile` | A reviewed PR for a delegated `HOME` issue |
 | `FeatureWorkflow` | `feature/{binding}/{project}/{issue_key}` | `FactoryOrchestratorWorkflow` | A feature that its sub-issues deliver ([RFC 3](../../docs/rfc-003-value-delivery-orchestration.md)) |
-| `ExperimentWorkflow` | `exp/{binding}/{project}/{issue_key}` | `PerfOrchestratorWorkflow`, or an operator | An optimization loop with a measurable goal ([RFC 4](../../docs/rfc-004-verification-guided-optimization.md)) |
+| `ExperimentWorkflow` | `exp/{binding}` | `PerfOrchestratorWorkflow`, or an operator | An optimization loop with a measurable goal ([RFC 4](../../docs/rfc-004-verification-guided-optimization.md)) |
 | `FactoryOrchestratorWorkflow` | `factory-orchestrator/{binding}` | `author-runner`, when `factoryOrchestratorEnabled` is on | The next feature or work item of the portfolio |
 | `PerfOrchestratorWorkflow` | `perf-orchestrator/{binding}/{project}` | An operator, with `worker perf start` | The next experiment |
 | `ScheduledPassWorkflow` | `pass/{name}-{start time}` | One Temporal schedule for each pass | One control-plane or agent pass |
@@ -329,7 +329,7 @@ stateDiagram-v2
 - **Candidates (`VAL-1`):** top-level `Todo` issues without a person, an open blocker or one of the labels `human`, `needs-human`, `hold`, `security` and `deferred`. `Backlog` issues and sub-issues never start here.
 - **Gates (`VAL-4`):** each provider window must be below 90% for `urgent`, 80% for `high` and 65% for each other priority. The factory pool must hold the envelope, and no open run or mesh peer can work on an overlapping area. No answer from `factory-broker` or the meter starts nothing.
 - **Intents (`VAL-2`):** the actor has no credentials. `author-apply` checks each intent again and applies it: `start_feature`, `start_work_item` for one PR, `transfer_budget`, `cancel_work_item` and `request_human_choice`.
-- **Perf pool:** `transfer_budget` also moves units between `factory-pool` and `perf-pool`. An ask of `PerfOrchestratorWorkflow` starts a turn, and the actor decides after the features.
+- **Perf pool:** `transfer_budget` also moves units between `factory-pool` and `perf-pool`. An ask of `PerfOrchestratorWorkflow` starts a turn, and the actor decides after the features. A move to `perf-pool` cannot take the units of a feature that started in the same turn.
 - **Escalations (`VAL-3`):** a transfer only moves units inside the pool. When the pool cannot pay, or after two wakes without an answer, Joe gets the question.
 - **Failures:** after three runs without a delivery, Joe gets the issue. The factory does not restart an issue that an operator stopped until a `factory-orchestrator-human-steer` names it.
 - **Outcomes:** each metered run exports `factory_v2_outcomes_total`, its settled microdollars and its review rounds. The snapshot has the last 14 days. A run ID counts once in a worker, so a restart between an attempt and its retry can count it twice.
@@ -348,7 +348,10 @@ flowchart LR
   EX -->|end and outcome| PO
 ```
 
-- **Gates (`HOME-2822-1`):** `author-apply` checks each gate in the snapshot and again at the start. No other experiment can run. The issue of the contract must be in `Todo` or in progress, with no hold and no delivery run. No open run or mesh peer can work in the target area. The provider quota must have room for the priority of the issue, and the perf pool must hold the full budget of the contract.
+- **Gates (`HOME-2822-1`):** `author-apply` checks each gate in the snapshot and again at the start. A contract is a standing goal, so its issue can be `Done`. The issue must have no hold, no assigned person, no delivery run, and must not be canceled or archived. No open run or known mesh peer can work in the target area. The provider quota must have room for the priority of the issue, which is the lowest one without a priority. The perf pool must hold the full budget of the contract.
+- **One experiment:** all experiments have the workflow ID `exp/{binding}`, also those of `worker experiment start`. Temporal keeps one open run of an ID, so two starts at the same time give one experiment.
+- **Busy areas:** Temporal lists the open delivery runs. Their areas come from the tracker and from the status of `FactoryOrchestratorWorkflow`. When a list fails or is too long, or a run names no area, nothing starts on that wake, and the status says why.
+- **State limit:** the state always keeps the stop, the plateaus and the cooldown of each contract on `main`. When it has no room for one more, nothing starts, and the status says so.
 - **Saturated target:** after a plateau or a met target, the contract waits until its target area changes on `main`. Each new run of a contract also waits 24 hours after the last one, and twice as long for each more plateau in sequence, 7 days at most.
 - **Intents:** `start_experiment`, `stop_experiment`, `request_budget` and `idle`. The same contracts give no second turn for 24 hours.
 - **Budget:** `tenant=homelab/factory-pool/perf` starts empty, and only the factory orchestrator fills it. An experiment returns its free units to it.
