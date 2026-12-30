@@ -116,7 +116,12 @@ type ReviewApplyActivities struct {
 	// Resident keeps a Claude reviewer between the heads of one PR. Nil: each turn
 	// has its own actor.
 	Resident *ResidentReviewer
-	Now      func() time.Time
+	// CandidateCIEnabled starts a turn on a candidate_ci_v1 record of the head,
+	// before GitHub has the result of pr-checks.
+	CandidateCIEnabled bool
+	Now                func() time.Time
+
+	profiles ciProfiles
 }
 
 func (a *ReviewApplyActivities) now() time.Time {
@@ -479,6 +484,14 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 	}
 
 	res.Action = ActionReview
+	if slices.Contains(res.PendingRequiredChecks, candidateCICheck) {
+		if ci := a.attestedCI(ctx, in.Owner, in.Repo, CandidateCIKey{
+			Repository: repoKey, MergeBase: mergeBase, HeadSHA: pr.HeadSHA, TreeSHA: treeSHA,
+		}, checks); ci != nil {
+			res.CandidateCIAttestationID = ci.AttestationID
+			res.PendingRequiredChecks = slices.DeleteFunc(res.PendingRequiredChecks, func(name string) bool { return name == candidateCICheck })
+		}
+	}
 	res.QuotaRetryAt = a.quotaRetryAt(ctx, primary.cli, resolvedAtespace)
 	if hasFallback && a.codexTakesOver(ctx, in.TurnBasisHash, primaryBasis, fallbackBasis, res.QuotaRetryAt) {
 		use(fallback, fallbackBasis)

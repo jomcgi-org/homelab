@@ -1,0 +1,29 @@
+# The files that define what a pr-checks pass proves (candidate_ci_v1, RFC 5).
+# ci_profile_digest.py and the v2 review worker hash them, this list included.
+# An edit of one of them, or of this list, makes each older attestation a miss.
+# One repository path per line. Each path must exist.
+.bazelrc
+.github/workflows/pr-checks.yml
+bazel/helm/mirror-chart.py
+bazel/remote.bazelrc
+bazel/sync/bazel-sync
+bazel/sync/sync-all.sh
+bazel/tools/ci/chart_version_guard.py
+bazel/tools/ci/check_state_machines.py
+bazel/tools/ci/ci_profile_digest.py
+bazel/tools/ci/ci_profile_files.txt
+bazel/tools/ci/dashboard_metrics.py
+bazel/tools/ci/factory-node-controls.sh
+bazel/tools/ci/pr_content_scan.py
+bazel/tools/ci/ratchets.sh
+bazel/tools/ci/shellcheck_test.sh
+bazel/tools/ci/source_ratchet.py
+bazel/tools/ci/test_source_reachability.py
+bazel/tools/format/check-migration-ordering.sh
+bazel/tools/format/document_bundles/check_bundles.py
+bazel/tools/format/helm_deps/check_helm_deps.py
+bazel/tools/format/readme_structure/check_readme_structure.py
+bazel/tools/git/check-commit-msg-ascii.sh
+bazel/tools/hooks/validate-hooks-executable.sh
+bazel/tools/mandoline/check-publishers.sh
+projects/jomcgi-site/posts/public_content.py

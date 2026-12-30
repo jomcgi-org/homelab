@@ -1,9 +1,13 @@
 """Guards of the required PR checks: they fail closed on a cold runner, and
 they run the exact command that warmed the snapshot."""
 
+import http.server
+import json
 import os
 import re
 import subprocess
+import threading
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -508,3 +512,168 @@ def test_shellcheck_bin_lookup_matches_exact_binary_name(jobs):
     assert len(lookups) == 2, f"expected 2 shellcheck_bin lookups, got {lookups}"
     for line in lookups:
         assert "-name shellcheck" in line, f"missing -name shellcheck in {line!r}"
+
+
+ATTESTATION = "cci-" + "0" * 32
+PROFILE = "d" * 64
+
+
+@pytest.fixture
+def artifacts():
+    """A stand-in for factory-artifacts that has a record of each key."""
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            url = urllib.parse.urlsplit(self.path)
+            key = dict(urllib.parse.parse_qsl(url.query))
+            server.calls.append((url.path, key, self.headers.get("Authorization")))
+            record = {"attestation_id": ATTESTATION, "schema": "candidate_ci_v1"}
+            body = server.body or json.dumps(record | key | server.change).encode()
+            self.send_response(server.status)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.calls, server.status, server.body, server.change = [], 200, b"", {}
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    yield server
+    server.shutdown()
+    thread.join()
+    server.server_close()
+
+
+def run_start_of_checks(jobs, tmp_path, server, *, event, scan=0, digest=0, **env):
+    """Run the content scan and the attestation lookup of the checks step."""
+    step = step_by_name(
+        jobs["pr-checks"], "Run PR checks on warm gVisor-fork Bazel runner"
+    )
+    run = step["run"]
+    part = run[run.index("# ---- 1b. ") : run.index("# ---- 2. ")]
+    repo = tmp_path / "ws"
+    tools = repo / "bazel/tools/ci"
+    tools.mkdir(parents=True)
+    (tools / "pr_content_scan.py").write_text(
+        "import os, sys\nprint('scanned', *sys.argv[1:], os.environ['PYTHONPATH'])\n"
+        f"sys.exit({scan})\n"
+    )
+    (tools / "ci_profile_digest.py").write_text(
+        f"import sys\nprint('{PROFILE}')\nsys.exit({digest})\n"
+    )
+    git = ["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.org"]
+    for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "head"]):
+        subprocess.run([*git, *args], cwd=repo, check=True)
+    head, tree = subprocess.check_output(
+        ["git", "rev-parse", "HEAD", "HEAD^{tree}"], cwd=repo, text=True
+    ).split()
+    (tmp_path / "token").write_text("reader\n")
+    summary = tmp_path / "summary"
+    summary.touch()
+    result = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", part + "\necho all the checks run"],
+        cwd=repo,
+        env={
+            "PATH": os.environ["PATH"],
+            "EVENT_NAME": event,
+            "GITHUB_REPOSITORY": "o/r",
+            "GITHUB_STEP_SUMMARY": str(summary),
+            "FACTORY_ARTIFACTS_URL": f"http://127.0.0.1:{server.server_port}/",
+            "FACTORY_ARTIFACTS_TOKEN_FILE": str(tmp_path / "token"),
+            "merge_base": "a" * 40,
+            "head_sha": head,
+            "CANDIDATE_CI_ENABLED": step["env"]["CANDIDATE_CI_ENABLED"],
+            **env,
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    return result, summary.read_text(), (head, tree)
+
+
+ON = {"CANDIDATE_CI_ENABLED": "true"}
+
+
+@pytest.mark.parametrize("event", ["pull_request", "merge_group", "workflow_dispatch"])
+def test_each_event_runs_the_content_scan_first(jobs, tmp_path, artifacts, event):
+    result, summary, _ = run_start_of_checks(
+        jobs, tmp_path, artifacts, event=event, scan=1, **ON
+    )
+    assert result.returncode == 1
+    assert f"scanned {'a' * 40} HEAD projects/jomcgi-site/posts" in result.stdout
+    assert "::error title=pr_content_scan" in result.stdout
+    assert "all the checks run" not in result.stdout
+    assert artifacts.calls == [] and summary == ""
+
+
+def test_the_content_scan_is_before_each_way_out(jobs):
+    run = step_by_name(
+        jobs["pr-checks"], "Run PR checks on warm gVisor-fork Bazel runner"
+    )["run"]
+    assert run.count("pr_content_scan.py") == 1
+    assert "exit 0" not in run[: run.index("pr_content_scan.py")]
+
+
+def test_an_attested_pr_head_ends_the_checks(jobs, tmp_path, artifacts):
+    result, summary, (head, tree) = run_start_of_checks(
+        jobs, tmp_path, artifacts, event="pull_request", **ON
+    )
+    assert result.returncode == 0, result.stderr
+    assert "scanned" in result.stdout
+    assert "all the checks run" not in result.stdout
+    assert ATTESTATION in summary and head in summary
+    key = {
+        "repository": "o/r",
+        "merge_base": "a" * 40,
+        "head_sha": head,
+        "tree_sha": tree,
+        "profile_digest": PROFILE,
+    }
+    assert artifacts.calls == [("/internal/v1/ci-attestations", key, "Bearer reader")]
+
+
+@pytest.mark.parametrize(
+    ("event", "env"),
+    [("pull_request", {}), ("merge_group", ON), ("workflow_dispatch", ON)],
+    ids=["off by default", "merge queue", "dispatch"],
+)
+def test_no_lookup_when_all_the_checks_must_run(jobs, tmp_path, artifacts, event, env):
+    result, summary, _ = run_start_of_checks(
+        jobs, tmp_path, artifacts, event=event, **env
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.endswith("all the checks run\n")
+    assert artifacts.calls == [] and summary == ""
+
+
+@pytest.mark.parametrize(
+    ("answer", "env"),
+    [
+        ({"status": 404}, {}),
+        ({"status": 403}, {}),
+        ({"status": 500}, {}),
+        ({"body": b"<html>"}, {}),
+        ({"body": b"[]"}, {}),
+        ({"change": {"head_sha": "f" * 40}}, {}),
+        ({"change": {"profile_digest": "e" * 64}}, {}),
+        ({"change": {"schema": "candidate_ci_v2"}}, {}),
+        ({"change": {"attestation_id": "`id`"}}, {}),
+        ({}, {"FACTORY_ARTIFACTS_URL": ""}),
+        ({}, {"FACTORY_ARTIFACTS_URL": "http://127.0.0.1:1"}),
+        ({}, {"FACTORY_ARTIFACTS_TOKEN_FILE": "/no/token"}),
+        ({}, {"digest": 1}),
+    ],
+)
+def test_a_miss_or_an_error_runs_all_the_checks(jobs, tmp_path, artifacts, answer, env):
+    for name, value in answer.items():
+        setattr(artifacts, name, value)
+    result, summary, _ = run_start_of_checks(
+        jobs, tmp_path, artifacts, event="pull_request", **ON, **env
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.endswith("all the checks run\n")
+    assert "No usable CI attestation" in result.stderr
+    assert summary == ""

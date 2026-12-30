@@ -79,6 +79,9 @@ jobs:
           INPUT_REF: ${{ inputs.ref }}
           INPUT_BASE_REF: ${{ inputs.base_ref }}
           INPUT_TARGET: ${{ inputs.target }}
+          # RFC 5: accept the pass of the trusted CI runner for the head of a PR.
+          # Off until that runner writes candidate_ci_v1.
+          CANDIDATE_CI_ENABLED: "false"
         run: |
           set -euo pipefail
 
@@ -219,6 +222,53 @@ jobs:
             fi
           fi
           t_git=$(( $(date +%s) - t0 ))
+
+          # ---- 1b. Scan for secrets and private markers --------------------
+          # invariant: ROOT-5
+          # Each event runs the scan, before anything can end the job early.
+          if ! PYTHONPATH=projects/jomcgi-site/posts python3 bazel/tools/ci/pr_content_scan.py "${merge_base}" HEAD; then
+            echo "::error title=pr_content_scan::The change adds a secret or a private marker, or the scan failed."
+            exit 1
+          fi
+
+          # ---- 1c. Accept a trusted pass of this exact head (RFC 5) --------
+          # A miss or an error runs all the checks. The merge queue always does.
+          if [[ "${EVENT_NAME}" == "pull_request" && "${CANDIDATE_CI_ENABLED}" == "true" ]]; then
+            if attestation_id="$(python3 - "${GITHUB_REPOSITORY}" "${merge_base}" "${head_sha}" "$(git rev-parse 'HEAD^{tree}')" <<'PY'
+          import json, os, re, subprocess, sys, urllib.parse, urllib.request
+          try:
+              digest = subprocess.run(
+                  [sys.executable, "bazel/tools/ci/ci_profile_digest.py"],
+                  check=True, stdout=subprocess.PIPE, text=True,
+              ).stdout.strip()
+              names = ("repository", "merge_base", "head_sha", "tree_sha", "profile_digest")
+              key = dict(zip(names, [*sys.argv[1:], digest], strict=True))
+              base = os.environ["FACTORY_ARTIFACTS_URL"].rstrip("/")
+              request = urllib.request.Request(f"{base}/internal/v1/ci-attestations?{urllib.parse.urlencode(key)}")
+              if token_file := os.environ.get("FACTORY_ARTIFACTS_TOKEN_FILE"):
+                  with open(token_file, encoding="utf-8") as token:
+                      request.add_header("Authorization", f"Bearer {token.read().strip()}")
+              with urllib.request.urlopen(request, timeout=10) as response:
+                  record = json.load(response)
+              if record["schema"] != "candidate_ci_v1" or any(record[name] != key[name] for name in names):
+                  raise ValueError("the record is about another commit or profile")
+              if not re.fullmatch(r"cci-[0-9a-f]{32}", record["attestation_id"]):
+                  raise ValueError("the attestation ID is not valid")
+          except Exception as error:
+              sys.exit(f"No usable CI attestation, so all the checks run: {type(error).__name__}: {error}")
+          print(record["attestation_id"])
+          PY
+            )"; then
+              {
+                echo "### PR Checks: accepted a trusted pass"
+                echo
+                echo "The trusted CI runner passed head \`${head_sha}\`. Attestation: \`${attestation_id}\`."
+                echo "The content scan ran here. The merge queue runs all the checks."
+              } >> "${GITHUB_STEP_SUMMARY}"
+              echo "Accepted CI attestation ${attestation_id}."
+              exit 0
+            fi
+          fi
 
           # ---- 2. Sync generated BUILD files -------------------------------
           t0=$(date +%s)
@@ -458,11 +508,6 @@ jobs:
           '
 
           # Launch all non-Bazel parity gates in parallel.
-          if [[ "${EVENT_NAME}" == "pull_request" ]]; then
-            spawn_parity_gate "pr_content_scan" \
-              env PYTHONPATH=projects/jomcgi-site/posts python3 bazel/tools/ci/pr_content_scan.py "${merge_base}" HEAD
-          fi
-
           spawn_parity_gate "consumer_dns_inventory" \
             env BUILD_WORKSPACE_DIRECTORY="${ws}" BUILD_WORKING_DIRECTORY="${ws}" \
               ./bazel-bin/projects/home-cluster/platform/network-policy/consumer_dns_inventory "${ws}/projects"

@@ -34,7 +34,7 @@ Code paths are relative to `projects/factory/`.
 | --- | --- | --- | --- | --- |
 | `temporal-server` | Runs Temporal and admits each caller to one namespace | `v2/temporal-server/` | Workflow payloads of 16 KiB or less | `temporal-db` login, server certificate |
 | `factory-github-receiver` | Checks and stores each webhook delivery, then signals `PRReviewWorkflow` and an open `WorkItemWorkflow` | `connector/cmd/github-receiver/` | GitHub webhook bodies | Webhook HMAC secret, `factory-webhook-db` login and pod certificate. Only the migration init container gets the `factory_migrator` login |
-| `factory-artifacts` | Stores grants, turn files and review admission, and relays actor traces | `v2/artifacts/` | Uploads of each actor outside `factory-intsec` | Keys of bucket `factory-bundles`, login `factory_v2_artifacts`, Kubernetes API token for `TokenReview`; the owner login only in the migration init container |
+| `factory-artifacts` | Stores grants, turn files, review admission and trusted CI records, and relays actor traces | `v2/artifacts/` | Uploads of each actor outside `factory-intsec` | Keys of bucket `factory-bundles`, login `factory_v2_artifacts`, Kubernetes API token for `TokenReview`; the owner login only in the migration init container |
 | `factory-artifacts-intsec` | The same program for `factory-intsec`, without migrations or a trace relay | `v2/artifacts/` | Uploads of `factory-intsec` actors | Keys of bucket `factory-intsec-bundles`, login `factory_v2_intsec`, Kubernetes API token for `TokenReview` |
 | `author-runner` | Runs work items, scheduled passes and the orphan sweep | `v2/worker/` | Turn status | Pod certificate, tokens for `api.ate-system.svc` and `factory-artifacts` |
 | `reviewer-runner` | Runs `PRReviewWorkflow` | `v2/worker/` | Turn status | The same as `author-runner` |
@@ -309,7 +309,7 @@ stateDiagram-v2
 ```
 
 - **Signals are only wakeups:** `review-apply` reads the PR from GitHub again before it reviews and before it publishes. If Temporal refuses a signal, the receiver sends it again for up to one hour, and `github-reconcile` finds a PR that changed by its `updated_at` ([repair of a lost signal](ARCHITECTURE.md#state-and-wakeups)).
-- **Checks first:** no turn starts while a required check of the head fails or runs. The run publishes nothing then, so the comment of the last review stays. The end of the check wakes the run, and so does each reconcile pass.
+- **Checks first:** no turn starts while a required check of the head fails or runs. The run publishes nothing then, so the comment of the last review stays. The end of the check wakes the run, and so does each reconcile pass. With `v2.review.candidateCIEnabled`, a trusted record of `pr-checks` (below) starts the turn before GitHub has the result.
 - **Later heads ([rules](../../REVIEW.md)):** the review comment keeps the blocking findings in a hidden block, and only a comment of the reviewer App counts. The next head gets them in its prompt and its `basis_hash`. A finding stays open at its severity until the report says that it is fixed or justified. A new medium finding in lines that the head did not change becomes low and deferred (`v2/worker/review/rounds.go`). When GitHub cannot compare the two heads, it stays medium.
 - **Line comments:** `review-apply` posts at most 25 findings on lines of the diff as review threads, the worst ones first. `factory-review-broker` holds the write token. The review comment links these threads. It has each other finding in full: one outside the diff, one that GitHub refuses, or all of them when the broker fails. It also counts the open findings and those fixed since the last reviewed head. A second publish on one head adds no thread. If the head moved, the run publishes nothing for the old one (`v2/worker/review/inline.go`).
 - **Shared admission:** reviews before and after the push take the two slots of `reviewer-v2` from one table, so coders cannot starve other PRs. A waiting PR goes first after 600 seconds. A review that does not ask for five minutes loses its place, so a dead one blocks nobody.
@@ -332,6 +332,24 @@ stateDiagram-v2
   The fallback needs `v2.review.quotaPauseEnabled`. When the Codex window is 90% used, the review also waits for Claude. A finished turn keeps its reviewer, and a head with a Codex review gets no second one when Claude has quota again. The coder also uses Codex, so a fallback review is not from another model family.
 - **Coverage of a Codex reviewer:** `turn-agent` counts the `Read` calls of Claude Code, and Codex has no such tool. So `review-apply` reads the commands in the transcript, whose hash is in the manifest. It counts `cat`, `nl` and `sed -n '1,Np'` with absolute paths, joined by `&&` alone, when the exit code is 0. Any other command opens no file, and an unopened file fails the review (`FACT-10`).
 - **`basis_hash`:** covers each input that can change a review: repository, role, model, CLI, effort, image, prompts, title, body, verified maintainer, trusted comments, base rules, invariants at the merge base, prior findings and scope (`v2/worker/review/basis.go`). No caller fills in the effort or the image yet. The commit, tree, branch, merge base and author App must match too, and the coverage must be complete. Any difference starts a new review.
+
+#### `candidate_ci_v1`
+
+This record says that the trusted CI runner passed the full `pr-checks` profile for one commit ([RFC 5](../../docs/rfc-005-fast-event-driven-pr-review.md) section 4). Nothing writes or uses it yet: see [the gaps](#known-gaps).
+
+```mermaid
+flowchart LR
+  attester["CI attester"] -->|POST| store["factory-artifacts"]
+  store -->|GET| prepare["PrepareReview"] --> turn["Review turn starts"]
+  store -->|GET| pr["pr-checks of a PR head"] --> done["Accepts the pass after the content scan"]
+  github["pr-checks on GitHub"] --> verdict["factory review"]
+```
+
+- **Key:** repository, merge base, head, tree and profile digest. A record lives for 24 hours at most. A second image for the same key gets HTTP 409.
+- **Writer (`REV-1`):** only a ServiceAccount in `v2.artifacts.ciAttesterSubjects`. The list is empty by default, so each write gets HTTP 403. An actor token always gets HTTP 403, for reads too. `factory-artifacts-intsec` does not have these routes, and its database role cannot read the table.
+- **Profile digest:** the hash of the files in [`ci_profile_files.txt`](../../bazel/tools/ci/ci_profile_files.txt). `pr-checks` reads them from the PR head, and `PrepareReview` from the merge base.
+- **No verdict (`REV-2`):** a record never makes `factory review` green, because `VerifyAndPublishReview` reads the required checks from GitHub. A failed lookup is a miss, and the turn then waits.
+- **Merge queue:** `pr-checks` accepts a record for a PR head only. A merge group always runs each check.
 
 ### `WorkItemWorkflow`
 
@@ -474,6 +492,7 @@ Delete a row when its work is live.
 | Factory and perf orchestrator | No client lists the areas of mesh peers, so only the open runs show busy areas | HOME-2797 |
 | Resident orchestrators | The code keeps an orchestrator parked between turns and `orchestrator-v2-r5` runs the seed with request markers, but no live park, suspend and wake cycle was verified yet | HOME-2784 |
 | Resident reviewers | `v2.review.residentEnabled` is off. The seed of `v2.review.residentTemplate` and `session-mesh` must first have the wake path of the grace window | [RFC 5](../../docs/rfc-005-fast-event-driven-pr-review.md) section 8, Slice 2 |
+| Trusted CI records | `v2.review.candidateCIEnabled` and `CANDIDATE_CI_ENABLED` in `pr-checks.yml` are off, and `v2.artifacts.ciAttesterSubjects` is empty. The `ate-ci-runner` control server must first write the records | [RFC 5](../../docs/rfc-005-fast-event-driven-pr-review.md) section 8, Slice 3 |
 | Perf orchestrator | Nothing started it yet. `broker-meter` must have the perf pool first | HOME-2822 |
 | Experiment evaluator | Explorer seeds have no Rust compiler, so an explorer cannot build or measure its patch | [RFC 4](../../docs/rfc-004-verification-guided-optimization.md) section 7, Slice 4c |
 | Agent passes | Ten passes have no effect, so no daily summary or drift finding reaches the tracker or Discord | HOME-2509 |

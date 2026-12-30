@@ -187,6 +187,8 @@ type Config struct {
 	ReviewCheckName       string `yaml:"reviewCheckName"`
 	ReviewQuotaPause      bool   `yaml:"reviewQuotaPauseEnabled"`
 	ReviewFullCheckout    bool   `yaml:"reviewFullCheckout"`
+	// A turn starts on a candidate_ci_v1 record, before GitHub has pr-checks (RFC 5).
+	ReviewCandidateCI bool `yaml:"reviewCandidateCIEnabled"`
 	// A Claude reviewer stays for the next head of its PR, in an actor of this pool
 	// and template (RFC 5).
 	ReviewResidentEnabled  bool     `yaml:"reviewResidentEnabled"`

@@ -87,6 +87,7 @@ modelVerifierUrl: http://127.0.0.1:8085/verify
 reviewShadowMode: true
 reviewQuotaPauseEnabled: true
 reviewFullCheckout: true
+reviewCandidateCIEnabled: true
 reviewResidentEnabled: true
 reviewResidentPool: reviewer-v2-systrap
 reviewResidentTemplate: reviewer-v2-systrap-claude
@@ -123,7 +124,7 @@ requiredChecks:
 	if cfg.TaskQueue != "review-apply" || cfg.Namespace != roles.NamespaceFactory {
 		t.Fatalf("unexpected defaults: ns=%q tq=%q", cfg.Namespace, cfg.TaskQueue)
 	}
-	if !cfg.ReviewShadowMode || !cfg.ReviewQuotaPause || !cfg.ReviewFullCheckout || !cfg.AuthorApproved || cfg.ModelVerifierURL != "http://127.0.0.1:8085/verify" {
+	if !cfg.ReviewShadowMode || !cfg.ReviewQuotaPause || !cfg.ReviewFullCheckout || !cfg.ReviewCandidateCI || !cfg.AuthorApproved || cfg.ModelVerifierURL != "http://127.0.0.1:8085/verify" {
 		t.Fatalf("review config fields not parsed: %+v", cfg)
 	}
 	if !cfg.ReviewResidentEnabled || cfg.ReviewResidentPool != "reviewer-v2-systrap" || cfg.ReviewResidentTemplate != "reviewer-v2-systrap-claude" {

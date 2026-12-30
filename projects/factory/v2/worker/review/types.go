@@ -182,10 +182,13 @@ type PrepareReviewResult struct {
 	AuthorApproved       bool     `json:"author_approved,omitempty"`
 	AuthorApprovedReason string   `json:"author_approved_reason,omitempty"`
 
-	RequiredChecksGreen   bool     `json:"required_checks_green,omitempty"`
-	PendingRequiredChecks []string `json:"pending_required_checks,omitempty"`
-	MergeGroupActive      bool     `json:"merge_group_active,omitempty"`
-	MergeGroupHeadSHA     string   `json:"merge_group_head_sha,omitempty"`
+	RequiredChecksGreen bool `json:"required_checks_green,omitempty"`
+	// PendingRequiredChecks are the checks that the turn waits for. It has no
+	// pr-checks when CandidateCIAttestationID names a record of its pass.
+	PendingRequiredChecks    []string `json:"pending_required_checks,omitempty"`
+	CandidateCIAttestationID string   `json:"candidate_ci_attestation_id,omitempty"`
+	MergeGroupActive         bool     `json:"merge_group_active,omitempty"`
+	MergeGroupHeadSHA        string   `json:"merge_group_head_sha,omitempty"`
 
 	SemgrepVerified          bool   `json:"semgrep_verified,omitempty"`
 	SemgrepDigest            string `json:"semgrep_digest,omitempty"`

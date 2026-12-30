@@ -180,6 +180,26 @@ py_test(
     deps = ["@pip//pytest"],
 )
 
+py_library(
+    name = "ci_profile_digest",
+    srcs = ["ci_profile_digest.py"],
+    imports = ["."],
+)
+
+py_test(
+    name = "ci_profile_digest_test",
+    srcs = ["ci_profile_digest_test.py"],
+    data = [
+        "ci_profile_files.txt",
+        "ratchets.sh",
+        "//:.github/workflows/pr-checks.yml",
+    ],
+    deps = [
+        ":ci_profile_digest",
+        "@pip//pytest",
+    ],
+)
+
 py_test(
     name = "run_options_test",
     srcs = ["run_options_test.py"],
