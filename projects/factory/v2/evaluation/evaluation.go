@@ -43,6 +43,11 @@ const (
 	StageGate1 = "gate1"
 	StageGate2 = "gate2"
 
+	// StageLive is the last word of an evaluator command that stages the prompts
+	// of a candidate for the reviewer replay. After it, turn-agent runs its own
+	// replay runner, which calls the model.
+	StageLive = "stage-live"
+
 	maxPlanBytes = 16 << 10
 )
 
@@ -72,9 +77,23 @@ type Plan struct {
 	Checks []Check `json:"checks,omitempty"`
 
 	// Order names the commit of each benchmark run, in sequence.
-	Order   []Arm    `json:"order,omitempty"`
-	Cmd     string   `json:"cmd,omitempty"`
+	Order []Arm  `json:"order,omitempty"`
+	Cmd   string `json:"cmd,omitempty"`
+	// Metrics are the ones that the benchmark prints. A metric of broker-meter is
+	// not in the list, because only the controller reads it.
 	Metrics []string `json:"metrics,omitempty"`
+
+	// BrokerReplay lets the replay runner of the image call ReplayModel through
+	// factory-broker after a StageLive command. The commands of the plan still
+	// have no network.
+	BrokerReplay bool   `json:"broker_replay,omitempty"`
+	ReplayModel  string `json:"replay_model,omitempty"`
+}
+
+// InvokesStageLive reports a command that stages prompts for the replay runner.
+func InvokesStageLive(cmd string) bool {
+	fields := strings.Fields(cmd)
+	return len(fields) > 1 && fields[len(fields)-1] == StageLive
 }
 
 // Timeout is TimeoutS as a duration.
@@ -91,6 +110,7 @@ func (p Plan) SHA(arm Arm) string {
 var (
 	fullSHA    = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	metricName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+	modelName  = regexp.MustCompile(`^claude-[a-z0-9][a-z0-9.-]{0,63}$`)
 	metricLine = regexp.MustCompile(`(?:^|\s)METRIC ([a-z][a-z0-9_]{0,63})=(\S+)\s*$`)
 )
 
@@ -99,6 +119,10 @@ func ValidSHA(s string) bool { return fullSHA.MatchString(s) }
 
 // ValidMetricName reports whether a benchmark can print a metric of this name.
 func ValidMetricName(s string) bool { return metricName.MatchString(s) }
+
+// ValidReplayModel reports whether the replay runner can name this model to the
+// Claude CLI.
+func ValidReplayModel(s string) bool { return modelName.MatchString(s) }
 
 // Validate rejects a plan that an actor cannot run completely.
 func (p Plan) Validate() error {
@@ -109,6 +133,10 @@ func (p Plan) Validate() error {
 		return errors.New("evaluation plan: base_sha and candidate_sha must be full commit IDs")
 	case p.TimeoutS <= 0:
 		return errors.New("evaluation plan: timeout_s must be positive")
+	case p.BrokerReplay && !ValidReplayModel(p.ReplayModel):
+		return fmt.Errorf("evaluation plan: broker_replay needs a Claude model, not %q", p.ReplayModel)
+	case !p.BrokerReplay && p.ReplayModel != "":
+		return errors.New("evaluation plan: replay_model needs broker_replay")
 	}
 	switch p.Stage {
 	case StageGate1:

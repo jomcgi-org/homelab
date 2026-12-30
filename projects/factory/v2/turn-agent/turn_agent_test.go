@@ -52,6 +52,13 @@ func TestMain(m *testing.M) {
 		evaluateMain(os.Args[2])
 		os.Exit(0)
 	}
+	if len(os.Args) == 5 && os.Args[1] == replayCaseSubcommand {
+		os.Exit(replayCaseMain(os.Args[2], os.Args[3], os.Args[4]))
+	}
+	if len(os.Args) == 5 && os.Args[1] == replaySandboxSubcommand {
+		procOptional = true
+		os.Exit(replaySandboxMain(os.Args[2], os.Args[3], os.Args[4]))
+	}
 	if len(os.Args) == 2 && os.Args[1] == namespaceProbe {
 		if err := syscall.Mount("", "/", "", syscall.MS_REC|syscall.MS_PRIVATE, ""); err != nil {
 			panic(err)
@@ -137,9 +144,11 @@ func TestVerifyPreCheckpointIsolation(t *testing.T) {
 		t.Fatalf("expected clean procfs to pass, got: %v", err)
 	}
 
-	extraFDProc := makeProc([]string{"0", "1", "2", "3", "7"}, "")
+	// The check allows the FD with which it reads the directory. That is a low
+	// number, which depends on the tests before this one.
+	extraFDProc := makeProc([]string{"0", "1", "2", "3", "907"}, "")
 	if err := VerifyPreCheckpointIsolation(extraFDProc); err == nil {
-		t.Fatalf("expected extra FD 7 to fail pre-checkpoint isolation")
+		t.Fatalf("expected extra FD 907 to fail pre-checkpoint isolation")
 	}
 
 	openTCPProc := makeProc([]string{"0", "1", "2"}, "   0: 0100007F:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12345\n")
@@ -173,11 +182,11 @@ func TestVerifyPreCheckpointIsolation(t *testing.T) {
 	}
 
 	strayFileProc := makeProc([]string{"0", "1", "2"}, "")
-	if err := os.Symlink("/etc/factory-v2/secret", filepath.Join(strayFileProc, "self", "fd", "9")); err != nil {
+	if err := os.Symlink("/etc/factory-v2/secret", filepath.Join(strayFileProc, "self", "fd", "909")); err != nil {
 		t.Fatal(err)
 	}
 	if err := VerifyPreCheckpointIsolation(strayFileProc); err == nil {
-		t.Fatalf("expected stray regular file FD 9 to fail pre-checkpoint isolation")
+		t.Fatalf("expected stray regular file FD 909 to fail pre-checkpoint isolation")
 	}
 }
 

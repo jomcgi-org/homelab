@@ -31,6 +31,18 @@ const (
 	EvaluatorPoolNamespace = "substrate-evaluator-v2"
 )
 
+// The zone of the evaluator that replays reviews with a live model. Its actors
+// have a route to factory-broker, so no offline contract runs there.
+const (
+	ReplayEvaluatorAtespace      = activities.ReplayEvaluatorAtespace
+	ReplayEvaluatorPool          = "replay-evaluator-v2"
+	ReplayEvaluatorPoolNamespace = "substrate-replay-evaluator-v2"
+)
+
+// ReplayConcurrency is the number of pull requests that one replay turn reviews
+// at the same time. replay_runner.py has the same default.
+const ReplayConcurrency = 4
+
 // Types of the non-retryable errors of EvaluateCandidatePatch, besides
 // RejectedImmutableEdit. None of them is a decision about the candidate.
 const (
@@ -49,6 +61,11 @@ type EvaluatorTurn struct {
 	BaseSHA        string
 	Command        []string
 	MaxTurnSeconds int
+	// BrokerReplay runs the turn in the replay zone. Its grant lets it call only
+	// Model, and spend at most MaxSpendMicros.
+	BrokerReplay   bool
+	Model          string
+	MaxSpendMicros int64
 	// Stage uploads the inputs. A turn that has started takes no more inputs, so
 	// the runner calls Stage only before it starts the turn.
 	Stage func(ctx context.Context) ([]activities.InputRef, error)
@@ -68,6 +85,15 @@ type Activities struct {
 	Runner    EvaluatorRunner
 	Ledger    Ledger                        // the contract, the log and the best commits
 	Author    *author.AuthorApplyActivities // builds the baseline bundle and publishes
+	Budget    BudgetReader                  // broker-meter, which measures a replay
+	// MeterSettle is the wait between two reads of the meter after a replay. The
+	// broker can settle the last call after the turn ends. Zero reads one time.
+	MeterSettle time.Duration
+}
+
+// BudgetReader reads the replay account of an experiment.
+type BudgetReader interface {
+	GetExperimentBudgetBalance(ctx context.Context, in author.ExperimentBudget) (author.BudgetBalance, error)
 }
 
 // EvaluateCandidatePatchInput names a committed explorer turn and the contract
@@ -79,6 +105,10 @@ type EvaluateCandidatePatchInput struct {
 	ContractPath  string `json:"contract_path"`
 	ContractYAML  string `json:"contract_yaml"`
 	ActorTemplate string `json:"actor_template"`
+	// ExpID names the ledger, and BudgetPool the parent account. Only a replay
+	// needs them.
+	ExpID      string `json:"exp_id,omitempty"`
+	BudgetPool string `json:"budget_pool,omitempty"`
 
 	ExplorerTurnID         string `json:"explorer_turn_id"`
 	ExplorerManifestSHA256 string `json:"explorer_manifest_sha256"`
@@ -133,7 +163,7 @@ func (a *Activities) evaluatePatch(ctx context.Context, contract Contract, in Ev
 		return Result{}, fault(InvalidEvaluation, err)
 	}
 	return EvaluateCandidate(ctx, contract, trial, &actorEvaluator{
-		artifacts: a.Artifacts, runner: a.Runner, contract: contract, trial: trial, in: in, base: base, patch: patch,
+		acts: a, contract: contract, trial: trial, in: in, base: base, patch: patch,
 	})
 }
 
@@ -277,13 +307,12 @@ func digest(data []byte) string {
 
 // actorEvaluator runs each stage in its own actor of the evaluator zone.
 type actorEvaluator struct {
-	artifacts author.AuthorArtifactsStore
-	runner    EvaluatorRunner
-	contract  Contract
-	trial     Trial
-	in        EvaluateCandidatePatchInput
-	base      []byte
-	patch     []byte
+	acts     *Activities
+	contract Contract
+	trial    Trial
+	in       EvaluateCandidatePatchInput
+	base     []byte
+	patch    []byte
 }
 
 func (e *actorEvaluator) Gate1(ctx context.Context) (Gate1Report, error) {
@@ -301,15 +330,33 @@ func (e *actorEvaluator) Measure(ctx context.Context, order []evaluation.Arm) (M
 	if len(order) > 1 {
 		stage = "confirm"
 	}
+	plan := evaluation.Plan{
+		Stage: evaluation.StageGate2, TimeoutS: gate.TimeoutS, Order: order, Cmd: gate.Cmd, Metrics: e.contract.printedMetrics(),
+	}
+	if e.contract.Evaluator.IsBrokerReplay() {
+		return e.replay(ctx, stage, plan)
+	}
 	var report MetricReport
-	err := e.run(ctx, stage, evaluation.Plan{
-		Stage: evaluation.StageGate2, TimeoutS: gate.TimeoutS, Order: order, Cmd: gate.Cmd, Metrics: gate.metricNames(),
-	}, gate.TimeoutS*len(order), evaluation.MetricBlob, &report)
+	err := e.run(ctx, stage, plan, gate.TimeoutS*len(order), evaluation.MetricBlob, &report)
 	return report, err
 }
 
+// turnID names the turn of a stage. broker-meter reads the account of a replay
+// turn from its end.
+func (e *actorEvaluator) turnID(stage string) string {
+	id := e.in.EvaluationID + "-" + stage
+	if e.contract.Evaluator.IsBrokerReplay() {
+		id += e.replayBudget().TurnSuffix()
+	}
+	return id
+}
+
 func (e *actorEvaluator) run(ctx context.Context, stage string, plan evaluation.Plan, workSeconds int, blob string, out any) error {
+	replay := e.contract.Evaluator
 	plan.Schema, plan.BaseSHA, plan.CandidateSHA = evaluation.PlanSchema, e.trial.BaseSHA, e.trial.CandidateSHA
+	if replay.IsBrokerReplay() {
+		plan.BrokerReplay, plan.ReplayModel = true, replay.Model
+	}
 	if err := plan.Validate(); err != nil {
 		return fault(InvalidEvaluation, err)
 	}
@@ -318,9 +365,10 @@ func (e *actorEvaluator) run(ctx context.Context, stage string, plan evaluation.
 		return err
 	}
 	turn := EvaluatorTurn{
-		TurnID: e.in.EvaluationID + "-" + stage, ActorTemplate: e.in.ActorTemplate, BaseSHA: e.trial.BaseSHA,
+		TurnID: e.turnID(stage), ActorTemplate: e.in.ActorTemplate, BaseSHA: e.trial.BaseSHA,
 		Command:        []string{"turn-agent", evaluation.Subcommand, string(raw)},
 		MaxTurnSeconds: workSeconds + turnOverheadSeconds,
+		BrokerReplay:   plan.BrokerReplay, Model: plan.ReplayModel, MaxSpendMicros: replay.ReplayBudgetMicrodollars,
 	}
 	turn.Stage = func(ctx context.Context) ([]activities.InputRef, error) {
 		var refs []activities.InputRef
@@ -331,7 +379,7 @@ func (e *actorEvaluator) run(ctx context.Context, stage string, plan evaluation.
 			if len(input.data) == 0 {
 				continue // the baseline has no patch
 			}
-			ref, err := e.artifacts.PutInput(ctx, turn.TurnID, input.name, input.data, "application/octet-stream")
+			ref, err := e.acts.Artifacts.PutInput(ctx, turn.TurnID, input.name, input.data, "application/octet-stream")
 			if err != nil {
 				return nil, fmt.Errorf("stage %s: %w", input.name, err)
 			}
@@ -339,11 +387,11 @@ func (e *actorEvaluator) run(ctx context.Context, stage string, plan evaluation.
 		}
 		return refs, nil
 	}
-	manifestSHA, err := e.runner.RunEvaluatorTurn(ctx, turn)
+	manifestSHA, err := e.acts.Runner.RunEvaluatorTurn(ctx, turn)
 	if err != nil {
 		return err
 	}
-	manifest, blobs, err := verifyTurn(ctx, e.artifacts, turn.TurnID, manifestSHA, EvaluatorTurnFailed)
+	manifest, blobs, err := verifyTurn(ctx, e.acts.Artifacts, turn.TurnID, manifestSHA, EvaluatorTurnFailed)
 	if err != nil {
 		return err
 	}
@@ -364,6 +412,10 @@ func (e *actorEvaluator) run(ctx context.Context, stage string, plan evaluation.
 // baseline. ExperimentWorkflow uses it for the timeout of these activities.
 func (c Contract) MaxEvaluationTime() time.Duration {
 	gate := c.BenchmarkGate
-	seconds := c.CorrectnessGate.TimeoutS + gate.TimeoutS*(1+2*gate.ConfirmRuns) + 3*turnOverheadSeconds
+	turns := 3 // Gate 1, one run and all pairs
+	if c.Evaluator.IsBrokerReplay() {
+		turns = 2 + 2*gate.ConfirmRuns // each arm has a turn
+	}
+	seconds := c.CorrectnessGate.TimeoutS + gate.TimeoutS*(1+2*gate.ConfirmRuns) + turns*turnOverheadSeconds
 	return time.Duration(seconds) * time.Second
 }

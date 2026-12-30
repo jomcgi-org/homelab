@@ -58,6 +58,7 @@ type expWorld struct {
 	evals   []span
 	evalNow int
 	spent   uint64
+	replays uint64 // the units that the replays used
 }
 
 // A move is one turn of an explorer. inform gets each message of its topics while
@@ -267,6 +268,14 @@ func (x *expWorld) start(in workflows.ExperimentInput) error {
 	apply := &author.AuthorApplyActivities{
 		Meter: x.meter, Artifacts: x.lab.Artifacts, PushGuard: x.github, GitHub: x.github, Tracker: &author.ItsaplanClient{BaseURL: x.tracker.URL, APIKey: "key"},
 	}
+	x.lab.Charge = func(turnID string, units uint64) {
+		if !strings.HasSuffix(turnID, author.ExperimentBudget{Pool: x.pool, IssueKey: featKey, Replay: true}.TurnSuffix()) {
+			x.broken("the replay turn %s does not name its account", turnID)
+		}
+		x.meter.Spend(x.path()+"/replay=eval", units)
+		x.spent += units
+		x.replays += units
+	}
 	env.RegisterActivity(x.lab.Activities(apply))
 	env.RegisterActivity(apply)
 	env.OnSignalExternalWorkflow(mock.Anything, perfWorkflowID, "", workflows.SignalPerfExperimentCompleted, mock.Anything).Return(
@@ -289,7 +298,7 @@ func (x *expWorld) clean(t *testing.T) {
 	if _, _, _, free := x.meter.Balance(cmp.Or(x.pool, featuretest.Pool)); free != poolUnits-x.spent {
 		t.Errorf("the pool has %d free units, and the experiment used %d", free, x.spent)
 	}
-	for _, path := range []string{x.path(), x.path() + "/explorer=e1", x.path() + "/explorer=e2"} {
+	for _, path := range []string{x.path(), x.path() + "/explorer=e1", x.path() + "/explorer=e2", x.path() + "/replay=eval"} {
 		if _, _, _, free := x.meter.Balance(path); free != 0 {
 			t.Errorf("%s keeps %d units", path, free)
 		}
@@ -779,6 +788,65 @@ func TestExperimentHaltDuringBalanceDoesNotHang(t *testing.T) {
 	if res.BestMetrics["speed"] != 80 || x.github.PRs != 1 {
 		t.Fatalf("result = %+v, PRs = %d", res, x.github.PRs)
 	}
+}
+
+// A broker_replay contract pays for its evaluator from an account of its own, and
+// ends when that account cannot pay for one more decision.
+func TestExperimentReplaysWithALiveModel(t *testing.T) {
+	perf := expInput()
+	perf.BudgetPool, perf.ReplayEvaluatorTemplate = author.PerfPool, "replay-evaluator-v2"
+	replay := expInput()
+	replay.ReplayEvaluatorTemplate = "replay-evaluator-v2"
+	better := func(explorer string, nth int, _ string) *move {
+		if explorer == "e1" && nth == 1 {
+			return gain("80")
+		}
+		return idea(explorer, nth)
+	}
+	for name, in := range map[string]workflows.ExperimentInput{"factory pool": replay, "perf pool": perf} {
+		t.Run(name, func(t *testing.T) {
+			x := newExpWorld(t, experimenttest.ReplayContract()...)
+			if x.pool = in.BudgetPool; x.pool != "" {
+				if _, err := x.meter.Allocate(t.Context(), &meshv1.AllocateRequest{RequestId: "fund", ParentPath: featuretest.Pool, ChildPath: x.pool, AmountUnits: poolUnits}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			x.play = func(explorer string, nth int, prompt string) *move {
+				if funded, _, _, _ := x.meter.Balance(x.path() + "/replay=eval"); funded != 6_000_000 {
+					x.broken("the replay account has %d units", funded)
+				}
+				// The explorers share only the rest of the budget.
+				if funded, _, _, _ := x.meter.Balance(x.path() + "/explorer=" + explorer); funded != 8_000_000 {
+					x.broken("%s has %d units", explorer, funded)
+				}
+				return better(explorer, nth, prompt)
+			}
+			res := x.finish(t, in, workflows.ExperimentPlateau)
+			if res.BestMetrics["speed"] != 80 || res.BestMetrics["false_blocks"] != 0 || x.replays == 0 {
+				t.Fatalf("result = %+v, replays used %d units", res, x.replays)
+			}
+			for _, turn := range x.lab.Turns {
+				if strings.Contains(turn, "-gate2.") || strings.Contains(turn, "-confirm.") {
+					t.Errorf("the turn %s has more than one arm", turn)
+				}
+			}
+		})
+	}
+	t.Run("the account is empty", func(t *testing.T) {
+		x := newExpWorld(t, strings.Split(strings.Replace(strings.Join(experimenttest.ReplayContract(), "\x00"), "6000000", "1500", 1), "\x00")...)
+		x.play = better
+		res := x.finish(t, replay, workflows.ExperimentBudget)
+		if x.replays > 1500 || res.Trials != 0 {
+			t.Fatalf("result = %+v, replays used %d units", res, x.replays)
+		}
+	})
+	t.Run("no replay template", func(t *testing.T) {
+		x := newExpWorld(t, experimenttest.ReplayContract()...)
+		if err := x.start(expInput()); err == nil || !strings.Contains(err.Error(), "replay_evaluator_template") || x.started["MeasureBaseline"] != 0 {
+			t.Fatalf("error = %v", err)
+		}
+		x.clean(t)
+	})
 }
 
 // An experiment of the perf orchestrator takes and returns the units of the perf

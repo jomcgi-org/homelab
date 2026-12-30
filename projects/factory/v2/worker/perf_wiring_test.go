@@ -28,7 +28,7 @@ func TestLiveExperimentRunner(t *testing.T) {
 	runner := &liveExperimentRunner{Temporal: temporal}
 	in := author.ExperimentStart{
 		Binding: "homelab", Project: "HOME", IssueKey: "HOME-7", IssueID: 7, Repository: "o/r", BaseRef: "main", ContractPath: "projects/a/experiment.yaml",
-		BaselineSHA: strings.Repeat("a", 40), EvaluatorTemplate: "evaluator", BudgetPool: author.PerfPool, PerfWorkflowID: "perf-orchestrator/homelab/HOME", RunKey: "mine",
+		BaselineSHA: strings.Repeat("a", 40), EvaluatorTemplate: "evaluator", ReplayEvaluatorTemplate: "replay", BudgetPool: author.PerfPool, PerfWorkflowID: "perf-orchestrator/homelab/HOME", RunKey: "mine",
 	}
 	want := author.ExperimentRun{Open: true, RunKey: "mine", IssueKey: "HOME-7", IssueID: 7, ContractPath: in.ContractPath, BaselineSHA: in.BaselineSHA}
 	if got, err := runner.LatestExperiment(t.Context(), "homelab"); err != nil || got != nil {
@@ -39,7 +39,7 @@ func TestLiveExperimentRunner(t *testing.T) {
 	}
 	got := temporal.lastIn.(workflows.ExperimentInput)
 	if got.BudgetPool != author.PerfPool || got.PerfWorkflowID != in.PerfWorkflowID || got.BaselineSHA != in.BaselineSHA || got.ContractPath != in.ContractPath ||
-		got.IssueKey != "HOME-7" || got.IssueID != 7 || got.EvaluatorTemplate != "evaluator" || temporal.lastStartOpts.TaskQueue != string(roles.RoleAuthorRunner) {
+		got.IssueKey != "HOME-7" || got.IssueID != 7 || got.EvaluatorTemplate != "evaluator" || got.ReplayEvaluatorTemplate != "replay" || temporal.lastStartOpts.TaskQueue != string(roles.RoleAuthorRunner) {
 		t.Fatalf("input = %+v", got)
 	}
 

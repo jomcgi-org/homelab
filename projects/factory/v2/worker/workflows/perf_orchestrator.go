@@ -72,11 +72,14 @@ type PerfConfigUpdate struct {
 	EvaluatorTemplate    string        `json:"evaluator_template,omitempty"`
 	OrchestratorTemplate string        `json:"orchestrator_template,omitempty"`
 	Heartbeat            time.Duration `json:"heartbeat_interval,omitempty"`
+	// ReplayEvaluatorTemplate evaluates the broker_replay contracts. Without one,
+	// they wait.
+	ReplayEvaluatorTemplate string `json:"replay_evaluator_template,omitempty"`
 }
 
 // ValidatePerfConfig checks the settings of a start or an update.
-func ValidatePerfConfig(evaluatorTemplate, orchestratorTemplate string, heartbeat time.Duration) error {
-	for _, name := range []string{evaluatorTemplate, orchestratorTemplate} {
+func ValidatePerfConfig(heartbeat time.Duration, templates ...string) error {
+	for _, name := range templates {
 		if len(name) > maxPerfTemplate || strings.ContainsFunc(name, unicode.IsSpace) {
 			return fmt.Errorf("the template %q is not a name of at most %d bytes", author.CutText(name, 64), maxPerfTemplate)
 		}
@@ -98,6 +101,8 @@ type PerfOrchestratorInput struct {
 	EvaluatorTemplate string        `json:"evaluator_template,omitempty"`
 	Heartbeat         time.Duration `json:"heartbeat_interval,omitempty"`
 	MaxHistoryEvents  int           `json:"max_history_events,omitempty"` // MaxHistoryLength when zero
+
+	ReplayEvaluatorTemplate string `json:"replay_evaluator_template,omitempty"`
 
 	OrchestratorAtespace string `json:"orchestrator_atespace,omitempty"`
 	OrchestratorTemplate string `json:"orchestrator_template,omitempty"`
@@ -144,6 +149,8 @@ type PerfOrchestratorStatus struct {
 	EvaluatorTemplate    string        `json:"evaluator_template"`
 	OrchestratorTemplate string        `json:"orchestrator_template"`
 	Heartbeat            time.Duration `json:"heartbeat_interval"`
+
+	ReplayEvaluatorTemplate string `json:"replay_evaluator_template,omitempty"`
 }
 
 // PerfOrchestratorResult is the receipt of an operator stop.
@@ -217,6 +224,7 @@ func (p *perfRun) handlers() error {
 			Wakes: s.Wakes, TurnSequence: s.TurnSequence, Revision: s.Revision, NextWake: s.NextWake, Failures: s.Failures,
 			Active: s.Active, Targets: s.Targets, LastDecision: s.LastDecision, Metrics: s.Metrics,
 			EvaluatorTemplate: s.EvaluatorTemplate, OrchestratorTemplate: p.orchestratorTemplate(), Heartbeat: s.Heartbeat,
+			ReplayEvaluatorTemplate: s.ReplayEvaluatorTemplate,
 		}, nil
 	}); err != nil {
 		return err
@@ -267,11 +275,16 @@ func (p *perfRun) orchestratorTemplate() string {
 	return cmp.Or(p.state.OrchestratorTemplate, defaultPerfOrchestrator)
 }
 
+// Empty reports an update that changes nothing.
+func (req PerfConfigUpdate) Empty() bool {
+	return req.EvaluatorTemplate == "" && req.ReplayEvaluatorTemplate == "" && req.OrchestratorTemplate == "" && req.Heartbeat == 0
+}
+
 func (req PerfConfigUpdate) validate(s PerfOrchestratorInput) error {
-	if req.EvaluatorTemplate == "" && req.OrchestratorTemplate == "" && req.Heartbeat == 0 {
+	if req.Empty() {
 		return errors.New("an evaluator template, an orchestrator template or a heartbeat is required")
 	}
-	if err := ValidatePerfConfig(req.EvaluatorTemplate, req.OrchestratorTemplate, req.Heartbeat); err != nil {
+	if err := ValidatePerfConfig(req.Heartbeat, req.EvaluatorTemplate, req.ReplayEvaluatorTemplate, req.OrchestratorTemplate); err != nil {
 		return err
 	}
 	expected := s.Revision
@@ -298,6 +311,9 @@ func (p *perfRun) configure(_ workflow.Context, req PerfConfigUpdate) (FeatureUp
 	if req.EvaluatorTemplate != "" && req.EvaluatorTemplate != s.EvaluatorTemplate {
 		// A stale target names its template, so the new one lifts its hold.
 		s.EvaluatorTemplate, s.DecidedDigest, s.Due = req.EvaluatorTemplate, "", true
+	}
+	if req.ReplayEvaluatorTemplate != "" && req.ReplayEvaluatorTemplate != s.ReplayEvaluatorTemplate {
+		s.ReplayEvaluatorTemplate, s.DecidedDigest, s.Due = req.ReplayEvaluatorTemplate, "", true
 	}
 	if req.OrchestratorTemplate != "" && req.OrchestratorTemplate != p.orchestratorTemplate() {
 		s.OrchestratorTemplate, s.Replace = req.OrchestratorTemplate, true
@@ -498,7 +514,8 @@ func (p *perfRun) input() author.PerfInput {
 	s := &p.state
 	return author.PerfInput{
 		FactoryWorkflowID: s.FactoryWorkflowID, EvaluatorTemplate: s.EvaluatorTemplate,
-		Binding: s.Binding, Project: s.Project, Repository: s.Repository, BaseRef: s.BaseRef, Active: s.Active, Targets: s.Targets, Notes: s.Notes,
+		ReplayEvaluatorTemplate: s.ReplayEvaluatorTemplate,
+		Binding:                 s.Binding, Project: s.Project, Repository: s.Repository, BaseRef: s.BaseRef, Active: s.Active, Targets: s.Targets, Notes: s.Notes,
 	}
 }
 

@@ -49,12 +49,13 @@ func (cli experimentCLI) perfStart(fs *flag.FlagSet) func() (experimentAction, e
 		Binding: experimentBinding, Project: defaultHomeProject, Repository: defaultRepoFull, BaseRef: defaultBaseBranch, AllowedOperators: []string{"jomcgi"},
 	}
 	fs.StringVar(&in.EvaluatorTemplate, "evaluator-template", "", "Actor template of the evaluator (default: the workflow picks it)")
+	fs.StringVar(&in.ReplayEvaluatorTemplate, "replay-evaluator-template", "", "Actor template of the evaluator of broker_replay contracts, which wait without one")
 	fs.StringVar(&in.OrchestratorTemplate, "orchestrator-template", "", "Actor template of the perf orchestrator (default: the workflow picks it)")
 	fs.StringVar(&in.FactoryWorkflowID, "factory-workflow-id", workflows.FactoryOrchestratorWorkflowID(experimentBinding), "Workflow that gets the asks for budget, or empty for none")
 	fs.DurationVar(&in.Heartbeat, "heartbeat", 0, "Time between two wakes without an event (default: the workflow picks it)")
 	fresh := fs.Bool("fresh", false, "Start without the plateaus, the stops and the open experiment of the last run")
 	return func() (experimentAction, error) {
-		if err := workflows.ValidatePerfConfig(in.EvaluatorTemplate, in.OrchestratorTemplate, in.Heartbeat); err != nil {
+		if err := workflows.ValidatePerfConfig(in.Heartbeat, in.EvaluatorTemplate, in.ReplayEvaluatorTemplate, in.OrchestratorTemplate); err != nil {
 			return nil, err
 		}
 		return func(ctx context.Context, t experimentClient) error {
@@ -158,14 +159,15 @@ func (cli experimentCLI) perfUpdate(fs *flag.FlagSet) func() (experimentAction, 
 	var req workflows.PerfConfigUpdate
 	fs.StringVar(&req.Operator, "by", "", "GitHub login of the operator")
 	fs.StringVar(&req.EvaluatorTemplate, "evaluator-template", "", "Actor template of the evaluator of the next experiment")
+	fs.StringVar(&req.ReplayEvaluatorTemplate, "replay-evaluator-template", "", "Actor template of the evaluator of the next broker_replay experiment")
 	fs.StringVar(&req.OrchestratorTemplate, "orchestrator-template", "", "Actor template of the perf orchestrator, from its next turn")
 	fs.DurationVar(&req.Heartbeat, "heartbeat", 0, "Time between two wakes without an event")
 	fs.StringVar(&req.IdempotencyKey, "key", "", "Name of this update, so that a second call changes nothing (default: the time)")
 	return func() (experimentAction, error) {
-		if req.Operator == "" || (req.EvaluatorTemplate == "" && req.OrchestratorTemplate == "" && req.Heartbeat == 0) {
-			return nil, errors.New("--by and --evaluator-template, --orchestrator-template or --heartbeat are required")
+		if req.Operator == "" || req.Empty() {
+			return nil, errors.New("--by and --evaluator-template, --replay-evaluator-template, --orchestrator-template or --heartbeat are required")
 		}
-		if err := workflows.ValidatePerfConfig(req.EvaluatorTemplate, req.OrchestratorTemplate, req.Heartbeat); err != nil {
+		if err := workflows.ValidatePerfConfig(req.Heartbeat, req.EvaluatorTemplate, req.ReplayEvaluatorTemplate, req.OrchestratorTemplate); err != nil {
 			return nil, err
 		}
 		req.IdempotencyKey = perfUpdateKey(req.IdempotencyKey)

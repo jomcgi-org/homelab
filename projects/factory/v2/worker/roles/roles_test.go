@@ -440,8 +440,11 @@ func TestRemoteExecConfigValidation(t *testing.T) {
 		"empty atespace":  func(c *roles.Config) { c.RemoteExecAtespaces = []string{" "} },
 		"intsec space":    func(c *roles.Config) { c.RemoteExecAtespaces = []string{" factory-intsec "} },
 		"evaluator space": func(c *roles.Config) { c.RemoteExecAtespaces = []string{" factory-r-homelab-evaluator "} },
-		"intsec-runner":   func(c *roles.Config) { c.Role = roles.RoleIntsecRunner },
-		"intsec-apply":    func(c *roles.Config) { c.Role = roles.RoleIntsecApply },
+		"replay evaluator space": func(c *roles.Config) {
+			c.RemoteExecAtespaces = []string{" factory-r-homelab-replay-evaluator "}
+		},
+		"intsec-runner": func(c *roles.Config) { c.Role = roles.RoleIntsecRunner },
+		"intsec-apply":  func(c *roles.Config) { c.Role = roles.RoleIntsecApply },
 	} {
 		if err := config(change).NormalizeAndValidate(); err == nil || !strings.Contains(err.Error(), "remoteExec") {
 			t.Errorf("%s: err = %v, want a remoteExec error", name, err)
@@ -488,6 +491,7 @@ func TestFactoryObserveConfigValidation(t *testing.T) {
 		{"not on the factory-run list", roles.Config{Role: roles.RoleAuthorRunner, FactoryObserveActorHost: host, FactoryObserveAtespaces: coder}, false},
 		{"intsec atespace", roles.Config{Role: roles.RoleAuthorRunner, FactoryObserveActorHost: host, FactoryObserveAtespaces: []string{"factory-intsec"}}, false},
 		{"evaluator atespace", roles.Config{Role: roles.RoleAuthorRunner, FactoryRunAtespaces: []string{"factory-r-homelab-evaluator"}, FactoryObserveActorHost: host, FactoryObserveAtespaces: []string{"factory-r-homelab-evaluator"}}, false},
+		{"replay evaluator atespace", roles.Config{Role: roles.RoleAuthorRunner, FactoryRunAtespaces: []string{"factory-r-homelab-replay-evaluator"}, FactoryObserveActorHost: host, FactoryObserveAtespaces: []string{"factory-r-homelab-replay-evaluator"}}, false},
 		{"intsec-runner with a host", roles.Config{Role: roles.RoleIntsecRunner, FactoryObserveActorHost: host}, false},
 		{"intsec-runner with an audience", roles.Config{Role: roles.RoleIntsecRunner, FactoryObserveAudience: "factory-observe-repository"}, false},
 		{"intsec-runner with a list", roles.Config{Role: roles.RoleIntsecRunner, FactoryObserveAtespaces: []string{"factory-intsec"}}, false},

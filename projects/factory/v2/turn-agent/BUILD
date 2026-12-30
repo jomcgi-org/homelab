@@ -14,6 +14,7 @@ go_library(
         "isolate.go",
         "main.go",
         "mesh.go",
+        "replay.go",
         "resident.go",
         "runner.go",
         "seed.go",
@@ -43,6 +44,7 @@ TURN_AGENT_TEST_SRCS = [
     "evaluate_test.go",
     "isolate_test.go",
     "mesh_test.go",
+    "replay_test.go",
     "resident_test.go",
     "review_workspace_test.go",
     "t3mcp_test.go",
@@ -54,7 +56,7 @@ TURN_AGENT_TEST_SRCS = [
 # NativeLink worker pods (which drop unprivileged CLONE_NEWUSER). Run them in
 # turn-agent_isolate_test on BuildBuddy RBE (and in buildbuddy.yaml before image
 # publish) while keeping every other turn-agent test on NativeLink PR checks.
-ISOLATE_TEST_PATTERN = "^(TestIsolated.*|TestIncompleteSandboxIsAnError|TestEvaluateInSandbox|TestEvaluatorTurn)$$"
+ISOLATE_TEST_PATTERN = "^(TestIsolated.*|TestIncompleteSandboxIsAnError|TestEvaluateInSandbox|TestEvaluatorTurn|TestReplaySandbox.*)$$"
 
 go_test(
     name = "turn-agent_test",

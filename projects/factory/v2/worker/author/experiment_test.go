@@ -192,6 +192,43 @@ func TestExperimentBudgetIsConserved(t *testing.T) {
 	}
 }
 
+// The replay envelope is a child of the experiment beside its explorers.
+func TestExperimentReplayBudget(t *testing.T) {
+	f := newFeature(t)
+	exp := author.ExperimentBudget{IssueKey: featureKey, RunID: "run", AmountUnits: 30 * usd}
+	replay := author.ExperimentBudget{IssueKey: featureKey, RunID: "run", Replay: true, AmountUnits: 8 * usd}
+	e1 := author.ExperimentBudget{IssueKey: featureKey, RunID: "run", Explorer: "e1", AmountUnits: 10 * usd}
+	for _, in := range []author.ExperimentBudget{exp, replay, e1, replay} { // each move once
+		if err := f.AllocateExperimentBudget(t.Context(), in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.meter.Spend(expPath+"/replay=eval", 3*usd)
+	if got, err := f.GetExperimentBudgetBalance(t.Context(), replay); err != nil || got.UsedUnits != 3*usd || got.AvailableUnits != 5*usd {
+		t.Fatalf("replay = %+v, %v", got, err)
+	}
+	for in, want := range map[author.ExperimentBudget]string{
+		replay: ".exp." + featureKey + ".replay",
+		{Pool: author.PerfPool, IssueKey: featureKey, Replay: true}: ".perf.exp." + featureKey + ".replay",
+	} {
+		if got := in.TurnSuffix(); got != want {
+			t.Errorf("suffix = %q, want %q", got, want)
+		}
+	}
+	both := replay
+	both.Explorer = "e1"
+	refused(t, f.AllocateExperimentBudget(t.Context(), both), author.RefusedIntent)
+	refused(t, f.ReclaimExperimentBudget(t.Context(), both), author.RefusedIntent)
+	for _, in := range []author.ExperimentBudget{replay, e1, exp, replay} {
+		if err := f.ReclaimExperimentBudget(t.Context(), in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, _, free := f.meter.Balance(featuretest.Pool); free != 97*usd {
+		t.Fatalf("the pool has %d free units", free)
+	}
+}
+
 func TestExperimentSecondRunTopUpCap(t *testing.T) {
 	f := newFeature(t)
 	exp1 := author.ExperimentBudget{IssueKey: featureKey, RunID: "run1", AmountUnits: 30 * usd}

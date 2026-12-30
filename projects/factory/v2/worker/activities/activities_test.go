@@ -1094,9 +1094,11 @@ func TestRemoteExecEgressPolicyAllowlist(t *testing.T) {
 	}
 }
 
-// OPT-1: an evaluator actor gets a token for factory-artifacts only, even when a
-// configuration error puts its atespace on the session-mesh and factory-run lists.
-func TestEvaluatorEgressHoldsOnlyArtifacts(t *testing.T) {
+// OPT-1: an evaluator actor gets a token for factory-artifacts only, and a replay
+// evaluator one for factory-broker too, even when a configuration error puts their
+// atespaces on each other list.
+// invariant: HOME-2829-1
+func TestEvaluatorEgressHoldsOnlyItsHosts(t *testing.T) {
 	ateSrv := &fakeATE{}
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -1122,27 +1124,38 @@ func TestEvaluatorEgressHoldsOnlyArtifacts(t *testing.T) {
 		_, _ = io.WriteString(w, `{"turn_id":"turn-1"}`)
 	}))
 	defer artSrv.Close()
+	spaces := []string{activities.EvaluatorAtespace, activities.ReplayEvaluatorAtespace}
 	acts := &activities.RunnerActivities{
 		ATEClient: ateapi.NewControlClient(conn), ArtifactsURL: artSrv.URL,
 		ArtifactsActorHost: "artifacts.example.test", BrokerActorHost: "broker.example.test",
-		SessionMeshActorHost: "mesh.example.test", SessionMeshAtespaces: []string{activities.EvaluatorAtespace},
-		FactoryRunActorHost: "run.example.test", FactoryRunAtespaces: []string{activities.EvaluatorAtespace},
-		FactoryObserveActorHost: "observe.example.test", FactoryObserveAtespaces: []string{activities.EvaluatorAtespace},
+		SessionMeshActorHost: "mesh.example.test", SessionMeshAtespaces: spaces,
+		FactoryRunActorHost: "run.example.test", FactoryRunAtespaces: spaces,
+		FactoryObserveActorHost: "observe.example.test", FactoryObserveAtespaces: spaces,
+		RemoteExecActorHost: "exec.example.test", RemoteExecAudience: "exec", RemoteExecAtespaces: spaces,
 	}
-	if _, err := acts.ReserveGrant(t.Context(), activities.ReserveGrantInput{
-		TurnID: "turn-1", Atespace: activities.EvaluatorAtespace, Role: "evaluator", Assignment: &activities.TurnAssignment{CLI: "command"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if len(env) != 0 {
-		t.Errorf("env = %v", env)
-	}
-	if err := acts.CreateActorEgressPolicy(t.Context(), activities.CreateActorEgressPolicyInput{Atespace: activities.EvaluatorAtespace, ActorName: "a"}); err != nil {
-		t.Fatal(err)
-	}
-	rules := ateSrv.egressPolicies[0].GetEgressPolicy().GetRules()
-	if len(rules) != 1 || !slices.Equal(rules[0].GetHttp().GetHostnames(), []string{"artifacts.example.test"}) {
-		t.Fatalf("rules = %v", rules)
+	for atespace, want := range map[string][]string{
+		activities.EvaluatorAtespace:       {"artifacts.example.test"},
+		activities.ReplayEvaluatorAtespace: {"artifacts.example.test", "broker.example.test"},
+	} {
+		if _, err := acts.ReserveGrant(t.Context(), activities.ReserveGrantInput{
+			TurnID: "turn-1", Atespace: atespace, Role: "evaluator", Assignment: &activities.TurnAssignment{CLI: "command"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(env) != 0 {
+			t.Errorf("%s: env = %v", atespace, env)
+		}
+		seen := len(ateSrv.egressPolicies)
+		if err := acts.CreateActorEgressPolicy(t.Context(), activities.CreateActorEgressPolicyInput{Atespace: atespace, ActorName: "a"}); err != nil {
+			t.Fatal(err)
+		}
+		var hosts []string
+		for _, rule := range ateSrv.egressPolicies[seen].GetEgressPolicy().GetRules() {
+			hosts = append(hosts, rule.GetHttp().GetHostnames()...)
+		}
+		if !slices.Equal(hosts, want) {
+			t.Errorf("%s: hosts = %q, want %q", atespace, hosts, want)
+		}
 	}
 }
 
@@ -1366,6 +1379,7 @@ func TestReserveGrantPoolNamespace(t *testing.T) {
 		{"coder-v2-systrap", "", "substrate-coder-v2-systrap"},
 		{"reviewer-v2-systrap", "", "substrate-reviewer-v2-systrap"},
 		{"evaluator-v2", "", "substrate-evaluator-v2"},
+		{"replay-evaluator-v2", "", "substrate-replay-evaluator-v2"},
 		{"orchestrator-v2", "custom", "custom"},
 		{"other", "", "actor-space"},
 	} {

@@ -37,6 +37,7 @@ const (
 	maxGuards        = 16
 	maxNameBytes     = 64
 	maxConfirmRuns   = 32
+	maxReplayPRs     = 1000
 
 	// The limits below bound the state and the log of ExperimentWorkflow.
 	maxParallelExplorers = 8
@@ -60,7 +61,30 @@ type Contract struct {
 	CorrectnessGate CorrectnessGate `yaml:"correctness_gate"`
 	BenchmarkGate   BenchmarkGate   `yaml:"benchmark_gate"`
 	Execution       ExecutionLimits `yaml:"execution"`
+	Evaluator       EvaluatorConfig `yaml:"evaluator"`
 }
+
+// Modes of an evaluator. Without a mode, the evaluator is offline.
+const (
+	EvaluatorOffline      = "offline"
+	EvaluatorBrokerReplay = "broker_replay"
+)
+
+// EvaluatorConfig selects the evaluator. An offline evaluator has no other field.
+// In broker_replay, the evaluator image reviews UniquePRs pull requests with a
+// live model, and an account of the experiment caps the cost of all replays.
+type EvaluatorConfig struct {
+	Mode                     string `yaml:"mode"`
+	Model                    string `yaml:"model"`
+	ReplayBudgetMicrodollars int64  `yaml:"replay_budget_microdollars"`
+	// MeterMetric is the metric of the benchmark that the controller computes from
+	// broker-meter: the cost of one arm for each pull request.
+	MeterMetric string `yaml:"meter_metric"`
+	UniquePRs   int    `yaml:"unique_prs"`
+}
+
+// IsBrokerReplay reports whether the evaluator calls a model.
+func (c EvaluatorConfig) IsBrokerReplay() bool { return c.Mode == EvaluatorBrokerReplay }
 
 // CorrectnessGate is Gate 1. TimeoutS bounds all checks together.
 type CorrectnessGate struct {
@@ -154,12 +178,61 @@ func (c Contract) Validate() error {
 		}
 	}
 	errs = append(errs, c.CorrectnessGate.validate()...)
-	errs = append(errs, c.BenchmarkGate.validate()...)
+	errs = append(errs, c.BenchmarkGate.validate(c.Evaluator.IsBrokerReplay())...)
 	errs = append(errs, c.Execution.validate()...)
+	errs = append(errs, c.validateEvaluator()...)
 	if len(errs) > 0 {
 		return fmt.Errorf("experiment contract: %w", errors.Join(errs...))
 	}
 	return nil
+}
+
+func (c Contract) validateEvaluator() (errs []error) {
+	bad := func(format string, args ...any) { errs = append(errs, fmt.Errorf("evaluator: "+format, args...)) }
+	e := c.Evaluator
+	switch e.Mode {
+	case "", EvaluatorOffline:
+		if e != (EvaluatorConfig{Mode: e.Mode}) {
+			bad("only %s has more fields than mode", EvaluatorBrokerReplay)
+		}
+		return errs
+	case EvaluatorBrokerReplay:
+	default:
+		bad("mode %q must be %s or %s", e.Mode, EvaluatorOffline, EvaluatorBrokerReplay)
+		return errs
+	}
+	if !evaluation.ValidReplayModel(e.Model) {
+		bad("model %q is not a Claude model", e.Model)
+	}
+	if e.ReplayBudgetMicrodollars <= 0 || e.ReplayBudgetMicrodollars >= c.Execution.BudgetMicrodollars {
+		bad("replay_budget_microdollars must be positive and below execution.budget_microdollars")
+	}
+	if !slices.Contains(c.BenchmarkGate.metricNames(), e.MeterMetric) {
+		bad("meter_metric %q is not a metric of benchmark_gate", e.MeterMetric)
+	} else if len(c.printedMetrics()) == 0 {
+		bad("benchmark_gate needs a guard metric that the replay prints")
+	}
+	if e.UniquePRs < 1 || e.UniquePRs > maxReplayPRs {
+		bad("unique_prs must be 1 to %d", maxReplayPRs)
+	}
+	// Without a replay, a gate would pass or cost nothing.
+	if !slices.ContainsFunc(c.CorrectnessGate.Checks, func(check evaluation.Check) bool { return evaluation.InvokesStageLive(check.Cmd) }) {
+		bad("no check of correctness_gate runs %s", evaluation.StageLive)
+	}
+	if !evaluation.InvokesStageLive(c.BenchmarkGate.Cmd) {
+		bad("cmd of benchmark_gate does not run %s", evaluation.StageLive)
+	}
+	return errs
+}
+
+// printedMetrics lists the metrics that the evaluator actor gives. The meter
+// metric is not one of them.
+func (c Contract) printedMetrics() []string {
+	names := c.BenchmarkGate.metricNames()
+	if c.Evaluator.IsBrokerReplay() {
+		names = slices.DeleteFunc(names, func(name string) bool { return name == c.Evaluator.MeterMetric })
+	}
+	return names
 }
 
 func (g CorrectnessGate) validate() (errs []error) {
@@ -188,7 +261,8 @@ func (g CorrectnessGate) validate() (errs []error) {
 	return errs
 }
 
-func (g BenchmarkGate) validate() (errs []error) {
+// validate checks Gate 2. A replay runs each arm in a turn of its own.
+func (g BenchmarkGate) validate(replay bool) (errs []error) {
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Errorf("benchmark_gate: "+format, args...)) }
 	limit := maxTurnSeconds - turnOverheadSeconds
 	switch {
@@ -196,7 +270,7 @@ func (g BenchmarkGate) validate() (errs []error) {
 		bad("timeout_s must be 1 to %d", limit)
 	case g.ConfirmRuns < 1 || g.ConfirmRuns > maxConfirmRuns:
 		bad("confirm_runs must be 1 to %d", maxConfirmRuns)
-	case 2*g.ConfirmRuns*g.TimeoutS > limit:
+	case !replay && 2*g.ConfirmRuns*g.TimeoutS > limit:
 		// One actor runs all pairs, so that they share one node.
 		bad("%d pairs of %d s do not fit in one turn of %d s", g.ConfirmRuns, g.TimeoutS, limit)
 	}

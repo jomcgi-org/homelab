@@ -106,6 +106,66 @@ func TestParseContractRejects(t *testing.T) {
 	}
 }
 
+const replayYAML = `evaluator:
+  mode: broker_replay
+  model: claude-sonnet-5-6
+  replay_budget_microdollars: 8000000
+  meter_metric: p99_us
+  unique_prs: 13
+`
+
+func TestParseContractEvaluator(t *testing.T) {
+	live := strings.NewReplacer("bench --all", "gate stage-live", "factory-model check projects/a/specs", "gate stage-live").Replace(contractYAML)
+	c, err := ParseContract([]byte(live + replayYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := EvaluatorConfig{Mode: EvaluatorBrokerReplay, Model: "claude-sonnet-5-6", ReplayBudgetMicrodollars: 8_000_000, MeterMetric: "p99_us", UniquePRs: 13}
+	if c.Evaluator != want || !slices.Equal(c.printedMetrics(), []string{"cut_ms"}) {
+		t.Fatalf("evaluator = %+v, printed = %v", c.Evaluator, c.printedMetrics())
+	}
+	// Each arm has a turn of its own, so a long pair is legal, and it takes time.
+	long := strings.Replace(live, "timeout_s: 180", "timeout_s: 3000", 1)
+	if _, err := ParseContract([]byte(long)); err == nil {
+		t.Fatal("three pairs of 3000 s fit in one turn")
+	}
+	if c, err = ParseContract([]byte(long + replayYAML)); err != nil {
+		t.Fatal(err)
+	}
+	if got, min := int(c.MaxEvaluationTime().Seconds()), 300+7*3000+8*turnOverheadSeconds; got != min {
+		t.Fatalf("evaluation time = %d s, want %d s", got, min)
+	}
+	if c, err := ParseContract([]byte(contractYAML + "evaluator: {mode: offline}\n")); err != nil || c.Evaluator.IsBrokerReplay() {
+		t.Fatalf("offline = %+v, %v", c.Evaluator, err)
+	}
+
+	for name, edit := range map[string][2]string{
+		"mode":                       {"broker_replay", "live"},
+		"offline with a model":       {"broker_replay", "offline"},
+		"no model":                   {"  model: claude-sonnet-5-6\n", ""},
+		"another model":              {"claude-sonnet-5-6", "gpt-5"},
+		"model with a flag":          {"claude-sonnet-5-6", `"claude-sonnet-5-6 --mcp-config x"`},
+		"no replay budget":           {"replay_budget_microdollars: 8000000", "replay_budget_microdollars: 0"},
+		"the whole budget":           {"replay_budget_microdollars: 8000000", "replay_budget_microdollars: 25000000"},
+		"no meter metric":            {"  meter_metric: p99_us\n", ""},
+		"unknown meter metric":       {"meter_metric: p99_us", "meter_metric: cost"},
+		"no pull requests":           {"unique_prs: 13", "unique_prs: 0"},
+		"too many pull requests":     {"unique_prs: 13", "unique_prs: 1001"},
+		"unknown field":              {"unique_prs: 13", "unique_prs: 13\n  cap: 1"},
+		"no replay in gate 1":        {`cmd: "ci test -- //projects/a/..."` + "\n    - name: model\n" + `      cmd: "gate stage-live"`, `cmd: "ci test -- //projects/a/..."`},
+		"no replay in gate 2":        {"timeout_s: 180\n  cmd: \"gate stage-live\"", "timeout_s: 180\n  cmd: \"gate bench\""},
+		"the meter is the only gate": {"  guard_metrics:\n    - metric: cut_ms\n      max_regression_pct: 5.0\n", ""},
+	} {
+		raw := strings.Replace(live+replayYAML, edit[0], edit[1], 1)
+		if raw == live+replayYAML {
+			t.Fatalf("%s: the edit changes nothing", name)
+		}
+		if _, err := ParseContract([]byte(raw)); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+}
+
 func TestValidatePatchPaths(t *testing.T) {
 	c := testContract(t)
 	for _, ok := range [][]string{

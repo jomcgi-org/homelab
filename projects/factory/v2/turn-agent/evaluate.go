@@ -1,4 +1,5 @@
 // invariant: HOME-2806-7
+// invariant: HOME-2829-2
 
 package main
 
@@ -44,6 +45,9 @@ func runEvaluation(ctx context.Context, rawPlan, workspace, workDir, procRoot st
 		return err
 	}
 	e := &evaluator{plan: plan, workspace: workspace, dir: filepath.Join(workDir, evaluationDir), procRoot: procRoot, isolate: isolate, log: logTo}
+	if plan.BrokerReplay && os.Getenv(replayEvaluatorEnv) != "true" {
+		return errors.New("a broker_replay plan needs an actor of the replay evaluator")
+	}
 	if err := os.RemoveAll(e.dir); err != nil {
 		return err
 	}
@@ -90,7 +94,7 @@ func (e *evaluator) gate1(ctx context.Context) (evaluation.Gate1Report, error) {
 			return report, err
 		}
 		fmt.Fprintf(e.log, "gate 1: %s\n", check.Name)
-		run, err := e.run(ctx, tree, check.Cmd, time.Until(end), nil)
+		run, err := e.command(ctx, tree, check.Cmd, time.Until(end), nil)
 		if err != nil {
 			return report, fmt.Errorf("check %s: %w", check.Name, err)
 		}
@@ -120,7 +124,7 @@ func (e *evaluator) gate2(ctx context.Context) (evaluation.MetricReport, error) 
 		}
 		fmt.Fprintf(e.log, "gate 2: run %d of %d, %s\n", i+1, len(e.plan.Order), arm)
 		var out bytes.Buffer
-		run, err := e.run(ctx, tree, e.plan.Cmd, e.plan.Timeout(), &limitedWriter{w: &out, limit: maxBenchmarkOutput})
+		run, err := e.command(ctx, tree, e.plan.Cmd, e.plan.Timeout(), &limitedWriter{w: &out, limit: maxBenchmarkOutput})
 		if err != nil {
 			return report, fmt.Errorf("run %d (%s): %w", i+1, arm, err)
 		}
@@ -183,8 +187,25 @@ type commandRun struct {
 	took     time.Duration
 }
 
-// run runs one shell command in its own process group and kills the group after
-// it. The output goes to the log of the turn, and stdout also to capture.
+// command runs one command of the plan. In a broker_replay plan, a stage-live
+// command only writes prompts, and the replay runner of the image gives the result.
+func (e *evaluator) command(ctx context.Context, tree, command string, limit time.Duration, capture io.Writer) (commandRun, error) {
+	if !e.plan.BrokerReplay || !evaluation.InvokesStageLive(command) {
+		return e.run(ctx, tree, command, limit, capture)
+	}
+	staged, err := e.run(ctx, tree, command, limit, nil) // the candidate prints no metric
+	if err != nil || staged.exitCode != 0 || staged.timedOut {
+		return staged, err
+	}
+	if err := stopStrays(e.procRoot); err != nil {
+		return commandRun{}, err
+	}
+	run, err := e.replay(ctx, tree, limit-staged.took, capture)
+	run.took += staged.took
+	return run, err
+}
+
+// run runs one shell command of the candidate.
 func (e *evaluator) run(ctx context.Context, dir, command string, limit time.Duration, capture io.Writer) (commandRun, error) {
 	if limit <= 0 {
 		return commandRun{exitCode: -1, timedOut: true}, nil
@@ -193,7 +214,6 @@ func (e *evaluator) run(ctx context.Context, dir, command string, limit time.Dur
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
 	cmd.Dir, cmd.Env = dir, commandEnv(os.Environ())
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	started, isolated := func() {}, func() error { return nil }
 	if e.isolate {
 		root := filepath.Join(e.dir, "root")
@@ -206,6 +226,16 @@ func (e *evaluator) run(ctx context.Context, dir, command string, limit time.Dur
 		}
 		cmd.Env = append(cmd.Env, "HOME=/tmp", "TMPDIR=/tmp") // the last value of a name counts
 	}
+	return e.wait(ctx, cmd, capture, started, isolated)
+}
+
+// wait runs cmd in its own process group and kills the group after it. The output
+// goes to the log of the turn, and stdout also to capture.
+func (e *evaluator) wait(ctx context.Context, cmd *exec.Cmd, capture io.Writer, started func(), isolated func() error) (commandRun, error) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.Setpgid = true
 	cmd.Stdout, cmd.Stderr = e.log, e.log
 	if capture != nil {
 		cmd.Stdout = io.MultiWriter(e.log, capture)

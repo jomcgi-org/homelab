@@ -149,6 +149,14 @@ type Limits struct {
 	InboxPollS   int      `json:"inbox_poll_s"`
 	BudgetUnits  uint64   `json:"budget_units"`
 	EvaluationS  int      `json:"evaluation_s"` // the longest evaluation of one candidate
+
+	// The fields of a broker_replay evaluator. ReplayBudgetUnits is a part of
+	// BudgetUnits.
+	BrokerReplay      bool   `json:"broker_replay,omitempty"`
+	ReplayModel       string `json:"replay_model,omitempty"`
+	ReplayBudgetUnits uint64 `json:"replay_budget_units,omitempty"`
+	MeterMetric       string `json:"meter_metric,omitempty"`
+	UniquePRs         int    `json:"unique_prs,omitempty"`
 }
 
 // TargetMet reports whether value reaches the target of the contract.
@@ -215,18 +223,26 @@ func (a *Activities) OpenExperiment(ctx context.Context, in OpenExperimentInput)
 		return none, err
 	}
 	e, g := c.Execution, c.BenchmarkGate
-	return OpenedExperiment{BaselineSHA: baseline, Limits: Limits{
+	limits := Limits{
 		TargetArea: c.TargetArea, Metric: g.Metric, Direction: g.Direction, MinDeltaPct: g.MinDeltaPct, TargetValue: g.TargetValue,
 		Explorers: e.MaxParallelExplorers, MaxTrials: e.MaxTrials, PlateauLimit: e.PlateauLimit,
 		MaxSeconds: int(math.Ceil(e.MaxWallClockH * 3600)), InboxPollS: e.ExplorerInboxPollS, BudgetUnits: uint64(e.BudgetMicrodollars),
 		EvaluationS: int(c.MaxEvaluationTime().Seconds()),
-	}}, nil
+	}
+	if r := c.Evaluator; r.IsBrokerReplay() {
+		limits.BrokerReplay, limits.ReplayModel, limits.ReplayBudgetUnits = true, r.Model, uint64(r.ReplayBudgetMicrodollars)
+		limits.MeterMetric, limits.UniquePRs = r.MeterMetric, r.UniquePRs
+	}
+	return OpenedExperiment{BaselineSHA: baseline, Limits: limits}, nil
 }
 
 // MeasureBaselineInput measures the baseline of an experiment.
 type MeasureBaselineInput struct {
 	Ref
 	EvaluatorTemplate string `json:"evaluator_template"`
+	// A broker_replay contract uses the two fields below.
+	ReplayEvaluatorTemplate string `json:"replay_evaluator_template,omitempty"`
+	BudgetPool              string `json:"budget_pool,omitempty"`
 }
 
 // MeasureBaselineResult has the median of each metric of the contract.
@@ -246,9 +262,13 @@ func (a *Activities) MeasureBaseline(ctx context.Context, in MeasureBaselineInpu
 	if err != nil {
 		return none, err
 	}
+	template, err := c.replayTemplate(in.EvaluatorTemplate, in.ReplayEvaluatorTemplate)
+	if err != nil {
+		return none, err
+	}
 	trial := Trial{BaseSHA: in.BaselineSHA, CandidateSHA: in.BaselineSHA}
-	ev := &actorEvaluator{artifacts: a.Artifacts, runner: a.Runner, contract: c, trial: trial, base: base, in: EvaluateCandidatePatchInput{
-		EvaluationID: in.ExpID + "-baseline", ActorTemplate: in.EvaluatorTemplate,
+	ev := &actorEvaluator{acts: a, contract: c, trial: trial, base: base, in: EvaluateCandidatePatchInput{
+		EvaluationID: in.ExpID + "-baseline", ActorTemplate: template, ExpID: in.ExpID, BudgetPool: in.BudgetPool,
 	}}
 	report, err := ev.Gate1(ctx)
 	if err != nil {
@@ -260,7 +280,7 @@ func (a *Activities) MeasureBaseline(ctx context.Context, in MeasureBaselineInpu
 	}
 	if mismatched(report, failed) {
 		return none, fault(EvaluatorStale, fmt.Errorf("evaluator template %q does not match baseline %s (check %q exited %d): update evaluator_template",
-			in.EvaluatorTemplate, in.BaselineSHA, failed, evaluation.EvaluatorMismatchExitCode))
+			template, in.BaselineSHA, failed, evaluation.EvaluatorMismatchExitCode))
 	}
 	if failed != "" {
 		return none, fault(BaselineFailed, fmt.Errorf("the baseline %s fails the check %q", in.BaselineSHA, failed))
@@ -432,6 +452,9 @@ type RunTrialInput struct {
 	Microdollars      int64              `json:"microdollars"`
 	BestSHA           string             `json:"best_sha"` // now, not when the turn started
 	BestMetrics       map[string]float64 `json:"best_metrics"`
+	// A broker_replay contract uses the two fields below.
+	ReplayEvaluatorTemplate string `json:"replay_evaluator_template,omitempty"`
+	BudgetPool              string `json:"budget_pool,omitempty"`
 }
 
 // TrialOutcome is the compact decision of the controller.
@@ -455,6 +478,10 @@ func (a *Activities) RunTrial(ctx context.Context, in RunTrialInput) (TrialOutco
 	if err != nil {
 		return none, err
 	}
+	template, err := c.replayTemplate(in.EvaluatorTemplate, in.ReplayEvaluatorTemplate)
+	if err != nil {
+		return none, err
+	}
 	name := "exp-" + in.IssueKey + "-" + in.Explorer
 	rejected := TrialOutcome{Decision: DecisionRejected, BestSHA: in.BestSHA, BestMetrics: in.BestMetrics}
 	manifest, blobs, err := verifyTurn(ctx, a.Artifacts, in.TurnID, in.ManifestSHA256, InvalidPatchBundle)
@@ -468,7 +495,8 @@ func (a *Activities) RunTrial(ctx context.Context, in RunTrialInput) (TrialOutco
 	hypothesis := resultOf(blobs).Hypothesis
 
 	res, patch, err := a.evaluateTurn(ctx, c, in, manifest, blobs["patch.bundle"], EvaluateCandidatePatchInput{
-		EvaluationID: fmt.Sprintf("%s-t%d", in.ExpID, in.Trial), ContractPath: in.ContractPath, ContractYAML: raw, ActorTemplate: in.EvaluatorTemplate,
+		EvaluationID: fmt.Sprintf("%s-t%d", in.ExpID, in.Trial), ContractPath: in.ContractPath, ContractYAML: raw, ActorTemplate: template,
+		ExpID: in.ExpID, BudgetPool: in.BudgetPool,
 		Trial: in.Trial, Explorer: name, Hypothesis: hypothesis, Microdollars: in.Microdollars, BestSHA: in.BestSHA, BestMetrics: in.BestMetrics,
 	})
 	if reason, ok := rejection(err); ok {

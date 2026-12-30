@@ -68,6 +68,29 @@ execution:
   budget_microdollars: 30000000
 `
 
+// ReplayPRs is the number of pull requests in one replay of ReplayContract.
+const ReplayPRs = 4
+
+// ReplayContract gives the edits of Contract for a broker_replay evaluator. The
+// controller reads speed from broker-meter: each replay of a commit costs speed
+// for each pull request.
+func ReplayContract() []string {
+	return []string{
+		`    - {name: model, cmd: "test ! -e projects/a/src/broken"}`,
+		`    - {name: model, cmd: "test ! -e projects/a/src/broken"}` + "\n" + `    - {name: replay, cmd: "gate stage-live"}`,
+		`cmd: "cat projects/a/src/speed"`, `cmd: "gate stage-live"`,
+		"  target_value: 10\n", "  guard_metrics: [{metric: false_blocks, max_regression_pct: 0}]\n",
+		"  budget_microdollars: 30000000\n", `  budget_microdollars: 30000000
+evaluator:
+  mode: broker_replay
+  model: claude-sonnet-5-6
+  replay_budget_microdollars: 6000000
+  meter_metric: speed
+  unique_prs: 4
+`,
+	}
+}
+
 // Lab is the outside world of the experiment activities.
 type Lab struct {
 	t         testing.TB
@@ -78,6 +101,9 @@ type Lab struct {
 
 	// GateExit is the exit code of the first check of each Gate 1.
 	GateExit int
+
+	// Charge is broker-meter: it gets the cost of each replay.
+	Charge func(turnID string, units uint64)
 
 	// Fault can fail an evaluator turn.
 	Fault func(turnID string) error
@@ -103,7 +129,7 @@ func (l *Lab) Push(files map[string]string) {
 // Activities are the real activities in this world.
 func (l *Lab) Activities(apply *author.AuthorApplyActivities) *experiment.Activities {
 	apply.BaseRepoDir, apply.Artifacts = l.Dir, l.Artifacts
-	return &experiment.Activities{Artifacts: l.Artifacts, Runner: l, Ledger: l, Author: apply}
+	return &experiment.Activities{Artifacts: l.Artifacts, Runner: l, Ledger: l, Author: apply, Budget: apply}
 }
 
 // Baseline is the commit of main.
@@ -242,6 +268,9 @@ func (l *Lab) RunEvaluatorTurn(ctx context.Context, turn experiment.EvaluatorTur
 				break // as turn-agent does
 			}
 		}
+		if plan.BrokerReplay && gate.Status == evaluation.StatusComplete {
+			l.Charge(turn.TurnID, ReplayPRs)
+		}
 		report = gate
 	} else {
 		metric := evaluation.MetricReport{Schema: evaluation.MetricSchema}
@@ -254,7 +283,12 @@ func (l *Lab) RunEvaluatorTurn(ctx context.Context, turn experiment.EvaluatorTur
 			if err != nil {
 				return "", err
 			}
-			metric.Runs = append(metric.Runs, evaluation.MetricRun{Arm: arm, CommitSHA: plan.SHA(arm), Metrics: map[string]float64{"speed": value}})
+			metrics := map[string]float64{"speed": value}
+			if plan.BrokerReplay {
+				metrics = map[string]float64{"false_blocks": 0}
+				l.Charge(turn.TurnID, uint64(value)*ReplayPRs)
+			}
+			metric.Runs = append(metric.Runs, evaluation.MetricRun{Arm: arm, CommitSHA: plan.SHA(arm), Metrics: metrics})
 		}
 		name, report = evaluation.MetricBlob, metric
 	}

@@ -20,7 +20,11 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
 )
 
-const evaluatorHeartbeat = 10 * time.Second
+const (
+	evaluatorHeartbeat = 10 * time.Second
+	// meterSettle is the time between two equal reads of the replay account.
+	meterSettle = 5 * time.Second
+)
 
 type workflowGetter interface {
 	GetWorkflow(ctx context.Context, workflowID, runID string) client.WorkflowRun
@@ -50,7 +54,14 @@ func (r *liveEvaluatorRunner) RunEvaluatorTurn(ctx context.Context, turn experim
 	if !can {
 		return "", errors.New("the Temporal client cannot read the result of a workflow")
 	}
-	id := workflows.PilotTurnWorkflowID(experiment.EvaluatorAtespace, turn.TurnID)
+	atespace, pool, poolNamespace := experiment.EvaluatorAtespace, experiment.EvaluatorPool, experiment.EvaluatorPoolNamespace
+	if turn.BrokerReplay {
+		if turn.Model == "" || turn.MaxSpendMicros <= 0 {
+			return "", fmt.Errorf("replay turn %s has no model or no spend cap", turn.TurnID)
+		}
+		atespace, pool, poolNamespace = experiment.ReplayEvaluatorAtespace, experiment.ReplayEvaluatorPool, experiment.ReplayEvaluatorPoolNamespace
+	}
+	id := workflows.PilotTurnWorkflowID(atespace, turn.TurnID)
 	_, _, started, err := latestRun(ctx, r.Temporal, id)
 	if err != nil {
 		return "", err
@@ -65,16 +76,20 @@ func (r *liveEvaluatorRunner) RunEvaluatorTurn(ctx context.Context, turn experim
 		pilotIn := workflows.PilotTurnInput{
 			TurnID:             turn.TurnID,
 			Generation:         1,
-			Atespace:           experiment.EvaluatorAtespace,
+			Atespace:           atespace,
 			ActorTemplate:      turn.ActorTemplate,
-			Pool:               experiment.EvaluatorPool,
-			PoolNamespace:      experiment.EvaluatorPoolNamespace,
+			Pool:               pool,
+			PoolNamespace:      poolNamespace,
 			MaxTurnSeconds:     turn.MaxTurnSeconds,
 			MaxLifetimeSeconds: turn.MaxTurnSeconds,
 			Role:               evaluation.Role,
 			CLI:                "command",
 			Command:            turn.Command,
 			BaseSHA:            turn.BaseSHA,
+		}
+		if turn.BrokerReplay {
+			pilotIn.ModelAllowlist = []string{turn.Model}
+			pilotIn.MaxSpendMicros, pilotIn.MaxConcurrency = turn.MaxSpendMicros, experiment.ReplayConcurrency
 		}
 		_, resErr := r.Grants.ReserveGrant(ctx, workflows.PilotTurnReserveInput(id, pilotIn))
 		if resErr != nil && !conflict.IsConflict(resErr) {

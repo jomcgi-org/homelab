@@ -402,6 +402,7 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 		ledger, _ := authorActs.Artifacts.(experiment.Ledger)
 		w.RegisterActivity(&experiment.Activities{
 			Artifacts: authorActs.Artifacts, Runner: &liveEvaluatorRunner{Temporal: temporalClient, Grants: runnerActs}, Ledger: ledger, Author: authorActs,
+			Budget: authorActs, MeterSettle: meterSettle,
 		})
 		w.RegisterActivity(buildAuthorApplyPassActivities(cfg, temporalClient, meter))
 		w.RegisterActivity(runnerActs.ExecuteScheduledPass)
