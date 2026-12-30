@@ -127,6 +127,11 @@ bridge:
 render:
   enabled: true
 
+# web_fetch of OpenRouter turns: a screened summary of one named web page.
+# invariant: HOME-2799-6
+webFetch:
+  enabled: true
+
 # Bosun makes no static web pages (HOME-2799). To turn them on again, set
 # `enabled`, list `agent` in `pools` and in `pools.agent.mcpServers`, and turn
 # `bridge.openrouter` off, because only a direct-ATE turn has MCP page tools.

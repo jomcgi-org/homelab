@@ -251,7 +251,7 @@ func (b *Bridge) research(ctx context.Context, l *slog.Logger, job researchJob) 
 	ctx, cancel := context.WithTimeout(ctx, researchTimeout)
 	defer cancel()
 	tools := turnTools{log: l}
-	addWebSearchTool(&tools, b.WebSearch, maxResearchSearches)
+	addWebSearchTool(&tools, b.WebSearch, maxResearchSearches, nil)
 	task, _ := json.Marshal(map[string]string{
 		"topic": job.topic, "question": job.question, "today": b.now().UTC().Format(time.DateOnly),
 	})

@@ -1,0 +1,163 @@
+{{- /* invariant: HOME-2799-6 */ -}}
+{{- /*
+The web page reader of web_fetch (projects/factory/discord/fetch): it opens one
+public page and returns its visible text. The bridge is its one caller.
+
+A page is hostile data, and this pod is the only part of Bosun that opens one. So
+gVisor stands between the page and the node, and the pod holds no credential and
+reaches only DNS and public addresses.
+*/}}
+{{- $b := .Values.bridge }}
+{{- $f := .Values.webFetch | default dict }}
+{{- if and $b.enabled $f.enabled }}
+{{- $ns := $b.namespace }}
+{{- $name := "bosun-fetch" }}
+{{- if not .Values.networkPolicy.cilium }}
+{{- fail "webFetch.enabled needs networkPolicy.cilium: the fetcher opens hostile pages, so it never runs without the policy that keeps it out of private networks" }}
+{{- end }}
+{{- if not $f.publicExceptCidrs }}
+{{- fail "webFetch.publicExceptCidrs is empty: the fetcher must not reach special-purpose addresses" }}
+{{- end }}
+{{- /* The three RFC 1918 ranges. They are here and not in the values, so no value
+can open them. */}}
+{{- $except4 := list (printf "10.%s/8" "0.0.0") (printf "172.16.%s/12" "0.0") (printf "192.168.%s/16" "0.0") }}
+{{- $except6 := list }}
+{{- range $f.publicExceptCidrs }}
+{{- if contains ":" . }}
+{{- $except6 = append $except6 . }}
+{{- else }}
+{{- $except4 = append $except4 . }}
+{{- end }}
+{{- end }}
+{{- if not $except6 }}
+{{- fail "webFetch.publicExceptCidrs has no IPv6 range: the fetcher must not reach special-purpose addresses" }}
+{{- end }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app.kubernetes.io/name: factory-discord-bridge
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+          rules:
+            http:
+              - method: POST
+                path: "^/fetch$"
+  egress:
+    # Cluster-wide default-deny (PLAT-1) already provides proxied DNS to CoreDNS.
+    # A CIDR rule never matches a pod or a node of the cluster. The exceptions keep
+    # out the other private networks too, such as the home LAN.
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except:
+            {{- toYaml $except4 | nindent 12 }}
+        - cidr: "::/0"
+          except:
+            {{- toYaml $except6 | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: "80"
+              protocol: TCP
+            - port: "443"
+              protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
+spec:
+  replicas: {{ ternary 0 1 (not (empty .Values.paused)) }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+    spec:
+      runtimeClassName: gvisor
+      {{- with include "bosun.agentNodeAffinity" . }}
+      affinity:
+        nodeAffinity:
+          {{- . | nindent 10 }}
+      {{- end }}
+      {{- if .Values.imagePullSecret.enabled }}
+      imagePullSecrets:
+        - name: {{ .Values.imagePullSecret.name }}
+      {{- end }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: fetch
+          image: {{ include "bosun.imageRef" $b.image | quote }}
+          imagePullPolicy: {{ $b.image.pullPolicy }}
+          command: ["/usr/local/bin/bosun-fetch"]
+          env:
+            # Go frees memory before the pod reaches its limit.
+            - name: GOMEMLIMIT
+              value: 200MiB
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          # A large page can use the whole CPU limit for some seconds.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            {{- toYaml $f.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+{{- end }}

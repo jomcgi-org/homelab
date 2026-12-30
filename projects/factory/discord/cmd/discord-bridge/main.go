@@ -13,6 +13,7 @@
 // those turns, and posts each reminder when it is due. With SESSION_MESH_CONTROL_URL,
 // it makes live apps for the servers whose policy sets `apps` (HOME-2798). With
 // FACTORY_RUN_EVAL_URL, OpenRouter turns can run scripts in a sandbox of factory-run.
+// With BOSUN_FETCH_URL, they can read web pages through bosun-fetch.
 package main
 
 import (
@@ -249,6 +250,9 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 		log.Info("renderer on", "url", u)
 	}
 	if err := wireCodeRun(log, bridge); err != nil {
+		return err
+	}
+	if err := wireWebFetch(log, bridge); err != nil {
 		return err
 	}
 	if err := wireOpenRouter(log, bridge); err != nil {
