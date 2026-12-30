@@ -290,3 +290,8 @@ Recorded on [HOME-2806](https://factory-plan.jomcgi.dev/factory/issue/HOME-2806#
 
 1. **`abort_generation` grant signal for `abort_turn`:** `author-apply` increments `abort_generation` on the active grant in `factory_v2`, and resident `turn-agent`'s heartbeat loop detects the mismatch, cancels the active CLI context, and runs `stopLeftovers`. `ate-mesh` stays 100% untrusted data with zero privilege in mesh message headers.
 2. **Dedicated pinned evaluator pool for Gate 2:** Gate 2 benchmarks run on a dedicated pinned agent-node evaluator pool (one active benchmark per node) with paired A/B alternation against the baseline to suppress noisy-neighbor variance on microsecond loopback benchmarks.
+
+Recorded on [HOME-2822](https://factory-plan.jomcgi.dev/factory/issue/HOME-2822#comment-41681) on 2026-12-30:
+
+3. **Three-tier orchestrator split (`PerfOrchestrator`):** Keep `FactoryOrchestrator` thin (interface with Joe, priorities, conserved budget split between features and perf), keep `FeatureOrchestrator` focused on functional delivery, and add a standing `PerfOrchestrator` that owns `tenant=homelab/factory-pool/perf`, picks unsaturated `experiment.yaml` targets outside busy feature areas, runs one `ExperimentWorkflow` at a time on `evaluator-v2`, and steers explorers mid-run.
+4. **Deterministic instruction-count gates (Doppio pattern):** Use pure-userspace Cachegrind instruction and estimated-cycle counts (paired with wall-clock and allocation guards) as the default reusable evaluator pattern for CPU-bound optimization contracts inside gVisor Systrap.
