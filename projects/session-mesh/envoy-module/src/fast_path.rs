@@ -7,9 +7,9 @@
 //!                                  -> FallbackToBeam  ask the control plane
 //! ```
 //!
-//! The only side effect is a memory of good signatures, of the digests of known
-//! tokens and of pseudonyms, which changes no answer: a repeated caller needs no
-//! second Ed25519 check or MAC. The module may only allow or deny when `ExtAuthz`
+//! Each thread caches verified cookie signatures and short pseudonym inputs
+//! with their results. Each bearer request computes HMAC-SHA-256 from the
+//! snapshot's keyed state. The module may only allow or deny when `ExtAuthz`
 //! gives the same answer for the same facts. In each other case it falls back,
 //! also for a request that it cannot read. `conformance_test.rs` and
 //! `fast_path_conformance_test.exs` run the same vectors on both sides.
@@ -22,11 +22,9 @@ use base64::engine::{DecodePaddingMode, Engine, GeneralPurpose, GeneralPurposeCo
 use ed25519_dalek::{Signature, VerifyingKey};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::Deserialize;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use std::cell::RefCell;
-use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, HashSet};
-use std::hash::{BuildHasher, Hasher};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -35,10 +33,10 @@ use std::sync::Arc;
 pub const MAX_CALLERS: usize = 10_000;
 /// Above it, a thread forgets its good signatures and checks each one again.
 const MAX_VERIFIED: usize = 4_096;
-/// Above it, a thread forgets its known tokens and computes each digest again.
-const MAX_TOKENS: usize = 4_096;
 /// Above it, a thread forgets its pseudonyms and computes each one again.
 const MAX_PSEUDONYMS: usize = 4_096;
+/// Longer encoded terms get a pseudonym without a cache entry.
+const MAX_PSEUDONYM_TERM_BYTES: usize = 512;
 
 const SESSION: &str = "__Host-mesh-session";
 const EMBED_SESSION: &str = "__Host-mesh-embed-session";
@@ -769,32 +767,11 @@ struct RuntimeBinding {
     runtime_ref: String,
 }
 
-/// The random key of the tags of one memory. It never leaves its thread.
-#[derive(Default)]
-struct TagKey(RandomState);
-
-impl TagKey {
-    /// 128 bits of SipHash with the secret key, in one pass: the hash of `prefix`
-    /// and `token`, and the hash of these and one more byte. Another token has the
-    /// tag of a known one with a chance of about 2^-128. A client cannot search for
-    /// such a token, because it sees no tag.
-    fn tag(&self, prefix: &[u8], token: &str) -> [u64; 2] {
-        let mut hasher = self.0.build_hasher();
-        hasher.write(prefix);
-        hasher.write(token.as_bytes());
-        let first = hasher.finish();
-        // No text has this byte.
-        hasher.write_u8(0xff);
-        [first, hasher.finish()]
-    }
-}
-
 /// The good signatures that a thread saw.
 #[derive(Default)]
 struct Verified {
-    key: TagKey,
-    /// The tag of each verifying key, which has 32 bytes, and its token.
-    tags: HashSet<[u64; 2]>,
+    /// SHA-256 of the 32-byte verifying key followed by the full token.
+    tags: HashSet<[u8; 32]>,
 }
 
 thread_local! {
@@ -809,11 +786,8 @@ thread_local! {
 /// so a removed key and an expired token fail as before. Only a good signature
 /// takes a place, and the memory has no token.
 fn verify_signature(key: &VerifyingKey, token: &str, signed: &str, signature: &str) -> Option<()> {
-    let (tag, known) = VERIFIED.with_borrow(|verified| {
-        let tag = verified.key.tag(key.as_bytes(), token);
-        (tag, verified.tags.contains(&tag))
-    });
-    if known {
+    let tag: [u8; 32] = Sha256::new().chain_update(key.as_bytes()).chain_update(token.as_bytes()).finalize().into();
+    if VERIFIED.with_borrow(|verified| verified.tags.contains(&tag)) {
         return Some(());
     }
     let signature = Signature::from_slice(&URL_SAFE_NO_PAD.decode(signature).ok()?).ok()?;
@@ -873,55 +847,15 @@ fn cached_caller(token: &str, config: &Config, snapshot: &Snapshot, now_ms: u64)
     if config.caller_cache_ttl_ms == 0 || config.caller_cache_key.0.is_empty() {
         return None;
     }
-    known_caller(&snapshot.caller_mac, &config.caller_cache_key, &snapshot.callers, token, now_ms)
-        .map(|caller| caller.principal.clone())
+    let digest = snapshot.caller_mac.start(&config.caller_cache_key).chain_update(token).finalize().into_bytes().into();
+    live_caller(&snapshot.callers, &digest, now_ms).map(|caller| caller.principal.clone())
 }
 
 type Callers = HashMap<[u8; 32], Caller>;
 
-/// The digests that a thread computed with one MAC of a snapshot, for tokens that
-/// had a live caller.
-#[derive(Default)]
-struct Tokens {
-    /// The number of the MAC. The key itself ends with the lease.
-    mac: Option<u64>,
-    key: TagKey,
-    /// By the tag of the token, so the memory has no token.
-    digests: HashMap<[u64; 2], [u8; 32]>,
-}
-
-thread_local! {
-    static TOKENS: RefCell<Tokens> = RefCell::default();
-}
-
 /// The caller of a digest, until its time in the cache or its credential ends.
 fn live_caller<'a>(callers: &'a Callers, digest: &[u8; 32], now_ms: u64) -> Option<&'a Caller> {
     callers.get(digest).filter(|caller| now_ms < caller.until_ms && now_ms < caller.principal.expires_at_ms)
-}
-
-/// The caller of a token. A thread computes the digest of a known token once for
-/// each MAC of a snapshot. `callers` still decides each request, so a caller that
-/// is gone or that expired fails as before, and its token takes no place.
-fn known_caller<'a>(mac: &Keyed, key: &Hidden, callers: &'a Callers, token: &str, now_ms: u64) -> Option<&'a Caller> {
-    let digest = || -> [u8; 32] { mac.start(key).chain_update(token).finalize().into_bytes().into() };
-    let Some(id) = mac.id(key) else { return live_caller(callers, &digest(), now_ms) };
-    TOKENS.with_borrow_mut(|known| {
-        if known.mac != Some(id) {
-            known.digests.clear();
-            known.mac = Some(id);
-        }
-        let tag = known.key.tag(&[], token);
-        if let Some(digest) = known.digests.get(&tag) {
-            return live_caller(callers, digest, now_ms);
-        }
-        let digest = digest();
-        let caller = live_caller(callers, &digest, now_ms)?;
-        if known.digests.len() >= MAX_TOKENS {
-            known.digests.clear();
-        }
-        known.digests.insert(tag, digest);
-        Some(caller)
-    })
 }
 
 /// `ExtAuthz.audience?/2`
@@ -974,6 +908,13 @@ impl Pseudonyms {
             self.mac = Some(id);
         }
         write_term(&mut self.term, values);
+        if self.term.len() > MAX_PSEUDONYM_TERM_BYTES {
+            let user = pseudonym(mac.start(key), &self.term);
+            if self.term.capacity() > 4_096 {
+                self.term = Vec::new();
+            }
+            return user;
+        }
         if let Some(user) = self.users.get(self.term.as_slice()) {
             return user.clone();
         }
@@ -986,8 +927,7 @@ impl Pseudonyms {
     }
 }
 
-/// The pseudonym of `{binding_id, tenant_id, actor_id}`. A thread computes it once
-/// for each MAC of a snapshot.
+/// Reuse a pseudonym only for the same MAC and the same encoded term.
 fn known_pseudonym(mac: &Keyed, key: &Hidden, values: [&str; 3]) -> String {
     match mac.id(key) {
         Some(id) => PSEUDONYMS.with_borrow_mut(|known| known.user(id, mac, key, values)),
@@ -999,11 +939,6 @@ fn known_pseudonym(mac: &Keyed, key: &Hidden, values: [&str; 3]) -> String {
     }
 }
 
-#[cfg(test)]
-fn pseudonymous_user(key: &[u8], binding_id: &str, tenant_id: &str, actor_id: &str) -> String {
-    known_pseudonym(&Keyed::default(), &Hidden(key.to_vec()), [binding_id, tenant_id, actor_id])
-}
-
 fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut text = String::with_capacity(2 * bytes.len());
@@ -1012,6 +947,11 @@ fn hex(bytes: &[u8]) -> String {
         text.push(char::from(DIGITS[usize::from(byte & 15)]));
     }
     text
+}
+
+#[cfg(test)]
+fn pseudonymous_user(key: &[u8], binding_id: &str, tenant_id: &str, actor_id: &str) -> String {
+    known_pseudonym(&Keyed::default(), &Hidden(key.to_vec()), [binding_id, tenant_id, actor_id])
 }
 
 #[cfg(test)]
@@ -1070,6 +1010,18 @@ mod repeated_cookie_tests {
     use ed25519_dalek::{Signer, SigningKey};
 
     #[test]
+    fn a_full_cache_restarts_with_the_next_verified_cookie() {
+        VERIFIED.with_borrow_mut(|verified| {
+            verified.tags = (0..MAX_VERIFIED).map(|n| Sha256::digest(n.to_be_bytes()).into()).collect();
+        });
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let signature = URL_SAFE_NO_PAD.encode(key.sign(b"signed").to_bytes());
+        let token = format!("signed.{signature}");
+        verify_signature(&key.verifying_key(), &token, "signed", &signature).expect("valid signature");
+        VERIFIED.with_borrow(|verified| assert_eq!(verified.tags.len(), 1));
+    }
+
+    #[test]
     fn a_known_signature_vouches_for_nothing_else() {
         let key = SigningKey::from_bytes(&[7; 32]);
         let signed = |tenant: &str| {
@@ -1097,114 +1049,6 @@ mod repeated_cookie_tests {
 }
 
 #[cfg(test)]
-mod known_token_tests {
-    use super::*;
-
-    fn callers(key: &Hidden, tokens: &[&str]) -> Callers {
-        let caller = |token: &str| {
-            let digest: [u8; 32] = hmac(&key.0).chain_update(token).finalize().into_bytes().into();
-            let principal = Principal {
-                tenant_id: "t".into(),
-                actor_id: token.into(),
-                actor_uid: "u".into(),
-                zone: "z".into(),
-                groups: vec![],
-                expires_at_ms: 1,
-            };
-            (digest, Caller { principal, until_ms: 1 })
-        };
-        tokens.iter().map(|token| caller(token)).collect()
-    }
-
-    fn remembered() -> usize {
-        TOKENS.with_borrow(|known| known.digests.len())
-    }
-
-    #[test]
-    fn a_known_token_has_only_its_own_caller() {
-        let keys = [&b"one"[..], b"two"].map(|key| Hidden(key.to_vec()));
-        let tokens = ["a", "b", "ab", "a.b.c"];
-        for _ in 0..2 {
-            for key in &keys {
-                let mac = Keyed::new(key);
-                let all = callers(key, &tokens);
-                for _ in 0..2 {
-                    for token in tokens {
-                        let caller = known_caller(&mac, key, &all, token, 0).expect(token);
-                        assert_eq!(caller.principal.actor_id, token);
-                    }
-                    for token in ["", "A", "ba", "a.b", "a.b.cc"] {
-                        assert!(known_caller(&mac, key, &all, token, 0).is_none(), "{token}");
-                    }
-                    // Only the tokens with a caller take a place.
-                    assert_eq!(remembered(), tokens.len());
-                }
-                // A MAC of another key gives the caller of the asked key.
-                for other in &keys {
-                    let all = callers(other, &["a"]);
-                    assert!(known_caller(&mac, other, &all, "a", 0).is_some());
-                    assert!(known_caller(&mac, other, &all, "b", 0).is_none());
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn a_known_token_ends_with_its_caller() {
-        let key = Hidden(b"key".to_vec());
-        let mac = Keyed::new(&key);
-        let all = callers(&key, &["a", "b"]);
-        assert!(known_caller(&mac, &key, &all, "a", 0).is_some());
-        let fewer = callers(&key, &["b"]);
-        assert!(known_caller(&mac, &key, &fewer, "a", 0).is_none());
-        assert!(known_caller(&mac, &key, &Callers::new(), "a", 0).is_none());
-        assert!(known_caller(&mac, &key, &all, "a", 0).is_some());
-    }
-
-    #[test]
-    fn an_expired_caller_takes_no_place() {
-        let key = Hidden(b"key".to_vec());
-        let mac = Keyed::new(&key);
-        let all = callers(&key, &["a"]);
-        let at = |now_ms| known_caller(&mac, &key, &all, "a", now_ms).is_some();
-        // The first request of this MAC clears the memory.
-        assert!(!at(1) && remembered() == 0);
-        assert!(at(0) && remembered() == 1);
-        assert!(!at(1), "a known token does not outlive its caller");
-    }
-
-    #[test]
-    fn a_tag_covers_each_byte_and_the_key() {
-        let key = TagKey::default();
-        let long = "x".repeat(500);
-        let mut tags = HashSet::new();
-        for prefix in [&[1u8; 32], &[2; 32]] {
-            for token in ["", "a", "b", "ab", "abcdefgh", "abcdefg", &long, &long[1..]] {
-                let tag = key.tag(prefix, token);
-                assert_eq!(tag, key.tag(prefix, token));
-                assert_ne!(tag, TagKey::default().tag(prefix, token));
-                assert_ne!(tag[0], tag[1]);
-                assert!(tags.insert(tag), "{prefix:?} {token}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_memory_of_tokens_has_a_limit() {
-        let key = Hidden(b"key".to_vec());
-        let mac = Keyed::new(&key);
-        let tokens: Vec<String> = (0..=MAX_TOKENS).map(|n| n.to_string()).collect();
-        let all = callers(&key, &tokens.iter().map(String::as_str).collect::<Vec<_>>());
-        for token in &tokens {
-            assert!(known_caller(&mac, &key, &all, token, 0).is_some());
-            assert!(remembered() <= MAX_TOKENS);
-        }
-        assert_eq!(remembered(), 1);
-        assert_eq!(known_caller(&mac, &key, &all, "0", 0).map(|caller| caller.principal.actor_id.as_str()), Some("0"));
-    }
-}
-
-#[cfg(test)]
 mod known_pseudonym_tests {
     use super::*;
 
@@ -1225,6 +1069,21 @@ mod known_pseudonym_tests {
                 }
                 PSEUDONYMS.with_borrow(|known| assert_eq!(known.users.len(), inputs.len()));
             }
+        }
+    }
+
+    #[test]
+    fn oversized_terms_get_the_same_pseudonym_without_a_cache_entry() {
+        let key = Hidden(b"key".to_vec());
+        let mac = Keyed::new(&key);
+        for size in [MAX_PSEUDONYM_TERM_BYTES, 8_192] {
+            let actor = "a".repeat(size);
+            let want = pseudonymous_user(&key.0, "r", "t", &actor);
+            assert_eq!(known_pseudonym(&mac, &key, ["r", "t", &actor]), want);
+            PSEUDONYMS.with_borrow(|known| {
+                assert!(known.users.is_empty());
+                assert!(known.term.capacity() <= 4_096);
+            });
         }
     }
 
