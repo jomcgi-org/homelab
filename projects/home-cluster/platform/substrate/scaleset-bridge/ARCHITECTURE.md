@@ -173,7 +173,8 @@ push the node root filesystem toward kubelet eviction (HOME-2537).
   releases of other atespaces on the pool via Prometheus, and allows a refresh
   at most 5 active actors (leaving at least 2 of 7 slots free). Sessions use the
   same 7 workers: each active session lowers the cap of `bazel-scaleset` by one.
-  The two session servers can hold 3 workers each.
+  The three session servers can hold all 7 workers: `bazel-scaleset` 3,
+  `factory-bazel-remote` 3 and `attest-bazel-remote` 1.
   A tag older than 15 minutes or whose snapshot sandbox runtime has drifted from active workers bypasses this busy
   gate. Busy worker pods are protected with per-atespace TTL lease annotations
   merged into `pod-deletion-cost`. The refresh trigger stays a separate

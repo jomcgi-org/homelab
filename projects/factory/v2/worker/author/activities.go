@@ -61,6 +61,13 @@ type AuthorApplyActivities struct {
 	SystemPrompt    string
 	// RulesLoader is review.LoadBaseRules.
 	RulesLoader func(ctx context.Context, req review.RulesRequest) (review.BaseRules, error)
+	// Comments and ReviewPolicy give the review before a later push the findings
+	// and comments that review-apply reads. Nil Comments leaves them out.
+	Comments     review.CommentLister
+	ReviewPolicy review.GatePolicy
+	// CandidateCI runs pr-checks before the push. Nil runs nothing.
+	CandidateCI CandidateCIRunner
+	ciWait      time.Duration // a test makes the waits of RunCandidateCI short
 	// VerifyPatch replaces VerifyBundle in the workflow replay tests, which
 	// have no Git repository.
 	VerifyPatch func(ctx context.Context, req BundleVerifyRequest) (*VerifiedBundle, error)
@@ -433,48 +440,19 @@ func (a *AuthorApplyActivities) InspectAuthorTurn(ctx context.Context, in Inspec
 		invDigest = cmp.Or(rules.InvariantDigest, invDigest)
 	}
 
-	scope := make([]review.BasisScopeFile, 0, len(verified.ChangedFiles))
-	for _, f := range verified.ChangedFiles {
-		scope = append(scope, review.BasisScopeFile{
-			Path:         f.Path,
-			PreviousPath: f.PreviousPath,
-			Status:       f.Status,
-			SHA:          f.SHA,
-		})
-	}
-	reviewerRole := in.ReviewerRole
-	if reviewerRole == "" {
-		reviewerRole = "reviewer"
-	}
-	reviewerModel := strings.TrimSpace(in.ReviewerModel)
-	if reviewerModel == "" {
-		reviewerModel = "default"
-	}
-	promptRev := in.PromptRevision
-	if promptRev == "" {
-		promptRev = review.ReviewPromptVersion
-	}
-
-	// PrepareReview makes the same hash for the PR of this commit, so it can use
-	// the findings of the review before the push. The author App is no maintainer,
-	// so VerifiedAuthor is empty on both sides.
-	basisHash := review.ComputeBasisHash(review.BasisInput{
+	basisHash := a.candidateBasis(review.BasisInput{
 		Binding:                  in.Binding,
 		Repository:               in.Repository,
-		ReviewerRole:             reviewerRole,
-		Model:                    reviewerModel,
+		ReviewerRole:             in.ReviewerRole,
+		Model:                    in.ReviewerModel,
 		Effort:                   in.ReviewerEffort,
 		ImageDigest:              in.ImageDigest,
-		SystemPrompt:             a.SystemPrompt,
-		PromptRevision:           promptRev,
-		ModelCheckConfig:         review.BasisModelCheckConfig,
+		PromptRevision:           in.PromptRevision,
 		Title:                    frozenTitle,
 		Body:                     frozenBody,
-		TrustedComments:          nil, // Empty for a new PR per candidate_review_v1.
 		RulesDigest:              rulesDigest,
 		MergeBaseInvariantDigest: invDigest,
-		ReviewScope:              scope,
-	})
+	}, verified.ChangedFiles)
 
 	res.HeadSHA = verified.HeadSHA
 	res.TreeSHA = verified.TreeSHA
@@ -490,9 +468,40 @@ func (a *AuthorApplyActivities) InspectAuthorTurn(ctx context.Context, in Inspec
 	return res, nil
 }
 
+// candidateBasis gives the basis_hash of a review before the push. PrepareReview
+// makes the same hash for the PR of this commit, so it can use the findings of that
+// review. The author App is no maintainer, so VerifiedAuthor is empty on both sides.
+func (a *AuthorApplyActivities) candidateBasis(in review.BasisInput, files []review.PullRequestFile) string {
+	in.ReviewerRole = cmp.Or(in.ReviewerRole, "reviewer")
+	in.Model = cmp.Or(strings.TrimSpace(in.Model), "default")
+	in.PromptRevision = cmp.Or(in.PromptRevision, review.ReviewPromptVersion)
+	in.SystemPrompt, in.ModelCheckConfig = a.SystemPrompt, review.BasisModelCheckConfig
+	for _, f := range files {
+		in.ReviewScope = append(in.ReviewScope, review.BasisScopeFile{
+			Path: f.Path, PreviousPath: f.PreviousPath, Status: f.Status, SHA: f.SHA,
+		})
+	}
+	return review.ComputeBasisHash(in)
+}
+
+// discussion reads what the PR of a later round has for a review of headSHA. It
+// is empty for the first push.
+func (a *AuthorApplyActivities) discussion(ctx context.Context, repository string, prNumber int, headSHA string) (review.Discussion, error) {
+	if a.Comments == nil || prNumber <= 0 {
+		return review.Discussion{}, nil
+	}
+	owner, repo, err := splitRepository(repository)
+	if err != nil {
+		return review.Discussion{}, err
+	}
+	return review.ReadDiscussion(ctx, a.Comments, a.ReviewPolicy, owner, repo, prNumber, headSHA)
+}
+
 // StagePrePushReviewInputs builds the PR-independent code-review prompt (using
 // review.BuildReviewPrompt so pre-push and post-push reviews share the exact
 // same prompt and candidate_review_v1 basis) and stages it onto the reviewer turn.
+// The basis_hash in its result names the comments and the prior findings that are
+// in this prompt.
 func (a *AuthorApplyActivities) StagePrePushReviewInputs(ctx context.Context, in StagePrePushReviewInputsInput) (StagePrePushReviewInputsResult, error) {
 	if a.Artifacts == nil {
 		return StagePrePushReviewInputsResult{}, errors.New("author-apply: artifacts store not configured")
@@ -532,6 +541,11 @@ func (a *AuthorApplyActivities) StagePrePushReviewInputs(ctx context.Context, in
 		}
 	}
 
+	talk, err := a.discussion(ctx, in.Repository, in.ExistingPRNum, in.HeadSHA)
+	if err != nil {
+		return StagePrePushReviewInputsResult{}, err
+	}
+
 	// Build PR-independent prompt: strictly omits PR number, PR URL, and pull ref.
 	promptText := review.BuildReviewPrompt(review.PromptInput{
 		Repository:    in.Repository,
@@ -543,6 +557,9 @@ func (a *AuthorApplyActivities) StagePrePushReviewInputs(ctx context.Context, in
 		ChangedFiles:  changedFiles,
 		RulesDigest:   rules.RulesDigest,
 		RulesExcerpts: rules.Excerpts,
+
+		TrustedComments: talk.Trusted,
+		PriorFindings:   talk.PriorFindings(),
 	})
 
 	var staged []activities.InputRef
@@ -569,8 +586,9 @@ func (a *AuthorApplyActivities) StagePrePushReviewInputs(ctx context.Context, in
 		}
 		staged = append(staged, aRef)
 	}
-	// The prompt is last: the rules on main can change before a retry, and
-	// factory-artifacts refuses another prompt for the same turn.
+	// The prompt is last: the rules on main and the comments can change before a
+	// retry, and factory-artifacts refuses another prompt for the same turn. So the
+	// basis_hash is always that of the prompt in the store.
 	pRef, err := a.Artifacts.PutInput(ctx, in.ReviewTurnID, "prompt.md", []byte(promptText), "text/markdown")
 	if err != nil {
 		return StagePrePushReviewInputsResult{}, fmt.Errorf("stage pre-push review prompt: %w", err)
@@ -580,6 +598,17 @@ func (a *AuthorApplyActivities) StagePrePushReviewInputs(ctx context.Context, in
 		StagedInputs:    staged,
 		PromptInputName: "prompt.md",
 		TargetFiles:     in.TargetFiles,
+		BasisHash: a.candidateBasis(review.BasisInput{
+			Binding:                  in.Binding,
+			Repository:               in.Repository,
+			Model:                    in.ReviewerModel,
+			Title:                    in.FrozenTitle,
+			Body:                     string(bodyBytes),
+			TrustedComments:          talk.Trusted,
+			PriorFindings:            talk.BasisPriorFindings(),
+			RulesDigest:              in.RulesDigest,
+			MergeBaseInvariantDigest: in.InvariantBaseDigest,
+		}, changedFiles),
 	}, nil
 }
 
@@ -680,9 +709,17 @@ func (a *AuthorApplyActivities) EvaluatePrePushReview(ctx context.Context, in Ev
 		}, nil
 	}
 
+	// The candidate keeps the findings as the turn reported them, because
+	// review-apply applies the rules for a later head again.
+	talk, err := a.discussion(ctx, in.Repository, in.ExistingPRNum, in.HeadSHA)
+	if err != nil {
+		return EvaluatePrePushReviewResult{}, err
+	}
+	findings := talk.BeforePush(report.Findings, report.Previous)
+
 	unresolvedHold := false
 	blockingCount := 0
-	for _, f := range report.Findings {
+	for _, f := range findings {
 		if f.Kind == review.KindHold || f.Kind == review.KindEvidence || f.ID == "activation:goal" {
 			unresolvedHold = true
 		}
@@ -696,7 +733,7 @@ func (a *AuthorApplyActivities) EvaluatePrePushReview(ctx context.Context, in Ev
 		CoverageComplete:     coverageComplete,
 		UnresolvedHold:       unresolvedHold,
 		BlockingCount:        blockingCount,
-		BlockingFindingNotes: review.BlockingNotes(report.Findings),
+		BlockingFindingNotes: review.BlockingNotes(findings),
 		Summary:              review.BoundNote(report.Summary, maxReviewSummaryBytes),
 	}
 
@@ -737,6 +774,7 @@ func (a *AuthorApplyActivities) EvaluatePrePushReview(ctx context.Context, in Ev
 			FindingsBlobKey:  "result.json",
 			FindingsSHA256:   findingsSHA,
 			Findings:         bundle.Report.Findings,
+			Previous:         bundle.Report.Previous,
 			ModelRuns:        bundle.Report.ModelRuns,
 			CreatedAt:        a.now(),
 		})

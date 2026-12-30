@@ -358,6 +358,12 @@
             "residentTemplate": { "type": "string", "minLength": 1 }
           }
         },
+        "author": {
+          "type": "object",
+          "properties": {
+            "prePushCIEnabled": { "type": "boolean" }
+          }
+        },
         "remoteExec": {
           "type": "object",
           "additionalProperties": false,

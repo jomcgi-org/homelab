@@ -588,6 +588,9 @@ v2:
     pushGuardUrl: "https://factory-push-guard.factory-r-homelab.svc/jomcgi-org/homelab.git"
     githubApiBaseUrl: "https://api.github.com"
     itsaplanAgentKey: "factory-coordinator"
+    # Run pr-checks for each patch of a coder in factory-ci-attester before a
+    # reviewer reads it (RFC 5). It has an effect only with v2.ciAttester.enabled.
+    prePushCIEnabled: false
   schedules:
     reconcile: false
     paused: true

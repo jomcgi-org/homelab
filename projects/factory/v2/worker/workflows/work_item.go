@@ -48,6 +48,12 @@ const (
 	// GitHub and the tracker before it fails.
 	workItemOutageWindow = 24 * time.Hour
 
+	// prePushCIRun is longer than one run in factory-ci-attester, which ends after
+	// 50 minutes. prePushCIWindow has the wait for the runs of other work items too.
+	// After it the run goes on without a result.
+	prePushCIRun    = 55 * time.Minute
+	prePushCIWindow = 75 * time.Minute
+
 	// workItemRoundBackoff is the wait after an author round that failed.
 	workItemRoundBackoff = 5 * time.Minute
 )
@@ -1200,6 +1206,55 @@ rounds:
 				break
 			}
 
+			// Run pr-checks for the patch before a reviewer reads it (RFC 5). A failure
+			// goes to the author without a review, as a finding does. No result is no
+			// reason to wait: pr-checks on GitHub is the gate.
+			if workflow.GetVersion(ctx, "work-item-pre-push-ci", workflow.DefaultVersion, 1) >= 1 {
+				ciCtx, cancelCI := workflow.WithCancel(ctx)
+				future := workflow.ExecuteActivity(workflow.WithActivityOptions(ciCtx, workflow.ActivityOptions{
+					TaskQueue:              AuthorApplyTaskQueue,
+					ScheduleToCloseTimeout: prePushCIWindow,
+					StartToCloseTimeout:    prePushCIRun,
+					HeartbeatTimeout:       2 * time.Minute,
+					RetryPolicy: &temporal.RetryPolicy{
+						InitialInterval:    30 * time.Second,
+						BackoffCoefficient: 2.0,
+						MaximumInterval:    2 * time.Minute,
+					},
+				}), authorActs.RunCandidateCI, author.RunCandidateCIInput{
+					WorkItemKey:  workItemKey,
+					AuthorTurnID: authorTurnID,
+					Repository:   state.Repository,
+					BaseSHA:      insp.BaseSHA,
+					HeadSHA:      insp.HeadSHA,
+					TreeSHA:      insp.TreeSHA,
+				})
+				for !stopped && !future.IsReady() {
+					sel := workflow.NewSelector(ctx)
+					sel.AddFuture(future, func(workflow.Future) {})
+					sel.AddReceive(stopCh, func(workflow.ReceiveChannel, bool) {})
+					sel.AddReceive(wakeCh, func(c workflow.ReceiveChannel, _ bool) {
+						var wake struct{}
+						c.Receive(ctx, &wake)
+					})
+					sel.Select(ctx)
+					for drainStops() {
+					}
+				}
+				cancelCI()
+				if stopped {
+					return handleStop()
+				}
+				var ci author.RunCandidateCIResult
+				if err := future.Get(ctx, &ci); err != nil {
+					workflow.GetLogger(ctx).Warn("no pr-checks result before the push", "turn_id", authorTurnID, "error", err)
+				}
+				if ci.Outcome == author.CandidateCIFailed {
+					blockingNotes = ci.Notes
+					continue
+				}
+			}
+
 			// Run hot pre-push review through shared AcquireReviewSlot on reviewer-runner.
 			prePushRoundsTotal++
 			reviewTurnID := fmt.Sprintf("prepush-%s-%s-t%d-r%d", state.Project, state.IssueKey, state.TurnSequence, prePushRound+1)
@@ -1211,10 +1266,13 @@ rounds:
 				reviewTurnID += budgetTurnSuffix(state)
 			}
 
+			// The staging of the review reads the discussion of the PR, so it has the
+			// basis_hash of the prompt. A result of an older worker has none.
+			basisHash := insp.BasisHash
 			revCtx, cancelRev := workflow.WithCancel(ctx)
 			revDone := workflow.NewBufferedChannel(ctx, 1)
 			workflow.Go(revCtx, func(gCtx workflow.Context) {
-				commit, err := executePrePushReviewTurn(gCtx, runnerActs, authorActs, applyAO, state, workItemKey, authorTurnID, reviewTurnID, insp)
+				commit, err := executePrePushReviewTurn(gCtx, runnerActs, authorActs, applyAO, state, workItemKey, authorTurnID, reviewTurnID, insp, &basisHash)
 				revDone.Send(ctx, authorTurnOutcome{commit: commit, err: err})
 			})
 
@@ -1270,11 +1328,12 @@ rounds:
 				BaseSHA:             insp.BaseSHA,
 				HeadSHA:             insp.HeadSHA,
 				TreeSHA:             insp.TreeSHA,
-				BasisHash:           insp.BasisHash,
+				BasisHash:           basisHash,
 				RulesDigest:         insp.RulesDigest,
 				InvariantBaseDigest: insp.InvariantBaseDigest,
 				TargetFiles:         insp.TargetFiles,
 				ManifestSHA256:      revOutcome.commit.ManifestSHA256,
+				ExistingPRNum:       state.PRNumber,
 			}, &evalRes); err != nil {
 				return WorkItemResult{}, err
 			}
@@ -1588,6 +1647,7 @@ func executePrePushReviewTurn(
 	authorTurnID string,
 	reviewTurnID string,
 	insp author.InspectAuthorTurnResult,
+	basisHash *string,
 ) (res activities.AwaitTurnCommitResult, retErr error) {
 	revQueue := firstNonEmpty(state.ReviewerTaskQueue, ReviewerRunnerTaskQueue)
 	shortAO := workflow.ActivityOptions{
@@ -1728,6 +1788,7 @@ func executePrePushReviewTurn(
 	}()
 
 	applyCtx := workflow.WithActivityOptions(ctx, applyAO)
+	var staged author.StagePrePushReviewInputsResult
 	if err := workflow.ExecuteActivity(applyCtx, authorActs.StagePrePushReviewInputs, author.StagePrePushReviewInputsInput{
 		WorkItemKey:         workItemKey,
 		AuthorTurnID:        authorTurnID,
@@ -1742,9 +1803,12 @@ func executePrePushReviewTurn(
 		InvariantBaseDigest: insp.InvariantBaseDigest,
 		TargetFiles:         insp.TargetFiles,
 		ExistingPRNum:       state.PRNumber,
-	}).Get(ctx, nil); err != nil {
+		Binding:             state.Binding,
+		ReviewerModel:       state.ReviewerModel,
+	}).Get(ctx, &staged); err != nil {
 		return activities.AwaitTurnCommitResult{}, err
 	}
+	*basisHash = firstNonEmpty(staged.BasisHash, *basisHash)
 
 	actorCreateAttempted = true
 	var created activities.CreateActorResult

@@ -385,6 +385,8 @@ func TestPRChecksRefusesAnotherShape(t *testing.T) {
 type world struct {
 	*fixture
 	url string
+	// server can change before the first request.
+	server *Server
 
 	mu       sync.Mutex
 	frames   string
@@ -500,6 +502,7 @@ func newWorld(t *testing.T) *world {
 		Timeout: time.Minute, TTL: 24 * time.Hour, MaxBundleBytes: 1 << 20,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}}
+	w.server = server
 	// guard stands in for TokenReview (auth.Reviewer.Require has its own tests).
 	w.url = serve(server.Handler(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -727,4 +730,88 @@ func TestOneRunAtATime(t *testing.T) {
 	if resp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("second run got HTTP %d, want %d", resp.StatusCode, http.StatusTooManyRequests)
 	}
+}
+
+// A caller that stops in its upload must not keep the only run from the others.
+func TestAStalledUploadEnds(t *testing.T) {
+	w := newWorld(t)
+	w.server.ReceiveTimeout = 200 * time.Millisecond
+	body, stalled := io.Pipe()
+	defer stalled.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.url+"/internal/v1/attest", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer caller")
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+	go func() {
+		_, _ = io.WriteString(stalled, "--x\r\nContent-Disposition: form-data; name=\"bundle\"\r\n\r\npart")
+	}()
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestTimeout {
+		t.Fatalf("the stalled upload got HTTP %d, want %d", resp.StatusCode, http.StatusRequestTimeout)
+	}
+
+	// The next caller gets the run, and the run can take longer than an upload.
+	want, bundle := w.candidate()
+	w.server.ReceiveTimeout = time.Second
+	w.holdExec = make(chan struct{})
+	time.AfterFunc(2*time.Second, func() { close(w.holdExec) })
+	if status, text, last := w.post(want, bundle, nil); status != http.StatusOK || last.Attestation == nil {
+		t.Fatalf("the next caller got HTTP %d: %s", status, text)
+	}
+}
+
+// A caller that goes away must free the only run.
+func TestTheRunEndsWithItsCaller(t *testing.T) {
+	w := newWorld(t)
+	w.inExec, w.holdExec = make(chan struct{}, 1), make(chan struct{})
+	defer close(w.holdExec)
+	want, bundle := w.candidate()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	raw, _ := json.Marshal(want)
+	data, err := os.ReadFile(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	_ = form.WriteField("meta", string(raw))
+	part, _ := form.CreateFormFile("bundle", "bundle")
+	_, _ = part.Write(data)
+	form.Close()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.url+"/internal/v1/attest", &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer caller")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+		}
+	}()
+	select {
+	case <-w.inExec:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the run did not start")
+	}
+	cancel()
+	<-done
+	for deadline := time.Now().Add(20 * time.Second); !w.server.busy.TryLock(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the run goes on without its caller")
+		}
+	}
+	w.server.busy.Unlock()
 }

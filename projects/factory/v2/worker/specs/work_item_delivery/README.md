@@ -47,10 +47,11 @@ The run answers what it reads. The first row that fits is the answer:
 - **Step.** One action is the end of the activity or timer that the run waits
   for, with the workflow code up to its next wait. Temporal runs that code as
   one workflow task, so no other step comes in between.
-- **Review before the push.** A finding goes back to the author, two times at
-  most for one push. The review after the push is the gate. So a run that has
-  a patch pushes it when a review gives no answer, or when the author does not
-  fix the finding.
+- **Review before the push.** This step includes `RunCandidateCI`, which runs
+  `pr-checks` first. Failed checks are a finding, and no result of CI changes
+  nothing. A finding goes back to the author, two times at most for one push.
+  The review after the push is the gate. So a run that has a patch pushes it
+  when a review gives no answer, or when the author does not fix the finding.
 - **Environment.** CI ends, main moves, and the queue merges or removes the PR.
   The formatter or a person pushes. A writer asks for changes, and a person
   holds the PR. Each can come before each step of the run.

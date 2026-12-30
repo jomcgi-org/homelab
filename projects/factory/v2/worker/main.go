@@ -113,6 +113,8 @@ func main() {
 		pushGuardTLSCAFlag         = flag.String("push-guard-tls-ca", envOr("FACTORY_V2_PUSH_GUARD_TLS_CA", ""), "Push-guard server CA bundle PEM")
 		itsaplanURLFlag            = flag.String("itsaplan-url", envOr("FACTORY_V2_ITSAPLAN_URL", ""), "itsaplan API base URL")
 		itsaplanKeyFileFlag        = flag.String("itsaplan-key-file", envOr("FACTORY_V2_ITSAPLAN_KEY_FILE", ""), "itsaplan API key file path")
+		ciAttesterURLFlag          = flag.String("ci-attester-url", envOr("FACTORY_V2_CI_ATTESTER_URL", ""), "factory-ci-attester base URL for pr-checks before the push (author-apply)")
+		ciAttesterTokenFlag        = flag.String("ci-attester-token-file", envOr("FACTORY_V2_CI_ATTESTER_TOKEN_FILE", ""), "Token file for factory-ci-attester")
 		authorBaseRepoDirFlag      = flag.String("author-base-repo-dir", envOr("FACTORY_V2_AUTHOR_BASE_REPO_DIR", ""), "Optional local bare repository mirror for bundle verification")
 		reconcileSchedulesFlag     = flag.Bool("reconcile-schedules", envBool("FACTORY_V2_RECONCILE_SCHEDULES"), "Idempotently reconcile Temporal Schedules on startup")
 		schedulesPausedFlag        = flag.Bool("schedules-paused", envBool("FACTORY_V2_SCHEDULES_PAUSED"), "Create/update reconciled Temporal Schedules in paused state")
@@ -184,6 +186,8 @@ func main() {
 		pushGuardTLSCA:         *pushGuardTLSCAFlag,
 		itsaplanURL:            *itsaplanURLFlag,
 		itsaplanKeyFile:        *itsaplanKeyFileFlag,
+		ciAttesterURL:          *ciAttesterURLFlag,
+		ciAttesterTokenFile:    *ciAttesterTokenFlag,
 		authorBaseRepoDir:      *authorBaseRepoDirFlag,
 		reconcileSchedules:     *reconcileSchedulesFlag,
 		schedulesPaused:        *schedulesPausedFlag,
@@ -508,7 +512,7 @@ func buildAuthorApplyActivities(cfg roles.Config) (*author.AuthorApplyActivities
 			return review.LoadBaseRules(ctx, reader, req)
 		}
 	}
-	return &author.AuthorApplyActivities{
+	acts := &author.AuthorApplyActivities{
 		Artifacts:   artifactsStore,
 		Fencing:     fencingClient,
 		GitHub:      ghClient,
@@ -517,7 +521,17 @@ func buildAuthorApplyActivities(cfg roles.Config) (*author.AuthorApplyActivities
 		Tokens:      tokenSrc,
 		BaseRepoDir: cfg.AuthorBaseRepoDir,
 		RulesLoader: rulesLoader,
-	}, nil
+		// The same lists as in buildReviewApplyActivities, or no hash is equal.
+		ReviewPolicy: review.GatePolicy{HumanApprovers: cfg.HumanApprovers, TrustedCommenters: cfg.TrustedCommenters},
+	}
+	// An empty list trusts each commenter, so it gives the reviewer no comments.
+	if tokenSrc != nil && len(cfg.TrustedCommenters) > 0 {
+		acts.Comments = &review.HTTPGitHubClient{BaseURL: cfg.GitHubAPIBaseURL, Tokens: tokenSrc}
+	}
+	if base := strings.TrimSpace(cfg.CIAttesterURL); base != "" {
+		acts.CandidateCI = &author.HTTPCandidateCI{BaseURL: base, TokenFile: cfg.CIAttesterTokenFile}
+	}
+	return acts, nil
 }
 
 func buildAuthorRunnerPassActivities(cfg roles.Config, ateClient ateapi.ControlClient) *schedules.PassActivities {
@@ -1000,6 +1014,8 @@ type overrideValues struct {
 	pushGuardTLSCA         string
 	itsaplanURL            string
 	itsaplanKeyFile        string
+	ciAttesterURL          string
+	ciAttesterTokenFile    string
 	authorBaseRepoDir      string
 	reconcileSchedules     bool
 	schedulesPaused        bool
@@ -1170,6 +1186,12 @@ func applyOverrides(cfg *roles.Config, o overrideValues) {
 	}
 	if o.itsaplanKeyFile != "" {
 		cfg.ItsaplanKeyFile = o.itsaplanKeyFile
+	}
+	if o.ciAttesterURL != "" {
+		cfg.CIAttesterURL = o.ciAttesterURL
+	}
+	if o.ciAttesterTokenFile != "" {
+		cfg.CIAttesterTokenFile = o.ciAttesterTokenFile
 	}
 	if o.authorBaseRepoDir != "" {
 		cfg.AuthorBaseRepoDir = o.authorBaseRepoDir

@@ -8,16 +8,17 @@
       "kind": "action",
       "file": "projects/factory/v2/worker/workflows/work_item.go",
       "symbol": "deliverWorkItem",
-      "body": "sha256:64d89b62766278ce5f8552bafd37a2875f58192d6bcb8aaad9ced799288fe5b6",
-      "callee_slice": "sha256:20c8cf29e0435506bed64495fe90db44b35215f9cb73629b1c0e387a6e97f6b0",
+      "body": "sha256:9e568c19a82d980acb7276dde0e03b2664845d514a8c37788807a22311cd490f",
+      "callee_slice": "sha256:4cb3f5358adcbde281d5337d593c2b59785b44cbf0d6f7b6bc28578139336e91",
       "callees": {
         "DrainHandlersAndSignals": "sha256:789c117f204cd97b649ea7f5e230b51ebaa63a6632bdd0b0ef930a1bad3c6c8d",
         "ShouldContinueAsNew": "sha256:1505473f85e44d74601746269fe0ec300e5eb602da399559f1c8a89a1b313916",
         "WorkItemAuthorTurnID": "sha256:d04b22c30dc524bbceb1e9ca9f2ddaddd04fc8add1593fc601e055218d7569f5",
         "WorkItemPrePushTurnID": "sha256:0d093664b708cb61fbca8c3604ed616c3f453357b7bd2549517c586485104f0c",
         "WorkItemWorkflowID": "sha256:08cde3fb03b03831539801e636f3209dadf8811c0a29e1884f93ab90557aebe7",
-        "executeAuthorTurn": "sha256:fdab25f51329d6a530c85cc5fa960856eb8ec3401f4f913c9dcae8c22ac39a76",
-        "executePrePushReviewTurn": "sha256:6ee66d45b8adbafc7e5da182d3f38823188f0dff72f3440eed2f050504588e30",
+        "budgetTurnSuffix": "sha256:0dfa7122f92227afd44644d27e04fc62a1fdc5b31ccfc5be079f36415b6cbd85",
+        "executeAuthorTurn": "sha256:b2a9498c029a74f1283d6d132f42c0e37d402a4eab5b90578ef92947bb9cbfdf",
+        "executePrePushReviewTurn": "sha256:4cca0857a3a779b21fd1824b3c96d381051d349a92be75cd825a4a987782f6b2",
         "firstNonEmpty": "sha256:9046c85f900b33541eb38ca4434970cf1e62ca3841dd02e2dca649454c917808",
         "shortHash": "sha256:1a086f9486e0ddba0f6a453b81347eefbd19468c1e4b42384d85a678ccf5151a"
       }
@@ -27,10 +28,11 @@
       "kind": "action",
       "file": "projects/factory/v2/worker/author/activities.go",
       "symbol": "AuthorApplyActivities.InspectAuthorTurn",
-      "body": "sha256:c3fc16b3c049d857050a8d90782750758604aa0a960261124392b10de527c34a",
-      "callee_slice": "sha256:6bc6ad53afccfbaebbe3d238990f7adaa65db2058ebaa61a4d1e439b569fb310",
+      "body": "sha256:9afa21dcb77e4cf4ea04fd6c0497ee1d094240c21570a7326c716d6a0651b4c2",
+      "callee_slice": "sha256:f4e89ebadc3e1c44d9ab74796da83d2280d49fc229ecbf73c9da7e834d1a96dc",
       "callees": {
         "AuthorApplyActivities.blob": "sha256:2df9695551b33dae8808969690b59dd8a939d104130db60d462677649f6581eb",
+        "AuthorApplyActivities.candidateBasis": "sha256:3f0b7708d1e352adaf3d4e1da003d993a864e5e3668ba12ca34db51cdf954b76",
         "AuthorApplyActivities.verifyPatch": "sha256:5ab6f4413838521f8e53e2f05dd6d34f03fa231c15087d10a48b6288a277cb57",
         "ClassifyTurnArtifactOutcome": "sha256:c924fbf0601f3fdd8ffe079c3fde3ebb4a084cbc6c78c85597912de4922bbcb4",
         "normalizeLineEndings": "sha256:90fdb88c015cb343cd4d6f43826b755fd6ee75a46189e775d09ef42fe90eb412"
@@ -41,10 +43,11 @@
       "kind": "action",
       "file": "projects/factory/v2/worker/author/activities.go",
       "symbol": "AuthorApplyActivities.EvaluatePrePushReview",
-      "body": "sha256:5bb8532bc423deb55e31b9e6b14f926e7c9a2bd905b044b5118dcfb6a8bf3e2c",
-      "callee_slice": "sha256:a421dac60b59cbf4d05ffe3318023171061ede1d55082a169a7735ef9f852d15",
+      "body": "sha256:63c006d6a417ace4764ac4524f9fa422c4f7865887474ed4b671350da923941a",
+      "callee_slice": "sha256:3e041e6ef22acf877afda619c3d8aa95565e001a0e7aeeff270084a880787902",
       "callees": {
         "AuthorApplyActivities.blob": "sha256:2df9695551b33dae8808969690b59dd8a939d104130db60d462677649f6581eb",
+        "AuthorApplyActivities.discussion": "sha256:cdf7961020b32db0abddff0d927dd1cf58161500cf7b8b381cf065587576fc40",
         "AuthorApplyActivities.now": "sha256:04d5125d72c8768d602020477088422cdf5d36e405cb4a375c9a8a7b429403a4",
         "parsePrePushReviewResult": "sha256:688eb84959d38731570f3fcb80c1ff3a29458a072381d1bb8a216aa1b0e8f8b5"
       }
@@ -103,11 +106,11 @@
       "file": "projects/factory/v2/worker/author/delivery.go",
       "symbol": "deliveryWire.apply",
       "body": "sha256:4ba8d609dfc54048f43551a1fe0c2e8b0d0bf47e778e323caf3acc88dd77e258",
-      "callee_slice": "sha256:3d75c47932a4eb073a67597b6241b5cefb3cf34ce20c62493734e61c0c516a69",
+      "callee_slice": "sha256:c3bc09e5e442645821226a95f210c563c85723cafb6a3da755a5a1c3ccbdb4c9",
       "callees": {
         "boundFeedback": "sha256:28c51533d7c05e4cd24a66855b6d845279887964f288864329039ad8eaa7dfe3",
         "joinNonEmpty": "sha256:1a574319d03a159dd7f77ab52673e64effd96687ae8c4fc5bacce53bb570d4ca",
-        "quoted": "sha256:d6ed140e88b339f20732b49cda9fe00f32419c25333d77322ebf9dc1b463e4d9"
+        "quoted": "sha256:8bd3da57909e49701db3fdf56dec25488da00924742a4340897d07808d73526f"
       }
     },
     {
