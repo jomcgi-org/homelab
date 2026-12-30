@@ -3,7 +3,6 @@ package discord
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -131,7 +130,7 @@ func (f *requestFake) Channel(context.Context, string) (Channel, error) {
 
 func (f *requestFake) StartThread(context.Context, string, string, string) (string, error) {
 	if f.channelType == 5 {
-		return "", errors.New("refused")
+		return "", &HTTPError{Status: http.StatusForbidden}
 	}
 	return "new", nil
 }

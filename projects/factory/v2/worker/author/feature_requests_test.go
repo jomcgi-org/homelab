@@ -483,3 +483,23 @@ func TestEscalateFinishesAfterAFailedMove(t *testing.T) {
 		t.Fatalf("result = %+v, %v, issue = %+v", res, err, got)
 	}
 }
+
+func TestSubtasksOfAdmittedRequestRejectBlockedAreas(t *testing.T) {
+	f := newFeature(t)
+	label := f.tracker.AddLabel("bosun-fr")
+	f.tracker.Edit(featureID, func(i *featuretest.Issue) { i.Labels = []int64{label} })
+	blocked := `{"kind":"sync_subtasks","subtasks":[{"slug":"a","title":"Edit cluster","description":"Done when\n- [ ] done","areas":["projects/home-cluster"]}]}`
+	_, err := f.sync(blocked)
+	refused(t, err, author.RefusedIntent)
+	if len(f.tracker.Children(featureID)) != 0 {
+		t.Fatal("a blocked subtask was created")
+	}
+	// An escalated request that Joe released may plan subtasks in gated areas.
+	f.tracker.Edit(featureID, func(i *featuretest.Issue) {
+		i.Comments = append(i.Comments, "<!-- bosun-fr-status: needs_review -->\nNeeds Joe")
+	})
+	res, err := f.sync(blocked)
+	if err != nil || res.Created != 1 {
+		t.Fatalf("released sync = %+v, %v", res, err)
+	}
+}

@@ -80,9 +80,6 @@ func (b *Bridge) followRequest(ctx context.Context, rest RequestDiscord, r archi
 			thread, replyTo = r.ChannelID, r.MessageID
 		} else {
 			thread, err = rest.StartThread(ctx, r.ChannelID, r.MessageID, frThreadName(r.Title))
-			if channelGone(err) {
-				return closeRequest()
-			}
 			if err != nil || thread == "" {
 				thread, replyTo = "", r.MessageID
 			} else {

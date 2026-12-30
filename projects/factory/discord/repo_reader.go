@@ -47,7 +47,7 @@ func searchMain(ctx context.Context, query, path string) ([]string, error) {
 	matches := []string{}
 	for _, entry := range tree.Tree {
 		if entry.Path == path && entry.Type == "blob" {
-			text, err := repoRead(ctx, path, 0, 0)
+			text, err := repoReadFull(ctx, path)
 			if err != nil {
 				return nil, err
 			}
@@ -71,8 +71,8 @@ func searchMain(ctx context.Context, query, path string) ([]string, error) {
 	return matches, nil
 }
 
-func repoRead(ctx context.Context, path string, start, end int) (string, error) {
-	if !repoPath(path) || start < 0 || end < 0 || end > 0 && start > end {
+func repoReadFull(ctx context.Context, path string) (string, error) {
+	if !repoPath(path) {
 		return "", errors.New("invalid path or range")
 	}
 	var raw json.RawMessage
@@ -80,7 +80,6 @@ func repoRead(ctx context.Context, path string, start, end int) (string, error) 
 	if err := githubJSON(ctx, u.EscapedPath()+"?ref=main", &raw); err != nil {
 		return "", err
 	}
-	var text string
 	if raw[0] == '[' {
 		var entries []struct{ Path, Type string }
 		if err := json.Unmarshal(raw, &entries); err != nil {
@@ -90,17 +89,26 @@ func repoRead(ctx context.Context, path string, start, end int) (string, error) 
 		for _, e := range entries {
 			lines = append(lines, e.Type+" "+e.Path)
 		}
-		text = strings.Join(lines, "\n")
-	} else {
-		var file struct{ Encoding, Content string }
-		if json.Unmarshal(raw, &file) != nil || file.Encoding != "base64" {
-			return "", errors.New("unsupported file")
-		}
-		b, err := base64.StdEncoding.DecodeString(file.Content)
-		if err != nil || !utf8.Valid(b) || strings.ContainsRune(string(b), 0) {
-			return "", errors.New("not a text file")
-		}
-		text = string(b)
+		return strings.Join(lines, "\n"), nil
+	}
+	var file struct{ Encoding, Content string }
+	if json.Unmarshal(raw, &file) != nil || file.Encoding != "base64" {
+		return "", errors.New("unsupported file")
+	}
+	b, err := base64.StdEncoding.DecodeString(file.Content)
+	if err != nil || !utf8.Valid(b) || strings.ContainsRune(string(b), 0) {
+		return "", errors.New("not a text file")
+	}
+	return string(b), nil
+}
+
+func repoRead(ctx context.Context, path string, start, end int) (string, error) {
+	if !repoPath(path) || start < 0 || end < 0 || end > 0 && start > end {
+		return "", errors.New("invalid path or range")
+	}
+	text, err := repoReadFull(ctx, path)
+	if err != nil {
+		return "", err
 	}
 	lines := strings.Split(text, "\n")
 	if end == 0 || end > len(lines) {

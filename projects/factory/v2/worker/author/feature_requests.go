@@ -195,11 +195,15 @@ func frAreaBlocked(area string) string {
 // An older needs_review does not count, because an escalation that failed before
 // its hold can have a later admit.
 func (b *board) requestStartBlocked(ctx context.Context, issue *TrackerIssue, areas []string) (string, error) {
-	if !slices.Contains(b.project.labels(issue), labelFeatureRequest) {
+	return requestAreasBlocked(ctx, b.tracker, b.project, issue, areas)
+}
+
+func requestAreasBlocked(ctx context.Context, tracker FeatureTracker, project *TrackerProject, issue *TrackerIssue, areas []string) (string, error) {
+	if !slices.Contains(project.labels(issue), labelFeatureRequest) {
 		return "", nil
 	}
 	why := ""
-	for _, area := range slices.Concat(areas, b.project.allAreas(issue)) {
+	for _, area := range slices.Concat(areas, project.allAreas(issue)) {
 		if reason := frAreaBlocked(area); reason != "" {
 			why = "area:" + area + " (" + reason + ")"
 			break
@@ -208,7 +212,7 @@ func (b *board) requestStartBlocked(ctx context.Context, issue *TrackerIssue, ar
 	if why == "" {
 		return "", nil
 	}
-	detail, err := b.tracker.GetIssueDetail(ctx, issue.ID)
+	detail, err := tracker.GetIssueDetail(ctx, issue.ID)
 	if err != nil {
 		return "", err
 	}
