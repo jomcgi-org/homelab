@@ -1,0 +1,95 @@
+{
+ "schema": "review_replay_corpus_v1",
+ "id": "deploy-values-authorship",
+ "kinds": [
+  "human-gated",
+  "helm",
+  "python"
+ ],
+ "source": {
+  "pull_request": 11121,
+  "head_sha": "6d9967b6860ec236c263c5a43b22302c1e80eae3",
+  "mutation": ""
+ },
+ "pull_request": {
+  "title": "chore(session-mesh): disable untrusted-content interstitial on homelab",
+  "body": "Disable the first-visit `\"This sandbox serves untrusted content. Continue\"` interstitial on homelab's `session-mesh` deployment (`wedges.ingress.interstitialEnabled: false`), where `human_operator` opens its own `coder` live apps on the isolated `*.jomcgi.app` domain.\n\nThe portable `ate-mesh` chart and control plane keep `interstitialEnabled: true` as the default for multi-tenant deployments.\n\n## Validation\n\n- `ci lint && ci ratchet`: passed\n- `ci test -- //projects/session-mesh/deploy/... //projects/session-mesh/chart:chart_test`: 4/4 tests pass.\n",
+  "author": "jomcgi",
+  "base_ref": "main",
+  "merge_base": "62b32b502660b475417d65fda0b0c88ef988d1e9",
+  "head_ref": "t3/session-mesh-disable-interstitial",
+  "head_repo": "jomcgi-org/homelab",
+  "labels": []
+ },
+ "reviewer_cli": "",
+ "files": [
+  {
+   "path": "projects/session-mesh/deploy/application.yaml",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 1,
+   "sha": "ae11aebd1f99c7f0efeacf2d592c49e42e893bc4",
+   "patch": "@@ -74,7 +74,7 @@ spec:\n                 enabled: true\n                 claimZones: [\"coder\"]\n               proxyPort: 4001\n-              interstitialEnabled: true\n+              interstitialEnabled: false\n               meshIssuer: \"homelab-session-mesh\"\n               oidcAuthorizeUrl: \"https://factory-auth.jomcgi.dev/application/o/authorize/\"\n               oidcTokenUrl: \"https://factory-auth.jomcgi.dev/application/o/token/\""
+  },
+  {
+   "path": "projects/session-mesh/deploy/deploy_test.py",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 1,
+   "sha": "4f93a150f7bef7183b961140d65336045f6c3eeb",
+   "patch": "@@ -119,7 +119,7 @@ def test_stage_3_live_applications_and_values():\n             \"claimZones\": [\"coder\"],\n         },\n         \"proxyPort\": 4001,\n-        \"interstitialEnabled\": True,\n+        \"interstitialEnabled\": False,\n         \"meshIssuer\": \"homelab-session-mesh\",\n         \"oidcAuthorizeUrl\": \"https://factory-auth.jomcgi.dev/application/o/authorize/\",\n         \"oidcTokenUrl\": \"https://factory-auth.jomcgi.dev/application/o/token/\","
+  }
+ ],
+ "trusted_comments": [],
+ "prior_findings": [],
+ "regression_evidence": "",
+ "reviews": [],
+ "ref_activity": [
+  {
+   "ref": "refs/heads/t3/session-mesh-disable-interstitial",
+   "type": "branch_creation",
+   "before": "",
+   "after": "6d9967b6860ec236c263c5a43b22302c1e80eae3",
+   "actor_login": "jomcgi"
+  }
+ ],
+ "checks": [
+  {
+   "id": 1,
+   "name": "pr-checks",
+   "head_sha": "6d9967b6860ec236c263c5a43b22302c1e80eae3",
+   "status": "completed",
+   "conclusion": "success"
+  }
+ ],
+ "findings": [],
+ "canaries": [],
+ "expect": {
+  "gate": {
+   "needed": true,
+   "paths": [
+    "projects/session-mesh/deploy/application.yaml",
+    "projects/session-mesh/deploy/deploy_test.py"
+   ],
+   "labels": [],
+   "review_required": false,
+   "exact_head_approved": false,
+   "cleared_by_authorship": true,
+   "cleared": true
+  },
+  "verified_author": "jomcgi",
+  "verdict": "approved",
+  "conclusion": "success",
+  "human_gate_pending": false,
+  "blocking_ids": [],
+  "rule_paths": [
+   "AGENTS.md",
+   "REVIEW.md",
+   "projects/home-cluster/platform/REVIEW.md",
+   "projects/session-mesh/REVIEW.md"
+  ],
+  "rules_digest": "13beff0ba295c25bc992df1c686fb5b80f2202d04200d8c6155665612be38d66",
+  "invariant_digest": "737e83ee3f278c7415dfd125a7019ce2d26923a3927dec70443e70cfcb07fb66",
+  "basis_hash": "87858dcec8824f18589da688ed8181e11da77fa93087bb63317251dc687496d3"
+ }
+}

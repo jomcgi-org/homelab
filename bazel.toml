@@ -115,6 +115,7 @@ allow_manual_build_files = [
     "projects/factory/v2/seeds/codex/BUILD",
     "projects/factory/v2/seeds/evaluator/BUILD",
     "projects/factory/v2/turn-agent/BUILD",
+    "projects/factory/v2/worker/review/evaluator/BUILD",
     "projects/factory/v2/worker/specs/pr_review/BUILD",
     "projects/factory/v2/worker/specs/scheduled_pass/BUILD",
     "projects/factory/v2/worker/specs/work_item_delivery/BUILD",
@@ -710,7 +711,11 @@ exports_files = ["activities.go"]
 exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"]
 
 [go.packages."projects/factory/v2/worker/experiment"]
-test_data = ["//projects/factory/discord/render:experiment.yaml", "//projects/session-mesh/envoy-module:experiment.yaml"]
+test_data = [
+    "//projects/factory/discord/render:experiment.yaml",
+    "//projects/factory/v2/worker/review:experiment.yaml",
+    "//projects/session-mesh/envoy-module:experiment.yaml",
+]
 
 [go.packages."projects/factory/v2/worker/author"]
 exports_files = ["activities.go", "compensation.go", "delivery.go", "policy.go", "pushguard.go"]
@@ -723,6 +728,15 @@ exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"
 [go.packages."projects/factory/v2/worker/review"]
 exports_files = ["activities.go", "clients.go", "verify.go"]
 exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"]
+exports = [
+    { srcs = ["experiment.yaml"], visibility = ["//projects/factory/v2:__subpackages__"] },
+]
+# The two lists of files follow experiment.yaml.
+filegroups = [
+    { name = "experiment_surface", srcs = ["basis.go", "feedback.go", "goal_prompt.go", "prompt.go", "rules.go"], visibility = ["//projects/factory/v2/worker/review/evaluator:__pkg__"] },
+    { name = "oracle_inputs", glob = ["*.go"], exclude = ["basis.go", "feedback.go", "goal_prompt.go", "prompt.go", "rules.go"], visibility = ["//projects/factory/v2/worker/review/evaluator:__pkg__"] },
+    { name = "oracle_tests", glob = ["*_test.go"], visibility = ["//projects/factory/v2/worker/review/evaluator:__pkg__"] },
+]
 
 [go.packages."projects/factory/v2/worker/roles"]
 test_data = ["//:.github/workflows/pr-checks.yml"]

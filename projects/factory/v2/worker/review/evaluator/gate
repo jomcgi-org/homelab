@@ -1,0 +1,167 @@
+#!/bin/sh
+# Judges the review package of one tree of the repository, from its root.
+# experiment.yaml runs it as
+#
+#   /opt/factory-eval/gate unit|replay|bench
+#
+# Only the review package comes from the tree. The compiler, the archives of the
+# standard library and of the dependencies, replay_eval.go and the corpus come from
+# this directory, which CI built. So a gate needs no network, no module cache and
+# no C compiler.
+set -eu
+oracle=$(cd "$(dirname "$0")" && pwd)
+area=projects/factory/v2/worker/review
+module=github.com/jomcgi/homelab
+work=$(mktemp -d "${TMPDIR:-/tmp}/gate.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+# An immutable file that differs means that the image is older or newer than the
+# baseline of the experiment. The workflow already rejects a patch to these files.
+sha256sum --check --quiet "$oracle/oracle.sha256" || {
+	echo "gate: this evaluator image does not belong to this tree: pin the image of the baseline" >&2
+	exit 70
+}
+
+# The flags of the caller do not reach the compiler or the tests.
+unset GOFLAGS GOEXPERIMENT GODEBUG GOGC GOMEMLIMIT GOMAXPROCS
+export GOROOT="$oracle/go" GOTOOLCHAIN=local GO111MODULE=off GOENV=off GOPROXY=off CGO_ENABLED=0
+export GOCACHE="$work/cache" GOPATH="$work/gopath" GOTELEMETRY=off
+go=$oracle/go/bin/go
+
+# The judge runs in one process with the candidate. The files that a candidate can
+# change only make text and hashes, so none of them needs these packages.
+for name in prompt basis feedback rules goal_prompt; do
+	if grep -nE '^[[:space:]]*(import[[:space:]]+)?([A-Za-z_.][A-Za-z0-9_]*[[:space:]]+)?"(C|embed|flag|log|net|net/.*|os|os/.*|plugin|reflect|runtime|runtime/.*|syscall|testing|testing/.*|unsafe)"|//go:linkname|^func init\(' "$area/$name.go"; then
+		echo "gate: $name.go reaches outside of the review" >&2
+		exit 1
+	fi
+done
+
+# The compiler reads the export data (.x) of a dependency, and the linker its code (.a).
+archives() { # <directory> <extension>
+	(cd "$oracle/$1" && find . -name "*.$2") | LC_ALL=C sort |
+		sed "s|^\./\(.*\)\.$2\$|packagefile \1=$oracle/$1/\1.$2|"
+}
+{ archives std a && archives deps x; } >"$work/compile.cfg"
+{ archives std a && archives deps a; } >"$work/link.cfg"
+
+# compile <import path> <archive> <file>...
+compile() {
+	path=$1
+	out=$2
+	shift 2
+	"$go" tool compile -p "$path" -complete -pack -trimpath "$work=>;$PWD=>" \
+		-importcfg "$work/compile.cfg" -o "$out" "$@"
+	if [ "$path" != main ]; then
+		echo "packagefile $path=$out" >>"$work/compile.cfg"
+		echo "packagefile $path=$out" >>"$work/link.cfg"
+	fi
+}
+
+link() { # <archive> <binary>
+	"$go" tool link -s -w -buildmode=exe -buildid= -importcfg "$work/link.cfg" -o "$2" "$1"
+}
+
+sources() { # <package clause>, or nothing for the files that are not tests
+	for file in "$area"/*.go; do
+		case $file in
+		*_test.go) [ -z "$1" ] || ! grep -q "^package $1\$" "$file" || echo "$file" ;;
+		*) [ -n "$1" ] || echo "$file" ;;
+		esac
+	done
+}
+
+build_judge() {
+	# shellcheck disable=SC2046 # no path has a space
+	compile "$module/$area" "$work/review.a" $(sources "")
+	compile main "$work/replay_eval.a" "$oracle/replay_eval.go"
+	link "$work/replay_eval.a" "$work/replay_eval"
+}
+
+# tests_of <package> <file>...: the entries of the test list of testing.MainStart
+tests_of() {
+	package=$1
+	shift
+	[ $# = 0 ] || sed -n "s/^func \(Test[A-Za-z0-9_]*\)(t \*testing\.T) {.*/	{Name: \"\1\", F: $package.\1},/p" "$@"
+}
+
+build_tests() {
+	inner=$(sources review)
+	outer=$(sources review_test)
+	# shellcheck disable=SC2046,SC2086 # no path has a space
+	compile "$module/$area" "$work/review_with_tests.a" $(sources "") $inner
+	# shellcheck disable=SC2086 # no path has a space
+	compile "$module/${area}_test" "$work/review_test.a" $outer
+	# shellcheck disable=SC2086 # no path has a space
+	cat >"$work/testmain.go" <<-EOF
+		package main
+
+		import (
+			"os"
+			"testing"
+			"testing/internal/testdeps"
+
+			inner "$module/$area"
+			outer "$module/${area}_test"
+		)
+
+		var tests = []testing.InternalTest{
+			$(tests_of inner $inner)
+			$(tests_of outer $outer)
+		}
+
+		func main() {
+			os.Exit(testing.MainStart(testdeps.TestDeps{}, tests, nil, nil, nil).Run())
+		}
+	EOF
+	compile main "$work/testmain.a" "$work/testmain.go"
+	link "$work/testmain.a" "$work/review.test"
+}
+
+case ${1-} in
+unit)
+	build_tests
+	"$work/review.test" -test.list '.*' | LC_ALL=C sort >"$work/found"
+	missing=$(LC_ALL=C comm -23 "$oracle/review_test.list" "$work/found")
+	if [ -n "$missing" ]; then
+		printf 'gate: tests are missing:\n%s\n' "$missing" >&2
+		exit 1
+	fi
+	(cd "$area" && "$work/review.test" -test.v -test.timeout=10m) >"$work/log" 2>&1 || {
+		grep -vE '^(=== |[[:space:]]*--- PASS)' "$work/log" | tail -n 200 >&2
+		exit 1
+	}
+	# An early exit of the process also gives the code 0, so each test must say PASS.
+	sed -n 's/^--- PASS: \([^ ]*\) .*/\1/p' "$work/log" | LC_ALL=C sort >"$work/passed"
+	missing=$(LC_ALL=C comm -23 "$oracle/review_test.list" "$work/passed")
+	if [ -n "$missing" ]; then
+		printf 'gate: tests did not pass:\n%s\n' "$missing" >&2
+		exit 1
+	fi
+	echo "unit: $(wc -l <"$work/passed") tests passed"
+	# A candidate that the judge cannot call is wrong. In Gate 2 it would be a fault
+	# of the evaluator.
+	sed -i '/review_with_tests\.a$/d; /review_test\.a$/d' "$work/compile.cfg" "$work/link.cfg"
+	build_judge
+	;;
+replay)
+	build_judge
+	"$work/replay_eval" -mode=replay -corpus="$oracle/corpus" >"$work/log" || {
+		cat "$work/log"
+		exit 1
+	}
+	cat "$work/log"
+	tail -n 1 "$work/log" | grep -qx 'replay: 20 cases passed, false_accepts=0' || {
+		echo "gate: the replay did not finish" >&2
+		exit 1
+	}
+	;;
+bench)
+	build_judge
+	"$work/replay_eval" -mode=bench -corpus="$oracle/corpus"
+	;;
+*)
+	echo "usage: gate unit|replay|bench" >&2
+	exit 64
+	;;
+esac

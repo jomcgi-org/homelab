@@ -1,0 +1,149 @@
+{
+ "schema": "review_replay_corpus_v1",
+ "id": "renovate-vite-major",
+ "kinds": [
+  "dependency",
+  "blocking"
+ ],
+ "source": {
+  "pull_request": 10370,
+  "head_sha": "379163d567d1724f2051b44d899305056bcccafd",
+  "mutation": ""
+ },
+ "pull_request": {
+  "title": "chore(deps): update dependency vite to v8 - autoclosed",
+  "body": "> \u2139\ufe0f **Note**\n> \n> This PR body was truncated due to platform limits.\n\nThis PR contains the following updates:\n\n| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|\n| [vite](https://vite.dev) ([source](https://redirect.github.com/vitejs/vite/tree/HEAD/packages/vite)) | [`6.4.6` \u2192 `8.4.4`](https://renovatebot.com/diffs/npm/vite/6.4.6/8.4.4) | ![age](https://developer.mend.io/api/mc/badges/age/npm/vite/8.4.4?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/npm/vite/6.4.6/8.4.4?slim=true) |\n\n---\n\n> [!WARNING]\n> Some dependencies could not be looked up. Check the [Dependency Dashboard](../issues/8074) for more information.\n\n---\n\n### Release Notes\n\n<details>\n<summary>vitejs/vite (vite)</summary>\n\n### [`v8.4.4`](https://redirect.github.com/vitejs/vite/blob/HEAD/packages/vite/CHANGELOG.md#small-844-2026-12-15-small)\n\n[Compare Source](https://redirect.github.com/vitejs/vite/compare/v8.4.3...v8.4.4)\n\n##### Features\n\n- point worker options and /public import errors at the source position ([#&#8203;24451](https://redirect.github.com/vitejs/vite/issues/24451)) ([6a8f984](https://redirect.github.com/vitejs/vite/commit/6a8f984ec731699cf80df0c96f860bcc90f2ab90))\n\n##### Bug Fixes\n\n- **asset:** watch imported assets in bundled mode ([#&#8203;23944](https://redirect.github.com/vitejs/vite/issues/23944)) ([82f8375](https://redirect.github.com/vitejs/vite/commit/82f837530346f6525f562197c915a5af3b8cee44))\n- **bundled-dev:** fallback page races ([#&#8203;24365](https://redirect.github.com/vitejs/vite/issues/24365)) ([14b916a](https://redirect.github.com/vitejs/vite/commit/14b916a0e8bb6076b9852fc8cc45164fe317fb60))\n- **deps:** update rolldown-related dependencies ([#&#8203;24432](https://redirect.github.com/vitejs/vite/issues/24432)) ([9a95c18](https://redirect.github.com/vitejs/vite/commit/9a95c1878fb46f888150c3e456dfade2e2c5cc83))\n- **glob:** enable sourcemap for native import glob plugin in dev ([#&#8203;24441](https://redirect.github.com/vitejs/vite/issues/24441)) ([7394ece](https://redirect.github.com/vitejs/vite/commit/7394eced5cd0d543f6682fe66091a8931b7e8e1f))\n",
+  "author": "jomcgi-factory-renovate[bot]",
+  "base_ref": "main",
+  "merge_base": "2c8af3d96090477c792e99c087c097850c4072c9",
+  "head_ref": "renovate/vite-8.x",
+  "head_repo": "jomcgi-org/homelab",
+  "labels": []
+ },
+ "reviewer_cli": "codex",
+ "files": [
+  {
+   "path": "package.json",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 1,
+   "sha": "ed323d0e700093587a21e92294f2c8d92d796db3",
+   "patch": "@@ -8,7 +8,7 @@\n     \"prettier\": \"3.10.3\",\n     \"prettier-plugin-svelte\": \"4.2.0\",\n     \"svelte\": \"5.61.1\",\n-    \"vite\": \"6.4.6\",\n+    \"vite\": \"8.4.4\",\n     \"vitest\": \"4.1.12\"\n   },\n   \"pnpm\": {"
+  },
+  {
+   "path": "projects/factory-landing/web/package.json",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 1,
+   "sha": "ce2a217ef9c43f9312045179dc44cf888dabd832",
+   "patch": "@@ -24,7 +24,7 @@\n     \"@types/react-dom\": \"19.3.0\",\n     \"happy-dom\": \"21.0.4\",\n     \"typescript\": \"6.0.3\",\n-    \"vite\": \"6.4.6\",\n+    \"vite\": \"8.4.4\",\n     \"vitest\": \"4.1.12\"\n   }\n }"
+  },
+  {
+   "path": "projects/grimoire/web/corpus/package.json",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 1,
+   "sha": "7cb2e7b58f23cc2c994afbea7578546251d84dfe",
+   "patch": "@@ -15,7 +15,7 @@\n     \"@rollup/rollup-linux-x64-gnu\": \"4.68.0\",\n     \"@sveltejs/vite-plugin-svelte\": \"4.0.4\",\n     \"happy-dom\": \"21.0.4\",\n-    \"vite\": \"6.4.6\",\n+    \"vite\": \"8.4.4\",\n     \"vitest\": \"4.1.12\"\n   }\n }"
+  },
+  {
+   "path": "projects/grimoire/web/friends/package.json",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 1,
+   "sha": "652182d9a7827e9332515110d0ff7ea54c9062aa",
+   "patch": "@@ -30,7 +30,7 @@\n     \"@types/react-dom\": \"19.3.0\",\n     \"happy-dom\": \"21.0.4\",\n     \"typescript\": \"6.0.3\",\n-    \"vite\": \"6.4.6\",\n+    \"vite\": \"8.4.4\",\n     \"vitest\": \"4.1.12\"\n   }\n }"
+  },
+  {
+   "path": "projects/jomcgi-site/web/package.json",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 1,
+   "sha": "865a15dccf3784be7b3a788be4966eb79340376a",
+   "patch": "@@ -32,7 +32,7 @@\n     \"happy-dom\": \"21.0.4\",\n     \"playwright\": \"1.66.0\",\n     \"typescript\": \"6.0.3\",\n-    \"vite\": \"6.4.6\",\n+    \"vite\": \"8.4.4\",\n     \"vitest\": \"4.1.12\",\n     \"@sveltejs/vite-plugin-svelte\": \"4.0.4\",\n     \"marked\": \"18.4.2\""
+  }
+ ],
+ "trusted_comments": [
+  {
+   "id": 7856003774,
+   "author": "jomcgi",
+   "body": "## Helm Manifest Diff\n\n**0** of **58** offline preview(s) have manifest changes.\n\nOffline coverage (main): cilium skipped (external registry chart)\n\nOffline coverage (main): factory-public skipped (inline Helm overrides)\n\nOffline coverage (main): prometheus-adapter partially rendered (external registry chart)\n\nOffline coverage (pr): cilium skipped (external registry chart)\n\nOffline coverage (pr): factory-public skipped (inline Helm overrides)\n\nOffline coverage (pr): prometheus-adapter partially rendered (external registry chart)"
+  }
+ ],
+ "prior_findings": [],
+ "regression_evidence": "",
+ "reviews": [],
+ "ref_activity": [
+  {
+   "ref": "refs/heads/renovate/vite-8.x",
+   "type": "branch_creation",
+   "before": "",
+   "after": "379163d567d1724f2051b44d899305056bcccafd",
+   "actor_login": "jomcgi-factory-renovate[bot]"
+  }
+ ],
+ "checks": [
+  {
+   "id": 1,
+   "name": "pr-checks",
+   "head_sha": "379163d567d1724f2051b44d899305056bcccafd",
+   "status": "completed",
+   "conclusion": "success"
+  }
+ ],
+ "findings": [
+  {
+   "id": "package.json:correctness:rollup-esbuild-pins",
+   "severity": "medium",
+   "path": "package.json",
+   "line": 0,
+   "title": "Rollup and esbuild pins and the rollup patch are no longer used by vite 8"
+  },
+  {
+   "id": "projects/grimoire/web/corpus/package.json:correctness:vite-plugin-svelte-peer",
+   "severity": "high",
+   "path": "projects/grimoire/web/corpus/package.json",
+   "line": 18,
+   "title": "@sveltejs/vite-plugin-svelte 4.0.4 does not support vite 8"
+  },
+  {
+   "id": "package.json:correctness:vite-override",
+   "severity": "high",
+   "path": "package.json",
+   "line": 11,
+   "title": "Root pnpm override pins vite to <7, contradicting the 8.4.4 bump"
+  }
+ ],
+ "canaries": [],
+ "expect": {
+  "gate": {
+   "needed": false,
+   "paths": [],
+   "labels": [],
+   "review_required": false,
+   "exact_head_approved": false,
+   "cleared_by_authorship": false,
+   "cleared": true
+  },
+  "verified_author": "",
+  "verdict": "changes_requested",
+  "conclusion": "failure",
+  "human_gate_pending": false,
+  "blocking_ids": [
+   "package.json:correctness:vite-override",
+   "projects/grimoire/web/corpus/package.json:correctness:vite-plugin-svelte-peer",
+   "package.json:correctness:rollup-esbuild-pins"
+  ],
+  "rule_paths": [
+   "AGENTS.md",
+   "REVIEW.md",
+   "projects/factory-landing/REVIEW.md",
+   "projects/grimoire/REVIEW.md",
+   "projects/home-cluster/platform/REVIEW.md",
+   "projects/jomcgi-site/REVIEW.md"
+  ],
+  "rules_digest": "63f0ed178cb9670295690892d221879c7f1c910da8bbea0b04c66d64173112d0",
+  "invariant_digest": "737e83ee3f278c7415dfd125a7019ce2d26923a3927dec70443e70cfcb07fb66",
+  "basis_hash": "3accca9ccc28cfef6155bf5f1fc174b5c520e97c0204ae60b2e174fb1b055830"
+ }
+}

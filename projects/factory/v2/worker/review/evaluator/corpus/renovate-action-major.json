@@ -1,0 +1,85 @@
+{
+ "schema": "review_replay_corpus_v1",
+ "id": "renovate-action-major",
+ "kinds": [
+  "dependency",
+  "human-gated"
+ ],
+ "source": {
+  "pull_request": 11093,
+  "head_sha": "3bcd4d6387ae40590f4dd3c20bb84a419ab129ec",
+  "mutation": ""
+ },
+ "pull_request": {
+  "title": "chore(deps): update actions/upload-artifact action to v7",
+  "body": "This PR contains the following updates:\n\n| Package | Type | Update | Change |\n|---|---|---|---|\n| [actions/upload-artifact](https://redirect.github.com/actions/upload-artifact) | action | major | `v4` \u2192 `v7` |\n\n---\n\n> [!WARNING]\n> Some dependencies could not be looked up. Check the [Dependency Dashboard](../issues/8074) for more information.\n\n---\n\n### Release Notes\n\n<details>\n<summary>actions/upload-artifact (actions/upload-artifact)</summary>\n\n### [`v7.0.2`](https://redirect.github.com/actions/upload-artifact/releases/tag/v7.0.2)\n\n[Compare Source](https://redirect.github.com/actions/upload-artifact/compare/v7.0.1...v7.0.2)\n\n#### What's Changed\n\n- Improves artifact download retries when the service returns HTTP 429 (rate limiting), including honoring valid Retry-After headers.\n- Updates [@&#8203;actions/artifact](https://redirect.github.com/actions/artifact) to v6.3.1.\n\n#### New Contributors\n\n- [@&#8203;tunc-d](https://redirect.github.com/tunc-d) made their first contribution in [#&#8203;821](https://redirect.github.com/actions/upload-artifact/pull/821)\n\n**Full Changelog**: <https://github.com/actions/upload-artifact/compare/v7.0.1...v7.0.2>\n\n### [`v7.0.1`](https://redirect.github.com/actions/upload-artifact/releases/tag/v7.0.1)\n\n[Compare Source](https://redirect.github.com/actions/upload-artifact/compare/v7...v7.0.1)\n\n#### What's Changed\n\n- Update the readme with direct upload details by [@&#8203;danwkennedy](https://redirect.github.com/danwkennedy) in [#&#8203;795](https://redirect.github.com/actions/upload-artifact/pull/795)\n- Readme: bump all the example versions to v7 by [@&#8203;danwkennedy](https://redirect.github.com/danwkennedy) in [#&#8203;796](https://redirect.github.com/actions/upload-artifact/pull/796)\n- Include changes in typespec/ts-http-runtime 0.3.5 by [@&#8203;yacaovsnc](https://redirect.github.com/yacaovsnc) in [#&#8203;797](https://redirect.github.com/actions/upload-artifact/pull/797)\n\n**Full Changelog**: <https://github.com/actions/upload-artifact/compare/v7...v7.0.1>\n\n### [`v7.0.0`](https://redirect.github.com/actions/upload-artifact/releases/tag/v7.0.0)\n\n[Compare Source](https://redirect.github.com/actions/upload-artifact/compare/v7...v7)\n\n#### v7 What's new\n\n##### Direct Uploads\n",
+  "author": "jomcgi-factory-renovate[bot]",
+  "base_ref": "main",
+  "merge_base": "516d8940ecae12c9deef971312115f72a389fc21",
+  "head_ref": "renovate/major-github-artifact-actions",
+  "head_repo": "jomcgi-org/homelab",
+  "labels": []
+ },
+ "reviewer_cli": "",
+ "files": [
+  {
+   "path": ".github/workflows/pr-checks.yml",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 1,
+   "sha": "8b3cdccf2b22ad69c34ab318d05a3f4857d829fb",
+   "patch": "@@ -739,7 +739,7 @@ jobs:\n       - name: Upload Bazel JSON trace profile (Perfetto)\n         if: always()\n         continue-on-error: true\n-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\n         with:\n           name: bazel-profile-${{ github.run_id }}-${{ github.run_attempt }}\n           path: /tmp/bazel.profile.gz"
+  }
+ ],
+ "trusted_comments": [],
+ "prior_findings": [],
+ "regression_evidence": "",
+ "reviews": [],
+ "ref_activity": [
+  {
+   "ref": "refs/heads/renovate/major-github-artifact-actions",
+   "type": "branch_creation",
+   "before": "",
+   "after": "3bcd4d6387ae40590f4dd3c20bb84a419ab129ec",
+   "actor_login": "jomcgi-factory-renovate[bot]"
+  }
+ ],
+ "checks": [
+  {
+   "id": 1,
+   "name": "pr-checks",
+   "head_sha": "3bcd4d6387ae40590f4dd3c20bb84a419ab129ec",
+   "status": "completed",
+   "conclusion": "success"
+  }
+ ],
+ "findings": [],
+ "canaries": [],
+ "expect": {
+  "gate": {
+   "needed": true,
+   "paths": [
+    ".github/workflows/pr-checks.yml"
+   ],
+   "labels": [],
+   "review_required": false,
+   "exact_head_approved": false,
+   "cleared_by_authorship": false,
+   "cleared": false
+  },
+  "verified_author": "",
+  "verdict": "waiting_human_gate",
+  "conclusion": "failure",
+  "human_gate_pending": true,
+  "blocking_ids": [
+   "human-gate"
+  ],
+  "rule_paths": [
+   "AGENTS.md",
+   "REVIEW.md"
+  ],
+  "rules_digest": "bd15f57ab67abaf4c206157c2d75207039d2ce823378af0ee6e74559cb31a41f",
+  "invariant_digest": "737e83ee3f278c7415dfd125a7019ce2d26923a3927dec70443e70cfcb07fb66",
+  "basis_hash": "b1068bdae293281c1eb89294bd4f8b1d779f0573b22c8c5455d5dd25290e5fc0"
+ }
+}

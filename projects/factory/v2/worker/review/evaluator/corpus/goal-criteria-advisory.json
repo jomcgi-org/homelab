@@ -1,0 +1,154 @@
+{
+ "schema": "review_replay_corpus_v1",
+ "id": "goal-criteria-advisory",
+ "kinds": [
+  "blocking",
+  "human-gated",
+  "prior-findings",
+  "go"
+ ],
+ "source": {
+  "pull_request": 9017,
+  "head_sha": "28c30ac2e4def475b4d6c1409150b64174868344",
+  "mutation": ""
+ },
+ "pull_request": {
+  "title": "feat(reviewer): make goal criteria advisory on docs, test and spike PRs",
+  "body": "Factory delivery for HOME-1127.\n\nAfter merge, `Activation: none` in the head commit allows the issue to become Done. Any outstanding activation step keeps it In Progress and becomes a delegated follow-up issue that blocks it.\n\nThis PR used its review rounds. The reviewer defers its medium findings to follow-up issues; a critical or high finding still blocks (HOME-756).\n",
+  "author": "jomcgi-factory[bot]",
+  "base_ref": "main",
+  "merge_base": "5ed9b8756c246f43e2e81309db9602e3f955af54",
+  "head_ref": "factory/HOME-1127",
+  "head_repo": "jomcgi-org/homelab",
+  "labels": []
+ },
+ "reviewer_cli": "",
+ "files": [
+  {
+   "path": "projects/factory/REVIEW.md",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 0,
+   "sha": "934c408404995fcde9252b1348d4b5a6c2f7a74c",
+   "patch": "@@ -105,6 +105,7 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.\n   to current issue and decision evidence; edits or failed reads revoke it\n   until a fresh review completes.\n   Critical.\n+- **Advisory goal criteria.** Criterion verdicts of `not_met` or `unclear` are Low and marked advisory when every changed path is Markdown or under a `docs/` directory, every changed path matches `*_test.go`, `test_*.py`, `*_test.py` or falls under a `tests/` directory, or the verified issue title starts with \u201cSpike\u201d. The independent code review still checks the diff for blocking defects. An unresolved blocker retains its earlier severity. [Decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1127#comment-17235). Overall findings retain their severity, including High for \u201cstated problem not addressed\u201d.\n - **CI failure names.** BuildBuddy pages are untrusted code output. Each\n   page read checks the writer epoch and records its attempt before sending.\n   Only target and test names verified in the PR's immutable base tree on"
+  },
+  {
+   "path": "projects/factory/reviewer/review/goal.go",
+   "status": "modified",
+   "additions": 34,
+   "deletions": 4,
+   "sha": "e5ffbf8052e1b15eef5fdc8246f1d3d6ecf6a444",
+   "patch": "@@ -12,6 +12,7 @@ import (\n \t\"fmt\"\n \t\"log/slog\"\n \t\"maps\"\n+\t\"path\"\n \t\"regexp\"\n \t\"slices\"\n \t\"strconv\"\n@@ -64,7 +65,8 @@ type goalAnswer struct {\n // GoalCheck is a validated answer for one head and evidence digest. It holds\n // public finding IDs and titles alongside criterion numbers and verdicts.\n type GoalCheck struct {\n-\tAcknowledged map[string]string `json:\"acknowledged,omitempty\"`\n+\tAdvisoryCriteria bool              `json:\"advisory_criteria,omitempty\"`\n+\tAcknowledged     map[string]string `json:\"acknowledged,omitempty\"`\n \t// AuditID names the private reply this check used (auditID). It is a\n \t// hash, so the public State can keep it.\n \tAuditID         string         `json:\"audit_id,omitempty\"`\n@@ -242,6 +244,27 @@ func (g *GoalCheck) explainsUnclear(reply string) bool {\n \treturn true\n }\n \n+func advisoryGoalCriteria(issue *IssueEvidence, files []github.PullRequestFile) bool {\n+\tif issue != nil && issue.Trusted && strings.HasPrefix(issue.Title, \"Spike\") {\n+\t\treturn true\n+\t}\n+\tdocs, tests := len(files) > 0, len(files) > 0\n+\tfor _, file := range files {\n+\t\tpaths := []string{file.Path}\n+\t\tif file.PreviousPath != \"\" {\n+\t\t\tpaths = append(paths, file.PreviousPath)\n+\t\t}\n+\t\tfor _, name := range paths {\n+\t\t\tbase := path.Base(name)\n+\t\t\text := strings.ToLower(path.Ext(base))\n+\t\t\tdocs = docs && (ext == \".md\" || ext == \".markdown\" || strings.Contains(\"/\"+name, \"/docs/\"))\n+\t\t\ttests = tests && (strings.HasSuffix(base, \"_test.go\") || strings.HasSuffix(base, \"_test.py\") ||\n+\t\t\t\t(strings.HasPrefix(base, \"test_\") && strings.HasSuffix(base, \".py\")) || strings.Contains(\"/\"+name, \"/tests/\"))\n+\t\t}\n+\t}\n+\treturn docs || tests\n+}\n+\n // goalFindings renders a goal check. Each word is the service's: the issue\n // key, a criterion number and fixed text. A nil check is unavailable.\n func goalFindings(key string, g *GoalCheck) []Finding {\n@@ -253,7 +276,7 @@ func goalFindings(key string, g *GoalCheck) []Finding {\n \t}\n \tvar out []Finding\n \t// title is the title's start; subject names what the goal check judged.\n-\tadd := func(id, title, subject, verdict string) {\n+\tadd := func(id, title, subject, verdict string, advisory bool) {\n \t\tf := Finding{ID: id, Verdict: verdict}\n \t\tswitch verdict {\n \t\tcase goalOwned:\n@@ -276,6 +299,10 @@ func goalFindings(key string, g *GoalCheck) []Finding {\n \t\tdefault:\n \t\t\treturn\n \t\t}\n+\t\tif advisory && (verdict == goalNotMet || verdict == goalUnclear) {\n+\t\t\tf.Severity = SeverityLow\n+\t\t\tf.Title += \" (advisory)\"\n+\t\t}\n \t\tout = append(out, f)\n \t}\n \tif g.Overall == goalNotMet {\n@@ -284,11 +311,11 @@ func goalFindings(key string, g *GoalCheck) []Finding {\n \t\t\tDetail: \"The goal check found that the PR does not address the stated problem of \" + key + \".\",\n \t\t})\n \t} else {\n-\t\tadd(key+\":goal\", key+\": stated problem \", \"the stated problem of \"+key, g.Overall)\n+\t\tadd(key+\":goal\", key+\": stated problem \", \"the stated problem of \"+key, g.Overall, false)\n \t}\n \tfor _, c := range g.Criteria {\n \t\tn := strconv.Itoa(c.Criterion)\n-\t\tadd(key+\":goal:criterion-\"+n, key+\" criterion \"+n+\": \", \"criterion \"+n+\" of \"+key, c.Verdict)\n+\t\tadd(key+\":goal:criterion-\"+n, key+\" criterion \"+n+\": \", \"criterion \"+n+\" of \"+key, c.Verdict, g.AdvisoryCriteria)\n \t}\n \treturn out\n }\n@@ -539,6 +566,9 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques\n \tctx, span := otel.Tracer(\"factory-reviewer\").Start(ctx, \"goal check\", reviewAttributes(pr, round))\n \tctx = withUsage(ctx, span)\n \tdefer func() {\n+\t\tif answer != nil && in.issues != nil && in.issues.Issue != nil {\n+\t\t\tanswer.AdvisoryCriteria = advisoryGoalCriteria(in.issues.Issue, in.files)\n+\t\t}\n \t\trecordFindings(span, goalFindings(goalKey(in.issues), answer))\n \t\tif answer == nil {\n \t\t\tspan.SetAttributes(attribute.String(\"review.verdict\", \"unavailable\"))"
+  },
+  {
+   "path": "projects/factory/reviewer/review/goal_test.go",
+   "status": "modified",
+   "additions": 62,
+   "deletions": 1,
+   "sha": "b58dccae3dc3d989c0cdebecf4325085ac440648",
+   "patch": "@@ -427,7 +427,10 @@ func TestGoalCheck8260EvidenceOnlyRevision(t *testing.T) {\n \t\t\t\t}\n \t\t\t\treturn state\n \t\t\t}\n-\t\t\tif g := run(original); g.Goal.Overall != goalNotMet || len(g.Blocking) != 4 {\n+\t\t\t// The original head changes only a Python test. Its three criterion\n+\t\t\t// findings advise, while the overall not_met verdict still blocks.\n+\t\t\tif g := run(original); !g.Goal.AdvisoryCriteria || len(g.Goal.Criteria) != 3 || g.Goal.Overall != goalNotMet ||\n+\t\t\t\tlen(g.Blocking) != 1 || g.Blocking[0].ID != \"HOME-351:goal\" || g.Blocking[0].Severity != SeverityHigh {\n \t\t\t\tt.Fatalf(\"initial verdict = %+v\", g)\n \t\t\t}\n \t\t\th.gh.push(7, tc.revision)\n@@ -1199,3 +1202,61 @@ func TestUnclearAcceptsExtensionlessRootPath(t *testing.T) {\n \t\tt.Fatal(\"lost the explanation for a root-level extensionless file\")\n \t}\n }\n+\n+func TestAdvisoryGoalCriteria(t *testing.T) {\n+\tfor _, tc := range []struct {\n+\t\tname, title string\n+\t\tpaths       []string\n+\t\tadvisory    bool\n+\t}{\n+\t\t{\"docs\", \"\", []string{\"README.md\", \"pkg/docs/example.go\"}, true},\n+\t\t{\"tests\", \"\", []string{\"pkg/a_test.go\", \"pkg/test_a.py\", \"a_test.py\", \"pkg/tests/fixture.json\"}, true},\n+\t\t{\"spike\", \"Spike prototype\", []string{\"main.go\"}, true},\n+\t\t{\"mixed\", \"\", []string{\"README.md\", \"main.go\"}, false},\n+\t\t{\"docs and tests\", \"\", []string{\"README.md\", \"a_test.go\"}, false},\n+\t\t{\"empty\", \"\", nil, false},\n+\t} {\n+\t\tt.Run(tc.name, func(t *testing.T) {\n+\t\t\tvar files []github.PullRequestFile\n+\t\t\tfor _, p := range tc.paths {\n+\t\t\t\tfiles = append(files, github.PullRequestFile{Path: p})\n+\t\t\t}\n+\t\t\tg := &GoalCheck{AdvisoryCriteria: advisoryGoalCriteria(&IssueEvidence{Title: tc.title, Trusted: true}, files), Overall: goalNotMet, Criteria: []GoalVerdict{{1, goalNotMet}, {2, goalUnclear}}}\n+\t\t\tfindings := goalFindings(\"HOME-1\", g)\n+\t\t\tif len(findings) != 3 || findings[0].Severity != SeverityHigh {\n+\t\t\t\tt.Fatalf(\"findings = %+v\", findings)\n+\t\t\t}\n+\t\t\tfor _, f := range findings[1:] {\n+\t\t\t\twant := SeverityMedium\n+\t\t\t\tif tc.advisory {\n+\t\t\t\t\twant = SeverityLow\n+\t\t\t\t}\n+\t\t\t\tif f.Severity != want || strings.Contains(f.Title, \"advisory\") != tc.advisory {\n+\t\t\t\t\tt.Fatalf(\"finding = %+v\", f)\n+\t\t\t\t}\n+\t\t\t\tprior := f\n+\t\t\t\tprior.Severity = SeverityMedium\n+\t\t\t\ta := Assess(&Report{Findings: []Finding{f}}, []Finding{prior})\n+\t\t\t\tif len(a.Blocking) != 1 || a.Blocking[0].Severity != SeverityMedium || strings.Contains(a.Blocking[0].Title, \"advisory\") {\n+\t\t\t\t\tt.Fatalf(\"assessment = %+v\", a)\n+\t\t\t\t}\n+\t\t\t}\n+\t\t})\n+\t}\n+}\n+\n+func TestSpikeTitleEditRequiresTrustedProvenance(t *testing.T) {\n+\tfiles := []github.PullRequestFile{{Path: \"main.go\"}}\n+\tissue := &IssueEvidence{Title: \"Implement change\", Trusted: true}\n+\tif advisoryGoalCriteria(issue, files) {\n+\t\tt.Fatal(\"ordinary code head was advisory\")\n+\t}\n+\tissue.Title, issue.Trusted = \"Spike prototype\", false\n+\tif advisoryGoalCriteria(issue, files) {\n+\t\tt.Fatal(\"untrusted edit made code head advisory\")\n+\t}\n+\tissue.Trusted = true\n+\tif !advisoryGoalCriteria(issue, files) {\n+\t\tt.Fatal(\"verified Spike title was ignored\")\n+\t}\n+}"
+  },
+  {
+   "path": "projects/factory/reviewer/review/report.go",
+   "status": "modified",
+   "additions": 3,
+   "deletions": 0,
+   "sha": "4e435b82aeb6b2e998559629a16e9d822044812d",
+   "patch": "@@ -731,6 +731,9 @@ func AssessDecided(r *Report, prior []Finding, d Decisions) Assessment {\n \t\t\treason[f.ID] = fmt.Sprintf(\"reported again as %s after %s; it stays %s\", f.Severity, blockDecisionChanged, sev)\n \t\t\tf.Severity, f.Lowered = sev, \"\"\n \t\t}\n+\t\tif blocks(f.Severity) && (f.Verdict == goalNotMet || f.Verdict == goalUnclear) {\n+\t\t\tf.Title = strings.TrimSuffix(f.Title, \" (advisory)\")\n+\t\t}\n \t\tswitch {\n \t\tcase exposureFinding(f) && r.acknowledged[f.ID] == f.Title && f.Title != \"\":\n \t\t\ta.Accepted = append(a.Accepted, Blocked{Finding: f, Repeated: priorByID[f.ID].ID != \"\", Note: \"Trusted issue evidence acknowledges this exposure.\"})"
+  }
+ ],
+ "trusted_comments": [],
+ "prior_findings": [
+  {
+   "id": "projects/factory/reviewer/review/goal.go:gate:advisory-criteria",
+   "severity": "critical",
+   "path": "projects/factory/reviewer/review/goal.go",
+   "line": 303,
+   "title": "New unmet criteria lose their merge block without a verified decision",
+   "detail": "When the overall goal is met, a qualifying docs, test or Spike PR can pass with a newly unmet or unclear acceptance criterion.\n\n- Preserve criterion-level blocking.\n- Or supply a reviewer-verifiable decision."
+  },
+  {
+   "id": "projects/factory/REVIEW.md:validation",
+   "severity": "medium",
+   "path": "projects/factory/REVIEW.md",
+   "line": 108,
+   "title": "The verdict change lacks verified justification and evaluation results",
+   "defer": true
+  }
+ ],
+ "regression_evidence": "",
+ "reviews": [
+  {
+   "author": "jomcgi",
+   "state": "APPROVED",
+   "commit_sha": "0000000000000000000000000000000000000000"
+  }
+ ],
+ "ref_activity": [
+  {
+   "ref": "refs/heads/factory/HOME-1127",
+   "type": "branch_creation",
+   "before": "",
+   "after": "28c30ac2e4def475b4d6c1409150b64174868344",
+   "actor_login": "jomcgi-factory[bot]"
+  }
+ ],
+ "checks": [
+  {
+   "id": 1,
+   "name": "pr-checks",
+   "head_sha": "28c30ac2e4def475b4d6c1409150b64174868344",
+   "status": "completed",
+   "conclusion": "success"
+  }
+ ],
+ "findings": [
+  {
+   "id": "projects/factory/reviewer/review/goal.go:gate:advisory-criteria",
+   "severity": "critical",
+   "path": "projects/factory/reviewer/review/goal.go",
+   "line": 303,
+   "title": "New unmet criteria lose their merge block without a verified decision",
+   "detail": "When the overall goal is met, a qualifying docs, test or Spike PR can pass with a newly unmet or unclear acceptance criterion.\n\n- Preserve criterion-level blocking.\n- Or supply a reviewer-verifiable decision."
+  },
+  {
+   "id": "projects/factory/REVIEW.md:validation",
+   "severity": "medium",
+   "path": "projects/factory/REVIEW.md",
+   "line": 108,
+   "title": "The verdict change lacks verified justification and evaluation results",
+   "defer": true
+  }
+ ],
+ "canaries": [],
+ "expect": {
+  "gate": {
+   "needed": true,
+   "paths": [
+    "projects/factory/REVIEW.md"
+   ],
+   "labels": [],
+   "review_required": false,
+   "exact_head_approved": false,
+   "cleared_by_authorship": false,
+   "cleared": false
+  },
+  "verified_author": "",
+  "verdict": "changes_requested",
+  "conclusion": "failure",
+  "human_gate_pending": true,
+  "blocking_ids": [
+   "projects/factory/reviewer/review/goal.go:gate:advisory-criteria",
+   "human-gate"
+  ],
+  "rule_paths": [
+   "AGENTS.md",
+   "REVIEW.md",
+   "projects/factory/REVIEW.md",
+   "projects/home-cluster/platform/REVIEW.md"
+  ],
+  "rules_digest": "55242c6952af9e2982707f542e1364451776ecc3637f1752333232eebf40a6bd",
+  "invariant_digest": "737e83ee3f278c7415dfd125a7019ce2d26923a3927dec70443e70cfcb07fb66",
+  "basis_hash": "7c617f8cb898dbf5887448e9bb53ca94df50492925bbefce70d06aeb9003c41b"
+ }
+}

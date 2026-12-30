@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 LAYOUT = Path(os.environ["IMAGE_LAYOUT"])
+CONTRACTS = os.environ["CONTRACTS"].split()
 
 
 def _blob(digest: str) -> Path:
@@ -88,6 +89,10 @@ def test_actor_directories_belong_to_the_user(members) -> None:
         "/opt/envoy-oracle/envoy_test",
         "/opt/envoy-oracle/loopback_test",
         "/opt/envoy-oracle/rust/bin/rustc",
+        "/opt/factory-eval/gate",
+        "/opt/factory-eval/go/bin/go",
+        "/opt/factory-eval/go/pkg/tool/linux_amd64/compile",
+        "/opt/factory-eval/go/pkg/tool/linux_amd64/link",
     ],
 )
 def test_tool_is_executable(members, tool: str) -> None:
@@ -96,7 +101,15 @@ def test_tool_is_executable(members, tool: str) -> None:
     assert member.mode & 0o111
 
 
-@pytest.mark.parametrize("path", os.environ["CONTRACTS"].split())
+def test_each_area_has_its_contract() -> None:
+    assert [Path(c).parent.name for c in CONTRACTS] == [
+        "render",
+        "review",
+        "envoy-module",
+    ]
+
+
+@pytest.mark.parametrize("path", CONTRACTS)
 def test_commands_of_the_contract_are_in_the_image(members, path: str) -> None:
     contract = yaml.safe_load(Path(path).read_text())
     checks = contract["correctness_gate"]["checks"]

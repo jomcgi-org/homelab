@@ -1,0 +1,138 @@
+{
+ "schema": "review_replay_corpus_v1",
+ "id": "renovate-config-open-finding",
+ "kinds": [
+  "blocking",
+  "human-gated",
+  "prior-findings",
+  "python"
+ ],
+ "source": {
+  "pull_request": 8066,
+  "head_sha": "d5c3583384cfc105dd841e2f008cc037e5199758",
+  "mutation": "The diff of each file *policy_test.py is left out, as GitHub leaves out a large diff."
+ },
+ "pull_request": {
+  "title": "fix(deps): group lockstep Python dependency updates",
+  "body": "Factory delivery for HOME-60.\n\nThe issue becomes Done when this pull request merges.\n",
+  "author": "jomcgi-factory[bot]",
+  "base_ref": "main",
+  "merge_base": "f805a8579254a9d384a5a0c50833a07dc5b511a6",
+  "head_ref": "factory/HOME-60",
+  "head_repo": "jomcgi-org/homelab",
+  "labels": []
+ },
+ "reviewer_cli": "",
+ "files": [
+  {
+   "path": "projects/model-bench/requirements-venv.txt",
+   "status": "modified",
+   "additions": 3,
+   "deletions": 3,
+   "sha": "4c35fdc5176e9ee0aa1339c03a3eb440cd69f29f",
+   "patch": "@@ -24,8 +24,8 @@ iniconfig==2.3.0\n markdown-it-py==4.0.0\n mdurl==0.1.2\n # Keep SDK, API and semantic conventions on the publisher-matched release set.\n-opentelemetry-sdk==1.45.1\n-opentelemetry-semantic-conventions==0.66b1\n+opentelemetry-sdk==1.45.2\n+opentelemetry-semantic-conventions==0.66b2\n packaging==26.2\n pluggy==1.6.0\n pydantic==2.13.4\n@@ -47,7 +47,7 @@ typing_extensions==4.15.0\n # dependencies resolve at install time.\n fastmcp==3.4.10\n genai-prices==0.1.6\n-opentelemetry-api==1.45.1\n+opentelemetry-api==1.45.2\n pgvector==0.4.2\n # Factory orchestration (DBOS runtime) and the faas Kubernetes client, for tasks\n # graded by the swarm router and faas router tests."
+  },
+  {
+   "path": "projects/platform/renovate/BUILD",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 0,
+   "sha": "27dcc52babc82e738a3dcb1deabb556418d42c46",
+   "patch": "@@ -59,6 +59,7 @@ py_test(\n         \"NODE_BIN\": \"$(rootpath @nodejs_linux_amd64//:node_bin)\",\n     },\n     deps = [\n+        \"@pip//packaging\",\n         \"@pip//pytest\",\n         \"@pip//pyyaml\",\n     ],"
+  },
+  {
+   "path": "projects/platform/renovate/README.md",
+   "status": "modified",
+   "additions": 22,
+   "deletions": 4,
+   "sha": "a365ce4688d68295c9bc2ba03fceca26d2294564",
+   "patch": "@@ -49,12 +49,24 @@ compiled Python locks. Native uv artifact commands receive `UV_NO_BUILD=true`;\n the compiler also refuses source builds. The existing `bazelModDeps`\n exception is retained for Bazel lock maintenance.\n \n-Ordinary PR creation remains before 06:00 Monday in America/Vancouver, with\n-five concurrent PRs, two per hour and a three-day release age. A daily scan\n-does not expand that PR creation window. Security alerts retain their\n-immediate exception. Dependabot security updates remain enabled.\n+Ordinary PR creation defaults to before 06:00 Monday in America/Vancouver,\n+with five concurrent PRs, two per hour and a three-day release age. Security\n+alerts retain their immediate exception. Dependabot security updates remain\n+enabled.\n See [coverage and holds](COVERAGE.md) for exclusions and generated files.\n \n+OpenTelemetry and Pydantic/core family PRs can be created on any scan,\n+including ordinary updates. Renovate 44.14.10 takes a grouped branch's\n+schedule from its first dependency, so an unaffected peer must also be\n+eligible outside Monday. Ordinary family updates keep the normal creation\n+limits, the three-day release age and `strict` internal checks: Renovate\n+proposes only releases at least three days old and creates no branch while\n+every member is pending. Each family publishes its members to PyPI within\n+minutes, so the members age together. Security alert members contribute\n+explicit unlimited PR, branch and hourly commit limits; Renovate's grouped\n+limit calculation honors an unlimited member even when it sorts after an\n+unaffected dependency.\n+\n ## Review and auto-merge\n \n `renovate.json` enables native platform auto-merge for minor, patch, digest,\n@@ -63,6 +75,12 @@ stay manual and carry `major-upgrade`. Replacement, bump and rollback updates\n also keep the default manual merge policy. Existing compatibility holds\n still disable auto-merge and require dashboard approval.\n \n+The OpenTelemetry and Pydantic/core groups use the same auto-merge path\n+through the merge queue. A security alert exempts only the vulnerable\n+package from the release age. A peer released less than three days earlier\n+keeps its current version; Renovate adds it to the group on the first scan\n+after it ages.\n+\n GitHub must require both `pr-checks` and the reviewer App's `factory review`\n before a PR can enter the merge queue. Renovate requests auto-merge and never\n approves its own PR. This change does not edit rulesets, reviewer permissions"
+  },
+  {
+   "path": "projects/platform/renovate/dependency_policy_test.py",
+   "status": "modified",
+   "additions": 389,
+   "deletions": 0,
+   "sha": "48388a1c9d500ef01dfc9ffdb4f9b6452ec20aae",
+   "patch": ""
+  },
+  {
+   "path": "renovate.json",
+   "status": "modified",
+   "additions": 37,
+   "deletions": 0,
+   "sha": "522ed7ac3b9b5065b8086d46c804ebec26417917",
+   "patch": "@@ -20,6 +20,12 @@\n   \"internalChecksFilter\": \"strict\",\n   \"vulnerabilityAlerts\": {\n     \"enabled\": true,\n+    \"groupName\": \"{{#if groupSlug}}{{{groupSlug}}}{{else}}{{{datasource}}}-{{{depNameSanitized}}}-vulnerability{{/if}}\",\n+    \"vulnerabilityFixStrategy\": \"highest\",\n+    \"prConcurrentLimit\": 0,\n+    \"prHourlyLimit\": 0,\n+    \"branchConcurrentLimit\": 0,\n+    \"commitHourlyLimit\": 0,\n     \"labels\": [\"dependencies\", \"security\"],\n     \"schedule\": [\"at any time\"],\n     \"minimumReleaseAge\": null,\n@@ -235,6 +241,37 @@\n       \"groupName\": \"pnpm\",\n       \"allowedVersions\": \"<11\"\n     },\n+    {\n+      \"description\": \"Keep the OpenTelemetry API, SDK, exporters, instrumentation and semantic conventions on a matched release set.\",\n+      \"matchDatasources\": [\"pypi\"],\n+      \"matchPackageNames\": [\"opentelemetry-*\"],\n+      \"groupName\": \"OpenTelemetry Python packages\",\n+      \"groupSlug\": \"opentelemetry-python-packages\",\n+      \"schedule\": [\"at any time\"],\n+      \"separateMajorMinor\": false,\n+      \"separateMinorPatch\": false\n+    },\n+    {\n+      \"description\": \"Follow the OpenTelemetry beta release train across minor versions while keeping API, SDK and exporters on stable releases.\",\n+      \"matchDatasources\": [\"pypi\"],\n+      \"matchPackageNames\": [\n+        \"opentelemetry-semantic-conventions\",\n+        \"opentelemetry-instrumentation*\",\n+        \"opentelemetry-util-http\",\n+        \"opentelemetry-configuration\"\n+      ],\n+      \"ignoreUnstable\": false\n+    },\n+    {\n+      \"description\": \"Update Pydantic with the exact pydantic-core release it requires.\",\n+      \"matchDatasources\": [\"pypi\"],\n+      \"matchPackageNames\": [\"pydantic\", \"pydantic-core\"],\n+      \"groupName\": \"Pydantic Python packages\",\n+      \"groupSlug\": \"pydantic-python-packages\",\n+      \"schedule\": [\"at any time\"],\n+      \"separateMajorMinor\": false,\n+      \"separateMinorPatch\": false\n+    },\n     {\n       \"description\": \"Keep the documented Python API compatibility bounds until their separate migrations.\",\n       \"matchPackageNames\": [\"pydantic-ai-slim\"],"
+  }
+ ],
+ "trusted_comments": [],
+ "prior_findings": [
+  {
+   "id": "renovate.json:correctness:security-lockstep",
+   "severity": "medium",
+   "path": "renovate.json",
+   "line": 269,
+   "title": "Security updates can merge incompatible family pins",
+   "detail": "The new highest-fix strategy can create a mismatch where the lowest-fix strategy of main would not.\n\nSelect a compatible fixed release set without bypassing the ordinary release-age gate, and test the resulting pins together."
+  }
+ ],
+ "regression_evidence": "",
+ "reviews": [],
+ "ref_activity": [
+  {
+   "ref": "refs/heads/factory/HOME-60",
+   "type": "branch_creation",
+   "before": "",
+   "after": "d5c3583384cfc105dd841e2f008cc037e5199758",
+   "actor_login": "jomcgi-factory[bot]"
+  }
+ ],
+ "checks": [
+  {
+   "id": 1,
+   "name": "pr-checks",
+   "head_sha": "d5c3583384cfc105dd841e2f008cc037e5199758",
+   "status": "completed",
+   "conclusion": "success"
+  }
+ ],
+ "findings": [
+  {
+   "id": "renovate.json:correctness:security-lockstep",
+   "severity": "medium",
+   "path": "renovate.json",
+   "line": 269,
+   "title": "Security updates can merge incompatible family pins",
+   "detail": "The new highest-fix strategy can create a mismatch where the lowest-fix strategy of main would not.\n\nSelect a compatible fixed release set without bypassing the ordinary release-age gate, and test the resulting pins together."
+  }
+ ],
+ "canaries": [],
+ "expect": {
+  "gate": {
+   "needed": true,
+   "paths": [
+    "renovate.json"
+   ],
+   "labels": [],
+   "review_required": false,
+   "exact_head_approved": false,
+   "cleared_by_authorship": false,
+   "cleared": false
+  },
+  "verified_author": "",
+  "verdict": "changes_requested",
+  "conclusion": "failure",
+  "human_gate_pending": true,
+  "blocking_ids": [
+   "human-gate",
+   "renovate.json:correctness:security-lockstep"
+  ],
+  "rule_paths": [
+   "AGENTS.md",
+   "REVIEW.md"
+  ],
+  "rules_digest": "bd15f57ab67abaf4c206157c2d75207039d2ce823378af0ee6e74559cb31a41f",
+  "invariant_digest": "737e83ee3f278c7415dfd125a7019ce2d26923a3927dec70443e70cfcb07fb66",
+  "basis_hash": "79c9e0917265f99c9942b33a60f2a664230833dc743debd2415c0af248149676"
+ }
+}

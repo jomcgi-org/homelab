@@ -7,7 +7,10 @@ import (
 	"testing"
 )
 
-const envoyModule = "projects/session-mesh/envoy-module/"
+const (
+	envoyModule  = "projects/session-mesh/envoy-module/"
+	reviewModule = "projects/factory/v2/worker/review/"
+)
 
 // The contract of the pilot parses, and it keeps its judges out of a patch.
 func TestEnvoyModuleContract(t *testing.T) {
@@ -60,7 +63,6 @@ func TestEnvoyModuleContract(t *testing.T) {
 		t.Error("the patch can add a file")
 	}
 }
-
 func TestDiscordRenderContract(t *testing.T) {
 	const area = "projects/factory/discord/render/"
 	raw, err := os.ReadFile("../../../../../" + area + "experiment.yaml")
@@ -95,5 +97,53 @@ func TestDiscordRenderContract(t *testing.T) {
 		if err := ValidatePatchPaths(c, []string{path}); err == nil || !strings.Contains(err.Error(), "(immutable)") {
 			t.Errorf("%s: err = %v", path, err)
 		}
+	}
+}
+
+// The contract of the review replay parses. A patch changes only what the service
+// stages for a turn, and never the policy, the verdict or the judge.
+func TestReviewReplayContract(t *testing.T) {
+	raw, err := os.ReadFile("../../../../../" + reviewModule + "experiment.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := ParseContract(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.IssueKey != "HOME-2831" || c.TargetArea+"/" != reviewModule {
+		t.Fatalf("issue %s, area %s", c.IssueKey, c.TargetArea)
+	}
+	want := []string{"review_prompt_tokens_per_pr", "review_prompt_bytes_per_pr", "review_stage_allocs"}
+	if got := c.BenchmarkGate.metricNames(); !slices.Equal(got, want) {
+		t.Errorf("metrics %v, want %v", got, want)
+	}
+	var editable []string
+	for _, name := range []string{"basis", "feedback", "goal_prompt", "prompt", "rules"} {
+		editable = append(editable, reviewModule+name+".go")
+	}
+	if !slices.Equal(c.EditablePaths, editable) {
+		t.Errorf("editable paths %v, want %v", c.EditablePaths, editable)
+	}
+	if err := ValidatePatchPaths(c, editable); err != nil {
+		t.Error(err)
+	}
+	immutable := []string{"REVIEW.md", "projects/factory/REVIEW.md"}
+	for _, name := range []string{
+		"experiment.yaml", "evaluator/gate", "evaluator/replay_eval.go", "evaluator/corpus/corpus.json", "basis_test.go", "feedback_test.go",
+		"activities.go", "bundles.go", "clients.go", "delta.go", "goal.go", "goal_tracker.go", "inline.go", "interfaces.go", "policy.go",
+		"reviewers.go", "rounds.go", "shadow.go", "types.go", "verify.go",
+	} {
+		immutable = append(immutable, reviewModule+name)
+	}
+	for _, p := range immutable {
+		err := ValidatePatchPaths(c, []string{reviewModule + "prompt.go", p})
+		if err == nil || !strings.Contains(err.Error(), "(immutable)") {
+			t.Errorf("%s: err = %v", p, err)
+		}
+	}
+	// A new source file is not immutable, but it is not editable either.
+	if err := ValidatePatchPaths(c, []string{reviewModule + "new.go"}); err == nil {
+		t.Error("the patch can add a file")
 	}
 }
