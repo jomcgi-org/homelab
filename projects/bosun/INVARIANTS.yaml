@@ -235,3 +235,24 @@ invariants:
   - projects/factory/discord/web_search.go
   test: //projects/factory/discord:discord_test
   state: live
+- id: HOME-2799-7
+  statement: Only an OpenRouter turn of the bridge itself reads a PDF, and the turn that answers a peer ask never does. `pdf_read` takes only a PDF that is attached to the tagging message or to the message that it replies to, picked by its name and downloaded from Discord's attachment hosts. `web_fetch` takes a linked PDF under each limit of `HOME-2799-6`, and `bosun-fetch` returns its bytes and parses none of them. Only the pod `bosun-pdf` parses a PDF. It holds no credential, admits only the bridge, and its network policy denies all egress. It reads at most 25 pages of a PDF of at most 10 MiB, in a new process with a deadline and a memory limit of its own, so a hostile PDF ends that process and not the server. It removes invisible characters. A model call without tools then reads the text, and the turn gets only the bounded verdict of that call, never the text of the PDF. A PDF with a high risk gives only the signals, and a failed or invalid verdict gives a fixed error. No log line holds the text, the title, the filename or the URL of a PDF.
+  mechanism:
+  - projects/bosun/chart/templates/bridge.yaml
+  - projects/bosun/chart/templates/pdf.yaml
+  - projects/bosun/deploy/values.yaml
+  - projects/factory/discord/bridge.go
+  - projects/factory/discord/cmd/discord-bridge/operator.go
+  - projects/factory/discord/cmd/discord-bridge/pdf.go
+  - projects/factory/discord/external_inspect.go
+  - projects/factory/discord/fetch/fetch.go
+  - projects/factory/discord/openrouter.go
+  - projects/factory/discord/openrouter_tools.go
+  - projects/factory/discord/pdf/child.go
+  - projects/factory/discord/pdf/child_linux.go
+  - projects/factory/discord/pdf/parse/parse.go
+  - projects/factory/discord/pdf/server.go
+  - projects/factory/discord/pdf_tool.go
+  - projects/factory/discord/web_fetch.go
+  test: //projects/factory/discord:discord_test
+  state: live

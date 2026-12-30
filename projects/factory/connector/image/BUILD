@@ -25,6 +25,8 @@ PROGRAMS = {
     "bosun-history": "//projects/factory/discord/cmd/bosun-history",
     # The web page reader of Bosun's turns (projects/factory/discord/fetch).
     "bosun-fetch": "//projects/factory/discord/cmd/bosun-fetch",
+    # The PDF text reader of Bosun's turns (projects/factory/discord/pdf).
+    "bosun-pdf": "//projects/factory/discord/cmd/bosun-pdf",
     # The members' read-only Hindsight memory viewer
     # (projects/factory/discord/hindsightview).
     "bosun-hindsight-view": "//projects/factory/discord/cmd/bosun-hindsight-view",

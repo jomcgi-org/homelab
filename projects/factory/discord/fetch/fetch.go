@@ -26,6 +26,8 @@ const (
 	MaxURL = 2000
 	// maxBody bounds what is read of a page, after decompression.
 	maxBody = 2 << 20
+	// MaxPDFBytes bounds a PDF.
+	MaxPDFBytes = 10 << 20
 	// maxRedirects bounds the redirects of one fetch.
 	maxRedirects = 5
 	// maxDials bounds the addresses that one connection tries.
@@ -36,6 +38,13 @@ const (
 )
 
 const accept = "text/html, text/plain, text/markdown, application/json, application/xml;q=0.9"
+
+// PDFMediaType is the media type of a PDF.
+const PDFMediaType = "application/pdf"
+
+// IsPDF reports whether data starts as a PDF does. No code of this package reads
+// more of a PDF: that is the work of bosun-pdf (projects/factory/discord/pdf).
+func IsPDF(data []byte) bool { return bytes.HasPrefix(data, []byte("%PDF-")) }
 
 // The reasons of an Error.
 const (
@@ -49,6 +58,8 @@ const (
 	ReasonUnreadable   = "unreadable"
 	ReasonNoText       = "no_text"
 	ReasonBusy         = "busy"
+	ReasonTooLarge     = "too_large"
+	ReasonNotPDF       = "not_pdf"
 	reasonBadRequest   = "bad_request"
 	reasonInternalFail = "failed"
 )
@@ -63,13 +74,15 @@ type Error struct {
 
 func (e *Error) Error() string { return "fetch: " + e.Reason }
 
-// Page is the text of one web page. All its text is untrusted.
+// Page is the text of one web page, or a PDF. All of it is untrusted.
 type Page struct {
 	Title             string `json:"title"`
 	Text              string `json:"text"`
 	Truncated         bool   `json:"truncated"`
 	HiddenStripped    int    `json:"hidden_stripped"`
 	InvisibleStripped int    `json:"invisible_stripped"`
+	// PDF is a whole PDF that nothing read. With it, the other fields are empty.
+	PDF []byte `json:"-"`
 
 	status, bytes int // For the log.
 }
@@ -276,10 +289,12 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-// Fetch reads the page at raw. Each error is an *Error.
+// Fetch reads the page at link. Each error is an *Error. It opens no PDF: with
+// allowPDF, it returns the bytes of one, and without it a PDF is ReasonUnsupported.
 // invariant: HOME-2799-6
-func (f *Fetcher) Fetch(ctx context.Context, raw string) (Page, error) {
-	u, err := ValidatePublicURL(raw)
+// invariant: HOME-2799-7
+func (f *Fetcher) Fetch(ctx context.Context, link string, allowPDF bool) (Page, error) {
+	u, err := ValidatePublicURL(link)
 	if err != nil {
 		return Page{}, err
 	}
@@ -290,6 +305,9 @@ func (f *Fetcher) Fetch(ctx context.Context, raw string) (Page, error) {
 		return Page{}, &Error{Reason: ReasonBadURL}
 	}
 	req.Header.Set("Accept", accept)
+	if allowPDF {
+		req.Header.Set("Accept", accept+", "+PDFMediaType+";q=0.9")
+	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; BosunFetch/1.0)")
 	resp, err := f.client.Do(req)
 	if err != nil {
@@ -305,6 +323,9 @@ func (f *Fetcher) Fetch(ctx context.Context, raw string) (Page, error) {
 	}
 	contentType := resp.Header.Get("Content-Type")
 	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err == nil && mediaType == PDFMediaType && allowPDF {
+		return readPDF(ctx, resp)
+	}
 	isHTML, known := textTypes[mediaType]
 	if err != nil || !known {
 		return Page{}, &Error{ReasonUnsupported, status}
@@ -359,6 +380,27 @@ func (f *Fetcher) Fetch(ctx context.Context, raw string) (Page, error) {
 		HiddenStripped: text.HiddenElementsStripped, InvisibleStripped: text.InvisibleStripped,
 		status: status, bytes: len(body),
 	}, nil
+}
+
+// readPDF returns the body of resp when it is a whole PDF. Part of a PDF has no use,
+// because the table of its contents is at its end.
+func readPDF(ctx context.Context, resp *http.Response) (Page, error) {
+	status := resp.StatusCode
+	if resp.ContentLength > MaxPDFBytes {
+		return Page{}, &Error{ReasonTooLarge, status}
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxPDFBytes+1))
+	switch {
+	case err != nil:
+		failed := callError(ctx, err)
+		failed.Status = status
+		return Page{}, failed
+	case len(body) > MaxPDFBytes:
+		return Page{}, &Error{ReasonTooLarge, status}
+	case !IsPDF(body):
+		return Page{}, &Error{ReasonNotPDF, status}
+	}
+	return Page{PDF: body, status: status, bytes: len(body)}, nil
 }
 
 // callError is the reason of a failed request. The error of net/http holds the URL.

@@ -3,6 +3,7 @@ package discord
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -10,7 +11,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/discord/fetch"
 )
 
-// External content, such as a web page, never reaches the model of a turn. A
+// External content, such as a web page or a PDF, never reaches the model of a turn. A
 // second call of the model reads it first, apart from the conversation and
 // without a tool:
 //
@@ -218,6 +219,22 @@ func cleanItems(items []string, n, limit int) []string {
 	return slices.Clip(out)
 }
 
+// inspectForTurn inspects req for a call of tool, and returns the result of the call.
+// The log gets the risk and counts, and no text.
+// invariant: HOME-2799-6
+// invariant: HOME-2799-7
+func inspectForTurn(ctx context.Context, log *slog.Logger, tool string, inspector ExternalInspector, req ExternalInspectRequest) (any, error) {
+	got, err := inspector.InspectExternal(ctx, req)
+	if err != nil {
+		reason, _ := ClassifyFailure(err)
+		log.WarnContext(ctx, "external content not inspected", "tool", tool, "source", req.SourceType, "reason", reason)
+		return nil, errExternalInspect
+	}
+	log.InfoContext(ctx, "external content inspected", "tool", tool, "source", req.SourceType, "risk", got.Risk,
+		"hidden_stripped", req.HiddenStripped, "invisible_stripped", req.InvisibleStripped)
+	return externalResult(req, got)
+}
+
 // externalToolResult is what the model of a turn reads of external content.
 type externalToolResult struct {
 	Blocked bool     `json:"blocked,omitempty"`
@@ -243,7 +260,8 @@ func externalResult(req ExternalInspectRequest, got ExternalInspectResult) (any,
 	out := externalToolResult{
 		Risk: got.Risk, Title: fetch.CleanLine(req.Title, fetch.MaxTitle), Summary: got.Summary, Note: externalUntrustedNote,
 	}
-	if req.SourceType == SourceWebPage {
+	// A PDF has a link or the name of a file, and turnPDFs makes no name that is a link.
+	if _, err := fetch.ValidatePublicURL(req.SourceLabel); req.SourceType == SourceWebPage || err == nil {
 		out.URL = req.SourceLabel
 	} else {
 		out.File = fetch.CleanLine(req.SourceLabel, fetch.MaxTitle)

@@ -1,12 +1,16 @@
 package fetch
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -17,15 +21,18 @@ const (
 	maxInFlight = 4
 )
 
-// Request is the body of POST /fetch.
+// Request is the body of POST /fetch. The server refuses each other field, so a new
+// one breaks a caller that is newer than the server. A new option goes into a header,
+// as acceptsPDF does.
 type Request struct {
 	URL string `json:"url"`
 }
 
 // NewHandler serves POST /fetch and GET /healthz. fetch reads a page
-// (Fetcher.Fetch). The log gets counts and fixed words: no URL and no text.
+// (Fetcher.Fetch). The answer is the page as JSON, or the bytes of a PDF when the
+// request accepts one. The log gets counts and fixed words: no URL and no text.
 // invariant: HOME-2799-6
-func NewHandler(fetch func(ctx context.Context, url string) (Page, error), log *slog.Logger) http.Handler {
+func NewHandler(fetch func(ctx context.Context, link string, allowPDF bool) (Page, error), log *slog.Logger) http.Handler {
 	slots := make(chan struct{}, maxInFlight)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
@@ -58,7 +65,7 @@ func NewHandler(fetch func(ctx context.Context, url string) (Page, error), log *
 			answer(w, http.StatusTooManyRequests, map[string]string{"error": ReasonBusy})
 			return
 		}
-		if page, err = fetch(r.Context(), request.URL); err != nil {
+		if page, err = fetch(r.Context(), request.URL, acceptsPDF(r.Header)); err != nil {
 			reason := reasonInternalFail
 			var failed *Error
 			if errors.As(err, &failed) {
@@ -67,9 +74,32 @@ func NewHandler(fetch func(ctx context.Context, url string) (Page, error), log *
 			answer(w, http.StatusUnprocessableEntity, map[string]string{"error": reason})
 			return
 		}
+		if page.PDF != nil {
+			w.Header().Set("Content-Type", PDFMediaType)
+			w.Header().Set("Content-Length", strconv.Itoa(len(page.PDF)))
+			_, _ = w.Write(page.PDF)
+			return
+		}
 		answer(w, http.StatusOK, page)
 	})
 	return mux
+}
+
+// acceptsPDF reports whether an Accept header names the media type of a PDF. A
+// wildcard is not enough: a caller that does not know of PDFs can send one.
+func acceptsPDF(h http.Header) bool {
+	for _, line := range h.Values("Accept") {
+		for part := range strings.SplitSeq(line, ",") {
+			mediaType, params, err := mime.ParseMediaType(part)
+			if err != nil || mediaType != PDFMediaType {
+				continue
+			}
+			if q, err := strconv.ParseFloat(cmp.Or(params["q"], "1"), 64); err == nil && q > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func decodeRequest(body io.Reader) (out Request, err error) {

@@ -739,11 +739,13 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	}
 	// A server agent and an OpenRouter turn see the message's images and the
 	// replied-to message's, in that order (HOME-939). An OpenRouter turn also
-	// reads their text files. The gloves-off model gets text only:
-	// abliteration.ai answers 400 to an image (docs.abliteration.ai, "Images").
+	// reads their text files, and gets the names of their PDFs for pdf_read. The
+	// gloves-off model gets text only: abliteration.ai answers 400 to an image
+	// (docs.abliteration.ai, "Images").
 	var images []TurnImage
 	var textFiles []TurnTextFile
-	var missed, missedText []string
+	var pdfs []turnPDF
+	var missed, missedText, missedPDFs []string
 	_, server := b.Servers[m.GuildID]
 	if openRouter := b.Config.OpenRouter != nil; (server || openRouter) && b.Images != nil {
 		as := m.Attachments
@@ -759,6 +761,10 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 			images, missed = b.Images.Fetch(fetchCtx, as)
 			if !server {
 				textFiles, missedText = b.Images.FetchTextFiles(fetchCtx, as)
+				// invariant: HOME-2799-7
+				if b.Config.OpenRouter.readsPDFs() {
+					pdfs, missedPDFs = turnPDFs(as)
+				}
 			}
 			cancelFetch()
 		}
@@ -807,6 +813,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	prompt = withImages(prompt, images, missed)
 	// Only the prompt holds the text files: no recall query, memory or archive.
 	prompt = withTextFiles(prompt, textFiles, missedText)
+	prompt = withPDFFiles(prompt, pdfs, missedPDFs)
 	if fresh && len(since) > 0 {
 		prompt = SeedNote + "\n\n" + prompt // Trusted bridge instruction.
 	}
@@ -840,7 +847,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		agentCtx = withPeerCaller(withTurnPlace(agentCtx, place), m.Author.ID, m.ID, operator)
 		agentCtx = withToolTurn(agentCtx, toolTurn{
 			guildID: m.GuildID, channelID: m.ChannelID, messageID: m.ID,
-			authorID: m.Author.ID, authorName: m.Author.Username, operator: operator, scope: scope, urls: turnURLs(m),
+			authorID: m.Author.ID, authorName: m.Author.Username, operator: operator, scope: scope, urls: turnURLs(m), pdfs: pdfs,
 		})
 		answer, err = b.Agent.Turn(withTurnImages(agentCtx, images), m.ID, prompt)
 	}

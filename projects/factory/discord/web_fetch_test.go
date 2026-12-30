@@ -1,6 +1,7 @@
 package discord
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,13 +21,41 @@ const pageURL = "https://example.com/heron?id=7"
 // fakePages answers each fetch with page, or with err.
 type fakePages struct {
 	urls []string
+	pdf  bool // The last request allowed a PDF.
 	page fetch.Page
 	err  error
+	// closed counts the bodies of PDFs that the caller closed.
+	closed int
 }
 
-func (f *fakePages) FetchPage(_ context.Context, url string) (fetch.Page, error) {
-	f.urls = append(f.urls, url)
-	return f.page, f.err
+func (f *fakePages) FetchPage(_ context.Context, link string, allowPDF bool) (WebPage, error) {
+	f.urls, f.pdf = append(f.urls, link), allowPDF
+	if f.err != nil || f.page.PDF == nil {
+		return WebPage{Page: f.page}, f.err
+	}
+	return WebPage{PDFBody: &fakeBody{Reader: bytes.NewReader(f.page.PDF), close: func() { f.closed++ }}}, nil
+}
+
+// fakeBody is the body of a response. It calls start before its first read, and close
+// when it is closed.
+type fakeBody struct {
+	io.Reader
+	start, close func()
+}
+
+func (b *fakeBody) Read(p []byte) (int, error) {
+	if b.start != nil {
+		b.start()
+		b.start = nil
+	}
+	return b.Reader.Read(p)
+}
+
+func (b *fakeBody) Close() error {
+	if b.close != nil {
+		b.close()
+	}
+	return nil
 }
 
 // fakeInspector answers each inspection with result, or with err.
@@ -290,18 +319,18 @@ func TestTheFetchClientSendsOnlyTheURLAndShowsNoAddress(t *testing.T) {
 	status, body := 200, `{"title":"T","text":"x","truncated":true,"hidden_stripped":1,"invisible_stripped":2}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		request = r.Method + " " + r.URL.Path + " " + string(raw)
+		request = r.Method + " " + r.URL.Path + " " + r.Header.Get("Accept") + " " + string(raw)
 		w.Header().Set("Location", "http://example.com/")
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, body)
 	}))
 	defer srv.Close()
 	client := &WebFetchClient{BaseURL: srv.URL + "/"}
-	page, err := client.FetchPage(t.Context(), pageURL)
-	if want := (fetch.Page{Title: "T", Text: "x", Truncated: true, HiddenStripped: 1, InvisibleStripped: 2}); err != nil || !reflect.DeepEqual(page, want) {
+	page, err := client.FetchPage(t.Context(), pageURL, false)
+	if want := (WebPage{Page: fetch.Page{Title: "T", Text: "x", Truncated: true, HiddenStripped: 1, InvisibleStripped: 2}}); err != nil || !reflect.DeepEqual(page, want) {
 		t.Errorf("%+v, %v", page, err)
 	}
-	if request != `POST /fetch {"url":"`+pageURL+`"}` {
+	if request != `POST /fetch application/json {"url":"`+pageURL+`"}` {
 		t.Errorf("request %s", request)
 	}
 	for name, c := range map[string]struct {
@@ -319,12 +348,66 @@ func TestTheFetchClientSendsOnlyTheURLAndShowsNoAddress(t *testing.T) {
 		"too long":     {200, `{"text":"` + strings.Repeat("a", maxWebFetchResponse) + `"}`, "web_fetch: response too long"},
 	} {
 		status, body = c.status, c.body
-		if page, err := client.FetchPage(t.Context(), pageURL); err == nil || err.Error() != c.want || page != (fetch.Page{}) {
+		if page, err := client.FetchPage(t.Context(), pageURL, false); err == nil || err.Error() != c.want || !reflect.DeepEqual(page, WebPage{}) {
 			t.Errorf("%s: %+v, %v, want %s", name, page, err, c.want)
 		}
 	}
 	srv.Close()
-	if _, err := client.FetchPage(t.Context(), pageURL); err == nil || err.Error() != "web_fetch: no response from the fetcher" {
+	if _, err := client.FetchPage(t.Context(), pageURL, false); err == nil || err.Error() != "web_fetch: no response from the fetcher" {
 		t.Errorf("closed: %v", err)
+	}
+}
+
+// During a rollout, a new bridge can call a bosun-fetch that is older than PDFs. That
+// one refuses each field but url, and ignores Accept.
+// invariant: HOME-2799-6
+// invariant: HOME-2799-7
+func TestTheFetchClientWorksWithAFetcherWithoutPDFs(t *testing.T) {
+	var bad, served int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		served++
+		var request struct {
+			URL string `json:"url"`
+		}
+		d := json.NewDecoder(r.Body)
+		d.DisallowUnknownFields()
+		w.Header().Set("Content-Type", "application/json")
+		switch err := d.Decode(&request); {
+		case err != nil || request.URL == "" || d.Decode(new(json.RawMessage)) != io.EOF:
+			bad++
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":"bad_request"}`)
+		case strings.HasSuffix(request.URL, ".pdf"):
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = io.WriteString(w, `{"error":"unsupported_type"}`)
+		default:
+			_, _ = io.WriteString(w, `{"title":"Herons","text":"x","truncated":false,"hidden_stripped":0,"invisible_stripped":0}`)
+		}
+	}))
+	defer srv.Close()
+	const pdfURL = "https://example.com/heron.pdf"
+	client := &WebFetchClient{BaseURL: srv.URL}
+	for _, allowPDF := range []bool{true, false} {
+		if page, err := client.FetchPage(t.Context(), pageURL, allowPDF); err != nil || page.Title != "Herons" || page.Text != "x" || page.PDFBody != nil {
+			t.Errorf("a page, PDFs %t: %+v, %v", allowPDF, page, err)
+		}
+		var failed *fetch.Error
+		if page, err := client.FetchPage(t.Context(), pdfURL, allowPDF); !errors.As(err, &failed) || failed.Reason != fetch.ReasonUnsupported || !reflect.DeepEqual(page, WebPage{}) {
+			t.Errorf("a PDF, PDFs %t: %+v, %v", allowPDF, page, err)
+		}
+	}
+	if bad != 0 || served != 4 {
+		t.Errorf("%d of %d requests are bad", bad, served)
+	}
+	// The same in a turn that can read PDFs.
+	f := newPDFs(t)
+	f.b.Config.OpenRouter.WebFetch = client
+	sent := f.message(t, func(m *Message) { m.Content += " and " + pdfURL },
+		callsTools("", [2]string{"web_fetch", fetchArgs(pageURL, "")}, [2]string{"web_fetch", fetchArgs(pdfURL, "")}), says("done"))
+	if got := sent[1].result(t, 3); !strings.Contains(got, "Herons nest.") {
+		t.Errorf("a page in a turn: %s", got)
+	}
+	if got := sent[1].result(t, 4); !strings.Contains(got, "files such as images and downloads are not supported") || len(f.pdfs.got) != 0 || bad != 0 {
+		t.Errorf("a PDF in a turn: %s, %d bad requests", got, bad)
 	}
 }

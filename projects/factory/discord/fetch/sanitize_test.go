@@ -126,6 +126,57 @@ func TestExtractHTMLDropsHiddenElements(t *testing.T) {
 	if got, err := ExtractHTML(strings.NewReader(`<div style="display:none"/>secret payload</div><p>visible</p>`), 0); err != nil || got.Text != "visible" || got.HiddenElementsStripped != 1 {
 		t.Errorf("self-closing hidden div: %+v, %v", got, err)
 	}
+	// A page may leave out some end tags. Then the next element, or the end of the
+	// element around it, closes a hidden one. Where that is not sure, the text stays out.
+	for page, want := range map[string]string{
+		`<ul><li hidden>x<li>y</ul><p>rest</p>`:                         "y\n\nrest",
+		`<ul><li>y<li hidden>x</ul><p>rest</p>`:                         "y\n\nrest",
+		`<p hidden>x<p>rest`:                                            "rest",
+		`<div><p hidden>x</div>rest`:                                    "rest",
+		`<dl><dt hidden>x<dd>y</dl>rest`:                                "y\n\nrest",
+		`<table><tr><td hidden>x<td>y</table>rest`:                      "y\n\nrest",
+		`<table><tr hidden><td>x<tr><td>y</table>rest`:                  "y\n\nrest",
+		`<table><thead hidden><tr><th>x<tbody><tr><td>y</table>rest`:    "y\n\nrest",
+		`<div hidden>x</p>more</div><p>rest</p>`:                        "rest",
+		`<div hidden>x<p>x</div><p>rest</p>`:                            "rest",
+		`<ul><li hidden>x<ul><li>x</li>x</ul>x<li>y</ul>rest`:           "y\n\nrest",
+		`<ul><li hidden>x<ul>x</li>x</ul>x</li></ul><p>rest</p>`:        "rest",
+		`<div hidden><table><tr><td>x</div>x</table>x</div><p>rest</p>`: "rest",
+		`<span hidden>x<div>x</span>x</div>x</span><p>rest</p>`:         "rest",
+		`<ul><li hidden>x<b>x<li>x</b>x</li></ul><p>rest</p>`:           "",
+		`<div hidden>x<p>x<li>x</p>x</div><p>rest</p>`:                  "rest",
+		`<p hidden>x<span><p>x</span>x</p><div>x</div>`:                 "",
+	} {
+		if got, err := ExtractHTML(strings.NewReader(page), 0); err != nil || got.Text != want || got.HiddenElementsStripped != 1 {
+			t.Errorf("%s: %+v, %v; want %q", page, got, err, want)
+		}
+	}
+	// A slash closes an element of SVG or MathML, and no element of HTML. What a browser
+	// keeps out stays out, also where the HTML is inside SVG or MathML.
+	for page, want := range map[string]string{
+		`<template><template/>hidden</template><p>ok</p>`:                             "",
+		`<template><template/>hidden</template>hidden</template><p>ok</p>`:            "ok",
+		`<template><div/>hidden</template><p>ok</p>`:                                  "ok",
+		`<template><svg><path/></svg><template/>hidden</template>hidden</template>ok`: "ok",
+		`<svg><path/>ignored</svg><p>ok</p>`:                                          "ok",
+		`<svg><g><path/><circle/>ignored</g><svg/>ignored</svg><p>ok</p>`:             "ok",
+		`<svg/><p>ok</p>`:  "ok",
+		`<math/><p>ok</p>`: "ok",
+		`<p>a <math><mi>x</mi><mspace/><mo>=</mo><mn>2</mn></math> b</p>`:                "a x=2 b",
+		`<svg><foreignObject><template/></svg>hidden</template></foreignObject></svg>ok`: "ok",
+		`<math><mtext><template/>hidden</template></mtext></math>ok`:                     "ok",
+	} {
+		if got, err := ExtractHTML(strings.NewReader(page), 0); err != nil || got.Text != want || got.HiddenElementsStripped != 0 {
+			t.Errorf("%s: %+v, %v; want %q", page, got, err, want)
+		}
+	}
+	if got, err := ExtractHTML(strings.NewReader(`<math><mtext><span hidden/>hidden</span></mtext></math><p>ok</p>`), 0); err != nil || got.Text != "ok" || got.HiddenElementsStripped != 1 {
+		t.Errorf("hidden HTML in MathML: %+v, %v", got, err)
+	}
+	// An SVG that closes itself hides nothing after it.
+	if got, err := ExtractHTML(strings.NewReader(`<p>a</p><svg/><p>b</p><svg><path/><text>x</text></svg>c`), 0); err != nil || got.Text != "a\n\nb\n\nc" || got.HiddenElementsStripped != 0 {
+		t.Errorf("self-closing SVG: %+v, %v", got, err)
+	}
 }
 
 func TestExtractHTMLSurvivesHostileMarkup(t *testing.T) {

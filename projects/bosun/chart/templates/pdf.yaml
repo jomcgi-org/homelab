@@ -1,0 +1,132 @@
+{{- /* invariant: HOME-2799-7 */ -}}
+{{- /*
+The PDF reader of pdf_read and web_fetch (projects/factory/discord/pdf): it takes
+the bytes of one PDF and returns its text. The bridge is its one caller.
+
+A PDF is hostile data, and this pod is the only part of Bosun that parses one. So
+gVisor stands between the parser and the node, each PDF gets a process of its own,
+and the pod holds no credential and has no way out.
+*/}}
+{{- $b := .Values.bridge }}
+{{- $p := .Values.pdfRead | default dict }}
+{{- if and $b.enabled $p.enabled }}
+{{- $ns := $b.namespace }}
+{{- $name := "bosun-pdf" }}
+{{- if not .Values.networkPolicy.cilium }}
+{{- fail "pdfRead.enabled needs networkPolicy.cilium: the PDF reader parses hostile files, so it never runs without the policy that denies its egress" }}
+{{- end }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  # Deny takes precedence over cluster-wide DNS allowances, so not even DNS is open.
+  egressDeny:
+    - toEntities: [all]
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app.kubernetes.io/name: factory-discord-bridge
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+          rules:
+            http:
+              - method: POST
+                path: "^/extract$"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
+spec:
+  replicas: {{ ternary 0 1 (not (empty .Values.paused)) }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+    spec:
+      runtimeClassName: gvisor
+      {{- with include "bosun.agentNodeAffinity" . }}
+      affinity:
+        nodeAffinity:
+          {{- . | nindent 10 }}
+      {{- end }}
+      {{- if .Values.imagePullSecret.enabled }}
+      imagePullSecrets:
+        - name: {{ .Values.imagePullSecret.name }}
+      {{- end }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pdf
+          image: {{ include "bosun.imageRef" $b.image | quote }}
+          imagePullPolicy: {{ $b.image.pullPolicy }}
+          command: ["/usr/local/bin/bosun-pdf"]
+          env:
+            # For the server only. The process of each PDF has a limit of its own.
+            - name: GOMEMLIMIT
+              value: 192MiB
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          # A large PDF can use the whole CPU limit for some seconds.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            {{- toYaml $p.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+{{- end }}
