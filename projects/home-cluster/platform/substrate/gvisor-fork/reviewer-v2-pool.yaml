@@ -1,0 +1,13 @@
+# invariant: PLAT-6
+# Retired KVM reviewer namespace kept for one sync without Prune=false so Argo CD
+# clears the live keep annotation before a follow-up PR deletes this file
+# (docs/runbooks/argocd-outofsync.md, "Kept object that left the chart").
+# WorkerPool, ServiceAccount and CiliumNetworkPolicy were removed in RFC 5 Slice 2c;
+# no worker pods run in this namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: substrate-reviewer-v2
+  labels:
+    factory.jomcgi.dev/substrate-workers: "true"
+    pod-security.kubernetes.io/enforce: privileged

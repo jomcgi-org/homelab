@@ -143,6 +143,14 @@ patches:
         name: not-used
         annotations:
           argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  # Retired KVM reviewer namespace (RFC 5 Slice 2c): clear Prune=false while the
+  # Namespace stays rendered so Argo CD stays Synced and a follow-up PR can prune it.
+  - target:
+      kind: Namespace
+      name: substrate-reviewer-v2
+    patch: |-
+      - op: remove
+        path: /metadata/annotations/argocd.argoproj.io~1sync-options
   - path: patches/ate-api-server.yaml
   - path: patches/atelet.yaml
   # Upstream sets no resources on these two.

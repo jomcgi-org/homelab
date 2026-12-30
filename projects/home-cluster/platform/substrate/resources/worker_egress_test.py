@@ -45,19 +45,13 @@ def check_gateway(policy, expressions):
         "../gvisor-fork/memory-audit-v2-pool.yaml",
         "../gvisor-fork/storyboard-agent-v2-pool.yaml",
         "../gvisor-fork/coder-v2-systrap-pool.yaml",
+        "../gvisor-fork/reviewer-v2-systrap-pool.yaml",
         "../gvisor-fork/orchestrator-v2-pool.yaml",
         "../gvisor-fork/evaluator-v2-pool.yaml",
     ],
 )
 def test_pool_egress(path):
     check_pool(documents(path))
-
-
-def test_reviewer_pool_egress():
-    check_pool(
-        documents("../gvisor-fork/reviewer-v2-systrap-pool.yaml")
-        + documents("../gvisor-fork/reviewer-v2-systrap-egress.yaml")
-    )
 
 
 def check_pool(docs):

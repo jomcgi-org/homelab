@@ -1044,6 +1044,7 @@ _FORK_OBJECTS = {
     ("Namespace", None, _CODER_V2_NS),
     ("ServiceAccount", _CODER_V2_NS, "fork-worker"),
     ("WorkerPool", _CODER_V2_NS, "coder-v2"),
+    ("Namespace", None, "substrate-reviewer-v2"),
     ("CiliumNetworkPolicy", _BAZEL_RBE_NS, "substrate-workers"),
     ("HorizontalPodAutoscaler", _BAZEL_RBE_NS, "bazel-rbe"),
     ("Namespace", None, _BAZEL_RBE_NS),
@@ -1169,6 +1170,12 @@ def test_gvisor_fork_slice_is_wired() -> None:
     assert (
         "Prune=false"
         in namespace["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
+    )
+    # Retired KVM reviewer namespace stays rendered for one sync without
+    # Prune=false so Argo CD clears the keep option before deletion.
+    retired_ns = _one(docs, "Namespace", "substrate-reviewer-v2")
+    assert "argocd.argoproj.io/sync-options" not in retired_ns["metadata"].get(
+        "annotations", {}
     )
     # The asset Job is a Sync hook, so Argo runs it on the first sync and holds
     # that sync until its pod is scheduled: keep its pod request small
