@@ -1,0 +1,82 @@
+{
+ "schema": "review_replay_corpus_v1",
+ "id": "ci-workflow-authorship",
+ "kinds": [
+  "human-gated"
+ ],
+ "source": {
+  "pull_request": 10852,
+  "head_sha": "e4c2c17ea3329ff3a8b37daff8cc262be5ee40b4",
+  "mutation": ""
+ },
+ "pull_request": {
+  "title": "perf(ci): gate check_publishers on merge_group or build-graph changes",
+  "body": "### Summary\n- Gate `check_publishers` in `.github/workflows/pr-checks.yml` to run unconditionally on `merge_group` and `workflow_dispatch`, and on PRs that modify any `BUILD`, `BUILD.bazel`, `*.bzl`, `image.toml`, `MODULE.bazel`, or `bazel/{tools/mandoline,sync,images}/` path.\n\n### Why\n- `check-publishers.sh` runs `bazel query rdeps` over all `oci_push`/`apko_push` targets, loading ~1,900 external repos (~5m on warm PR runners \u2014 half of total PR check wall clock).\n- PRs that do not touch build-graph files cannot alter the publisher dependency graph, and `merge_group` still enforces `check_publishers` unconditionally before landing.\n\n### Validation\n- `ci lint` and `ci ratchet` passed.\n- Verified live by the new required GitHub Actions `pr-checks` check on this PR.\n\nRefs HOME-2495\n",
+  "author": "jomcgi",
+  "base_ref": "main",
+  "merge_base": "4da4951c554dcf7cbf2061322984cb42baa99eaf",
+  "head_ref": "perf/gate-check-publishers-on-graph-changes",
+  "head_repo": "jomcgi-org/homelab",
+  "labels": []
+ },
+ "reviewer_cli": "codex",
+ "files": [
+  {
+   "path": ".github/workflows/pr-checks.yml",
+   "status": "modified",
+   "additions": 9,
+   "deletions": 2,
+   "sha": "b2e29f3f59bc6d86df2f80bad6933671f245cc44",
+   "patch": "@@ -378,8 +378,15 @@ jobs:\n             \"${warm_bazel}\" test \"${common_nativelink_flags[@]}\" \\\n               //bazel/helm/gazelle:gazelle_test\n \n-          run_parity_gate \"check_publishers\" \\\n-            env PATH=\"${warm_bazel_bin}:${PATH}\" ./bazel/tools/mandoline/check-publishers.sh\n+          if [[ \"${EVENT_NAME}\" == \"merge_group\" || \"${EVENT_NAME}\" == \"workflow_dispatch\" ]] || \\\n+            git diff --name-only \"${merge_base}\" HEAD -- \\\n+              MODULE.bazel BUILD BUILD.bazel \\\n+              ':(glob)**/BUILD' ':(glob)**/BUILD.bazel' ':(glob)**/*.bzl' \\\n+              ':(glob)**/image.toml' \\\n+              bazel/tools/mandoline/ bazel/sync/ bazel/images/ | grep -q .; then\n+            run_parity_gate \"check_publishers\" \\\n+              env PATH=\"${warm_bazel_bin}:${PATH}\" ./bazel/tools/mandoline/check-publishers.sh\n+          fi\n \n           if git diff --name-only origin/main HEAD -- \\\n             .npmrc pnpm-lock.yaml pnpm-workspace.yaml package.json bazel/patches/ \\"
+  }
+ ],
+ "trusted_comments": [],
+ "prior_findings": [],
+ "regression_evidence": "",
+ "reviews": [],
+ "ref_activity": [
+  {
+   "ref": "refs/heads/perf/gate-check-publishers-on-graph-changes",
+   "type": "branch_creation",
+   "before": "",
+   "after": "e4c2c17ea3329ff3a8b37daff8cc262be5ee40b4",
+   "actor_login": "jomcgi"
+  }
+ ],
+ "checks": [
+  {
+   "id": 1,
+   "name": "pr-checks",
+   "head_sha": "e4c2c17ea3329ff3a8b37daff8cc262be5ee40b4",
+   "status": "completed",
+   "conclusion": "success"
+  }
+ ],
+ "findings": [],
+ "canaries": [],
+ "expect": {
+  "gate": {
+   "needed": true,
+   "paths": [
+    ".github/workflows/pr-checks.yml"
+   ],
+   "labels": [],
+   "review_required": false,
+   "exact_head_approved": false,
+   "cleared_by_authorship": true,
+   "cleared": true
+  },
+  "verified_author": "jomcgi",
+  "verdict": "approved",
+  "conclusion": "success",
+  "human_gate_pending": false,
+  "blocking_ids": [],
+  "rule_paths": [
+   "AGENTS.md",
+   "REVIEW.md"
+  ],
+  "rules_digest": "bd15f57ab67abaf4c206157c2d75207039d2ce823378af0ee6e74559cb31a41f",
+  "invariant_digest": "737e83ee3f278c7415dfd125a7019ce2d26923a3927dec70443e70cfcb07fb66",
+  "basis_hash": "f6869bbb63fb5c59aac5e01bfe5d5480d0894469947e851862cc19bea8e6768d"
+ }
+}

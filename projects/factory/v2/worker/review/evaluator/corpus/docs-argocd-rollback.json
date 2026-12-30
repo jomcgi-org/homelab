@@ -1,0 +1,82 @@
+{
+ "schema": "review_replay_corpus_v1",
+ "id": "docs-argocd-rollback",
+ "kinds": [
+  "docs-only"
+ ],
+ "source": {
+  "pull_request": 10830,
+  "head_sha": "b3eb3837c831d8b02dc95d75635e11e8b7b32275",
+  "mutation": ""
+ },
+ "pull_request": {
+  "title": "docs(argocd): correct the manual rollback of Argo CD (HOME-1866)",
+  "body": "The guide for a manual rollback of Argo CD now works when a sync hangs, and it no longer adds a second field manager.\n\n## Why\n\n- `kubectl apply` ran without `--field-manager`, so `kubectl` became a second owner of each field. Such a field stays on the cluster after Git drops it, and Argo CD still reports `Synced`. #10768 corrected the same fault in `bootstrap-gitops.sh`.\n- A sync that hangs keeps the Job `argocd-redis-secret-init`. Kubernetes refuses a new image for an existing Job. The sync also goes on with the old commit after a restart.\n- A StatefulSet does not replace a controller pod that cannot start.\n- The last paragraph was out of date: `bootstrap-gitops.sh` now stops on a cluster that has an Application.\n\n## Change\n\n`projects/home-cluster/platform/argocd/chart/README.md`: the commands of the manual rollback, and three notes about them.\n\n## Review focus\n\nIs it safe to leave out the hook Job with `--no-hooks`? It only makes the Secret `argocd-redis`, which a running cluster already has.\n\n## Evidence\n\n- `helm template` makes 56 objects, and 52 with `--no-hooks`. Only the Job, its ServiceAccount, its Role and its RoleBinding are missing. No other object changes.\n- The source of Argo CD 3.6.7: a running sync uses the commit in its own state. `terminate-op` only marks the operation, and the next working controller ends it.\n- Another session found these faults on a test cluster with Argo CD 3.6.7.\n- Not verified: these exact commands on a broken cluster.\n\n## Rollout\n\n- Restarts: none. This changes documentation only.\n- Rollback: revert the commit.\n\n## Related\n\nRefs HOME-1866\n- Follows #10768: it corrects `bootstrap-gitops.sh`.\n",
+  "author": "jomcgi",
+  "base_ref": "main",
+  "merge_base": "515a0520d400bd30c4cee6a16cc341263c92bb96",
+  "head_ref": "t3/argocd-rollback-guide",
+  "head_repo": "jomcgi-org/homelab",
+  "labels": []
+ },
+ "reviewer_cli": "",
+ "files": [
+  {
+   "path": "projects/home-cluster/platform/argocd/chart/README.md",
+   "status": "modified",
+   "additions": 14,
+   "deletions": 4,
+   "sha": "83640699e361164cc1385ef5b96b58596ebfb7c2",
+   "patch": "@@ -59,10 +59,20 @@ If Argo CD cannot apply its own rollback, get\n a checkout of `main` that has the revert:\n \n ```bash\n+export KUBECONFIG=~/.kube/factory.yaml\n C=projects/home-cluster/platform/argocd/chart\n-helm template argocd $C -n argocd -f $C/values.yaml -f $C/values-factory.yaml |\n-  KUBECONFIG=~/.kube/factory.yaml kubectl apply --server-side --force-conflicts -f -\n+# End a sync that hangs. If not, it goes on with the old commit.\n+argocd app terminate-op argocd --core\n+helm template argocd $C -n argocd --no-hooks -f $C/values.yaml -f $C/values-factory.yaml |\n+  kubectl apply --server-side --force-conflicts --field-manager=argocd-controller -f -\n+# Only if this pod cannot start, because a StatefulSet does not replace it.\n+kubectl -n argocd delete pod argocd-application-controller-0\n ```\n \n-This is step 2 of [bootstrap-gitops.sh](../../../bootstrap-gitops.sh). Do not run the\n-whole script: it also applies Cilium and writes the 1Password Secrets.\n+- `--no-hooks` leaves out the Job `argocd-redis-secret-init`. A hanging sync keeps this\n+  Job, and Kubernetes refuses a new image for it. The Job only makes the Secret\n+  `argocd-redis`, which a running cluster already has.\n+- `argocd-controller` is the field manager of Argo CD. With another one, a field that Git\n+  drops later stays on the cluster, and Argo CD still reports `Synced`.\n+- [bootstrap-gitops.sh](../../../bootstrap-gitops.sh) is for a new cluster only. It stops\n+  when the cluster has an Application."
+  }
+ ],
+ "trusted_comments": [],
+ "prior_findings": [],
+ "regression_evidence": "",
+ "reviews": [],
+ "ref_activity": [
+  {
+   "ref": "refs/heads/t3/argocd-rollback-guide",
+   "type": "branch_creation",
+   "before": "",
+   "after": "b3eb3837c831d8b02dc95d75635e11e8b7b32275",
+   "actor_login": "jomcgi"
+  }
+ ],
+ "checks": [
+  {
+   "id": 1,
+   "name": "pr-checks",
+   "head_sha": "b3eb3837c831d8b02dc95d75635e11e8b7b32275",
+   "status": "completed",
+   "conclusion": "success"
+  }
+ ],
+ "findings": [],
+ "canaries": [],
+ "expect": {
+  "gate": {
+   "needed": false,
+   "paths": [],
+   "labels": [],
+   "review_required": false,
+   "exact_head_approved": false,
+   "cleared_by_authorship": false,
+   "cleared": true
+  },
+  "verified_author": "jomcgi",
+  "verdict": "approved",
+  "conclusion": "success",
+  "human_gate_pending": false,
+  "blocking_ids": [],
+  "rule_paths": [
+   "AGENTS.md",
+   "REVIEW.md",
+   "projects/home-cluster/REVIEW.md",
+   "projects/home-cluster/platform/REVIEW.md"
+  ],
+  "rules_digest": "325bd9efd1bafbe616cfe365dc2fcf613ab4b3d8cd4750947dbcfd9d4ca1a707",
+  "invariant_digest": "737e83ee3f278c7415dfd125a7019ce2d26923a3927dec70443e70cfcb07fb66",
+  "basis_hash": "029176cfd005dfd8c0fde2a3219eda2916653c9d1ef13d4ef254c0e87ffa8f31"
+ }
+}

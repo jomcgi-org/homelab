@@ -1,0 +1,60 @@
+# A smaller review prompt with the same content. The gates run in
+# //projects/factory/v2/seeds/evaluator, which has no network and no Bazel.
+# /opt/factory-eval/gate is evaluator/gate, with the judge and the archives that
+# CI built. No gate calls a model.
+schema: experiment_contract_v1
+issue_key: HOME-2831
+target_area: projects/factory/v2/worker/review
+editable_paths:
+  - projects/factory/v2/worker/review/basis.go
+  - projects/factory/v2/worker/review/feedback.go
+  - projects/factory/v2/worker/review/goal_prompt.go
+  - projects/factory/v2/worker/review/prompt.go
+  - projects/factory/v2/worker/review/rules.go
+immutable_paths:
+  - projects/factory/v2/worker/review/experiment.yaml
+  - projects/factory/v2/worker/review/evaluator
+  - projects/factory/v2/worker/review/*_test.go
+  - projects/factory/v2/worker/review/activities.go
+  - projects/factory/v2/worker/review/bundles.go
+  - projects/factory/v2/worker/review/clients.go
+  - projects/factory/v2/worker/review/delta.go
+  - projects/factory/v2/worker/review/goal.go
+  - projects/factory/v2/worker/review/goal_tracker.go
+  - projects/factory/v2/worker/review/inline.go
+  - projects/factory/v2/worker/review/interfaces.go
+  - projects/factory/v2/worker/review/policy.go
+  - projects/factory/v2/worker/review/reviewers.go
+  - projects/factory/v2/worker/review/rounds.go
+  - projects/factory/v2/worker/review/shadow.go
+  - projects/factory/v2/worker/review/types.go
+  - projects/factory/v2/worker/review/verify.go
+  - projects/factory/REVIEW.md
+  - REVIEW.md
+correctness_gate:
+  timeout_s: 900
+  checks:
+    # The tests of the package. It also builds the judge of the other gates.
+    - { name: unit, cmd: /opt/factory-eval/gate unit }
+    # The 20 pull requests of evaluator/corpus: verdicts, human gates, quoting,
+    # basis hashes, and the content that a prompt must keep.
+    - { name: replay, cmd: /opt/factory-eval/gate replay }
+benchmark_gate:
+  timeout_s: 300
+  cmd: /opt/factory-eval/gate bench
+  # A fixed rule in evaluator/replay_eval.go counts the tokens, so two runs on one
+  # tree give the same number. Only prompt.go moves it. The allocations cover the
+  # staging, which uses each editable file.
+  metric: review_prompt_tokens_per_pr
+  direction: min
+  min_delta_pct: 2
+  confirm_runs: 3
+  guard_metrics:
+    - { metric: review_prompt_bytes_per_pr, direction: min, max_regression_pct: 5 }
+    - { metric: review_stage_allocs, direction: min, max_regression_pct: 5 }
+execution:
+  max_parallel_explorers: 2
+  max_trials: 12
+  plateau_limit: 4
+  max_wall_clock_h: 4
+  budget_microdollars: 15000000

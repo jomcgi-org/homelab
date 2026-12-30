@@ -1,0 +1,115 @@
+{
+ "schema": "review_replay_corpus_v1",
+ "id": "go-orchestrator-bugfix",
+ "kinds": [
+  "feature-bugfix",
+  "go"
+ ],
+ "source": {
+  "pull_request": 11217,
+  "head_sha": "71536809d07d54ae8637f48f535bb0216e282603",
+  "mutation": ""
+ },
+ "pull_request": {
+  "title": "fix(factory): tolerate 403 on needs-human label creation and state 1-4 area cap",
+  "body": "Refs HOME-2796\nRefs HOME-2797\n\nTwo live operational fixes observed during the first `FactoryOrchestratorWorkflow` and `FeatureWorkflow` runs:\n\n1. **Avoid deadlocking `RequestFeatureChoice` / `RequestPortfolioChoice` when `needs-human` does not exist:** `author-apply`'s itsaplan agent identity cannot create project labels (`HTTP 403: You do not have permission to create labels`). Wrap HTTP 403 as `conflict.ErrForbidden` (distinct from `conflict.ErrRefused`) and have `postChoice` fall back to posting the Choices comment and assigning Joe (`marks.Assigned = true, marks.Labelled = false`) when `CreateLabel` returns `ErrForbidden`, while still propagating transient errors. Assigning Joe still holds the issue out of autonomous pickup.\n2. **State the 1 to 4 area limit in orchestrator prompts:** both live orchestrators hit `needs 1 to 4 areas` / `8 areas, and the limit is 4` on wake 1 because the prompt text did not state the cap.\n",
+  "author": "jomcgi",
+  "base_ref": "main",
+  "merge_base": "ec1f14f08cd61434aaf0314dcde8cc7062405554",
+  "head_ref": "t3/fix-choice-label-403-and-area-hint",
+  "head_repo": "jomcgi-org/homelab",
+  "labels": []
+ },
+ "reviewer_cli": "",
+ "files": [
+  {
+   "path": "projects/factory/v2/worker/author/factory_orchestrator.go",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 1,
+   "sha": "c0e465640d2f9d1496ace0a687601b142df5d1d3",
+   "patch": "@@ -721,7 +721,7 @@ func (a *AuthorApplyActivities) InspectPortfolio(ctx context.Context, in Portfol\n \n const factoryTask = \"Decide what the factory starts next. You have no credentials: the factory checks and applies your intents after your turn.\\n\\n\" +\n \t\"- Size each candidate that has no `wait`. One pull request that one coder can finish alone is size S: use `start_work_item`. Work that needs more than one pull request is a feature: use `start_feature`.\\n\" +\n-\t\"- Take the higher priority first. Name in `areas` the parts of the repository that the work changes, such as `projects/factory`. Do not start two issues whose areas overlap.\\n\" +\n+\t\"- Take the higher priority first. Name in `areas` 1 to 4 parts of the repository that the work changes, such as `projects/factory`. Do not start two issues whose areas overlap.\\n\" +\n \t\"- Size the budget of a feature from the cost per outcome below. The default is right when you have no better evidence.\\n\" +\n \t\"- A feature under Escalations waits for budget. Move units with `transfer_budget` from the pool, or from a feature that is less urgent or not started. When nothing can pay for it, ask with `request_human_choice`.\\n\" +\n \t\"- Stop an open run whose work is now useless with `cancel_work_item`.\\n\" +"
+  },
+  {
+   "path": "projects/factory/v2/worker/author/orchestrator.go",
+   "status": "modified",
+   "additions": 7,
+   "deletions": 4,
+   "sha": "983b5e839b71d67c80579100c2e2c99b14f4049f",
+   "patch": "@@ -347,7 +347,7 @@ type StageOrchestratorInputsInput struct {\n \n var purposeTask = map[string]string{\n \tPurposePlan: \"Turn the feature into sub-issues, against the code in `/workspace`. Make each sub-issue one pull request that a coder can deliver alone. \" +\n-\t\t\"Use `blocked_by` where one needs another, and give sub-issues that can run at the same time `areas` that do not overlap. \" +\n+\t\t\"Use `blocked_by` where one needs another, and give each sub-issue 1 to 4 repository `areas` (such as `projects/factory`) that do not overlap for parallel work. \" +\n \t\t\"When the description leaves a material trade-off open, ask one question with `request_human_choice` and do not create sub-issues.\",\n \tPurposeCoordinate: \"One or more sub-issues need a decision. Read each reason below. \" +\n \t\t\"Start a sub-issue again with `start_work_item`, give a running one more budget with `transfer_budget`, change or split the scope with `sync_subtasks`, \" +\n@@ -1143,12 +1143,15 @@ func postChoice(ctx context.Context, tracker FeatureTracker, project *TrackerPro\n \t\tlabel := project.labelID(labelNeedsHuman)\n \t\tif label == 0 {\n \t\t\tvar err error\n-\t\t\tif label, err = tracker.CreateLabel(ctx, in.project, labelNeedsHuman); err != nil {\n+\t\t\tlabel, err = tracker.CreateLabel(ctx, in.project, labelNeedsHuman)\n+\t\t\tif err != nil && !errors.Is(err, conflict.ErrForbidden) {\n \t\t\t\treturn marks, err\n \t\t\t}\n \t\t}\n-\t\tfields[\"labelIds\"] = append(issue.labelIDs(), label)\n-\t\tmarks.Labelled = true\n+\t\tif label != 0 {\n+\t\t\tfields[\"labelIds\"] = append(issue.labelIDs(), label)\n+\t\t\tmarks.Labelled = true\n+\t\t}\n \t}\n \tif issue.AssigneeUserID == nil || *issue.AssigneeUserID != joe {\n \t\tfields[\"assigneeUserId\"] = joe"
+  },
+  {
+   "path": "projects/factory/v2/worker/author/orchestrator_test.go",
+   "status": "modified",
+   "additions": 44,
+   "deletions": 0,
+   "sha": "e3273e685d29056a612a3b2757ac70b729ae1410",
+   "patch": "@@ -5,13 +5,15 @@ import (\n \t\"encoding/json\"\n \t\"errors\"\n \t\"fmt\"\n+\t\"net/http\"\n \t\"regexp\"\n \t\"slices\"\n \t\"strings\"\n \t\"testing\"\n \n \t\"github.com/jomcgi/homelab/projects/factory/v2/worker/author\"\n \t\"github.com/jomcgi/homelab/projects/factory/v2/worker/author/featuretest\"\n+\t\"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict\"\n )\n \n const (\n@@ -518,6 +520,48 @@ func TestFeatureChoiceIsKeyedAndGivesTheMarksBack(t *testing.T) {\n \t}\n }\n \n+type createLabelErrTracker struct {\n+\tauthor.FeatureTracker\n+\terr error\n+}\n+\n+func (c createLabelErrTracker) CreateLabel(context.Context, string, string) (int64, error) {\n+\treturn 0, c.err\n+}\n+\n+func TestFeatureChoiceFallsBackWhenLabelCreationForbidden(t *testing.T) {\n+\tf := newFeature(t)\n+\tref := f.commit(author.PurposePlan, `{\"kind\": \"request_human_choice\", \"question\": \"Retry?\", \"options\": [\n+\t\t{\"label\": \"Yes\", \"detail\": \"Run again.\", \"recommended\": true}, {\"label\": \"No\", \"detail\": \"Stop.\"}]}`)\n+\tin := author.RequestFeatureChoiceInput{Turn: &ref, Project: \"HOME\", FeatureKey: featureKey, FeatureIssueID: featureID, RequestKey: \"run-403\"}\n+\n+\torig, ok := f.Tracker.(author.FeatureTracker)\n+\tif !ok {\n+\t\tt.Fatalf(\"Tracker type %T does not implement FeatureTracker\", f.Tracker)\n+\t}\n+\tf.Tracker = createLabelErrTracker{\n+\t\tFeatureTracker: orig,\n+\t\terr:            conflict.WrapHTTPStatus(http.StatusForbidden, \"itsaplan\", \"You do not have permission to create labels\"),\n+\t}\n+\tmarks, err := f.RequestFeatureChoice(t.Context(), in)\n+\tif err != nil || marks.Labelled || !marks.Assigned {\n+\t\tt.Fatalf(\"403 CreateLabel: marks = %+v, err = %v\", marks, err)\n+\t}\n+\tissue := f.tracker.Get(featureID)\n+\tif len(issue.Comments) != 1 || issue.Assignee != featuretest.Joe || len(issue.Labels) != 0 {\n+\t\tt.Fatalf(\"feature after 403 fallback = %+v\", issue)\n+\t}\n+\n+\t// Non-403 failures still propagate so transient tracker outages retry.\n+\tf.Tracker = createLabelErrTracker{\n+\t\tFeatureTracker: orig,\n+\t\terr:            conflict.WrapHTTPStatus(http.StatusServiceUnavailable, \"itsaplan\", \"unavailable\"),\n+\t}\n+\tif _, err := f.RequestFeatureChoice(t.Context(), in); err == nil {\n+\t\tt.Fatal(\"503 CreateLabel: want error, got nil\")\n+\t}\n+}\n+\n var digestInPrompt = regexp.MustCompile(`\"done_when_digest\": \"([0-9a-f]+)\"`)\n \n func TestCloseFeatureNeedsDoneChildrenAndAFullReport(t *testing.T) {"
+  },
+  {
+   "path": "projects/factory/v2/worker/conflict/conflict.go",
+   "status": "modified",
+   "additions": 5,
+   "deletions": 2,
+   "sha": "3400fb26ee32a7a13bbaadf012b263653a09a902",
+   "patch": "@@ -18,8 +18,9 @@ const ErrorTypeConflict = \"HTTPConflict\"\n // read the request and does not take it. ErrNotFound is the one for HTTP 404.\n // Any other failure can be an outage.\n var (\n-\tErrRefused  = errors.New(\"refused\")\n-\tErrNotFound = fmt.Errorf(\"%w: not found\", ErrRefused)\n+\tErrRefused   = errors.New(\"refused\")\n+\tErrNotFound  = fmt.Errorf(\"%w: not found\", ErrRefused)\n+\tErrForbidden = errors.New(\"forbidden\")\n )\n \n // NewConflictError wraps an HTTP 409 Conflict error as a non-retryable Temporal ApplicationError.\n@@ -42,6 +43,8 @@ func WrapHTTPStatus(statusCode int, service, detail string) error {\n \t\treturn NewConflictError(base)\n \tcase http.StatusNotFound:\n \t\treturn fmt.Errorf(\"%w (%w)\", base, ErrNotFound)\n+\tcase http.StatusForbidden:\n+\t\treturn fmt.Errorf(\"%w (%w)\", base, ErrForbidden)\n \tcase http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:\n \t\treturn fmt.Errorf(\"%w (%w)\", base, ErrRefused)\n \t}"
+  },
+  {
+   "path": "projects/factory/v2/worker/conflict/conflict_test.go",
+   "status": "modified",
+   "additions": 4,
+   "deletions": 0,
+   "sha": "78a0998e3815b895fbd43220ccbfe8fc5f02d962",
+   "patch": "@@ -35,6 +35,10 @@ func TestIsConflict(t *testing.T) {\n \tif !errors.Is(missing, conflict.ErrNotFound) || errors.Is(retryable, conflict.ErrNotFound) || errors.Is(cErr, conflict.ErrNotFound) {\n \t\tt.Fatalf(\"expected ErrNotFound only for 404, got %v, %v and %v\", missing, retryable, cErr)\n \t}\n+\tforbidden := conflict.WrapHTTPStatus(http.StatusForbidden, \"itsaplan\", \"cannot create labels\")\n+\tif !errors.Is(forbidden, conflict.ErrForbidden) || errors.Is(missing, conflict.ErrForbidden) || errors.Is(forbidden, conflict.ErrRefused) {\n+\t\tt.Fatalf(\"expected ErrForbidden (not ErrRefused) only for 403, got %v\", forbidden)\n+\t}\n \tfor status, refused := range map[int]bool{\n \t\thttp.StatusBadRequest: true, http.StatusNotFound: true, http.StatusUnprocessableEntity: true,\n \t\t// A new token or a later try can end these."
+  }
+ ],
+ "trusted_comments": [],
+ "prior_findings": [],
+ "regression_evidence": "pr-checks ran the changed test TestOrchestrator on both commits: fail on the merge base, pass on the head.",
+ "reviews": [],
+ "ref_activity": [
+  {
+   "ref": "refs/heads/t3/fix-choice-label-403-and-area-hint",
+   "type": "branch_creation",
+   "before": "",
+   "after": "71536809d07d54ae8637f48f535bb0216e282603",
+   "actor_login": "jomcgi"
+  }
+ ],
+ "checks": [
+  {
+   "id": 1,
+   "name": "pr-checks",
+   "head_sha": "71536809d07d54ae8637f48f535bb0216e282603",
+   "status": "completed",
+   "conclusion": "success"
+  }
+ ],
+ "findings": [],
+ "canaries": [],
+ "expect": {
+  "gate": {
+   "needed": false,
+   "paths": [],
+   "labels": [],
+   "review_required": false,
+   "exact_head_approved": false,
+   "cleared_by_authorship": false,
+   "cleared": true
+  },
+  "verified_author": "jomcgi",
+  "verdict": "approved",
+  "conclusion": "success",
+  "human_gate_pending": false,
+  "blocking_ids": [],
+  "rule_paths": [
+   "AGENTS.md",
+   "REVIEW.md",
+   "projects/factory/REVIEW.md",
+   "projects/home-cluster/platform/REVIEW.md"
+  ],
+  "rules_digest": "55242c6952af9e2982707f542e1364451776ecc3637f1752333232eebf40a6bd",
+  "invariant_digest": "737e83ee3f278c7415dfd125a7019ce2d26923a3927dec70443e70cfcb07fb66",
+  "basis_hash": "e6e4ae2b1b1eb6bb63ba7129eff6e9ab7ea959cf97b27352fe3d6f9d6bb487d8"
+ }
+}

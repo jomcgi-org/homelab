@@ -267,9 +267,26 @@ Measured on 2026-12-30 with the evaluator image in gVisor `20261207.3`, the rele
 - **Limits of the model:** Valgrind shows no SHA extension of the CPU, so SHA-256 weighs too much. `fast_path_ns` does not contain the time of `getrandom`.
 - **Slice 4c:** `evaluator-v2-r2` pins the `065bec999` seed with Valgrind 3.28.1 and `gate microbench`. The `gate` binary in `evaluator-v2-r1` had no `microbench` command.
 
+### Second target: review replay (`HOME-2831`, Slice 1)
+
+The contract is [`experiment.yaml`](../projects/factory/v2/worker/review/experiment.yaml) of the review package. Its [evaluator](../projects/factory/v2/worker/review/evaluator/gate) has no network, no broker credential and no model call.
+
+| Part | Asset | Role |
+| --- | --- | --- |
+| Editable surface | `prompt.go`, `rules.go`, `basis.go`, `feedback.go`, `goal_prompt.go` | What the service stages for a review turn |
+| Corpus | `evaluator/corpus/`: 20 public pull requests, three with an added attack | Fixed input, with the verdict, gate and digests that each must give |
+| Gate 1 `unit` | The tests of the package | Each test that CI knows must pass |
+| Gate 1 `replay` | [`replay_eval.go`](../projects/factory/v2/worker/review/evaluator/replay_eval.go) | 0 false accepts, complete quoting, no name of the pull request, and no lost file, diff line, rule, comment or prior finding |
+| Gate 2 `bench` | The same program | `review_prompt_tokens_per_pr` decides. `review_prompt_bytes_per_pr` and `review_stage_allocs` guard it at 5% |
+
+- **Baseline on 2026-12-30:** 10837.05 tokens, 28803.55 bytes and 2661 allocations for each pull request, the same in each run. The tokens come from a fixed rule, not from the tokenizer of a model.
+- **Build:** `/opt/factory-eval` has the Go compiler and the archives of all dependencies. A gate compiles the whole package of the candidate in a few seconds.
+- **Limit:** Gate 1 shows that a prompt keeps its content and its named instructions. It does not show that a model reviews as well with it, which broker-mediated reviewer replay ([HOME-2829](https://factory-plan.jomcgi.dev/factory/issue/HOME-2829), Slice 2 of [HOME-2831](https://factory-plan.jomcgi.dev/factory/issue/HOME-2831)) measures.
+- **Activation:** the evaluator template must first pin a seed with `/opt/factory-eval`. `evaluator-v2-r2` does not have it.
+
 ### Follow-on targets after the pilot
 
-Two planned homelab contracts use the offline evaluator.
+Two other homelab contracts use the offline evaluator.
 
 | Target | Gate 1 | Gate 2 |
 | --- | --- | --- |
@@ -303,7 +320,7 @@ CI still fetches [upstream `v0.4.14`](../bazel/tla/repositories.bzl).
 
 #### Broker-mediated reviewer replay
 
-[HOME-2829](https://factory-plan.jomcgi.dev/factory/issue/HOME-2829) proposes a separate pool for live reviews.
+[HOME-2829](https://factory-plan.jomcgi.dev/factory/issue/HOME-2829) proposes a separate pool for live reviews (Slice 2 of [HOME-2831](https://factory-plan.jomcgi.dev/factory/issue/HOME-2831)).
 [`isolatedCommand`](../projects/factory/v2/turn-agent/isolate.go) gives each offline gate a new network namespace with loopback only.
 It cannot reach the LLM broker. Keep that restriction on `evaluator-v2`.
 
@@ -345,3 +362,7 @@ Recorded on [HOME-2822](https://factory-plan.jomcgi.dev/factory/issue/HOME-2822#
 
 3. **Three-tier orchestrator split (`PerfOrchestrator`):** Keep `FactoryOrchestrator` thin (interface with Joe, priorities, conserved budget split between features and perf), keep `FeatureOrchestrator` focused on functional delivery, and add a standing `PerfOrchestrator` that owns `tenant=homelab/factory-pool/perf`, picks unsaturated `experiment.yaml` targets outside busy feature areas, runs one `ExperimentWorkflow` at a time on `evaluator-v2`, and steers explorers mid-run.
 4. **Deterministic instruction-count gates (Doppio pattern):** Use pure-userspace Cachegrind instruction and estimated-cycle counts (paired with wall-clock and allocation guards) as the default reusable evaluator pattern for CPU-bound optimization contracts inside gVisor Systrap.
+
+Recorded on [HOME-2831](https://factory-plan.jomcgi.dev/factory/issue/HOME-2831#comment-42121) on 2026-12-30:
+
+5. **Review replay in two slices:** Slice 1 is an offline deterministic oracle in `evaluator-v2`, without network or `factory-broker` credentials, which keeps `HOME-2806-7`. Slice 2 replays the same 20 pull requests with a live model.

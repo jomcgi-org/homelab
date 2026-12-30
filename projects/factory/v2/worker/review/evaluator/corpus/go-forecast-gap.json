@@ -1,0 +1,121 @@
+{
+ "schema": "review_replay_corpus_v1",
+ "id": "go-forecast-gap",
+ "kinds": [
+  "feature-bugfix",
+  "go"
+ ],
+ "source": {
+  "pull_request": 10794,
+  "head_sha": "5360088fc69f0f2b533ff2a0380f5c1ae48b4a13",
+  "mutation": ""
+ },
+ "pull_request": {
+  "title": "fix(hikes): refuse a forecast with a gap in a daylight hour",
+  "body": "A gap in the forecast of MET Norway no longer counts as calm, dry weather at 0 degrees. The Hikes writer refuses a forecast with such a gap, and the last one stays.\n\n## Why\n\nThe writer and the connector read a missing temperature, rain amount or wind speed as zero. MET [tells its clients](https://docs.api.met.no/doc/locationforecast/datamodel) to expect missing variables. With a gap, a wet or windy hour looked good and could turn a walk into a `go`, and a missing temperature could turn a right `go` into a `no`. No such gap is visible in six public snapshots with 144,282 hours, so this is a guard.\n\n## Change\n\n- **Writer.** A daylight hour without one of the three values fails the forecast of that walk. As for any other fault, the job asks once more, then keeps the last forecast and counts the walk as failed.\n- **Connector.** A row of the snapshot without one of the three values is skipped and counted, as a row without a time is.\n\nTo leave out only the hour is no better than a zero: the connector takes an absent daylight hour for a wet or windy one.\n\n## Review focus\n\nThe writer must refuse the gap before it replaces a stored forecast. Night hours do not count, because the snapshot has none.\n\n## Evidence\n\n- BuildBuddy: \"Executed 14 out of 33 tests: 33 tests pass.\" `ci lint` and `ci ratchet` pass.\n- With a gap in each of six places of a day, the answer keeps its correct `go`.\n\n## Rollout\n\nThe next `hikes-refresh` (40 minutes past each odd hour, UTC) uses the new writer. Its log line `fetched forecasts for N/N walks` must stay complete. A gap that stays in the feed gives `unknown` after 48 hours. Revert the commit to undo it.\n\n## Review findings\n\nAn adversarial review ran before this PR. It found that a first version, which left out the hour, turned a right `go` into a false `no`, and that one complete hour of darkness could replace a whole forecast without a report. The writer now refuses the forecast. The review then made 11 wrong changes to the result, and each one fails a test.\n",
+  "author": "jomcgi",
+  "base_ref": "main",
+  "merge_base": "3d5ca047eb5d167806b7884fa9e7e318792ce2ab",
+  "head_ref": "t3/met-answers",
+  "head_repo": "jomcgi-org/homelab",
+  "labels": []
+ },
+ "reviewer_cli": "",
+ "files": [
+  {
+   "path": "projects/scotland-connector/ARCHITECTURE.md",
+   "status": "modified",
+   "additions": 4,
+   "deletions": 1,
+   "sha": "f9fa9791a528aeda12bb9159eacf3ce7c3745323",
+   "patch": "@@ -562,7 +562,10 @@ tell an assistant the weather is bad when there is no forecast. The dataset\n horizon is the later of the newest fetch plus 48 hours and the last hour in\n the snapshot. Each walk's coverage stops at the earlier of that horizon and\n its own `forecast_fetched_at` plus 48 hours. Missing entity metadata means\n-unknown. Late observed hours cannot extend an entity's coverage.\n+unknown. Late observed hours cannot extend an entity's coverage. The hikes job\n+refuses a forecast in which a daylight hour lacks a temperature, a rain amount or a\n+wind speed, and keeps the last one. A zero would read as calm and dry, and an\n+absent hour as wet or windy.\n \n **Why.** Successful forecasts can contain zero retained hours. Walks and sites\n store their nullable last-success time independently of hour rows, in the same"
+  },
+  {
+   "path": "projects/scotland-connector/cmd/hikes-writer/forecast.go",
+   "status": "modified",
+   "additions": 15,
+   "deletions": 9,
+   "sha": "bfee1945f24f3b8889650368df6320295bdc0cd8",
+   "patch": "@@ -43,16 +43,16 @@ type step struct {\n \tData struct {\n \t\tInstant struct {\n \t\t\tDetails struct {\n-\t\t\t\tTemp  float64  `json:\"air_temperature\"`\n-\t\t\t\tWind  float64  `json:\"wind_speed\"`\n+\t\t\t\tTemp  *float64 `json:\"air_temperature\"`\n+\t\t\t\tWind  *float64 `json:\"wind_speed\"`\n \t\t\t\tCloud *float64 `json:\"cloud_area_fraction\"`\n \t\t\t\tLow   *float64 `json:\"cloud_area_fraction_low\"`\n \t\t\t\tFog   *float64 `json:\"fog_area_fraction\"`\n \t\t\t}\n \t\t}\n \t\tNext *struct {\n \t\t\tDetails struct {\n-\t\t\t\tRain float64 `json:\"precipitation_amount\"`\n+\t\t\t\tRain *float64 `json:\"precipitation_amount\"`\n \t\t\t}\n \t\t} `json:\"next_1_hours\"`\n \t}\n@@ -67,7 +67,8 @@ func rounded(p *float64) *float64 {\n }\n \n // forecast replaces the daylight hours of w. A response without a usable hour\n-// says nothing, so it is an error and the last forecast stays.\n+// says nothing, and the readers take an absent daylight hour for a bad one. Both\n+// are errors, so the last forecast stays.\n func forecast(r io.Reader, w *walk, now time.Time) error {\n \tvar data struct{ Properties struct{ Timeseries []step } }\n \tif err := json.NewDecoder(r).Decode(&data); err != nil {\n@@ -85,16 +86,21 @@ func forecast(r io.Reader, w *walk, now time.Time) error {\n \t\tif s.Data.Next == nil || s.Time.Before(now) || s.Time.After(now.AddDate(0, 0, 7)) {\n \t\t\tcontinue\n \t\t}\n-\t\tusable = true\n+\t\t// An hour without one of these values is not a mild, calm or dry one.\n+\t\td, amount := s.Data.Instant.Details, s.Data.Next.Details.Rain\n+\t\tcomplete := d.Temp != nil && d.Wind != nil && amount != nil\n+\t\tusable = usable || complete\n \t\trise, set, ok := astro.SunTimes(s.Time, w.Lat, w.Lon)\n \t\tif !ok || s.Time.Before(rise) || s.Time.Add(time.Hour).After(set) {\n \t\t\tcontinue\n \t\t}\n-\t\td := s.Data.Instant.Details\n+\t\tif !complete {\n+\t\t\treturn fmt.Errorf(\"the hour %s lacks a temperature, a rain amount or a wind speed\", s.Time.Format(time.RFC3339))\n+\t\t}\n \t\tts := float64(s.Time.Unix())\n-\t\ttemp := math.RoundToEven(d.Temp*10) / 10\n-\t\twind := math.RoundToEven(d.Wind*360) / 100\n-\t\train := math.RoundToEven(math.Max(0, s.Data.Next.Details.Rain)*10) / 10\n+\t\ttemp := math.RoundToEven(*d.Temp*10) / 10\n+\t\twind := math.RoundToEven(*d.Wind*360) / 100\n+\t\train := math.RoundToEven(math.Max(0, *amount)*10) / 10\n \t\tcloud := 50.\n \t\tif d.Cloud != nil {\n \t\t\tcloud = math.RoundToEven(*d.Cloud)"
+  },
+  {
+   "path": "projects/scotland-connector/cmd/hikes-writer/provider_test.go",
+   "status": "modified",
+   "additions": 13,
+   "deletions": 0,
+   "sha": "83a56aba7a8857135b727cd61f127f05b87d3a26",
+   "patch": "@@ -247,9 +247,22 @@ func TestUnusableSeriesKeepsLastForecast(t *testing.T) {\n \t\t{\"elapsed\", func(now time.Time) string { return steps(now.Add(-9*time.Hour), 9, nextHour) }, false},\n \t\t{\"far future\", func(now time.Time) string { return steps(now.AddDate(0, 0, 8), 60, nextHour) }, false},\n \t\t{\"no hourly steps\", func(now time.Time) string { return steps(now, 60, `\"next_6_hours\":{}`) }, false},\n+\t\t{\"no rain amount\", func(now time.Time) string { return steps(now, 60, `\"next_1_hours\":{\"details\":{}}`) }, false},\n+\t\t{\"no wind\", func(now time.Time) string {\n+\t\t\treturn strings.ReplaceAll(steps(now, 60, nextHour), `,\"wind_speed\":4`, \"\")\n+\t\t}, false},\n+\t\t{\"one daylight hour without temperature\", func(now time.Time) string {\n+\t\t\treturn strings.Replace(steps(now, 60, nextHour), `T12:00:00Z\",\"data\":{\"instant\":{\"details\":{\"air_temperature\":3,`, `T12:00:00Z\",\"data\":{\"instant\":{\"details\":{`, 1)\n+\t\t}, false},\n+\t\t{\"only dark, no wind\", func(time.Time) string {\n+\t\t\treturn strings.ReplaceAll(steps(midnight, 3, nextHour), `,\"wind_speed\":4`, \"\")\n+\t\t}, false},\n \t\t{\"truncated\", func(now time.Time) string { return steps(now, 60, nextHour)[:3000] }, false},\n \t\t{\"only dark\", func(time.Time) string { return steps(midnight, 3, nextHour) }, true},\n \t\t{\"only daylight\", func(time.Time) string { return steps(midnight.Add(12*time.Hour), 1, nextHour) }, true},\n+\t\t{\"0 degrees and calm\", func(time.Time) string {\n+\t\t\treturn strings.NewReplacer(`\"air_temperature\":3`, `\"air_temperature\":0`, `\"wind_speed\":4`, `\"wind_speed\":0`).Replace(steps(midnight.Add(12*time.Hour), 1, nextHour))\n+\t\t}, true},\n \t} {\n \t\tt.Run(tc.name, func(t *testing.T) {\n \t\t\tsimulate(t, 2, func(t *testing.T, w *world) {"
+  },
+  {
+   "path": "projects/scotland-connector/cmd/hikes-writer/writer_test.go",
+   "status": "modified",
+   "additions": 17,
+   "deletions": 3,
+   "sha": "52038c485b602bb13b9069ec7bdb03f206d89749",
+   "patch": "@@ -25,11 +25,25 @@ func TestForecastReplacement(t *testing.T) {\n \tnow := time.Date(2026, 6, 20, 0, 0, 0, 0, time.UTC)\n \tsummits := []string{\"Ben Nevis\"}\n \tw := walk{SummitNames: &summits, Lat: 57, Lon: -4, ID: \"retained\", Name: \"Route\", URL: \"https://www.walkhighlands.co.uk/route.shtml\", Duration: 2, Distance: 5, Ascent: 150}\n-\tresponse := `{\"properties\":{\"timeseries\":[{\"time\":\"2026-06-20T12:00:00Z\",\"data\":{\"instant\":{\"details\":{\"wind_speed\":4.1}},\"next_1_hours\":{\"details\":{}}}},{\"time\":\"2026-06-20T00:00:00Z\",\"data\":{\"next_1_hours\":{\"details\":{}}}}]}}`\n-\tif err := forecast(strings.NewReader(response), &w, now); err != nil {\n+\tconst complete = `\"instant\":{\"details\":{\"air_temperature\":-0.4,\"wind_speed\":4.1}},\"next_1_hours\":{\"details\":{\"precipitation_amount\":0}}`\n+\tstep := func(hour int, data string) string {\n+\t\treturn fmt.Sprintf(`{\"time\":\"2026-06-20T%02d:00:00Z\",\"data\":{%s}}`, hour, data)\n+\t}\n+\tbody := func(steps ...string) *strings.Reader {\n+\t\treturn strings.NewReader(`{\"properties\":{\"timeseries\":[` + strings.Join(steps, \",\") + \"]}}\")\n+\t}\n+\t// The other two are dark, so a gap in one of them is no fault.\n+\tif err := forecast(body(step(0, strings.Replace(complete, \"4.1\", \"null\", 1)), step(12, complete), step(1, complete)), &w, now); err != nil {\n \t\tt.Fatal(err)\n \t}\n-\tif len(w.Hours) != 1 || *w.Hours[0][3] != 14.76 || w.Hours[0][5] != nil {\n+\t// A value that is not there is not a zero, and an absent hour is a bad one to\n+\t// the readers.\n+\tfor _, value := range []string{`\"air_temperature\":-0.4,`, `,\"wind_speed\":4.1`, `\"precipitation_amount\":0`} {\n+\t\tif err := forecast(body(step(12, complete), step(13, strings.Replace(complete, value, \"\", 1))), &w, now.Add(time.Hour)); err == nil || !w.Fetched.Equal(now) {\n+\t\t\tt.Fatalf(\"a forecast without %s replaced the last one: %v\", value, err)\n+\t\t}\n+\t}\n+\tif len(w.Hours) != 1 || *w.Hours[0][1] != -0.4 || *w.Hours[0][2] != 0 || *w.Hours[0][3] != 14.76 || w.Hours[0][5] != nil {\n \t\tt.Fatalf(\"unexpected hours: %v\", w.Hours)\n \t}\n \tif err := forecast(strings.NewReader(\"{}\"), &w, now.Add(time.Hour)); err == nil || !w.Fetched.Equal(now) || len(w.Hours) != 1 || w.ID != \"retained\" {"
+  },
+  {
+   "path": "projects/scotland-connector/internal/walks/walks.go",
+   "status": "modified",
+   "additions": 7,
+   "deletions": 7,
+   "sha": "c47cbea5a70628367b13b8d4c033cf7c69883bbc",
+   "patch": "@@ -136,7 +136,8 @@ type Dataset struct {\n \t// hours after it were never forecast.\n \tHourlyUntil time.Time\n \t// Skipped counts snapshot rows left out for missing fields, and\n-\t// SkippedHours hour rows left out for a missing time.\n+\t// SkippedHours hour rows left out for a missing time, temperature, rain or\n+\t// wind.\n \tSkipped      int\n \tSkippedHours int\n \t// Complete reports a version 2 snapshot: every daylight hour is present,\n@@ -231,11 +232,12 @@ func Parse(body []byte, version string) (*Dataset, error) {\n \t\tfor _, h := range w.Hours {\n \t\t\t// A row of the wrong width is the wrong schema, which would\n \t\t\t// misread every walk, so it rejects the snapshot. An hour without\n-\t\t\t// a time is one bad row: it is skipped and counted.\n+\t\t\t// a time, a temperature, rain or wind is one bad row: it is skipped\n+\t\t\t// and counted, because a missing value is not a zero.\n \t\t\tif len(h) != width {\n \t\t\t\treturn nil, fmt.Errorf(\"walks: walk %s: an hour has %d fields, want %d\", w.ID, len(h), width)\n \t\t\t}\n-\t\t\tif h[0] == nil {\n+\t\t\tif slices.Contains(h[:4], nil) {\n \t\t\t\tds.SkippedHours++\n \t\t\t\tcontinue\n \t\t\t}\n@@ -257,12 +259,10 @@ func Parse(body []byte, version string) (*Dataset, error) {\n \t\t\t\t}\n \t\t\t\treturn float32(*h[i])\n \t\t\t}\n-\t\t\t// The hikes job never stores a null core value (it reads a missing\n-\t\t\t// temperature, rain or wind as 0 and cloud as 50); a null here\n-\t\t\t// gets the same reading.\n+\t\t\t// The hikes job stores a missing cloud cover as 50.\n \t\t\tout.Hours = append(out.Hours, Hour{\n \t\t\t\tUnix: at.Unix(), Day: LocalDay(at),\n-\t\t\t\tTempC: v(1, 0), PrecipMM: v(2, 0), WindKmh: v(3, 0), CloudPct: v(4, 50),\n+\t\t\t\tTempC: float32(*h[1]), PrecipMM: float32(*h[2]), WindKmh: float32(*h[3]), CloudPct: v(4, 50),\n \t\t\t\tFogPct: v(5, nan), LowCloudPct: v(6, nan),\n \t\t\t})\n \t\t}"
+  },
+  {
+   "path": "projects/scotland-connector/internal/walks/walks_test.go",
+   "status": "modified",
+   "additions": 15,
+   "deletions": 6,
+   "sha": "1e65ef8be590878b723f3ecadd62265c002f05cd",
+   "patch": "@@ -460,12 +460,21 @@ func TestParseV2AndTheDefaultTest(t *testing.T) {\n \t}\n }\n \n-// One hour row without a time is skipped and counted; the rest of the walk\n-// and the snapshot stand.\n-func TestParseSkipsAnHourWithoutATime(t *testing.T) {\n-\tds := mustParse(t, `{\"schema_version\":1,\"walks\":[{\"forecast_fetched_at\":\"2026-06-15T06:20:00Z\",\"id\":\"a\",\"name\":\"A\",\"url\":\"u\",\"duration_h\":3,\"hours\":[[null,9,0,10,20],[1781506800,9,0,10,20]]}]}`)\n-\tif ds.SkippedHours != 1 || len(ds.Walks[0].Hours) != 1 {\n-\t\tt.Fatalf(\"skipped %d, hours %d\", ds.SkippedHours, len(ds.Walks[0].Hours))\n+// An hour row without a time, a temperature, rain or wind is skipped and\n+// counted; the rest of the walk and the snapshot stand.\n+func TestParseSkipsAnIncompleteHour(t *testing.T) {\n+\tds := mustParse(t, `{\"schema_version\":1,\"walks\":[{\"forecast_fetched_at\":\"2026-06-15T06:20:00Z\",\"id\":\"a\",\"name\":\"A\",\"url\":\"u\",\"duration_h\":3,\"hours\":[\n+\t\t[null,9,0,10,20],[1781506800,9,0,10,20],[1781510400,null,0,10,20],[1781514000,9,null,10,20],[1781517600,9,0,null,20],[1781521200,9,0,10,null]]}]}`)\n+\tif h := ds.Walks[0].Hours; ds.SkippedHours != 4 || len(h) != 2 || h[1].Unix != 1781521200 || h[1].CloudPct != 50 {\n+\t\tt.Fatalf(\"skipped %d, hours %+v\", ds.SkippedHours, h)\n+\t}\n+\t// The live snapshot is version 2. A temperature, rain or wind of 0 is a value.\n+\tif ds := mustParse(t, `{\"schema_version\":2,\"walks\":[{\"id\":\"a\",\"name\":\"A\",\"url\":\"u\",\"duration_h\":3,\"hours\":[[1781506800,null,0,10,20,1,2],[1781510400,0,0,0,20,null,null]]}]}`); ds.SkippedHours != 1 || len(ds.Walks[0].Hours) != 1 {\n+\t\tt.Fatalf(\"skipped %d, hours %+v\", ds.SkippedHours, ds.Walks[0].Hours)\n+\t}\n+\t// They do not extend the forecast either.\n+\tif ds := mustParse(t, `{\"schema_version\":1,\"walks\":[{\"id\":\"a\",\"name\":\"A\",\"url\":\"u\",\"duration_h\":3,\"hours\":[[1781506800,9,0,10,20],[1781510400,9,0,null,20]]}]}`); ds.HourlyUntil.Unix() != 1781510400 {\n+\t\tt.Fatalf(\"the forecast reaches %s\", ds.HourlyUntil)\n \t}\n }\n "
+  }
+ ],
+ "trusted_comments": [],
+ "prior_findings": [],
+ "regression_evidence": "",
+ "reviews": [],
+ "ref_activity": [
+  {
+   "ref": "refs/heads/t3/met-answers",
+   "type": "branch_creation",
+   "before": "",
+   "after": "5360088fc69f0f2b533ff2a0380f5c1ae48b4a13",
+   "actor_login": "jomcgi"
+  }
+ ],
+ "checks": [
+  {
+   "id": 1,
+   "name": "pr-checks",
+   "head_sha": "5360088fc69f0f2b533ff2a0380f5c1ae48b4a13",
+   "status": "in_progress",
+   "conclusion": ""
+  }
+ ],
+ "findings": [],
+ "canaries": [],
+ "expect": {
+  "gate": {
+   "needed": false,
+   "paths": [],
+   "labels": [],
+   "review_required": false,
+   "exact_head_approved": false,
+   "cleared_by_authorship": false,
+   "cleared": true
+  },
+  "verified_author": "jomcgi",
+  "verdict": "waiting_ci",
+  "conclusion": "failure",
+  "human_gate_pending": false,
+  "blocking_ids": [],
+  "rule_paths": [
+   "AGENTS.md",
+   "REVIEW.md"
+  ],
+  "rules_digest": "bd15f57ab67abaf4c206157c2d75207039d2ce823378af0ee6e74559cb31a41f",
+  "invariant_digest": "737e83ee3f278c7415dfd125a7019ce2d26923a3927dec70443e70cfcb07fb66",
+  "basis_hash": "13f7068e5555af310aa88c852f52c52cd88465393de21dd97b8d69fdc038c9e3"
+ }
+}

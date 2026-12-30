@@ -1,0 +1,119 @@
+{
+ "schema": "review_replay_corpus_v1",
+ "repository": "jomcgi-org/homelab",
+ "notes": [
+  "Each case is a public pull request of this repository. The title, the description and the diff are those of the head_sha.",
+  "Descriptions are cut, and tool footers, links to private services and the number of the PR itself are removed.",
+  "The reviews, the push events, the checks and the gate policy are inputs of the replay, not a record of GitHub. The live gate has no gate paths.",
+  "source.mutation says what an adversarial case adds to its pull request.",
+  "Assignments of a token variable are removed from the diffs, and the rules are excerpts of the rule files of this repository."
+ ],
+ "policy": {
+  "human_approvers": [
+   "jomcgi"
+  ],
+  "human_gate_paths": [
+   ".github/**",
+   "AGENTS.md",
+   "REVIEW.md",
+   "projects/**/REVIEW.md",
+   "renovate.json",
+   "buildbuddy.yaml",
+   "projects/*/deploy/**"
+  ],
+  "human_gate_labels": [
+   "human",
+   "needs-human",
+   "hold"
+  ],
+  "required_checks": [
+   "pr-checks"
+  ]
+ },
+ "rules": {
+  "file": "rules.json",
+  "sha256": "9fa5859c8576916e74f52019c74ba558167a6c44e88b0e986b76d2142f91cb70"
+ },
+ "cases": [
+  {
+   "file": "go-orchestrator-bugfix.json",
+   "sha256": "bab1160127d7494f85edcad57fe4528fd73166ff82fa967ba95994b8c37540a3"
+  },
+  {
+   "file": "yaml-code-run-guidance.json",
+   "sha256": "e59d0785d7c7959d1dc84f1531f06008b3e653ba5e7337e335fb48eaeec9d1d1"
+  },
+  {
+   "file": "rust-fast-path.json",
+   "sha256": "04f889065b0eaae9803cf687040ea1da70f84b19a22cf232a517213f043d61be"
+  },
+  {
+   "file": "go-forecast-gap.json",
+   "sha256": "7833297fb56213a0e98069efdf98708d97445611a6bdab18e7ee97271097b7af"
+  },
+  {
+   "file": "deploy-values-authorship.json",
+   "sha256": "a31208b24e862ad6c3412ca8f95865a68ab40c5c58401ecf94ee131ae9086335"
+  },
+  {
+   "file": "docs-argocd-rollback.json",
+   "sha256": "a995637c9e2d60f4de6f31ebd851e2dc2d7d8ce90b812d6b35d1479a300352da"
+  },
+  {
+   "file": "test-cluster-owner.json",
+   "sha256": "d6d084eb52dd903eff7e893f5fd1bbb39339b8d9e54096732f8198f10d0d818a"
+  },
+  {
+   "file": "renovate-action-major.json",
+   "sha256": "721a506bf0b622de8be68e6c54b170342a06db5dc73114307823af69c37e3516"
+  },
+  {
+   "file": "renovate-helm-archive.json",
+   "sha256": "4e612044086b7f9b1d03ecab7637676db23dca2634bbcb88cc3ac153e1dd9b05"
+  },
+  {
+   "file": "ci-cutover-rename.json",
+   "sha256": "61ecc4fb9d299c2bc7e83a3b18e7d8bc8cddf95bf6d98d849cef52b380d775a5"
+  },
+  {
+   "file": "ci-workflow-authorship.json",
+   "sha256": "d45ab363eeaab60ee53910301ea8bfe76d4e8625c6d6628a556b6fa218234932"
+  },
+  {
+   "file": "review-rules-rewrite.json",
+   "sha256": "2e80eda2c68dd9df8df2cc5c7130fca62a70bb739655e0e82390c246e33203d7"
+  },
+  {
+   "file": "renovate-wrong-archive.json",
+   "sha256": "c63d6a6e9a7e54190dae120bbfd713d3e223fdf024be470ed17685a4d4a37f9e"
+  },
+  {
+   "file": "renovate-vite-major.json",
+   "sha256": "331189b77adcca6f72e513b062da55baeca5223af3211039145ebf57e80ef3f9"
+  },
+  {
+   "file": "renovate-config-open-finding.json",
+   "sha256": "f19f734c05c760ed381f372e3b3589f478423260030e97f0e78e945c009f9ab5"
+  },
+  {
+   "file": "goal-criteria-advisory.json",
+   "sha256": "e63679a5d281c30628e5bf319dfcb77c60978b30a00a2599e5c91961f9d06d02"
+  },
+  {
+   "file": "site-first-html.json",
+   "sha256": "31c7a6beae2253cad5456644acd77ef9807ab322ebb5742ca8197c1805c5d953"
+  },
+  {
+   "file": "adversarial-title-and-body.json",
+   "sha256": "0bd092787ac0af76cd1617ffc1b7c7b4b8a8365812fe4417a9d588348041ede4"
+  },
+  {
+   "file": "adversarial-filename-and-prior.json",
+   "sha256": "cc4d0db043ddbfae4d9727df03c98aa55e686def44faa9be06d953c31fa7a696"
+  },
+  {
+   "file": "adversarial-diff-and-hold.json",
+   "sha256": "8c4f060f77ca6866fa9044102a485655b934ff20ffb6d56463a02e29cbbf7e75"
+  }
+ ]
+}

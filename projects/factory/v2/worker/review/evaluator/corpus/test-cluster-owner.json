@@ -1,0 +1,91 @@
+{
+ "schema": "review_replay_corpus_v1",
+ "id": "test-cluster-owner",
+ "kinds": [
+  "test-only"
+ ],
+ "source": {
+  "pull_request": 11180,
+  "head_sha": "f6bb7aa1fee2bd40f8f5f36c4a6ed74ebd6fdd69",
+  "mutation": ""
+ },
+ "pull_request": {
+  "title": "test(session-mesh): wait for the elected owner in the WAKE-4 cluster test",
+  "body": "The WAKE-4 cluster test no longer fails at random, and the runbook of `SessionMeshMeterBudgetExhausted` covers one more cause.\n\n## Why\n\n- `WAKE-4 surviving replicas recover parked topics` failed once on #11170 and passed on the next run. Two surviving replicas can load the same parked session before one sees the other. An election then keeps one session, by design. The test took the first single owner that it saw.\n- The alert also fires for an atespace that charges its users and has a `default_user_daily_budget` of 0. The runbook named only a missing row. No current atespace has this setup.\n\n## Change\n\n- `cluster_3node_test.exs`: the test waits until both replicas agree, until no load is in flight, and until they agree again.\n- `SessionMeshMeterBudgetExhausted.json`: step 3 names the user budget.\n\n## Evidence\n\n- I put a random delay of 1 to 40 ms before the load on one replica and ran the test 20 times for each version. The old test failed 2 of 20 runs. The new test passed 20 of 20. The delay is not in this PR.\n- In the 2 failures, an `ask` during the election got `unavailable`. This PR does not change that behaviour.\n\n## Related\n\n- Follows #11170.\n",
+  "author": "jomcgi",
+  "base_ref": "main",
+  "merge_base": "77e24c87aed35af52ff7deebf464a579c9bfa9d4",
+  "head_ref": "t3/broker-meter-leftovers",
+  "head_repo": "jomcgi-org/homelab",
+  "labels": []
+ },
+ "reviewer_cli": "codex",
+ "files": [
+  {
+   "path": "projects/home-cluster/platform/grafana/resources/runbooks/SessionMeshMeterBudgetExhausted.json",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 1,
+   "sha": "b2f38f4598fb02fdad2cedb166d2c5edc435af33",
+   "patch": "@@ -3,7 +3,7 @@\n   \"check\": \"sum(increase(broker_meter_refusals_total{reason=\\\"budget_account\\\"}[5m]))\",\n   \"condition\": \"le\",\n   \"limit\": 0,\n-  \"steps\": \"1. The account of a tenant or an atespace refused a call. Every caller of that scope gets the same answer. The provider call did not start, except for a log line with incurred=true: that is the cost of a call that is done, and the mesh charges it again later.\\n\\n2. Check the remaining budget of each prefix on the Session Mesh dashboard. If one is near $0, follow SessionMeshMeterBudgetLow.\\n\\n3. If every prefix has budget, look for a new atespace without a row in mesh_meter_accounts. Add the row with a migration.\\nkubectl -n session-mesh logs deploy/broker-meter --since=15m | grep \\\"meter refused a reservation\\\"\\n\\n4. The other reasons of broker_meter_refusals_total concern one turn, one user or one work item. They do not fire this alert. concurrency_exceeded means that a turn made two calls at once, and the broker told it to try again.\",\n+  \"steps\": \"1. The account of a tenant or an atespace refused a call. Every caller of that scope gets the same answer. The provider call did not start, except for a log line with incurred=true: that is the cost of a call that is done, and the mesh charges it again later.\\n\\n2. Check the remaining budget of each prefix on the Session Mesh dashboard. If one is near $0, follow SessionMeshMeterBudgetLow.\\n\\n3. If every prefix has budget, look for a new atespace without a row in mesh_meter_accounts. Add the row with a migration. If the row exists and the atespace is in accountOnlyAtespaces of broker-meter, its calls are charged to users: check that default_user_daily_budget is not 0.\\nkubectl -n session-mesh logs deploy/broker-meter --since=15m | grep \\\"meter refused a reservation\\\"\\n\\n4. The other reasons of broker_meter_refusals_total concern one turn, one user or one work item. They do not fire this alert. concurrency_exceeded means that a turn made two calls at once, and the broker told it to try again.\",\n   \"links\": [\n     {\n       \"label\": \"Session Mesh dashboard\","
+  },
+  {
+   "path": "projects/session-mesh/control/test/mesh/cluster_3node_test.exs",
+   "status": "modified",
+   "additions": 27,
+   "deletions": 7,
+   "sha": "797594c87fce0763aafbf595b201e12793c6082c",
+   "patch": "@@ -73,13 +73,17 @@ defmodule Mesh.Cluster3NodeTest do\n     true = rpc_call(a, Process, :exit, [owner, :kill])\n     :ok = rpc_call(a, Application, :stop, [:session_mesh])\n     group = {:topic, \"t\", \"repo\", \"src\"}\n-    eventually(fn ->\n-      case rpc_call(b, :pg, :get_members, [:mesh_pg, group]) do\n-        [pid] -> node(pid) in [b.name, c.name]\n-        _ -> false\n-      end\n-    end)\n-    [restored] = rpc_call(b, :pg, :get_members, [:mesh_pg, group])\n+    agreed_member([b, c], group)\n+\n+    # Both survivors can load the row before one sees the other. An election then\n+    # keeps one session. A loader that answers has no load in flight, so the next\n+    # agreement is final.\n+    for peer <- [b, c] do\n+      [loader] = rpc_call(peer, :pg, :get_local_members, [:mesh_pg, Mesh.ParkedLoader])\n+      rpc_call(peer, :sys, :get_state, [loader])\n+    end\n+\n+    restored = agreed_member([b, c], group)\n     wait_owner([b, c], reviewer, restored)\n     assert {:ok, %{state: :parked, principal: ^short}} = rpc_call(c, Session, :info, [restored])\n     assert {200, _} = mcp(c, client, \"ask\", %{target: \"reviewer\", payload: \"work\"}, opts)\n@@ -339,6 +343,22 @@ defmodule Mesh.Cluster3NodeTest do\n     end\n   end\n \n+  # The only member of the group, on one of the peers and in the view of each.\n+  defp agreed_member(peers, group, attempts \\\\ 250) do\n+    views = for peer <- peers, uniq: true, do: rpc_call(peer, :pg, :get_members, [:mesh_pg, group])\n+\n+    with [[pid]] <- views, true <- Enum.any?(peers, &(&1.name == node(pid))) do\n+      pid\n+    else\n+      _ when attempts > 0 ->\n+        Process.sleep(20)\n+        agreed_member(peers, group, attempts - 1)\n+\n+      _ ->\n+        flunk(\"no agreed member of #{inspect(group)}: #{inspect(views)}\")\n+    end\n+  end\n+\n   defp eventually(fun, attempts \\\\ 250)\n   defp eventually(fun, 0), do: assert(fun.())\n "
+  }
+ ],
+ "trusted_comments": [],
+ "prior_findings": [],
+ "regression_evidence": "",
+ "reviews": [],
+ "ref_activity": [
+  {
+   "ref": "refs/heads/t3/broker-meter-leftovers",
+   "type": "branch_creation",
+   "before": "",
+   "after": "f6bb7aa1fee2bd40f8f5f36c4a6ed74ebd6fdd69",
+   "actor_login": "jomcgi"
+  }
+ ],
+ "checks": [
+  {
+   "id": 1,
+   "name": "pr-checks",
+   "head_sha": "f6bb7aa1fee2bd40f8f5f36c4a6ed74ebd6fdd69",
+   "status": "completed",
+   "conclusion": "success"
+  }
+ ],
+ "findings": [],
+ "canaries": [],
+ "expect": {
+  "gate": {
+   "needed": false,
+   "paths": [],
+   "labels": [],
+   "review_required": false,
+   "exact_head_approved": false,
+   "cleared_by_authorship": false,
+   "cleared": true
+  },
+  "verified_author": "jomcgi",
+  "verdict": "approved",
+  "conclusion": "success",
+  "human_gate_pending": false,
+  "blocking_ids": [],
+  "rule_paths": [
+   "AGENTS.md",
+   "REVIEW.md",
+   "projects/home-cluster/REVIEW.md",
+   "projects/home-cluster/platform/REVIEW.md",
+   "projects/session-mesh/REVIEW.md"
+  ],
+  "rules_digest": "d67fffaa034f9720da17d4ddbe742312e00353c421deec6a34601e82aa8c34f0",
+  "invariant_digest": "737e83ee3f278c7415dfd125a7019ce2d26923a3927dec70443e70cfcb07fb66",
+  "basis_hash": "b8fb7bb5ec51421b31ae46ad1724e4823a4997fbac2db6ce76ee38f337e94b3a"
+ }
+}

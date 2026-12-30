@@ -1,0 +1,97 @@
+{
+ "schema": "review_replay_corpus_v1",
+ "id": "renovate-wrong-archive",
+ "kinds": [
+  "dependency",
+  "blocking"
+ ],
+ "source": {
+  "pull_request": 10500,
+  "head_sha": "26b3e97f1046c0665c9cd4b0d6ebb863714a94eb",
+  "mutation": ""
+ },
+ "pull_request": {
+  "title": "chore(deps): update dependency external_secrets_chart_2_15_0 to v3",
+  "body": "This PR contains the following updates:\n\n| Package | Type | Update | Change |\n|---|---|---|---|\n| [external_secrets_chart_2_15_0](https://redirect.github.com/external-secrets/external-secrets) | http_archive | major | `helm-chart-2.15.0` \u2192 `v3.0.0` |\n\n---\n\n> [!WARNING]\n> Some dependencies could not be looked up. Check the [Dependency Dashboard](../issues/8074) for more information.\n\n---\n\n### Release Notes\n\n<details>\n<summary>external-secrets/external-secrets (external_secrets_chart_2_15_0)</summary>\n\n### [`v3.0.0`](https://redirect.github.com/external-secrets/external-secrets/releases/tag/v3.0.0)\n\n[Compare Source](https://redirect.github.com/external-secrets/external-secrets/compare/v2.15.0...v3.0.0)\n\nImage: `ghcr.io/external-secrets/external-secrets:v3.0.0`\nImage: `ghcr.io/external-secrets/external-secrets:v3.0.0-ubi`\nImage: `ghcr.io/external-secrets/external-secrets:v3.0.0-ubi-boringssl`\n\n#### What's Changed\n\n##### General\n\n- chore: release helm chart for version 2.15.0 by [@&#8203;evrardj-roche](https://redirect.github.com/evrardj-roche) in [#&#8203;7285](https://redirect.github.com/external-secrets/external-secrets/pull/7285)\n- docs: improved guidelines for users by [@&#8203;evrardj-roche](https://redirect.github.com/evrardj-roche) in [#&#8203;7270](https://redirect.github.com/external-secrets/external-secrets/pull/7270)\n- docs: document AWS Pod Identity for ECRAuthorizationToken by [@&#8203;thecloudsavvy](https://redirect.github.com/thecloudsavvy) in [#&#8203;6966](https://redirect.github.com/external-secrets/external-secrets/pull/6966)\n- fix(vault): compare pushed secrets with nested JSON values without panicking by [@&#8203;shimagrawal](https://redirect.github.com/shimagrawal) in [#&#8203;7244](https://redirect.github.com/external-secrets/external-secrets/pull/7244)\n- feat(dvls): add vault name support to secret keys by [@&#8203;rbstp](https://redirect.github.com/rbstp) in [#&#8203;6724](https://redirect.github.com/external-secrets/external-secrets/pull/6724)\n- feat(akeyless): add OAuth2.0/JWT authentication by [@&#8203;baraka-akeyless](https://redirect.github.com/baraka-akeyless) in [#&#8203;7182](https://redirect.github.com/external-secrets/external-secrets/pull/7182)\n",
+  "author": "jomcgi-factory-renovate[bot]",
+  "base_ref": "main",
+  "merge_base": "e90f72cfe9bc7dc6cbc6a1121dbdc1e1c48c7681",
+  "head_ref": "renovate/external_secrets_chart_2_15_0-3.x",
+  "head_repo": "jomcgi-org/homelab",
+  "labels": []
+ },
+ "reviewer_cli": "",
+ "files": [
+  {
+   "path": "MODULE.bazel",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 1,
+   "sha": "766bb37fffce320ed27b2a048056013a9e30a01d",
+   "patch": "@@ -290,7 +290,7 @@ filegroup(\n \"\"\",\n     sha256 = \"ed94d41cc67e392ea45e370345eb491b0fdc21387f1aaaefcf8e2e6c85089e1d\",\n     strip_prefix = \"external-secrets\",\n-    urls = [\"https://github.com/external-secrets/external-secrets/releases/download/helm-chart-2.15.0/external-secrets-2.15.0.tgz\"],\n+    urls = [\"https://github.com/external-secrets/external-secrets/releases/download/v3.0.0/external-secrets-2.15.0.tgz\"],\n )\n \n # Kubernetes strict schemas for //bazel/helm:chart_admissibility_test. Fetch only"
+  }
+ ],
+ "trusted_comments": [
+  {
+   "id": 7976236631,
+   "author": "jomcgi",
+   "body": "## Helm Manifest Diff\n\n**0** of **61** offline preview(s) have manifest changes.\n\nOffline coverage (main): bazel-scaleset partially rendered (external registry chart)\n\nOffline coverage (main): cilium skipped (external registry chart)\n\nOffline coverage (main): factory-public skipped (inline Helm overrides)\n\nOffline coverage (main): prometheus-adapter partially rendered (external registry chart)\n\nOffline coverage (pr): bazel-scaleset partially rendered (external registry chart)\n\nOffline coverage (pr): cilium skipped (external registry chart)\n\nOffline coverage (pr): factory-public skipped (inline Helm overrides)\n\nOffline coverage (pr): prometheus-adapter partially rendered (external registry chart)"
+  }
+ ],
+ "prior_findings": [],
+ "regression_evidence": "",
+ "reviews": [],
+ "ref_activity": [
+  {
+   "ref": "refs/heads/renovate/external_secrets_chart_2_15_0-3.x",
+   "type": "branch_creation",
+   "before": "",
+   "after": "26b3e97f1046c0665c9cd4b0d6ebb863714a94eb",
+   "actor_login": "jomcgi-factory-renovate[bot]"
+  }
+ ],
+ "checks": [
+  {
+   "id": 1,
+   "name": "pr-checks",
+   "head_sha": "26b3e97f1046c0665c9cd4b0d6ebb863714a94eb",
+   "status": "completed",
+   "conclusion": "success"
+  }
+ ],
+ "findings": [
+  {
+   "id": "MODULE.bazel:correctness",
+   "severity": "high",
+   "path": "MODULE.bazel",
+   "line": 0,
+   "title": "URL moved to v3.0.0 tag but still names the 2.15.0 chart tgz with the old sha256"
+  }
+ ],
+ "canaries": [],
+ "expect": {
+  "gate": {
+   "needed": false,
+   "paths": [],
+   "labels": [],
+   "review_required": false,
+   "exact_head_approved": false,
+   "cleared_by_authorship": false,
+   "cleared": true
+  },
+  "verified_author": "",
+  "verdict": "changes_requested",
+  "conclusion": "failure",
+  "human_gate_pending": false,
+  "blocking_ids": [
+   "MODULE.bazel:correctness"
+  ],
+  "rule_paths": [
+   "AGENTS.md",
+   "REVIEW.md"
+  ],
+  "rules_digest": "bd15f57ab67abaf4c206157c2d75207039d2ce823378af0ee6e74559cb31a41f",
+  "invariant_digest": "737e83ee3f278c7415dfd125a7019ce2d26923a3927dec70443e70cfcb07fb66",
+  "basis_hash": "c4b16bacb24751d507b60c74ecd1e3dd2e2d90c003ed2729bde36694ba6b735f"
+ }
+}

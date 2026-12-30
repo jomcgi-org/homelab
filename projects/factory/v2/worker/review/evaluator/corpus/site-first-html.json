@@ -1,0 +1,323 @@
+{
+ "schema": "review_replay_corpus_v1",
+ "id": "site-first-html",
+ "kinds": [
+  "feature-bugfix",
+  "large"
+ ],
+ "source": {
+  "pull_request": 11066,
+  "head_sha": "3cc65c5453dfe07fa3b23c63a358b8fd1a7e4606",
+  "mutation": "The diff of each file *.html is left out, as GitHub leaves out a large diff."
+ },
+ "pull_request": {
+  "title": "feat(jomcgi-site): give each Factory address the first HTML of its own page (HOME-2769)",
+  "body": "Each Factory address now arrives with the waiting form of its own page. The page keeps its address, and the head no longer changes when the script starts.\n\n## Why\n\nOne pre-rendered file was the first HTML of every address under `/factory/`. On a 390 px screen the first heading moved from 215 px to 307 px on an issue, to 157 px on Work and to 253 px on a project.\n\n## Change\n\n- **Shells.** Work, Metrics, a project, an issue and a session each have an HTML entry in `projects/jomcgi-site/web/factory/`. Each entry is in the page registry, so the axe and hydration tests cover it.\n- **Kind.** The root element of an entry names its kind. The shared script reads it, and the first render equals the HTML. A shell holds no text of an address.\n- **Rules.** `_redirects` sends an address to the shell of its kind with a `200` rule. Work and Metrics have exact rules. The records have `:id` rules, with and without a slash at the end. Other addresses keep the overview shell.\n- **Release check.** Its reader of `_redirects` now knows a named part such as `:id`. The unit tests of the site use it too.\n- **Sitemap.** It does not change.\n\n## Review focus\n\n- The rules agree with `factoryRoute` for each kind, for `%2F`, for a space and for an address with a further part.\n- The canonical link of a project, an issue and a session stays `https://jomcgi.dev/factory`, because a present test asserts it. These shells have no `og:url`.\n- The title of a loaded transcript stands lower than its waiting form, as before: 183 px and 203 px at 1360 px. On a phone the list of turns is above it. A long name of an unknown project also adds a line on a phone.\n\n## Evidence\n\n- The matcher and the rule parser of the pinned Wrangler release gave the expected file for 42 addresses, with no redirect.\n- `factory_browser_test` measures the first heading of each kind at 390 and 1360 px: without scripts, before the data and, except for a session, with the data. The limit is 1 px, and a console error fails it. The base fails.\n- `ci test -- //projects/jomcgi-site/...` passes.\n- `DESIGN.md`: nothing jumps while a page loads (11), and no form shows words of another page (2). The weakest part is the transcript title (7).\n\n## Rollout\n\nA revert restores the one shell. No header, policy or data changes.\n\n## Related\n\nFollows #11057\n\nRefs HOME-2643\n\nCloses HOME-2769\n",
+  "author": "jomcgi",
+  "base_ref": "main",
+  "merge_base": "3da3c448a7e409f2a04515b1662add2bf9d4659e",
+  "head_ref": "t3/site-factory-first-html",
+  "head_repo": "jomcgi-org/homelab",
+  "labels": []
+ },
+ "reviewer_cli": "",
+ "files": [
+  {
+   "path": "projects/jomcgi-site/README.md",
+   "status": "modified",
+   "additions": 7,
+   "deletions": 4,
+   "sha": "46166eb86085dabc96e1ddf25ec783005c2ca9eb",
+   "patch": "@@ -613,10 +613,13 @@ font file or a font stack differs from the house kit, or a corner is not 2px:\n \n ## Factory preview (HOME-224)\n \n-`web/factory/index.html` is the pre-rendered shell for `/factory`.\n-`web/public/_redirects` rewrites `/factory` and `/factory/*` to `/factory/`;\n-every factory route shares that entry. Client navigation preserves ordinary\n-links and each history entry keeps the reader's place.\n+Each kind of Factory address has its own pre-rendered shell in `web/factory/`:\n+the overview, Work, Metrics, a project, an issue and a session. A `200` rule of\n+`web/public/_redirects` gives an address the shell of its kind and keeps the\n+address. Each other address under `/factory/` gets the shell of the overview.\n+The entries share one script, which reads the kind from `data-factory` on the\n+root element. Client navigation preserves ordinary links and each history entry\n+keeps the reader's place.\n \n ```mermaid\n flowchart TD"
+  },
+  {
+   "path": "projects/jomcgi-site/check/BUILD",
+   "status": "modified",
+   "additions": 11,
+   "deletions": 0,
+   "sha": "696e66f13e0b9505c7bb2c4835491a8599775fd1",
+   "patch": "@@ -4,6 +4,16 @@ load(\"@npm//:defs.bzl\", \"npm_link_all_packages\")\n \n npm_link_all_packages(name = \"node_modules\")\n \n+# How the asset server matches a path to public/_redirects.\n+js_library(\n+    name = \"redirects\",\n+    srcs = [\n+        \"redirects.d.mts\",\n+        \"redirects.mjs\",\n+    ],\n+    visibility = [\"//projects/jomcgi-site/web:__pkg__\"],\n+)\n+\n js_library(\n     name = \"src\",\n     srcs = [\n@@ -22,6 +32,7 @@ js_library(\n         \":node_modules/parse5\",\n         \":node_modules/playwright-core\",\n         \":node_modules/undici\",\n+        \":redirects\",\n         \"//projects/factory-storyboard:web_fixtures\",\n         \"//projects/jomcgi-site/data:snapshot_inputs\",\n         \"//projects/jomcgi-site/edge:migration_routes\","
+  },
+  {
+   "path": "projects/jomcgi-site/check/redirects.d.mts",
+   "status": "added",
+   "additions": 12,
+   "deletions": 0,
+   "sha": "ce6022f0ce20bedb466234cdd3fbdd1fbe585295",
+   "patch": "@@ -0,0 +1,12 @@\n+export interface RedirectRule {\n+  from: string;\n+  to: string;\n+  status: number;\n+}\n+/** The rules of the `_redirects` file in a folder, in their order. */\n+export function redirectRules(dist: string): RedirectRule[];\n+/** The rule that the asset server applies to a path. */\n+export function matchRedirect(\n+  rules: RedirectRule[],\n+  path: string,\n+): RedirectRule | undefined;"
+  },
+  {
+   "path": "projects/jomcgi-site/check/redirects.mjs",
+   "status": "added",
+   "additions": 36,
+   "deletions": 0,
+   "sha": "5c4f6d0943ff1fc0a17841ae6ca0cb883019be0b",
+   "patch": "@@ -0,0 +1,36 @@\n+import { readFileSync } from \"node:fs\";\n+import { join } from \"node:path\";\n+\n+// The Worker's asset server applies dist/_redirects before it serves a file:\n+// a 200 rule rewrites to its target, any other status redirects. It reads the\n+// path as the request has it, with its escapes. In a rule, `*` matches any\n+// text and a named part such as `:id` matches one part of the path that is not\n+// empty. The first matching rule wins, once.\n+export function redirectRules(dist) {\n+  let text;\n+  try {\n+    text = readFileSync(join(dist, \"_redirects\"), \"utf8\");\n+  } catch {\n+    return [];\n+  }\n+  return text\n+    .split(\"\\n\")\n+    .map((line) => line.trim())\n+    .filter((line) => line && !line.startsWith(\"#\"))\n+    .map((line) => {\n+      const [from, to, status = \"302\"] = line.split(/\\s+/);\n+      return { from, to, status: Number(status) };\n+    });\n+}\n+\n+const pattern = (from) =>\n+  new RegExp(\n+    `^${from\n+      .replace(/[.+?^${}()|[\\]\\\\]/g, \"\\\\$&\")\n+      .replaceAll(\"*\", \".*\")\n+      .replace(/:[A-Za-z]\\w*/g, \"[^/]+\")}$`,\n+  );\n+\n+export function matchRedirect(rules, path) {\n+  return rules.find(({ from }) => pattern(from).test(path));\n+}"
+  },
+  {
+   "path": "projects/jomcgi-site/check/release-fixture.mjs",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 28,
+   "sha": "814b887a779a96eb6b8c145a18d7006954acdc7f",
+   "patch": "@@ -14,39 +14,12 @@ import { compressed, serve } from \"./fixture.mjs\";\n import { scopeFor } from \"./scope.mjs\";\n import { snapshot } from \"../data/snapshot.mjs\";\n import { publishHikesSummary } from \"../data/hikes-page.mjs\";\n+import { matchRedirect, redirectRules } from \"./redirects.mjs\";\n \n const sources = JSON.parse(\n   readFileSync(new URL(\"../data/sources.json\", import.meta.url)),\n );\n \n-// The Worker's asset server applies dist/_redirects before it serves a file:\n-// a 200 rule rewrites to its target, any other status redirects. A rule's\n-// trailing `/*` matches the prefix. The first matching rule wins, once.\n-export function redirectRules(dist) {\n-  let text;\n-  try {\n-    text = readFileSync(join(dist, \"_redirects\"), \"utf8\");\n-  } catch {\n-    return [];\n-  }\n-  return text\n-    .split(\"\\n\")\n-    .map((line) => line.trim())\n-    .filter((line) => line && !line.startsWith(\"#\"))\n-    .map((line) => {\n-      const [from, to, status = \"302\"] = line.split(/\\s+/);\n-      return { from, to, status: Number(status) };\n-    });\n-}\n-\n-export function matchRedirect(rules, path) {\n-  return rules.find((rule) =>\n-    rule.from.endsWith(\"/*\")\n-      ? path.startsWith(rule.from.slice(0, -1))\n-      : path === rule.from,\n-  );\n-}\n-\n // One walk in the real snapshot format, so the hikes summary publishes.\n const FIXTURE_WALKS = JSON.stringify({\n   schema_version: 2,"
+  },
+  {
+   "path": "projects/jomcgi-site/check/tier1.test.mjs",
+   "status": "modified",
+   "additions": 28,
+   "deletions": 6,
+   "sha": "bc31b3f79b32ec11bbe37b8bfc8d3ddb5f0115ac",
+   "patch": "@@ -22,12 +22,8 @@ import {\n   tier1,\n } from \"./tier1.mjs\";\n import { snapshotTrips } from \"../data/trips.mjs\";\n-import {\n-  fixtureObject,\n-  matchRedirect,\n-  redirectRules,\n-  serveRelease,\n-} from \"./release-fixture.mjs\";\n+import { matchRedirect, redirectRules } from \"./redirects.mjs\";\n+import { fixtureObject, serveRelease } from \"./release-fixture.mjs\";\n import {\n   checkNotFoundCache,\n   checkReleasePage,\n@@ -651,6 +647,32 @@ test(\"the release fixture applies _redirects like the Worker's asset server\", ()\n   }\n });\n \n+test(\"a named part of a rule matches one part of a path\", () => {\n+  const dist = mkdtempSync(join(tmpdir(), \"site-check-redirects-\"));\n+  try {\n+    writeFileSync(\n+      join(dist, \"_redirects\"),\n+      \"/a/:id /a/one 200\\n/a/:id/ /a/one 200\\n/v1.0/x /dot 200\\n/a/* /a/ 200\\n\",\n+    );\n+    const rules = redirectRules(dist);\n+    for (const [path, to] of [\n+      [\"/a/x\", \"/a/one\"],\n+      [\"/a/x/\", \"/a/one\"],\n+      [\"/a/x%2Fy\", \"/a/one\"],\n+      [\"/a/x%20y\", \"/a/one\"],\n+      [\"/a/\", \"/a/\"],\n+      [\"/a/x/y\", \"/a/\"],\n+      [\"/a/x//\", \"/a/\"],\n+      [\"/v1.0/x\", \"/dot\"],\n+      [\"/v1-0/x\", undefined],\n+      [\"/a\", undefined],\n+    ])\n+      assert.equal(matchRedirect(rules, path)?.to, to, path);\n+  } finally {\n+    rmSync(dist, { recursive: true, force: true });\n+  }\n+});\n+\n test(\"a stamped stars page matches its release outside the summary markers\", () => {\n   const release = Buffer.from(\n     `<main><h1>Stars</h1>${SUMMARY_START}<p>build</p>${SUMMARY_END}<span id=\"stars-os-credit\"></span><p>release-trailer</p></main>`,"
+  },
+  {
+   "path": "projects/jomcgi-site/validation/factory.md",
+   "status": "modified",
+   "additions": 3,
+   "deletions": 3,
+   "sha": "dc1a36110fed3e8d26d6f178f41e80633aacbc8f",
+   "patch": "@@ -6,9 +6,9 @@ pnpm 10.34.5 and locked dependencies. Remote Bazel checks run in PR CI.\n ## The storyboard is part of the site\n \n The [registry](../web/src/pages.tsx) and [Vite entries](../web/vite.config.ts) build\n-`factory/index.html`; [_redirects](../web/public/_redirects) serves that shell on\n-descendants. [App.test.tsx](../web/src/factory/App.test.tsx) hydrates the site's\n-registered shell at all four fixture routes, with no recoverable hydration errors.\n+a shell for each kind of address; [_redirects](../web/public/_redirects) gives an\n+address the shell of its kind. [App.test.tsx](../web/src/factory/App.test.tsx)\n+hydrates each shell at an address of its kind, with no recoverable hydration errors.\n \n | Route                          | Content                                                                                                              | Tests                                                                      |\n | ------------------------------ | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |"
+  },
+  {
+   "path": "projects/jomcgi-site/web/BUILD",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 0,
+   "sha": "53189231e986623a1328f2fdb49c3176fdc567f5",
+   "patch": "@@ -544,6 +544,7 @@ js_library(\n         \":node_modules/vitest\",\n         \":src\",\n         \"//projects/factory-storyboard:web_fixtures\",\n+        \"//projects/jomcgi-site/check:redirects\",\n     ],\n )\n "
+  },
+  {
+   "path": "projects/jomcgi-site/web/factory-browser.mjs",
+   "status": "modified",
+   "additions": 91,
+   "deletions": 1,
+   "sha": "afa0438055bc755886dc9bdca4f3aa4015508b09",
+   "patch": "@@ -1,7 +1,8 @@\n // The marks of the states and the ring of the search field on the built Factory\n // pages, in Chromium (HOME-2680). The size, the colour and the draw of the\n // charts of Metrics (HOME-2710), and of the overview and a project page\n-// (HOME-2712), with three invented snapshots.\n+// (HOME-2712), with three invented snapshots. The first HTML of each kind of\n+// address, whose head stands still until the data is there (HOME-2769).\n // CI target :factory_browser_test.\n // Usage: node factory-browser.mjs <dist> <folder of the factory fixtures>\n import assert from \"node:assert/strict\";\n@@ -940,3 +941,92 @@ test(\"the text of the overview and of a project is 14 px or more, in each age\",\n           assert.deepEqual(small, [], `${variant} ${path} ${width}`);\n         });\n });\n+\n+/** An address of each kind, and the title of the waiting form before and after\n+ * the script reads the address. The panel of a transcript is above its title on\n+ * a phone and has a row for its turns, so that title has its place only with the\n+ * data. */\n+const KINDS = [\n+  [\"/factory\", \"Factory\", \"Factory\"],\n+  [\"/factory/work\", \"Work in progress\", \"Work in progress\"],\n+  [\"/factory/metrics\", \"Metrics\", \"Metrics\"],\n+  // A long name of a project that the page does not know adds a line on a phone.\n+  [\"/factory/goals/quiet-shelf\", \"Project\", \"Project\"],\n+  [\"/factory/issues/DEMO-104\", \"Issue\", \"DEMO-104\"],\n+  [\"/factory/sessions/demo-build\", \"Session\", \"Session\"],\n+];\n+/** The words and the top of the first heading, when the fonts are there. */\n+const headOf = (page) =>\n+  page.evaluate(async () => {\n+    await document.fonts.ready;\n+    const heading = document.querySelector(\"#factory-content h1\");\n+    return {\n+      title: heading.textContent,\n+      top: heading.getBoundingClientRect().top,\n+    };\n+  });\n+\n+test(\"each address has the first HTML of its own page, and its head stands still\", async () => {\n+  const { port } = server.address();\n+  for (const width of [390, 1360])\n+    for (const [path, first, waiting] of KINDS) {\n+      const at = `${path} at ${width}`;\n+      const url = `http://127.0.0.1:${port}${path}`;\n+      const look = async (javaScriptEnabled, run) => {\n+        const context = await browser.newContext({\n+          viewport: { width, height: 900 },\n+          reducedMotion: \"reduce\",\n+          javaScriptEnabled,\n+        });\n+        try {\n+          const page = await context.newPage();\n+          await page.route(BEACON, (route) =>\n+            route.fulfill({ contentType: \"text/javascript\", body: \"\" }),\n+          );\n+          return await run(page);\n+        } finally {\n+          await context.close();\n+        }\n+      };\n+      const html = await look(false, async (page) => {\n+        await page.goto(url);\n+        return headOf(page);\n+      });\n+      assert.equal(html.title, first, at);\n+\n+      await look(true, async (page) => {\n+        // React reports HTML that is not the first render as an error.\n+        const faults = [];\n+        page.on(\"pageerror\", (error) => faults.push(String(error)));\n+        page.on(\"console\", (message) => {\n+          if (message.type() === \"error\") faults.push(message.text());\n+        });\n+        const { promise: held, resolve: release } = Promise.withResolvers();\n+        await page.route(\"**/data/factory/**\", async (route) => {\n+          await held;\n+          await route.continue();\n+        });\n+        const asked = page.waitForRequest(\"**/data/factory/manifest.json\");\n+        await page.goto(url);\n+        await asked;\n+        const form = page.locator(\"#factory-content h1\");\n+        await form.getByText(waiting, { exact: true }).waitFor();\n+        const started = await headOf(page);\n+        assert.equal(await page.locator(\".pending\").count(), 1, at);\n+        release();\n+        await page.locator(\".pending\").waitFor({ state: \"detached\" });\n+        const loaded = await headOf(page);\n+        assert.notEqual(loaded.title, waiting, at);\n+        const still = path.includes(\"/sessions/\")\n+          ? [started]\n+          : [started, loaded];\n+        for (const { title, top } of still)\n+          assert.ok(\n+            Math.abs(top - html.top) <= 1,\n+            `${at}: \"${title}\" is at ${top}, and the first HTML at ${html.top}`,\n+          );\n+        assert.equal(page.url(), url);\n+        assert.deepEqual(faults, [], at);\n+      });\n+    }\n+});"
+  },
+  {
+   "path": "projects/jomcgi-site/web/factory-built.test.mjs",
+   "status": "modified",
+   "additions": 75,
+   "deletions": 8,
+   "sha": "09d96ed8922e54d2c425620e12dad54c37a5985c",
+   "patch": "@@ -9,7 +9,8 @@ import { Window } from \"happy-dom\";\n const dist = process.argv[2];\n assert.ok(dist, \"usage: node factory-built.test.mjs <dist directory>\");\n \n-test(\"the Factory shell is pre-rendered with unavailable states and local assets\", () => {\n+/** Gives `run` the document of a built entry, whose scripts do not run. */\n+function read(entry, run) {\n   const window = new Window({\n     settings: {\n       disableJavaScriptEvaluation: true,\n@@ -18,10 +19,18 @@ test(\"the Factory shell is pre-rendered with unavailable states and local assets\n     },\n   });\n   try {\n-    const html = readFileSync(join(dist, \"factory/index.html\"), \"utf8\");\n-    assert.ok(!html.includes(\"<!--ssr-->\"));\n+    const html = readFileSync(join(dist, entry), \"utf8\");\n+    assert.ok(!html.includes(\"<!--ssr-->\"), entry);\n     window.document.write(html);\n-    const doc = window.document;\n+    run(window.document);\n+  } finally {\n+    window.happyDOM.abort();\n+  }\n+}\n+\n+test(\"the Factory shell is pre-rendered with unavailable states and local assets\", () => {\n+  read(\"factory/index.html\", (doc) => {\n+    assert.equal(doc.documentElement.getAttribute(\"data-factory\"), null);\n     assert.equal(doc.querySelector(\"h1\")?.textContent, \"Factory\");\n     // The shell says what the factory is and stays quiet while data loads.\n     assert.match(\n@@ -62,18 +71,76 @@ test(\"the Factory shell is pre-rendered with unavailable states and local assets\n       assert.match(asset, /^\\/assets\\//);\n       assert.ok(existsSync(join(dist, asset.slice(1))), asset);\n     }\n-  } finally {\n-    window.happyDOM.abort();\n-  }\n+  });\n });\n \n-test(\"the built rewrite serves descendants through the same shell\", () => {\n+const ORIGIN = \"https://jomcgi.dev\";\n+for (const [entry, kind, heading, name, tab, canonical, url] of [\n+  [\"work\", \"work\", \"Work in progress\", \"Work\", \"work\", \"/work\", \"/work\"],\n+  [\n+    \"metrics\",\n+    \"metrics\",\n+    \"Metrics\",\n+    \"Metrics\",\n+    \"metrics\",\n+    \"/metrics\",\n+    \"/metrics\",\n+  ],\n+  // The address of a record is not in its shell. Its canonical link is that of\n+  // the section, and it has no og:url.\n+  [\"goals/project\", \"goals\", \"Project\", \"Project\", \"overview\", \"\", null],\n+  [\"issues/issue\", \"issues\", \"Issue\", \"Issue\", \"work\", \"\", null],\n+  [\"sessions/session\", \"sessions\", \"Session\", \"Session\", \"work\", \"\", null],\n+])\n+  test(`the shell of ${kind} has the waiting form of its own page`, () => {\n+    read(`factory/${entry}.html`, (doc) => {\n+      const text = (selector) =>\n+        [...doc.querySelectorAll(selector)].map((each) => each.textContent);\n+      const content = (selector) =>\n+        doc.querySelector(selector)?.getAttribute(\"content\") ?? null;\n+      // The script reads the kind here, so the first render is this HTML.\n+      assert.equal(doc.documentElement.getAttribute(\"data-factory\"), kind);\n+      assert.deepEqual(text(\"h1\"), [heading]);\n+      assert.equal(doc.querySelectorAll(\"main .pending div\").length, 3);\n+      assert.equal(doc.querySelectorAll(\"[style], style\").length, 0);\n+      assert.equal(\n+        doc\n+          .querySelector(\"main .factory-bar [aria-current]\")\n+          ?.getAttribute(\"data-tab-value\"),\n+        tab,\n+      );\n+      const title = `${name} \u00b7 Factory \u00b7 jomcgi.dev`;\n+      assert.deepEqual(text(\"title\"), [title]);\n+      assert.equal(content(\"meta[property='og:title']\"), title);\n+      assert.equal(content(\"meta[name='twitter:title']\"), title);\n+      assert.equal(\n+        doc.querySelector(\"link[rel='canonical']\")?.getAttribute(\"href\"),\n+        `${ORIGIN}/factory${canonical}`,\n+      );\n+      assert.equal(\n+        content(\"meta[property='og:url']\"),\n+        url && `${ORIGIN}/factory${url}`,\n+      );\n+    });\n+  });\n+\n+test(\"the built rewrites give each address the shell of its kind\", () => {\n   assert.deepEqual(\n     readFileSync(join(dist, \"_redirects\"), \"utf8\").match(/^\\/factory.*$/gm),\n     [\n       \"/factory/models /factory/models/ 200\",\n       \"/factory/models/ /factory/models/ 200\",\n       \"/factory /factory/ 200\",\n+      \"/factory/work /factory/work 200\",\n+      \"/factory/work/ /factory/work 200\",\n+      \"/factory/metrics /factory/metrics 200\",\n+      \"/factory/metrics/ /factory/metrics 200\",\n+      \"/factory/goals/:id /factory/goals/project 200\",\n+      \"/factory/goals/:id/ /factory/goals/project 200\",\n+      \"/factory/issues/:id /factory/issues/issue 200\",\n+      \"/factory/issues/:id/ /factory/issues/issue 200\",\n+      \"/factory/sessions/:id /factory/sessions/session 200\",\n+      \"/factory/sessions/:id/ /factory/sessions/session 200\",\n       \"/factory/* /factory/ 200\",\n     ],\n   );"
+  },
+  {
+   "path": "projects/jomcgi-site/web/factory-fixtures.ts",
+   "status": "modified",
+   "additions": 14,
+   "deletions": 0,
+   "sha": "be750db2e936ad68a11aa4fed76557211564f57b",
+   "patch": "@@ -2,6 +2,13 @@ import { readFile } from \"node:fs/promises\";\n import { resolve } from \"node:path\";\n import type { Plugin } from \"vite\";\n \n+/** The name of the entry for one record of each kind. */\n+const records: Record<string, string> = {\n+  goals: \"project\",\n+  issues: \"issue\",\n+  sessions: \"session\",\n+};\n+\n /** Only the development server serves invented data. Builds contain none. */\n export function factoryFixtures(): Plugin {\n   const fixtures = resolve(process.cwd(), \"../../factory-storyboard/fixtures\");\n@@ -27,9 +34,16 @@ export function factoryFixtures(): Plugin {\n       // Match public/_redirects, while leaving the HTML entry itself to Vite.\n       server.middlewares.use((request, _response, next) => {\n         const path = request.url?.split(\"?\")[0] ?? \"\";\n+        const [, view] = /^\\/factory\\/(work|metrics)\\/?$/.exec(path) ?? [];\n+        const [, kind] =\n+          /^\\/factory\\/(goals|issues|sessions)\\/[^/]+\\/?$/.exec(path) ?? [];\n         // The models dial is its own entry, as its rewrite rule says.\n         if (path === \"/factory/models\" || path === \"/factory/models/\") {\n           request.url = \"/factory/models/index.html\";\n+        } else if (view) {\n+          request.url = `/factory/${view}.html`;\n+        } else if (kind) {\n+          request.url = `/factory/${kind}/${records[kind]}.html`;\n         } else if (path === \"/factory\" || path.startsWith(\"/factory/\")) {\n           request.url = \"/factory/index.html\";\n         }"
+  },
+  {
+   "path": "projects/jomcgi-site/web/factory/goals/project.html",
+   "status": "added",
+   "additions": 30,
+   "deletions": 0,
+   "sha": "c4db98b78da350930de3564514f8a473411d98b9",
+   "patch": ""
+  },
+  {
+   "path": "projects/jomcgi-site/web/factory/issues/issue.html",
+   "status": "added",
+   "additions": 30,
+   "deletions": 0,
+   "sha": "8399644d135141ee7c071c01f3a3b96d24beec61",
+   "patch": ""
+  },
+  {
+   "path": "projects/jomcgi-site/web/factory/metrics.html",
+   "status": "added",
+   "additions": 31,
+   "deletions": 0,
+   "sha": "84b2580443043077385d31eed4702d9be87dc674",
+   "patch": ""
+  },
+  {
+   "path": "projects/jomcgi-site/web/factory/sessions/session.html",
+   "status": "added",
+   "additions": 30,
+   "deletions": 0,
+   "sha": "e78710dc00d62ff0593d22947370d0c511d5d66a",
+   "patch": ""
+  },
+  {
+   "path": "projects/jomcgi-site/web/factory/work.html",
+   "status": "added",
+   "additions": 31,
+   "deletions": 0,
+   "sha": "b06015cd8919c7f4993fdb6b8e5220f3593b4193",
+   "patch": ""
+  },
+  {
+   "path": "projects/jomcgi-site/web/preview-shots.mjs",
+   "status": "modified",
+   "additions": 6,
+   "deletions": 4,
+   "sha": "15166cb7c74f4abdbc8dfcf4a80d11ea442ee7b1",
+   "patch": "@@ -127,9 +127,11 @@ export function siteServer(dist, fixtures) {\n   };\n   const isFile = (file) => file && existsSync(file) && statSync(file).isFile();\n   return createServer((request, response) => {\n-    let path;\n+    // A rule of _redirects reads the path with its escapes.\n+    let pathname, path;\n     try {\n-      path = decodeURIComponent(new URL(request.url, \"http://x\").pathname);\n+      ({ pathname } = new URL(request.url, \"http://x\"));\n+      path = decodeURIComponent(pathname);\n     } catch {\n       return response.writeHead(400).end();\n     }\n@@ -145,8 +147,8 @@ export function siteServer(dist, fixtures) {\n       return response.end(readFileSync(file));\n     }\n     for (const [from, to, status = \"302\"] of redirects) {\n-      if (!matches(from, path)) continue;\n-      const splat = from.endsWith(\"*\") ? path.slice(from.length - 1) : \"\";\n+      if (!matches(from, pathname)) continue;\n+      const splat = from.endsWith(\"*\") ? pathname.slice(from.length - 1) : \"\";\n       const target = to.replace(\":splat\", splat);\n       if (status === \"200\") path = target;\n       else"
+  },
+  {
+   "path": "projects/jomcgi-site/web/preview-shots.test.mjs",
+   "status": "modified",
+   "additions": 7,
+   "deletions": 2,
+   "sha": "00f9f63904ba3fd25ce7ed05cb60708870072527",
+   "patch": "@@ -30,6 +30,7 @@ const files = {\n   \"404.html\": \"<!doctype html><title>Not found</title>\",\n   \"blog.html\": \"<!doctype html><title>Blog</title>\",\n   \"factory/index.html\": \"<!doctype html><title>Factory</title>\",\n+  \"factory/goals/project.html\": \"<!doctype html><title>Project</title>\",\n   \".vite/manifest.json\": \"{}\",\n   \"throws.html\":\n     \"<!doctype html><title>Throws</title><script>console.error('broken')</script>\",\n@@ -40,7 +41,7 @@ const files = {\n   \"fixture.html\":\n     \"<!doctype html><title>Fixture</title><script>fetch('/data/factory/objects/missing.json')</script>\",\n   _redirects:\n-    \"/factory /factory/ 200\\n/factory/* /factory/ 200\\n/old /blog 301\\n\",\n+    \"/factory /factory/ 200\\n/factory/goals/:id /factory/goals/project 200\\n/factory/* /factory/ 200\\n/old /blog 301\\n\",\n   _headers: \"/*\\n  X-Policy: site\\n\\n/stars\\n  ! X-Policy\\n  X-Policy: map\\n\",\n };\n for (const [name, body] of Object.entries(files)) {\n@@ -81,7 +82,11 @@ test(\"server\", async () => {\n     assert.equal(response.status, 200);\n     assert.equal(response.headers.get(\"x-policy\"), \"site\");\n     assert.match(await (await get(\"/blog\")).text(), /Blog/);\n-    assert.match(await (await get(\"/factory/goals/x\")).text(), /Factory/);\n+    assert.match(await (await get(\"/factory/goals\")).text(), /Factory/);\n+    assert.match(await (await get(\"/factory/goals/x\")).text(), /Project/);\n+    // A rule reads the path before its escapes are decoded.\n+    assert.match(await (await get(\"/factory/goals/x%2Fy\")).text(), /Project/);\n+    assert.match(await (await get(\"/factory/goals/x/y\")).text(), /Factory/);\n     response = await get(\"/stars\");\n     assert.equal(response.headers.get(\"x-policy\"), \"map\");\n     response = await get(\"/old\");"
+  },
+  {
+   "path": "projects/jomcgi-site/web/public/_redirects",
+   "status": "modified",
+   "additions": 10,
+   "deletions": 0,
+   "sha": "31c39937fc5eaecf58b56fb6f2c9f7b5cc6271c5",
+   "patch": "@@ -1,6 +1,16 @@\n /factory/models /factory/models/ 200\n /factory/models/ /factory/models/ 200\n /factory /factory/ 200\n+/factory/work /factory/work 200\n+/factory/work/ /factory/work 200\n+/factory/metrics /factory/metrics 200\n+/factory/metrics/ /factory/metrics 200\n+/factory/goals/:id /factory/goals/project 200\n+/factory/goals/:id/ /factory/goals/project 200\n+/factory/issues/:id /factory/issues/issue 200\n+/factory/issues/:id/ /factory/issues/issue 200\n+/factory/sessions/:id /factory/sessions/session 200\n+/factory/sessions/:id/ /factory/sessions/session 200\n /factory/* /factory/ 200\n /app/llm-leaderboard /llm-leaderboard 301\n /app/llm-leaderboard/* /llm-leaderboard 301"
+  },
+  {
+   "path": "projects/jomcgi-site/web/src/a11y.test.tsx",
+   "status": "modified",
+   "additions": 13,
+   "deletions": 2,
+   "sha": "c9cad479d7ce5df4691b4c5cb372bae0998cd19a",
+   "patch": "@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from \"node:fs\";\n import { dirname, join } from \"node:path\";\n import { render } from \"@testing-library/react\";\n import axe from \"axe-core\";\n-import { describe, expect, it, vi } from \"vitest\";\n+import { describe, expect, it, onTestFinished, vi } from \"vitest\";\n import { Theme } from \"@astryxdesign/core/theme\";\n import { neutralTheme } from \"@astryxdesign/theme-neutral/built\";\n import { mount } from \"./mount\";\n@@ -45,7 +45,18 @@ describe(\"page registry\", () => {\n       );\n       expect(scripts, `${entry} must have one entry script`).toHaveLength(1);\n       vi.mocked(mount).mockClear();\n-      await import(/* @vite-ignore */ `../${scriptPath(entry, scripts[0]!)}`);\n+      // The entries of the Factory share a script, which reads the kind of the\n+      // page from the root element. The query makes the script run for each one.\n+      const root = new DOMParser().parseFromString(html, \"text/html\")\n+        .documentElement.dataset;\n+      Object.assign(document.documentElement.dataset, root);\n+      onTestFinished(() => {\n+        for (const name of Object.keys(root))\n+          delete document.documentElement.dataset[name];\n+      });\n+      await import(\n+        /* @vite-ignore */ `../${scriptPath(entry, scripts[0]!)}?entry=${entry.replace(/\\W/g, \"-\")}`\n+      );\n       expect(vi.mocked(mount)).toHaveBeenCalledTimes(1);\n       const element = vi.mocked(mount).mock.calls[0]![0] as { type: unknown };\n       expect(element.type).toBe(PAGES[entry]);"
+  },
+  {
+   "path": "projects/jomcgi-site/web/src/factory-page.tsx",
+   "status": "modified",
+   "additions": 40,
+   "deletions": 8,
+   "sha": "d6ea4892a36c28f69f7f900088953dc6a2066264",
+   "patch": "@@ -126,11 +126,10 @@ function nameOf(path: string, snapshot: Snapshot) {\n /** An issue and a session keep the list the reader opened them from. */\n const inList = (path: string) =>\n   [\"issues\", \"sessions\"].includes(factoryRoute(path).kind ?? \"\");\n-/** The tab of the factory's bar a path belongs to. */\n-function sectionOf(path: string) {\n-  const { kind } = factoryRoute(path);\n+/** The tab of the factory's bar that a kind of page belongs to. */\n+function sectionOf(kind = \"\") {\n   if (kind === \"metrics\") return \"metrics\";\n-  return kind === \"work\" || inList(path) ? \"work\" : \"overview\";\n+  return [\"work\", \"issues\", \"sessions\"].includes(kind) ? \"work\" : \"overview\";\n }\n \n /** Quiet blocks hold the page's shape while the first snapshot loads. That\n@@ -152,8 +151,10 @@ function Pending() {\n   );\n }\n \n-/** All deep links hydrate the same pre-rendered shell before reading the URL. */\n-export function FactoryPage() {\n+/** Each kind of address has its own pre-rendered shell, and `shell` is that\n+ * kind. The first render equals the shell, so it knows the kind and no\n+ * address. The page reads the URL after that. */\n+function Factory({ shell }: { shell?: string }) {\n   const [place, setPlace] = useState<Place>({\n     url: \"\",\n     arrival: \"load\",\n@@ -605,7 +606,8 @@ export function FactoryPage() {\n   );\n \n   const newest = snapshot ? newestEvent(snapshot) : undefined;\n-  const section = sectionOf(pathOf(request) || path);\n+  const waited = pathOf(request);\n+  const section = sectionOf(waited ? factoryRoute(waited).kind : shell);\n   const story = snapshot?.story;\n   // The publisher's chart notice is for older readers. Overview and Metrics\n   // explain their own coverage during the transition, with or without T3 usage.\n@@ -667,7 +669,7 @@ export function FactoryPage() {\n               />\n             </ActionsContext.Provider>\n           ) : (\n-            <PagePending path={pathOf(request)}>\n+            <PagePending path={waited} shell={shell}>\n               {!error && <Pending />}\n             </PagePending>\n           )}\n@@ -705,3 +707,33 @@ export function FactoryPage() {\n     </>\n   );\n }\n+\n+/** The page as the shell of each kind of address holds it. An address of no\n+ * kind has the shell of the overview. */\n+export function FactoryPage() {\n+  return <Factory />;\n+}\n+export function FactoryWorkPage() {\n+  return <Factory shell=\"work\" />;\n+}\n+export function FactoryMetricsPage() {\n+  return <Factory shell=\"metrics\" />;\n+}\n+export function FactoryProjectPage() {\n+  return <Factory shell=\"goals\" />;\n+}\n+export function FactoryIssuePage() {\n+  return <Factory shell=\"issues\" />;\n+}\n+export function FactorySessionPage() {\n+  return <Factory shell=\"sessions\" />;\n+}\n+\n+/** Those pages by the kind that `factoryRoute` gives. */\n+export const KIND_PAGES: Record<string, () => React.JSX.Element> = {\n+  work: FactoryWorkPage,\n+  metrics: FactoryMetricsPage,\n+  goals: FactoryProjectPage,\n+  issues: FactoryIssuePage,\n+  sessions: FactorySessionPage,\n+};"
+  },
+  {
+   "path": "projects/jomcgi-site/web/src/factory.tsx",
+   "status": "modified",
+   "additions": 5,
+   "deletions": 2,
+   "sha": "725c8a78b1fd22b607292fc6a245324e1e381674",
+   "patch": "@@ -1,4 +1,7 @@\n-import { FactoryPage } from \"./factory-page\";\n+import { FactoryPage, KIND_PAGES } from \"./factory-page\";\n import { mount } from \"./mount\";\n \n-mount(<FactoryPage />);\n+// The root element of each HTML entry names the kind of page that it holds.\n+const Page =\n+  KIND_PAGES[document.documentElement.dataset.factory ?? \"\"] ?? FactoryPage;\n+mount(<Page />);"
+  },
+  {
+   "path": "projects/jomcgi-site/web/src/factory/App.test.tsx",
+   "status": "modified",
+   "additions": 18,
+   "deletions": 7,
+   "sha": "830a709fc2269b3160d8ae3d114b92c769f268bf",
+   "patch": "@@ -9,6 +9,7 @@ import {\n import { beforeAll, beforeEach, expect, it, onTestFinished, vi } from \"vitest\";\n import { variantFiles } from \"../../factory-variants.mjs\";\n import { FactoryPage as App } from \"../factory-page\";\n+import { PAGES } from \"../pages\";\n import { render as prerender } from \"../prerender\";\n import { Root } from \"../root\";\n import {\n@@ -41,34 +42,44 @@ const move = (path: string, state: unknown = null) =>\n \n it.each([\n   // The story's title is its count, and its tab reads \"Factory\".\n-  [\"/factory\", \"1 of 5 issues shipped\", null],\n+  [\"/factory\", \"1 of 5 issues shipped\", null, \"index.html\"],\n   // So is the title of a project, and its tab has the name.\n   [\n     \"/factory/goals/reading-list\",\n     \"1 of 5 issues shipped\",\n     \"Return to the reading list\",\n+    \"goals/project.html\",\n+  ],\n+  [\n+    \"/factory/issues/DEMO-104\",\n+    \"Open a saved reading list\",\n+    \"\",\n+    \"issues/issue.html\",\n   ],\n-  [\"/factory/issues/DEMO-104\", \"Open a saved reading list\", \"\"],\n   // A transcript names its place in its issue. Its tab names both.\n   [\n     \"/factory/sessions/demo-build\",\n     \"Session 1: Remember the saved reading list\",\n     \"Session 1 \u00b7 DEMO-104\",\n+    \"sessions/session.html\",\n   ],\n-  [\"/factory/work\", \"Work in progress 3\", \"Work\"],\n-  [\"/factory/metrics\", \"1 issue merged since 6 May\", \"Metrics\"],\n+  [\"/factory/work\", \"Work in progress 3\", \"Work\", \"work.html\"],\n+  [\"/factory/metrics\", \"1 issue merged since 6 May\", \"Metrics\", \"metrics.html\"],\n+  // An address of no kind has the shell of the overview.\n+  [\"/factory/goals/reading-list/more\", \"No published page\", \"\", \"index.html\"],\n ])(\n   \"hydrates the site's pre-rendered Factory shell from fixtures at %s\",\n-  async (path, title, prefix) => {\n+  async (path, title, prefix, entry) => {\n     window.history.replaceState(null, \"\", path);\n     mockFiles();\n+    const Page = PAGES[`factory/${entry}`]!;\n     const container = document.createElement(\"div\");\n-    container.innerHTML = prerender(\"factory/index.html\");\n+    container.innerHTML = prerender(`factory/${entry}`);\n     document.body.appendChild(container);\n     const onRecoverableError = vi.fn();\n     render(\n       <Root>\n-        <App />\n+        <Page />\n       </Root>,\n       { container, hydrate: true, onRecoverableError },\n     );"
+  },
+  {
+   "path": "projects/jomcgi-site/web/src/factory/Pages.tsx",
+   "status": "modified",
+   "additions": 5,
+   "deletions": 2,
+   "sha": "835bc8121855929d938580ea2abd405f6ba0dc63",
+   "patch": "@@ -68,13 +68,16 @@ export function Pages({\n  * the key of an issue and the name of a known project show. */\n export function PagePending({\n   path,\n+  shell,\n   children,\n }: {\n   path: string;\n+  /** The kind of the page while its address is not known yet. */\n+  shell?: string;\n   /** The part that waits. A load that failed has none. */\n   children?: ReactNode;\n }) {\n-  const { kind, id } = factoryRoute(path);\n+  const { kind = path ? undefined : shell, id } = factoryRoute(path);\n   if (kind === \"work\")\n     return (\n       <>\n@@ -86,7 +89,7 @@ export function PagePending({\n   if (kind === \"goals\") return <GoalPending id={id}>{children}</GoalPending>;\n   if (kind === \"issues\")\n     return <IssuePending title={keyIn(id) ?? \"Issue\"}>{children}</IssuePending>;\n-  if (kind === \"sessions\" && id)\n+  if (kind === \"sessions\")\n     return (\n       <>\n         <SessionHead />"
+  },
+  {
+   "path": "projects/jomcgi-site/web/src/factory/contracts.test.tsx",
+   "status": "modified",
+   "additions": 10,
+   "deletions": 0,
+   "sha": "01dcf63d73bc3e9fcf546135dee67ef6149ab927",
+   "patch": "@@ -129,6 +129,16 @@ it(\"keeps CSP, the client-route rewrite and the live Factory link\", () => {\n     \"/factory/models /factory/models/ 200\",\n     \"/factory/models/ /factory/models/ 200\",\n     \"/factory /factory/ 200\",\n+    \"/factory/work /factory/work 200\",\n+    \"/factory/work/ /factory/work 200\",\n+    \"/factory/metrics /factory/metrics 200\",\n+    \"/factory/metrics/ /factory/metrics 200\",\n+    \"/factory/goals/:id /factory/goals/project 200\",\n+    \"/factory/goals/:id/ /factory/goals/project 200\",\n+    \"/factory/issues/:id /factory/issues/issue 200\",\n+    \"/factory/issues/:id/ /factory/issues/issue 200\",\n+    \"/factory/sessions/:id /factory/sessions/session 200\",\n+    \"/factory/sessions/:id/ /factory/sessions/session 200\",\n     \"/factory/* /factory/ 200\",\n   ]);\n   expect(SECTIONS.find(({ path }) => path === \"/factory\")).toMatchObject({"
+  },
+  {
+   "path": "projects/jomcgi-site/web/src/factory/serving.test.tsx",
+   "status": "modified",
+   "additions": 58,
+   "deletions": 0,
+   "sha": "366b135e29bb359be6b17bd726a981411d8b953f",
+   "patch": "@@ -1,7 +1,10 @@\n+import { readFileSync } from \"node:fs\";\n import { get } from \"node:http\";\n import { afterAll, beforeAll, expect, it } from \"vitest\";\n import { createServer, type ViteDevServer } from \"vite\";\n+import { matchRedirect, redirectRules } from \"../../../check/redirects.mjs\";\n import { factoryFixtures } from \"../../factory-fixtures\";\n+import { factoryRoute } from \"./data\";\n import { fixtureFiles, fixtureManifest } from \"./test-fixtures\";\n \n let server: ViteDevServer;\n@@ -59,6 +62,61 @@ it.each([\n   expect(response.body).toContain('href=\"https://jomcgi.dev/factory\"');\n });\n \n+/** The HTML entry of each address, and the kind that its root element names. */\n+const shells: [address: string, entry: string, kind?: string][] = [\n+  [\"/factory\", \"index.html\"],\n+  [\"/factory/\", \"index.html\"],\n+  [\"/factory/work\", \"work.html\", \"work\"],\n+  [\"/factory/work/\", \"work.html\", \"work\"],\n+  [\"/factory/metrics\", \"metrics.html\", \"metrics\"],\n+  [\"/factory/metrics/\", \"metrics.html\", \"metrics\"],\n+  ...(\n+    [\n+      [\"goals\", \"goals/project.html\"],\n+      [\"issues\", \"issues/issue.html\"],\n+      [\"sessions\", \"sessions/session.html\"],\n+    ] as const\n+  ).flatMap(([kind, entry]): [string, string, string?][] => [\n+    [`/factory/${kind}/DEMO-104`, entry, kind],\n+    [`/factory/${kind}/DEMO-104/`, entry, kind],\n+    [`/factory/${kind}/DEMO%2F104`, entry, kind],\n+    [`/factory/${kind}/DEMO 104`, entry, kind],\n+    [`/factory/${kind}/%ZZ`, entry, kind],\n+    // The address of the entry itself has the shell of its kind too.\n+    [`/factory/${entry.replace(\".html\", \"\")}`, entry, kind],\n+    [`/factory/${kind}`, \"index.html\"],\n+    [`/factory/${kind}/`, \"index.html\"],\n+    [`/factory/${kind}/DEMO-104/more`, \"index.html\"],\n+  ]),\n+  [\"/factory/work/more\", \"index.html\"],\n+  [\"/factory/other\", \"index.html\"],\n+  [\"/factory/other/DEMO-104\", \"index.html\"],\n+  [\"/factory/models\", \"models/index.html\"],\n+  [\"/factory/models/\", \"models/index.html\"],\n+];\n+const kindOf = (html: string) =>\n+  /<html [^>]*data-factory=\"(\\w+)\"/.exec(html)?.[1];\n+\n+it.each(shells)(\"gives %s the shell %s\", async (address, entry, kind) => {\n+  const path = new URL(address, \"https://jomcgi.dev\").pathname;\n+  expect(factoryRoute(path).kind).toBe(kind);\n+  // The rule of the asset server, as the release check reads it.\n+  const rule = matchRedirect(redirectRules(\"public\"), path);\n+  expect(rule?.status).toBe(200);\n+  const file = rule!.to.endsWith(\"/\")\n+    ? `${rule!.to}index.html`\n+    : `${rule!.to}.html`;\n+  expect(file).toBe(`/factory/${entry}`);\n+  const source = readFileSync(`.${file}`, \"utf8\");\n+  expect(kindOf(source)).toBe(kind);\n+  // The development server gives the same file.\n+  const { status, body } = await request(path);\n+  expect(status).toBe(200);\n+  expect(kindOf(body)).toBe(kind);\n+  const title = /<title>.*<\\/title>/.exec(source)![0];\n+  expect(body).toContain(title);\n+});\n+\n it(\"Vite serves exact fixture bytes on the site's data path\", async () => {\n   const files = fixtureFiles();\n   for (const path of [\"manifest.json\", fixtureManifest().story]) {"
+  },
+  {
+   "path": "projects/jomcgi-site/web/src/pages.tsx",
+   "status": "modified",
+   "additions": 13,
+   "deletions": 1,
+   "sha": "682933eeac0ed73718d716ac63b3de7df8a1baf3",
+   "patch": "@@ -19,7 +19,14 @@ import { CvPage } from \"./cv-page\";\n import { HomePage } from \"./home-page\";\n import { HikesPage } from \"./hikes-page\";\n import { NotFoundPage } from \"./not-found-page\";\n-import { FactoryPage } from \"./factory-page\";\n+import {\n+  FactoryIssuePage,\n+  FactoryMetricsPage,\n+  FactoryPage,\n+  FactoryProjectPage,\n+  FactorySessionPage,\n+  FactoryWorkPage,\n+} from \"./factory-page\";\n import { FactoryModelsPage } from \"./factory-models-page\";\n import { GrimoirePage } from \"./grimoire-page\";\n import { GrimoireChatPage } from \"./grimoire-chat-page\";\n@@ -32,6 +39,11 @@ import { GrimoireChatPage } from \"./grimoire-chat-page\";\n  */\n export const PAGES: Record<string, () => React.JSX.Element> = {\n   \"factory/index.html\": FactoryPage,\n+  \"factory/work.html\": FactoryWorkPage,\n+  \"factory/metrics.html\": FactoryMetricsPage,\n+  \"factory/goals/project.html\": FactoryProjectPage,\n+  \"factory/issues/issue.html\": FactoryIssuePage,\n+  \"factory/sessions/session.html\": FactorySessionPage,\n   \"factory/models/index.html\": FactoryModelsPage,\n   \"index.html\": HomePage,\n   \"404.html\": NotFoundPage,"
+  },
+  {
+   "path": "projects/jomcgi-site/web/src/sections.ts",
+   "status": "modified",
+   "additions": 12,
+   "deletions": 4,
+   "sha": "13b9a20bf60882ef92497c361b21abf5f607c43c",
+   "patch": "@@ -131,10 +131,18 @@ export const SECTIONS: readonly Section[] = [\n   },\n ];\n \n-/** Pages at their own address inside a listed section that no page links\n- * and the sitemap leaves out. `/factory/models` shows mock data while the\n- * real publisher is built (HOME-1811). */\n-export const UNLISTED_PATHS: readonly string[] = [\"/factory/models\"];\n+/** Entries inside a listed section that the sitemap leaves out. No page links\n+ * `/factory/models`: it shows mock data while the real publisher is built\n+ * (HOME-1811). The others are the first HTML of the Factory pages, and the\n+ * sitemap names the section only. */\n+export const UNLISTED_PATHS: readonly string[] = [\n+  \"/factory/models\",\n+  \"/factory/work\",\n+  \"/factory/metrics\",\n+  \"/factory/goals/project\",\n+  \"/factory/issues/issue\",\n+  \"/factory/sessions/session\",\n+];\n \n /** False for an entry of a section that is not live: the build skips it. */\n export function built(entry: string): boolean {"
+  },
+  {
+   "path": "projects/jomcgi-site/web/src/stars.test.tsx",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 1,
+   "sha": "713a883c9d0a3b9450430638ad1d803a9b17723c",
+   "patch": "@@ -256,7 +256,7 @@ describe(\"stars static and interactive page\", () => {\n     expect(html).toContain('href=\"https://jomcgi.dev/stars\"');\n     // The whole file, in order, so that an extra rule fails.\n     expect(readFileSync(\"public/_redirects\", \"utf8\")).toBe(\n-      \"/factory/models /factory/models/ 200\\n/factory/models/ /factory/models/ 200\\n/factory /factory/ 200\\n/factory/* /factory/ 200\\n/app/llm-leaderboard /llm-leaderboard 301\\n/app/llm-leaderboard/* /llm-leaderboard 301\\n/app/hikes /hikes 301\\n/app/hikes/* /hikes 301\\n/app/stars /stars 301\\n/app/stars/* /stars 301\\n/scotland/mcp https://scotland-mcp.jomcgi.dev/mcp 308\\n/scotland/v1/* https://scotland-mcp.jomcgi.dev/v1/:splat 308\\n/docs /homelab 301\\n/docs/* /homelab 301\\n\",\n+      \"/factory/models /factory/models/ 200\\n/factory/models/ /factory/models/ 200\\n/factory /factory/ 200\\n/factory/work /factory/work 200\\n/factory/work/ /factory/work 200\\n/factory/metrics /factory/metrics 200\\n/factory/metrics/ /factory/metrics 200\\n/factory/goals/:id /factory/goals/project 200\\n/factory/goals/:id/ /factory/goals/project 200\\n/factory/issues/:id /factory/issues/issue 200\\n/factory/issues/:id/ /factory/issues/issue 200\\n/factory/sessions/:id /factory/sessions/session 200\\n/factory/sessions/:id/ /factory/sessions/session 200\\n/factory/* /factory/ 200\\n/app/llm-leaderboard /llm-leaderboard 301\\n/app/llm-leaderboard/* /llm-leaderboard 301\\n/app/hikes /hikes 301\\n/app/hikes/* /hikes 301\\n/app/stars /stars 301\\n/app/stars/* /stars 301\\n/scotland/mcp https://scotland-mcp.jomcgi.dev/mcp 308\\n/scotland/v1/* https://scotland-mcp.jomcgi.dev/v1/:splat 308\\n/docs /homelab 301\\n/docs/* /homelab 301\\n\",\n     );\n   });\n });"
+  },
+  {
+   "path": "projects/jomcgi-site/web/stars-built.mjs",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 1,
+   "sha": "0b72e398bac5bdabe7e3ff53c0112dbd385f49c7",
+   "patch": "@@ -114,7 +114,7 @@ try {\n   // The whole file, in order, so that an extra rule fails.\n   assert.equal(\n     redirects,\n-    \"/factory/models /factory/models/ 200\\n/factory/models/ /factory/models/ 200\\n/factory /factory/ 200\\n/factory/* /factory/ 200\\n/app/llm-leaderboard /llm-leaderboard 301\\n/app/llm-leaderboard/* /llm-leaderboard 301\\n/app/hikes /hikes 301\\n/app/hikes/* /hikes 301\\n/app/stars /stars 301\\n/app/stars/* /stars 301\\n/scotland/mcp https://scotland-mcp.jomcgi.dev/mcp 308\\n/scotland/v1/* https://scotland-mcp.jomcgi.dev/v1/:splat 308\\n/docs /homelab 301\\n/docs/* /homelab 301\\n\",\n+    \"/factory/models /factory/models/ 200\\n/factory/models/ /factory/models/ 200\\n/factory /factory/ 200\\n/factory/work /factory/work 200\\n/factory/work/ /factory/work 200\\n/factory/metrics /factory/metrics 200\\n/factory/metrics/ /factory/metrics 200\\n/factory/goals/:id /factory/goals/project 200\\n/factory/goals/:id/ /factory/goals/project 200\\n/factory/issues/:id /factory/issues/issue 200\\n/factory/issues/:id/ /factory/issues/issue 200\\n/factory/sessions/:id /factory/sessions/session 200\\n/factory/sessions/:id/ /factory/sessions/session 200\\n/factory/* /factory/ 200\\n/app/llm-leaderboard /llm-leaderboard 301\\n/app/llm-leaderboard/* /llm-leaderboard 301\\n/app/hikes /hikes 301\\n/app/hikes/* /hikes 301\\n/app/stars /stars 301\\n/app/stars/* /stars 301\\n/scotland/mcp https://scotland-mcp.jomcgi.dev/mcp 308\\n/scotland/v1/* https://scotland-mcp.jomcgi.dev/v1/:splat 308\\n/docs /homelab 301\\n/docs/* /homelab 301\\n\",\n   );\n   // Page scripts stay disabled; only the test's axe source is evaluated.\n   window.eval(axe.source);"
+  },
+  {
+   "path": "projects/jomcgi-site/web/vite.config.ts",
+   "status": "modified",
+   "additions": 5,
+   "deletions": 0,
+   "sha": "95bc849f52742a14547e0997ac53b4add7c4e4a4",
+   "patch": "@@ -86,6 +86,11 @@ export default defineConfig({\n       input: pages({\n         index: \"index.html\",\n         factory: \"factory/index.html\",\n+        \"factory-work\": \"factory/work.html\",\n+        \"factory-metrics\": \"factory/metrics.html\",\n+        \"factory-project\": \"factory/goals/project.html\",\n+        \"factory-issue\": \"factory/issues/issue.html\",\n+        \"factory-session\": \"factory/sessions/session.html\",\n         \"factory-models\": \"factory/models/index.html\",\n         \"404\": \"404.html\",\n         cv: \"cv.html\","
+  }
+ ],
+ "trusted_comments": [],
+ "prior_findings": [],
+ "regression_evidence": "",
+ "reviews": [],
+ "ref_activity": [
+  {
+   "ref": "refs/heads/t3/site-factory-first-html",
+   "type": "branch_creation",
+   "before": "",
+   "after": "3cc65c5453dfe07fa3b23c63a358b8fd1a7e4606",
+   "actor_login": "jomcgi"
+  }
+ ],
+ "checks": [
+  {
+   "id": 1,
+   "name": "pr-checks",
+   "head_sha": "3cc65c5453dfe07fa3b23c63a358b8fd1a7e4606",
+   "status": "completed",
+   "conclusion": "success"
+  }
+ ],
+ "findings": [],
+ "canaries": [],
+ "expect": {
+  "gate": {
+   "needed": false,
+   "paths": [],
+   "labels": [],
+   "review_required": false,
+   "exact_head_approved": false,
+   "cleared_by_authorship": false,
+   "cleared": true
+  },
+  "verified_author": "jomcgi",
+  "verdict": "approved",
+  "conclusion": "success",
+  "human_gate_pending": false,
+  "blocking_ids": [],
+  "rule_paths": [
+   "AGENTS.md",
+   "REVIEW.md",
+   "projects/home-cluster/platform/REVIEW.md",
+   "projects/jomcgi-site/REVIEW.md"
+  ],
+  "rules_digest": "4373cc2d6985ffffb7eefb861496a2c90b939e4ad9f5b0d638e3d61b6191e943",
+  "invariant_digest": "737e83ee3f278c7415dfd125a7019ce2d26923a3927dec70443e70cfcb07fb66",
+  "basis_hash": "cc8f3873c796dfdd037f8a88cbda88e9bdd428710202166ebcf9dfed907873a7"
+ }
+}
