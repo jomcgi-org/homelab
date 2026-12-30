@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -58,11 +59,17 @@ type Config struct {
 	AllowedInternalSPIFFEIDs []string
 	AllowedStreamSubjects    []string
 	AllowedStreamSPIFFEIDs   []string
-	OTLPEndpoint             string
-	OTLPClient               *http.Client
-	Metrics                  *Metrics
-	MetricsHandler           http.Handler
-	MaxBlobBytes             int64
+	// CIAttesterSubjects are the ServiceAccounts that can write candidate_ci_v1.
+	// Empty: nobody can. No SPIFFE ID and no internal subject is in this list.
+	CIAttesterSubjects []string
+	// CIReaderSubjects can read candidate_ci_v1, as each internal caller can, and
+	// nothing else.
+	CIReaderSubjects []string
+	OTLPEndpoint     string
+	OTLPClient       *http.Client
+	Metrics          *Metrics
+	MetricsHandler   http.Handler
+	MaxBlobBytes     int64
 	// MCPCallTimeout is the longest wait for one MCP response. Zero means
 	// DefaultMCPCallTimeout.
 	MCPCallTimeout time.Duration
@@ -97,6 +104,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.Mode == ModeIntsec && strings.TrimSpace(cfg.OTLPEndpoint) != "" {
 		return nil, errors.New("otlp relay is forbidden in intsec mode")
+	}
+	if cfg.Mode == ModeIntsec && len(cfg.CIAttesterSubjects)+len(cfg.CIReaderSubjects) > 0 {
+		return nil, errors.New("CI attestations are forbidden in intsec mode")
 	}
 	if cfg.Store == nil {
 		return nil, errors.New("store is required")
@@ -192,6 +202,13 @@ func New(cfg Config) (*Server, error) {
 		s.mux.Handle("GET /internal/v1/review/candidates/{basis_hash}", internal(s.handleGetReviewCandidate))
 		s.mux.Handle("POST /internal/v1/review/shadow-diffs", internal(s.handleRecordReviewShadowDiff))
 		s.mux.Handle("GET /internal/v1/review/shadow-diffs", internal(s.handleListReviewShadowDiffs))
+
+		// candidate_ci_v1 of the trusted CI runner (RFC 5, REV-1).
+		ciReaders := slices.Concat(cfg.AllowedInternalSubjects, cfg.CIReaderSubjects)
+		s.mux.Handle("POST /internal/v1/ci-attestations", s.refuseActors(
+			s.internalAuth.Require(cfg.CIAttesterSubjects, nil, http.HandlerFunc(s.handlePutCIAttestation))))
+		s.mux.Handle("GET /internal/v1/ci-attestations", s.refuseActors(
+			s.internalAuth.Require(ciReaders, cfg.AllowedInternalSPIFFEIDs, http.HandlerFunc(s.handleGetCIAttestation))))
 
 		// Work-item stop_generation fencing and external_write_intent API (HOME-138-1).
 		s.mux.Handle("POST /internal/v1/work-items/{key}/stop", internal(s.handleStopWorkItem))

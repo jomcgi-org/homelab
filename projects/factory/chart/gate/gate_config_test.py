@@ -68,6 +68,8 @@ _REVIEW_APPLY_UNGATED = {
     "itsaplanUrl",
     "metricsAddr",
     "namespace",
+    # It only starts a turn earlier. The verdict still reads requiredChecks.
+    "reviewCandidateCIEnabled",
     "reviewFullCheckout",
     "reviewQuotaPauseEnabled",
     "reviewResidentEnabled",

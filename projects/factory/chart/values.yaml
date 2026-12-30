@@ -413,6 +413,12 @@ v2:
     tokenReviewAudience: factory-artifacts
     otlpEndpoint: ""
     otlpPort: 4318
+    # The ServiceAccount subjects that can write candidate_ci_v1, the record of a
+    # trusted pr-checks pass (RFC 5). Empty: nobody can. An actor never can. Do not
+    # list a subject that runs the code of a PR.
+    ciAttesterSubjects: []
+    # More subjects that can read candidate_ci_v1. Each internal caller can.
+    ciReaderSubjects: []
     ownedPools:
       - poolNamespace: substrate-pilot-systrap
         pool: pilot-systrap
@@ -513,6 +519,10 @@ v2:
     residentEnabled: false
     residentPool: "reviewer-v2-systrap"
     residentTemplate: "reviewer-v2-systrap-claude-r3"
+    # Start a review turn on a candidate_ci_v1 record of the exact head, before
+    # GitHub has pr-checks. A green review check still needs pr-checks on GitHub.
+    # Turn it on only when v2.artifacts.ciAttesterSubjects names the CI attester.
+    candidateCIEnabled: false
     checkName: "factory review"
     atespace: "factory-r-homelab-review"
     actorTemplate: "reviewer-v2-r5"

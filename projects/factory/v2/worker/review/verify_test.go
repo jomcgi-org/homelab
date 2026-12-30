@@ -25,6 +25,9 @@ type fakeArtifactsStore struct {
 	candidates   map[string]*review.CandidateReview
 	stagedInputs map[string][]byte
 	shadowDiffs  []review.ShadowDiffRecord
+	candidateCI  *review.CandidateCI
+	ciKeys       []review.CandidateCIKey
+	ciErr        error
 }
 
 func newFakeArtifactsStore() *fakeArtifactsStore {
@@ -62,6 +65,11 @@ func (f *fakeArtifactsStore) PutBlob(_ context.Context, turnID, name string, dat
 func (f *fakeArtifactsStore) FetchCandidate(_ context.Context, basisHash string) (*review.CandidateReview, bool, error) {
 	c, ok := f.candidates[basisHash]
 	return c, ok, nil
+}
+
+func (f *fakeArtifactsStore) FetchCandidateCI(_ context.Context, key review.CandidateCIKey) (*review.CandidateCI, bool, error) {
+	f.ciKeys = append(f.ciKeys, key)
+	return f.candidateCI, f.candidateCI != nil, f.ciErr
 }
 
 func (f *fakeArtifactsStore) SaveCandidate(_ context.Context, cand review.CandidateReview) error {

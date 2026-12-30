@@ -206,6 +206,7 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $_ := set $workerCfg "reviewResidentEnabled" $rev.residentEnabled }}
 {{- $_ := set $workerCfg "reviewResidentPool" $rev.residentPool }}
 {{- $_ := set $workerCfg "reviewResidentTemplate" $rev.residentTemplate }}
+{{- $_ := set $workerCfg "reviewCandidateCIEnabled" $rev.candidateCIEnabled }}
 {{- $_ := set $workerCfg "reviewCheckName" $rev.checkName }}
 {{- $_ := set $workerCfg "reviewerTemplate" $rev.actorTemplate }}
 {{- $_ := set $workerCfg "reviewerAtespace" $rev.atespace }}

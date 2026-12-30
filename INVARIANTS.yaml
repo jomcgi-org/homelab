@@ -25,6 +25,7 @@ invariants:
 - id: ROOT-5
   statement: PR checks fail on findings in added lines or PR commit messages and report rule labels without matched values. Only listed vendored renders, whose bytes a render test pins to a checksummed upstream archive, skip the line scan. The 1Password admission list file may add vault item paths, the Home Assistant manifest may add private IPv4 addresses, and the gVisor fork SandboxConfig may add S3 bucket URIs; every other rule still applies to all three.
   mechanism:
+  - .github/workflows/pr-checks.yml
   - bazel/tools/ci/pr_content_scan.py
   test: //bazel/tools/ci:pr_content_scan_test
   state: live

@@ -56,6 +56,7 @@ type ArtifactsStore interface {
 	FetchCandidate(ctx context.Context, basisHash string) (*CandidateReview, bool, error)
 	SaveCandidate(ctx context.Context, cand CandidateReview) error
 	RecordShadowDiff(ctx context.Context, rec ShadowDiffRecord) (string, error)
+	FetchCandidateCI(ctx context.Context, key CandidateCIKey) (*CandidateCI, bool, error)
 }
 
 // ClaudeQuota says until when factory-broker or the provider refuses the Claude

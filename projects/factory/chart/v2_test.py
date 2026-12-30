@@ -381,6 +381,32 @@ def test_v2_artifacts_standard_has_no_otlp_egress_when_endpoint_empty() -> None:
     assert "otel-collector" not in yaml.safe_dump(std_cnp)
 
 
+def test_v2_artifacts_ci_attestations_have_no_caller_by_default() -> None:
+    """RFC 5 REV-1: nobody can write candidate_ci_v1 until values name the attester."""
+
+    def args(docs: list[dict[str, Any]], name: str) -> list[str]:
+        pod = _one(docs, "Deployment", name)["spec"]["template"]["spec"]
+        (container,) = pod["containers"]
+        return [a for a in container["args"] if a.startswith("--ci-")]
+
+    docs = _render("v2.enabled=true")
+    assert args(docs, "factory-artifacts") == []
+    assert args(docs, "factory-artifacts-intsec") == []
+
+    attester = "system:serviceaccount:ate-ci:attester"
+    reader = "system:serviceaccount:ate-ci:reader"
+    docs = _render(
+        "v2.enabled=true",
+        f"v2.artifacts.ciAttesterSubjects={{{attester}}}",
+        f"v2.artifacts.ciReaderSubjects={{{reader}}}",
+    )
+    assert args(docs, "factory-artifacts") == [
+        f"--ci-attester-subjects={attester}",
+        f"--ci-reader-subjects={reader}",
+    ]
+    assert args(docs, "factory-artifacts-intsec") == []
+
+
 def test_v2_artifacts_intsec_schema_rejects_otlp_endpoint() -> None:
     res = subprocess.run(
         [
@@ -1004,6 +1030,12 @@ def test_v2_review_apply_shadow_config_and_egress() -> None:
         "config.yaml"
     ]
     assert yaml.safe_load(off_res_cfg)["reviewResidentEnabled"] is False
+    # RFC 5 slice 3a: off here and in deploy/values.yaml until the attester runs.
+    assert chart_defaults["v2"]["review"]["candidateCIEnabled"] is False
+    assert cfg["reviewCandidateCIEnabled"] is False
+    on = _render("v2.enabled=true", "v2.review.candidateCIEnabled=true")
+    on_cfg = _one(on, "ConfigMap", "review-apply-config")["data"]["config.yaml"]
+    assert yaml.safe_load(on_cfg)["reviewCandidateCIEnabled"] is True
     assert cfg["reviewCheckName"] == "factory review"
     assert cfg["reviewerTemplate"] == "reviewer-v2-claude-r14"
     assert cfg["reviewerAtespace"] == "factory-r-homelab-review"
