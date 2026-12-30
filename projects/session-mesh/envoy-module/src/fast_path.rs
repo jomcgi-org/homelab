@@ -30,6 +30,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{BuildHasher, DefaultHasher, Hasher, RandomState};
 use std::net::SocketAddr;
+use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -369,14 +370,15 @@ fn decide(request: &RequestMeta, snapshot: &Snapshot, now_ms: u64) -> Result<Fas
         None => return Err(FALLBACK),
     }
     let cookie = mesh_cookie(&seen.cookie).map_err(|DuplicateCookie| UNAUTHORIZED)?;
-    let (principal, login) = match seen.bearer[..] {
+    let login;
+    let (principal, session): (&Principal, Option<&Session>) = match seen.bearer[..] {
         [] => {
             let (name, token) = cookie.ok_or(FALLBACK)?;
-            let login = verify_cookie(token, &snapshot.jwks, &config.mesh_issuer, now_ms).ok_or(FALLBACK)?;
+            login = verify_cookie(token, &snapshot.jwks, &config.mesh_issuer, now_ms).ok_or(FALLBACK)?;
             if login.session.embed != (name == EMBED_SESSION) {
                 return Err(FALLBACK);
             }
-            (login.principal.clone(), Some(login))
+            (&login.principal, Some(&login.session))
         }
         [bearer] => {
             let token = bearer_token(bearer).ok_or(UNAUTHORIZED)?;
@@ -384,7 +386,6 @@ fn decide(request: &RequestMeta, snapshot: &Snapshot, now_ms: u64) -> Result<Fas
         }
         _ => return Err(UNAUTHORIZED.into()),
     };
-    let session = login.as_ref().map(|login| &login.session);
 
     let websocket = websocket_upgrade(request.method, &seen.upgrade);
     if session.is_some() {
@@ -433,9 +434,8 @@ fn decide(request: &RequestMeta, snapshot: &Snapshot, now_ms: u64) -> Result<Fas
             return Err(UNAUTHORIZED.into());
         }
     }
-    let groups: Vec<&str> = route.allow_groups.iter().flatten().map(String::as_str).collect();
-    let groups: Vec<&str> = groups.into_iter().filter(|group| principal.groups.iter().any(|g| g == group)).collect();
-    if capabilities & ROUTE == 0 || !audience(route, &principal, &groups) {
+    let groups = shared_groups(route, principal);
+    if capabilities & ROUTE == 0 || !audience(route, principal, groups.is_some()) {
         return Err(FORBIDDEN.into());
     }
 
@@ -452,7 +452,7 @@ fn decide(request: &RequestMeta, snapshot: &Snapshot, now_ms: u64) -> Result<Fas
         UpstreamMode::OriginalDst => Some(route.upstream_addr.ok_or(FALLBACK)?),
     };
 
-    let groups = groups.join(",");
+    let groups = groups.unwrap_or_default();
     let activation = route.activation_id.as_deref().unwrap_or_default();
     let usable = visible_ascii(&route.route_id)
         && visible_ascii(owner)
@@ -467,7 +467,7 @@ fn decide(request: &RequestMeta, snapshot: &Snapshot, now_ms: u64) -> Result<Fas
     Ok(FastDecision {
         user: known_pseudonym(&snapshot.pseudonym_mac, &config.pseudonym_key, caller),
         groups,
-        traceparent: format!("00-{}-{}-01", hex(&request.nonce[24..40]), hex(&request.nonce[40..])),
+        traceparent: traceparent(&request.nonce[24..40], &request.nonce[40..]),
         cookie: strip_mesh_cookies(&seen.cookie),
         host: host.to_owned(),
         address,
@@ -481,9 +481,9 @@ fn decide(request: &RequestMeta, snapshot: &Snapshot, now_ms: u64) -> Result<Fas
             owner_zone: route.owner_zone.clone(),
             activation_id: route.activation_id.clone(),
             runtime_ref: route.runtime_ref.clone(),
-            actor_id: principal.actor_id,
-            actor_uid: principal.actor_uid,
-            zone: principal.zone,
+            actor_id: principal.actor_id.clone(),
+            actor_uid: principal.actor_uid.clone(),
+            zone: principal.zone.clone(),
             expires_at_ms: principal.expires_at_ms,
             charge_handle: URL_SAFE_NO_PAD.encode(&request.nonce[..24]),
         },
@@ -494,16 +494,47 @@ fn decide(request: &RequestMeta, snapshot: &Snapshot, now_ms: u64) -> Result<Fas
 
 use crate::headers::any_byte;
 
+/// The values of one header. Almost every header has one, which needs no heap.
+#[derive(Default)]
+enum Values<'a> {
+    #[default]
+    Empty,
+    One([&'a str; 1]),
+    Many(Vec<&'a str>),
+}
+
+impl<'a> Values<'a> {
+    fn push(&mut self, value: &'a str) {
+        match self {
+            Values::Empty => *self = Values::One([value]),
+            Values::One([first]) => *self = Values::Many(vec![*first, value]),
+            Values::Many(values) => values.push(value),
+        }
+    }
+}
+
+impl<'a> Deref for Values<'a> {
+    type Target = [&'a str];
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Values::Empty => &[],
+            Values::One(value) => value,
+            Values::Many(values) => values,
+        }
+    }
+}
+
 /// The headers that a decision reads, in their order.
 #[derive(Default)]
 struct Seen<'a> {
-    authorization: Vec<&'a str>,
-    bearer: Vec<&'a str>,
-    cookie: Vec<&'a str>,
-    origin: Vec<&'a str>,
-    upgrade: Vec<&'a str>,
-    accept: Vec<&'a str>,
-    content_type: Vec<&'a str>,
+    authorization: Values<'a>,
+    bearer: Values<'a>,
+    cookie: Values<'a>,
+    origin: Values<'a>,
+    upgrade: Values<'a>,
+    accept: Values<'a>,
+    content_type: Values<'a>,
 }
 
 impl<'a> Seen<'a> {
@@ -547,8 +578,10 @@ fn mesh_issuer_auth(values: &[&str], issuer: &str) -> Option<bool> {
         if !scheme.eq_ignore_ascii_case("bearer") || any_byte(token, space_byte) {
             continue;
         }
-        let parts: Vec<&str> = token.split('.').collect();
-        let [header, payload, _] = parts[..] else { continue };
+        let mut parts = token.split('.');
+        let (Some(header), Some(payload), Some(_), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
         if header.is_empty() || payload.is_empty() {
             continue;
         }
@@ -919,7 +952,7 @@ fn hmac(key: &[u8]) -> Hmac<Sha256> {
     Hmac::<Sha256>::new_from_slice(key).expect("HMAC takes a key of any length")
 }
 
-fn cached_caller(token: &str, config: &Config, snapshot: &Snapshot, now_ms: u64) -> Option<Principal> {
+fn cached_caller<'a>(token: &str, config: &Config, snapshot: &'a Snapshot, now_ms: u64) -> Option<&'a Principal> {
     if config.caller_cache_ttl_ms == 0 || config.caller_cache_key.0.is_empty() {
         return None;
     }
@@ -933,7 +966,7 @@ fn cached_caller(token: &str, config: &Config, snapshot: &Snapshot, now_ms: u64)
             _ => live_caller(&snapshot.callers, &caller_digest(mac, key, token), now_ms),
         }
     });
-    caller.map(|caller| caller.principal.clone())
+    caller.map(|caller| &caller.principal)
 }
 
 fn caller_digest(mac: &Keyed, key: &Hidden, token: &str) -> [u8; 32] {
@@ -1004,13 +1037,28 @@ fn live_caller<'a>(callers: &'a Callers, digest: &[u8; 32], now_ms: u64) -> Opti
     callers.get(digest).filter(|caller| now_ms < caller.until_ms && now_ms < caller.principal.expires_at_ms)
 }
 
-/// `ExtAuthz.audience?/2`
-fn audience(route: &Route, principal: &Principal, groups: &[&str]) -> bool {
+/// The groups of the route that the caller has, with commas. None without one.
+fn shared_groups(route: &Route, principal: &Principal) -> Option<String> {
+    let mut shared: Option<String> = None;
+    for group in route.allow_groups.iter().flatten().filter(|group| principal.groups.contains(group)) {
+        match &mut shared {
+            None => shared = Some(group.clone()),
+            Some(shared) => {
+                shared.push(',');
+                shared.push_str(group);
+            }
+        }
+    }
+    shared
+}
+
+/// `ExtAuthz.audience?/2`. `shared` is true if the caller has a group of the route.
+fn audience(route: &Route, principal: &Principal, shared: bool) -> bool {
     let has = |list: &Option<Vec<String>>, value: &String| list.as_ref().is_some_and(|list| list.contains(value));
     (route.allow_principals.is_none() && route.allow_groups.is_none() && route.allow_zones.is_none())
         || has(&route.allow_principals, &principal.actor_id)
         || has(&route.allow_zones, &principal.zone)
-        || !groups.is_empty()
+        || shared
 }
 
 /// The external term format of `{binding_id, tenant_id, actor_id}`.
@@ -1085,14 +1133,19 @@ fn known_pseudonym(mac: &Keyed, key: &Hidden, values: [&str; 3]) -> String {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+/// The W3C header of a sampled trace, from 16 random bytes and 8 for the span.
+fn traceparent(trace: &[u8], span: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut text = String::with_capacity(2 * bytes.len());
-    for &byte in bytes {
-        text.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        text.push(char::from(DIGITS[usize::from(byte & 15)]));
-    }
-    text
+    let mut text = *b"00-00000000000000000000000000000000-0000000000000000-01";
+    let mut write = |start: usize, bytes: &[u8]| {
+        for (digits, byte) in text[start..].chunks_exact_mut(2).zip(bytes) {
+            digits[0] = DIGITS[usize::from(byte >> 4)];
+            digits[1] = DIGITS[usize::from(byte & 15)];
+        }
+    };
+    write(3, trace);
+    write(36, span);
+    std::str::from_utf8(&text).expect("each byte is ASCII").to_owned()
 }
 
 #[cfg(test)]
@@ -1119,6 +1172,75 @@ mod keyed_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod decision_text_tests {
+    use super::*;
+
+    #[test]
+    fn a_traceparent_has_each_digit_in_its_place() {
+        let nonce: [u8; 24] = std::array::from_fn(|n| (n * 11) as u8);
+        let hex = |bytes: &[u8]| bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let want = format!("00-{}-{}-01", hex(&nonce[..16]), hex(&nonce[16..]));
+        assert_eq!(traceparent(&nonce[..16], &nonce[16..]), want);
+        assert_eq!(traceparent(&[0xff; 16], &[0xff; 8]), format!("00-{}-{}-01", "f".repeat(32), "f".repeat(16)));
+    }
+
+    #[test]
+    fn values_keep_each_field_in_its_order() {
+        let mut values = Values::default();
+        assert!(values.is_empty());
+        for size in 1..5 {
+            values.push(["a", "b", "c", "d"][size - 1]);
+            assert_eq!(values[..], ["a", "b", "c", "d"][..size]);
+        }
+    }
+
+    #[test]
+    fn shared_groups_have_the_order_of_the_route() {
+        let shared = |allowed: Option<&[&str]>, own: &[&str]| {
+            let texts = |list: &[&str]| list.iter().map(|text| text.to_string()).collect::<Vec<String>>();
+            let route = Route {
+                route_id: "r".into(),
+                hostname: None,
+                shard: None,
+                tenant_id: "t".into(),
+                owner_actor_uid: None,
+                owner_zone: None,
+                route_epoch: 1,
+                activation_id: None,
+                runtime_ref: None,
+                upstream_addr: None,
+                parked: false,
+                allow_iframe_embed: false,
+                interstitial_enabled: false,
+                allow_principals: None,
+                allow_zones: None,
+                allow_groups: allowed.map(texts),
+                owner_binding: None,
+                binding_id: "b".into(),
+                csp: "c".into(),
+                endpoint_expires_at_ms: None,
+                seq: 0,
+            };
+            let principal = Principal {
+                tenant_id: "t".into(),
+                actor_id: "a".into(),
+                actor_uid: "a".into(),
+                zone: "z".into(),
+                groups: texts(own),
+                expires_at_ms: 1,
+            };
+            shared_groups(&route, &principal)
+        };
+        assert_eq!(shared(None, &["a"]), None);
+        assert_eq!(shared(Some(&[]), &["a"]), None);
+        assert_eq!(shared(Some(&["b"]), &["a"]), None);
+        assert_eq!(shared(Some(&["c", "b", "a"]), &["a", "x", "c"]).as_deref(), Some("c,a"));
+        // An empty name is a group too.
+        assert_eq!(shared(Some(&["", "a"]), &["a", ""]).as_deref(), Some(",a"));
     }
 }
 
