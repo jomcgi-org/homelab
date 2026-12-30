@@ -354,6 +354,67 @@ def exercise_server_groups():
 exercise_server_groups()
 
 
+def exercise_unverified_discord():
+    # Discord users without a verified email can enroll and sync server groups.
+    # Unverified addresses are dropped so multiple accounts coexist and cannot
+    # claim an existing email or a household invitation.
+    homelab = "1501965852042330302"
+    inviter = User.objects.create(username="unverified-discord-inviter")
+    Invitation.objects.create(
+        name="discord-unverified-invite",
+        created_by=inviter,
+        expires=now() + timedelta(days=7),
+        fixed_data={"household_email": "unverified-discord@example.org"},
+    )
+    for identifier, email in (
+        ("91", "member@example.org"),
+        ("92", "unverified-discord@example.org"),
+    ):
+        browser = Client(HTTP_HOST="localhost")
+        response = callback(
+            browser,
+            identifier,
+            email=email,
+            guilds=(homelab,),
+            verified=False,
+        )
+        assert response.status_code == 302
+        completed = advance(browser, browser.get(executor("enrollment")))
+        assert completed["component"] == "xak-flow-redirect", completed
+        user = User.objects.get(username="discord-" + identifier)
+        assert user.email == ""
+        assert list(user.groups.values_list("name", flat=True)) == [
+            "discord-" + homelab
+        ]
+
+    # Without a server group, the unverified email cannot claim the invite.
+    browser = Client(HTTP_HOST="localhost")
+    response = callback(
+        browser,
+        "93",
+        email="unverified-discord@example.org",
+        guilds=(),
+        verified=False,
+    )
+    assert response.status_code == 302
+    advance(browser, browser.get(executor("enrollment")))
+    assert isinstance(
+        callback(
+            Client(HTTP_HOST="localhost"),
+            "93",
+            email="unverified-discord@example.org",
+            guilds=(),
+            verified=False,
+        ),
+        AccessDeniedResponse,
+    )
+    assert Invitation.objects.filter(name="discord-unverified-invite").exists()
+    Invitation.objects.filter(name="discord-unverified-invite").delete()
+
+
+exercise_unverified_discord()
+
+
 def exercise_mfa_waiver():
     # A listed Discord ID signs in without MFA while every group is a
     # discord-<server-id> group. An unlisted user still sets up TOTP, and

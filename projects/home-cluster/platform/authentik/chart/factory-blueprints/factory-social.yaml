@@ -11,12 +11,17 @@ entries:
         from authentik.core.models import User
         info = request.context.get("oauth_userinfo") or {}
         source = request.context["source"].slug
-        # Mapped profile includes GitHub's private primary email.
+        # Mapped profile includes GitHub's private primary email. Discord users
+        # match by Discord ID and may enroll without a verified email;
+        # discord-properties drops any unverified address so it cannot claim
+        # another account's email or a household invite.
         email = (request.context["prompt_data"].get("email") or "").strip()
-        if not email or (source == "discord" and info.get("verified") is not True) or (source == "google" and info.get("verified_email") is not True):
+        if source != "discord" and (
+            not email or (source == "google" and info.get("verified_email") is not True)
+        ):
             ak_message("A verified email address is required.")
             return False
-        if User.objects.filter(email__iexact=email).exists():
+        if email and User.objects.filter(email__iexact=email).exists():
             ak_message("An account already uses this email. Sign in with that account instead.")
             return False
         return True
@@ -110,15 +115,23 @@ entries:
         from authentik.stages.password import BACKEND_INBUILT
         plan = request.context["flow_plan"]
         data = plan.context["prompt_data"]
-        email = data["email"].strip()
+        email = (data.get("email") or "").strip()
         with transaction.atomic():
-            with connection.cursor() as cursor:
-                # Match the PostgreSQL UPPER comparison used by email__iexact.
-                cursor.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(upper(%s), 427))", [email])
-                if not cursor.fetchone()[0]:
+            if email:
+                with connection.cursor() as cursor:
+                    # Match the PostgreSQL UPPER comparison used by email__iexact.
+                    cursor.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(upper(%s), 427))", [email])
+                    if not cursor.fetchone()[0]:
+                        return True
+                if User.objects.filter(email__iexact=email).exists():
                     return True
-            if User.objects.filter(email__iexact=email).exists():
-                return True
+            else:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 428))", [data["username"]])
+                    if not cursor.fetchone()[0]:
+                        return True
+                if User.objects.filter(username=data["username"]).exists():
+                    return True
             user = User.objects.create_user(username=data["username"], email=email,
                                             path="factory/social", type=UserTypes.EXTERNAL)
         # The native write stage applies the source profile to this account.
@@ -151,7 +164,7 @@ entries:
       expression: |
         from authentik.core.models import User
         user = request.context["pending_user"]
-        if User.objects.filter(email__iexact=user.email, pk__lt=user.pk).exists():
+        if user.email and User.objects.filter(email__iexact=user.email, pk__lt=user.pk).exists():
             user.delete()
             return True
         # Skip the deny stage and continue enrollment.
@@ -411,7 +424,8 @@ entries:
                 groups = sorted(name for server, name in servers.items() if server in ids)
         except Exception:
             groups = []
-        return {"username": "discord-" + str(info["id"]), "groups": groups}
+        email = str(info.get("email") or "").strip() if info.get("verified") is True else ""
+        return {"username": "discord-" + str(info["id"]), "email": email, "groups": groups}
   - model: authentik_sources_oauth.oauthsource
     id: discord
     identifiers:

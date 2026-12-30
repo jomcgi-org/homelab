@@ -87,7 +87,7 @@ def test_discord_sign_in_maps_only_allowlisted_servers():
     expression = social["discord-properties"]["attrs"]["expression"]
     homelab, second = "1501965852042330302", "1512814732392927463"
 
-    def sign_in(status, guilds):
+    def sign_in(status, guilds, info=None):
         client = Mock()
         client.session.get.return_value = SimpleNamespace(
             status_code=status, json=lambda: [{"id": g} for g in guilds]
@@ -95,7 +95,7 @@ def test_discord_sign_in_maps_only_allowlisted_servers():
         with patch.dict("sys.modules", {"authentik.core.models": models}):
             out = run(
                 expression,
-                info={"id": 7},
+                info=info or {"id": 7},
                 client=client,
                 token={"access_token": "secret", "token_type": "Bearer"},
             )
@@ -109,21 +109,44 @@ def test_discord_sign_in_maps_only_allowlisted_servers():
     out = sign_in(200, [second, "999999999999999999", homelab])
     assert out == {
         "username": "discord-7",
+        "email": "",
         "groups": ["discord-" + homelab, "discord-" + second],
     }
     models.Group.objects.filter.assert_called_with(
         attributes__has_key="discord_server_id"
     )
-    assert sign_in(200, []) == {"username": "discord-7", "groups": []}
+    assert sign_in(
+        200,
+        [homelab],
+        info={"id": 7, "email": "unverified@example.org", "verified": False},
+    ) == {
+        "username": "discord-7",
+        "email": "",
+        "groups": ["discord-" + homelab],
+    }
+    assert sign_in(
+        200,
+        [homelab],
+        info={"id": 7, "email": "verified@example.org", "verified": True},
+    ) == {
+        "username": "discord-7",
+        "email": "verified@example.org",
+        "groups": ["discord-" + homelab],
+    }
+    assert sign_in(200, []) == {"username": "discord-7", "email": "", "groups": []}
     # A failed lookup fails closed: no server groups until the next sign-in.
-    assert sign_in(429, [homelab]) == {"username": "discord-7", "groups": []}
+    assert sign_in(429, [homelab]) == {
+        "username": "discord-7",
+        "email": "",
+        "groups": [],
+    }
     client = Mock()
     client.session.get.side_effect = TimeoutError("discord")
     with patch.dict("sys.modules", {"authentik.core.models": models}):
         out = run(
             expression, info={"id": 7}, client=client, token={"access_token": "x"}
         )
-    assert out == {"username": "discord-7", "groups": []}
+    assert out == {"username": "discord-7", "email": "", "groups": []}
 
 
 def test_a_synced_member_passes_the_session_gate_and_the_session_is_bounded():
