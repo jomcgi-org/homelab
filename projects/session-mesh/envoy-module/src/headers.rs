@@ -6,20 +6,33 @@ use std::borrow::Cow;
 /// Cookie names that only the mesh may set, as in `Mesh.Ingress.Headers`.
 const RESERVED: [&str; 3] = ["__host-mesh-", "__secure-mesh-", "mesh-"];
 
-/// Request headers that a sandbox must not read or trust, as in `strip?` of
-/// `Mesh.Ingress.Headers`. `x-mesh-authorization` has the token of the caller.
-const PRIVATE: [&str; 6] = ["forwarded", "x-envoy-external-address", "via", "x-real-ip", "tracestate", "baggage"];
-const PRIVATE_PREFIXES: [&str; 4] = ["x-mesh-", "x-runtime-", "x-actor-", "x-forwarded-"];
-/// `ext_authz` overwrites these on each request that it allows. It also
-/// overwrites `traceparent`, which no rule above names.
-const VERIFIED: [&str; 2] = ["x-mesh-user", "x-mesh-groups"];
+/// True if a byte of the text hits. It has no early exit, so the compiler can test
+/// 16 bytes at a time. For that, `hit` must also have no branch: `|` and not `||`.
+pub(crate) fn any_byte(text: &str, hit: impl Fn(u8) -> bool) -> bool {
+    text.bytes().fold(0u8, |found, b| found | u8::from(hit(b))) != 0
+}
 
-/// True for a header of the caller or of a proxy that stops at the mesh. Envoy
-/// gives each name in lower case.
+/// True for a header of the caller or of a proxy that stops at the mesh, which a
+/// sandbox must not read or trust, as in `strip?` of `Mesh.Ingress.Headers`.
+/// `x-mesh-authorization` has the token of the caller. Envoy gives each name in
+/// lower case.
 pub fn private_request_header(name: &[u8]) -> bool {
-    let is = |other: &&str| name == other.as_bytes();
-    let starts = |prefix: &&str| name.starts_with(prefix.as_bytes());
-    !VERIFIED.iter().any(is) && (PRIVATE.iter().any(is) || PRIVATE_PREFIXES.iter().any(starts))
+    match name {
+        [b'x', b'-', rest @ ..] => match rest {
+            // `ext_authz` overwrites these on each request that it allows. It also
+            // overwrites `traceparent`, which no rule here names.
+            b"mesh-user" | b"mesh-groups" => false,
+            b"envoy-external-address" | b"real-ip" => true,
+            _ => {
+                rest.starts_with(b"mesh-")
+                    || rest.starts_with(b"runtime-")
+                    || rest.starts_with(b"actor-")
+                    || rest.starts_with(b"forwarded-")
+            }
+        },
+        b"forwarded" | b"via" | b"tracestate" | b"baggage" => true,
+        _ => false,
+    }
 }
 
 /// The host of an authority: lower case, without the port. The control plane
@@ -44,7 +57,7 @@ pub fn request_path(target: &str) -> &str {
 /// Envoy copies a value to the wire without a check, so a control character
 /// here could add a header.
 pub fn valid_value(value: &str) -> bool {
-    value.bytes().all(|b| b == b'\t' || (b >= b' ' && b != 0x7f))
+    !any_byte(value, |b| ((b < b' ') & (b != b'\t')) | (b == 0x7f))
 }
 
 /// A lower-case header name. No `:` also means no pseudo-header.
@@ -54,7 +67,7 @@ pub fn valid_name(name: &str) -> bool {
 
 /// `~r/\A[\x21-\x7e]+\z/`, as `target_header` in `Mesh.StreamProxy`.
 pub fn visible_ascii(value: &str) -> bool {
-    !value.is_empty() && value.bytes().all(|b| (0x21..=0x7e).contains(&b))
+    !value.is_empty() && !any_byte(value, |b| !(0x21..=0x7e).contains(&b))
 }
 
 /// True for a cookie with a reserved mesh name or a `Domain` attribute. A
@@ -194,6 +207,49 @@ mod tests {
             ["x-mesh-user", "x-mesh-groups", "traceparent", "authorization", "cookie", "host", ":path", "x-meshed", "viable", ""]
         {
             assert!(!private_request_header(name.as_bytes()), "{name}");
+        }
+    }
+
+    // Compares with a list of the rule, over each name of the list, its prefixes
+    // and its neighbours.
+    #[test]
+    fn private_request_headers_match_a_plain_reference() {
+        const PRIVATE: [&str; 6] = ["forwarded", "x-envoy-external-address", "via", "x-real-ip", "tracestate", "baggage"];
+        const PREFIXES: [&str; 4] = ["x-mesh-", "x-runtime-", "x-actor-", "x-forwarded-"];
+        const VERIFIED: [&str; 2] = ["x-mesh-user", "x-mesh-groups"];
+        let reference = |name: &[u8]| {
+            let is = |other: &&str| name == other.as_bytes();
+            let starts = |prefix: &&str| name.starts_with(prefix.as_bytes());
+            !VERIFIED.iter().any(is) && (PRIVATE.iter().any(is) || PREFIXES.iter().any(starts))
+        };
+        let mut private = 0;
+        for name in PRIVATE.iter().chain(&PREFIXES).chain(&VERIFIED).chain(&["traceparent", "x-request-id", "cookie"]) {
+            for end in 0..=name.len() {
+                let start = &name.as_bytes()[..end];
+                assert_eq!(private_request_header(start), reference(start), "{name} {end}");
+                for byte in 0..=255u8 {
+                    let longer = [start, &[byte]].concat();
+                    assert_eq!(private_request_header(&longer), reference(&longer), "{name} {end} {byte}");
+                    private += usize::from(reference(&longer));
+                }
+            }
+        }
+        assert!(private > 1000);
+    }
+
+    // Each character of one and two bytes, at each place of a short and a long text.
+    #[test]
+    fn byte_scans_match_a_plain_reference() {
+        let value = |text: &str| text.bytes().all(|b| b == b'\t' || (b >= b' ' && b != 0x7f));
+        let visible = |text: &str| !text.is_empty() && text.bytes().all(|b| (0x21..=0x7e).contains(&b));
+        for size in [0, 1, 15, 16, 17, 40] {
+            for place in 0..=size {
+                for c in '\0'..='\u{7ff}' {
+                    let text = format!("{}{c}{}", "a".repeat(place), "a".repeat(size - place));
+                    assert_eq!(valid_value(&text), value(&text), "{text:?}");
+                    assert_eq!(visible_ascii(&text), visible(&text), "{text:?}");
+                }
+            }
         }
     }
 

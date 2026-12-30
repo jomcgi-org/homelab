@@ -274,7 +274,7 @@ pub struct FastDecision {
 /// The names that `strip?` of `Headers.sanitize_request/4` has. A decision
 /// gives each of them a new value, or none.
 pub fn replaced_request_header(name: &[u8]) -> bool {
-    private_request_header(name) || [&b"x-mesh-user"[..], b"x-mesh-groups", b"traceparent"].contains(&name)
+    private_request_header(name) || matches!(name, b"x-mesh-user" | b"x-mesh-groups" | b"traceparent")
 }
 
 impl FastDecision {
@@ -486,6 +486,8 @@ fn decide(request: &RequestMeta, snapshot: &Snapshot, now_ms: u64) -> Result<Fas
 
 // ---- headers ----
 
+use crate::headers::any_byte;
+
 /// The headers that a decision reads, in their order.
 #[derive(Default)]
 struct Seen<'a> {
@@ -524,6 +526,11 @@ fn space(c: char) -> bool {
     matches!(c, ' ' | '\t'..='\r')
 }
 
+/// `space` of a byte. No byte of a longer character is one.
+fn space_byte(b: u8) -> bool {
+    (b == b' ') | (b'\t'..=b'\r').contains(&b)
+}
+
 /// `Headers.reject_mesh_issuer_auth?/2`. None if the token has a JSON that only
 /// the control plane can judge.
 fn mesh_issuer_auth(values: &[&str], issuer: &str) -> Option<bool> {
@@ -531,7 +538,7 @@ fn mesh_issuer_auth(values: &[&str], issuer: &str) -> Option<bool> {
         let part = part.trim_matches(space);
         let Some((scheme, token)) = part.split_once(space) else { continue };
         let token = token.trim_start_matches(space);
-        if !scheme.eq_ignore_ascii_case("bearer") || token.contains(space) {
+        if !scheme.eq_ignore_ascii_case("bearer") || any_byte(token, space_byte) {
             continue;
         }
         let parts: Vec<&str> = token.split('.').collect();
@@ -559,7 +566,7 @@ fn bearer_token(value: &str) -> Option<&str> {
     let ok = scheme.eq_ignore_ascii_case("bearer")
         && token.len() < rest.len()
         && !token.is_empty()
-        && !token.contains(|c| space(c) || c == ',');
+        && !any_byte(token, |b| space_byte(b) | (b == b','));
     ok.then_some(token)
 }
 
@@ -683,8 +690,8 @@ fn split_authority(authority: &str) -> Option<(&str, Option<u16>)> {
             (host, Some(digits.parse().ok().filter(|_| plain)?))
         }
     };
-    let ok = |b: u8| b.is_ascii_digit() || b.is_ascii_lowercase() || b == b'-' || b == b'.';
-    (!host.is_empty() && host.bytes().all(ok)).then_some((host, port))
+    let bad = |b: u8| !(b.is_ascii_digit() | b.is_ascii_lowercase() | (b == b'-') | (b == b'.'));
+    (!host.is_empty() && !any_byte(host, bad)).then_some((host, port))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -702,7 +709,7 @@ fn parse_host<'a>(host: &'a str, config: &Config) -> Option<Name<'a>> {
     }
     let is_shard = |s: &str| (1..=16).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_lowercase());
     if let Some((shard, id)) = label.split_once('-') {
-        let hex = id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        let hex = id.len() == 32 && !any_byte(id, |b| !(b.is_ascii_digit() | (b'a'..=b'f').contains(&b)));
         if hex && is_shard(shard) {
             return Some(Name { shard: Some(shard), route_id: id });
         }
@@ -1001,6 +1008,34 @@ mod keyed_tests {
                 for text in ["", "token", &"x".repeat(500)] {
                     assert_eq!(tag(kept.start(asked), text), tag(hmac(&asked.0), text));
                     assert_eq!(tag(Keyed::default().start(asked), text), tag(hmac(&asked.0), text));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod scan_tests {
+    use super::*;
+
+    // Each character of one and two bytes, at each place of a short and a long text.
+    #[test]
+    fn byte_scans_match_a_plain_reference() {
+        let token_ok = |token: &str| !token.contains(|c| space(c) || c == ',');
+        let host_ok = |host: &str| host.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'z' | b'-' | b'.'));
+        for size in [0, 1, 15, 16, 17, 40] {
+            for place in 0..=size {
+                for c in '\0'..='\u{7ff}' {
+                    let text = format!("{}{c}{}", "a".repeat(place), "a".repeat(size - place));
+                    assert_eq!(any_byte(&text, space_byte), text.contains(space), "{text:?}");
+                    // A space at the start is a part of the separator.
+                    if place > 0 {
+                        let token = token_ok(&text).then_some(&text[..]);
+                        assert_eq!(bearer_token(&format!("Bearer {text}")), token, "{text:?}");
+                    }
+                    if c != ':' {
+                        assert_eq!(split_authority(&text), host_ok(&text).then_some((&text[..], None)), "{text:?}");
+                    }
                 }
             }
         }
