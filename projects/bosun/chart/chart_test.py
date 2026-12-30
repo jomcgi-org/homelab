@@ -2161,6 +2161,7 @@ def test_the_prompt_is_small_enough_for_a_small_model() -> None:
 
 
 # invariant: HOME-2681-1
+# invariant: HOME-2799-8
 def test_the_prompt_points_to_the_tool_packs() -> None:
     prompt = _prompt()
     for phrase in (
