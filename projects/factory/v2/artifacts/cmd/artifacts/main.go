@@ -93,13 +93,14 @@ func run(args []string, getenv func(string) string, logger *slog.Logger) error {
 	}
 	defer db.Close()
 	// A rollout runs two pods, and both together must stay within the connection
-	// limit of the database role: 16, or 8 for intsec.
-	maxConns := 8
+	// limit of the database role: 16, or 8 for intsec. ListenWakes holds one more
+	// connection in each pod.
+	maxConns := 7
 	if *mode == server.ModeIntsec {
-		maxConns = 4
+		maxConns = 3
 	}
 	db.SetMaxOpenConns(maxConns)
-	db.SetMaxIdleConns(4)
+	db.SetMaxIdleConns(min(maxConns, 4))
 
 	if err := db.PingContext(ctx); err != nil {
 		return fmt.Errorf("ping database: %w", err)
@@ -205,6 +206,9 @@ func run(args []string, getenv func(string) string, logger *slog.Logger) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
+	// A wait must not hold up a rollout: its caller asks the next pod.
+	httpServer.RegisterOnShutdown(srv.StopWaits)
+	go st.ListenWakes(ctx, *databaseURL, *mode == server.ModeIntsec, logger)
 
 	var metricsServer *http.Server
 	if addr := strings.TrimSpace(*metricsListenAddr); addr != "" && addr != strings.TrimSpace(*listenAddr) {

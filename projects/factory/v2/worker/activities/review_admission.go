@@ -139,8 +139,10 @@ type acquireReviewSlotWireRequest struct {
 	WorkflowID         string `json:"workflow_id"`
 }
 
-// AcquireReviewSlot calls POST /internal/v1/review/admission/acquire on factory-artifacts
-// and polls with Temporal heartbeats until admitted or ctx is cancelled (e.g. head-race).
+// AcquireReviewSlot asks factory-artifacts for a slot, with Temporal heartbeats, until
+// admitted or ctx is cancelled (e.g. head-race). POST /internal/v1/review/admission/wait
+// answers at once when a slot is free for the caller, and eventWaiter paces the requests.
+// Each request also ends the expired leases of the pool and keeps the place in its queue.
 func (a *RunnerActivities) AcquireReviewSlot(ctx context.Context, in AcquireReviewSlotInput) (AcquireReviewSlotResult, error) {
 	if strings.TrimSpace(in.AdmissionID) == "" || strings.TrimSpace(in.PoolKey) == "" || strings.TrimSpace(in.RepoKey) == "" || strings.TrimSpace(in.HeadSHA) == "" {
 		return AcquireReviewSlotResult{}, errors.New("acquire review slot: admission_id, pool_key, repo_key, and head_sha are required")
@@ -157,11 +159,6 @@ func (a *RunnerActivities) AcquireReviewSlot(ctx context.Context, in AcquireRevi
 	if leaseSec <= 0 {
 		leaseSec = 900
 	}
-	pollEvery := in.PollInterval
-	if pollEvery <= 0 {
-		pollEvery = defaultAdmissionPollInterval
-	}
-
 	wireReq := acquireReviewSlotWireRequest{
 		AdmissionID:        in.AdmissionID,
 		PoolKey:            in.PoolKey,
@@ -176,12 +173,17 @@ func (a *RunnerActivities) AcquireReviewSlot(ctx context.Context, in AcquireRevi
 		WorkflowID:         in.WorkflowID,
 	}
 
-	ticker := time.NewTicker(pollEvery)
-	defer ticker.Stop()
+	waiter := newEventWaiter(in.PollInterval, defaultAdmissionPollInterval)
 
 	for {
 		var resp AcquireReviewSlotResult
-		err := a.postArtifactsJSON(ctx, "/internal/v1/review/admission/acquire", wireReq, &resp)
+		err := waiter.next(ctx, func(ctx context.Context, wait bool) error {
+			path := "/internal/v1/review/admission/acquire"
+			if wait {
+				path = "/internal/v1/review/admission/wait?timeout=" + eventWait.String()
+			}
+			return a.postArtifactsJSON(ctx, path, wireReq, &resp)
+		})
 		if err != nil {
 			if ctx.Err() != nil {
 				return AcquireReviewSlotResult{}, ctx.Err()
@@ -221,10 +223,8 @@ func (a *RunnerActivities) AcquireReviewSlot(ctx context.Context, in AcquireRevi
 			})
 		}
 
-		select {
-		case <-ctx.Done():
-			return AcquireReviewSlotResult{}, ctx.Err()
-		case <-ticker.C:
+		if err := waiter.pause(ctx); err != nil {
+			return AcquireReviewSlotResult{}, err
 		}
 	}
 }

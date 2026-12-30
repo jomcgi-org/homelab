@@ -269,6 +269,7 @@ func TestIntsecModeRejectsAllReviewEndpoints(t *testing.T) {
 		body   []byte
 	}{
 		{http.MethodPost, "/internal/v1/review/admission/acquire", []byte(`{}`)},
+		{http.MethodPost, "/internal/v1/review/admission/wait", []byte(`{}`)},
 		{http.MethodPost, "/internal/v1/review/admission/adm-1/release", nil},
 		{http.MethodPost, "/internal/v1/review/admission/adm-1/cancel", nil},
 		{http.MethodPut, "/internal/v1/review/candidates/basis-1", []byte(`{}`)},

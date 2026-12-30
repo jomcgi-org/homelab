@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/wake"
 )
 
 var (
@@ -120,6 +122,9 @@ type PoolKey struct {
 // Store accesses factory_v2 tables using the configured role's connection.
 type Store struct {
 	DB *sql.DB
+	// Wakes tells the waiters of this process that a turn or a review slot
+	// changed. ListenWakes adds the changes that other replicas commit.
+	Wakes wake.Hub
 }
 
 const grantColumns = `
@@ -481,9 +486,13 @@ func (s *Store) RevokeGrant(ctx context.Context, turnID string) (Grant, error) {
 	if err != nil {
 		return Grant{}, err
 	}
+	if err := notifyTurn(ctx, tx, turnID); err != nil {
+		return Grant{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Grant{}, err
 	}
+	s.Wakes.Publish(wake.TurnTopic(turnID))
 	return updated, nil
 }
 
@@ -678,8 +687,17 @@ func (s *Store) PutInternalBlob(ctx context.Context, turnID, name, s3Key, sha256
 	if err != nil {
 		return Blob{}, false, err
 	}
+	_, endsWake := wake.Prefix(name)
+	if endsWake {
+		if err := notifyTurn(ctx, tx, turnID); err != nil {
+			return Blob{}, false, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return Blob{}, false, err
+	}
+	if endsWake {
+		s.Wakes.Publish(wake.TurnTopic(turnID))
 	}
 	return inserted, true, nil
 }
@@ -778,8 +796,17 @@ func (s *Store) PutBlob(ctx context.Context, turnID, name, s3Key, sha256Hex stri
 	if err != nil {
 		return Blob{}, false, err
 	}
+	_, endsWake := wake.Prefix(name)
+	if endsWake {
+		if err := notifyTurn(ctx, tx, turnID); err != nil {
+			return Blob{}, false, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return Blob{}, false, err
+	}
+	if endsWake {
+		s.Wakes.Publish(wake.TurnTopic(turnID))
 	}
 	return inserted, true, nil
 }
@@ -894,9 +921,13 @@ func (s *Store) CommitTurn(ctx context.Context, turnID, manifestSHA256 string, m
 		WHERE turn_id = $1`, turnID); err != nil {
 		return Commit{}, false, err
 	}
+	if err := notifyTurn(ctx, tx, turnID); err != nil {
+		return Commit{}, false, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Commit{}, false, err
 	}
+	s.Wakes.Publish(wake.TurnTopic(turnID))
 	return committed, true, nil
 }
 

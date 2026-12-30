@@ -21,6 +21,9 @@ var (
 	ErrRefused   = errors.New("refused")
 	ErrNotFound  = fmt.Errorf("%w: not found", ErrRefused)
 	ErrForbidden = errors.New("forbidden")
+	// ErrMethodNotAllowed is for HTTP 405. It is not ErrRefused: GitHub gives it
+	// for a merge that can work later.
+	ErrMethodNotAllowed = errors.New("method not allowed")
 )
 
 // NewConflictError wraps an HTTP 409 Conflict error as a non-retryable Temporal ApplicationError.
@@ -45,6 +48,8 @@ func WrapHTTPStatus(statusCode int, service, detail string) error {
 		return fmt.Errorf("%w (%w)", base, ErrNotFound)
 	case http.StatusForbidden:
 		return fmt.Errorf("%w (%w)", base, ErrForbidden)
+	case http.StatusMethodNotAllowed:
+		return fmt.Errorf("%w (%w)", base, ErrMethodNotAllowed)
 	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
 		return fmt.Errorf("%w (%w)", base, ErrRefused)
 	}
