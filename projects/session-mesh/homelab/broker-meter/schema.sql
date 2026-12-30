@@ -150,10 +150,11 @@ SET search_path = factory_v2, pg_catalog, pg_temp
 AS $$
 DECLARE
     v_id constant text := '[A-Za-z0-9_.-]{1,128}';
-    -- A work item is in the pool or in a feature. An explorer is in its experiment,
-    -- and an experiment is in the pool or in the perf pool.
+    -- A work item is in the pool or in a feature. An explorer or the reviewer
+    -- replay is in its experiment, and an experiment is in the pool or in the
+    -- perf pool.
     v_path constant text := '^tenant=' || v_id || '/factory-pool((/feature=' || v_id || ')?(/wi=' || v_id || ')?'
-        || '|/perf|(/perf)?/exp=' || v_id || '(/explorer=' || v_id || ')?)$';
+        || '|/perf|(/perf)?/exp=' || v_id || '(/explorer=' || v_id || '|/replay=eval)?)$';
     v_request constant jsonb := jsonb_build_object(
         'op', p_op, 'from', p_from, 'to', p_to, 'amount', p_amount, 'reason', p_reason);
     v_amount bigint := p_amount;
