@@ -67,13 +67,13 @@ _CLAUDE_RESIDENT_SEED_IMAGE = (
 )
 _EVALUATOR_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/evaluator:"
-    "2026.12.30.15.24.58-3906bcba6"
-    "@sha256:888ebf0c5f6abdc16ad3189719fe30a7da35f55b4c5cca9f8fad845ed143c546"
+    "2026.12.30.16.56.20-5d2bf6a98"
+    "@sha256:873365fb360a3e151b8618127b836e5ec0654dbf163a201750647bdc06eb86db"
 )
 _REPLAY_EVALUATOR_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/replay-evaluator:"
-    "2026.12.30.15.24.58-3906bcba6"
-    "@sha256:284930972b0d683c5703f09eb586192c25431f2f7c1f3aed2e1d7bcde883ce53"
+    "2026.12.30.16.56.20-5d2bf6a98"
+    "@sha256:a146a798a47f37b9e903acdcd66aa2ad06781f27cd8564803419d83abcd91acf"
 )
 _T3_OPERATOR_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:"
@@ -89,7 +89,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-43"
+_PROVISION_JOB = "factory-v2-fork-provision-44"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -288,14 +288,14 @@ def _pool(filename: str, pool_name: str) -> dict:
         (
             "evaluator-v2",
             "factory-r-homelab-evaluator",
-            "evaluator-v2-r5",
+            "evaluator-v2-r6",
             "evaluator-v2",
             _EVALUATOR_SEED_IMAGE,
         ),
         (
             "replay-evaluator-v2",
             "factory-r-homelab-replay-evaluator",
-            "replay-evaluator-v2-r1",
+            "replay-evaluator-v2-r2",
             "replay-evaluator-v2",
             _REPLAY_EVALUATOR_SEED_IMAGE,
         ),
@@ -694,8 +694,8 @@ def test_replay_evaluator_uses_only_the_anthropic_broker_and_artifacts() -> None
 def test_server_template_checks_catch_edits_and_keep_the_cli_checks() -> None:
     mod = _load()
     assert [s.name for s in mod.TEMPLATES if s.expected_cli is None] == [
-        "evaluator-v2-r5",
-        "replay-evaluator-v2-r1",
+        "evaluator-v2-r6",
+        "replay-evaluator-v2-r2",
         "live-app-r4",
         "bosun-app-r1",
     ]
