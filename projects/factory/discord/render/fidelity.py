@@ -35,6 +35,8 @@ def goldens():
             yield path, "/table"
         else:
             yield path, "/vega-lite" if path.suffix == ".json" else "/mermaid"
+    for path in sorted(GOLDENS.glob("*.html")):
+        yield path, "/html"
 
 
 def draw(route, spec):
@@ -75,6 +77,16 @@ class Renderer(unittest.TestCase):
             ("/vega-lite", b'{"width":4097,"height":10,"mark":"point"}', 422),
             ("/table", b'{"columns":["a"],"rows":[["1","2"]]}', 422),
             ("/mermaid", b"%%{init: {'theme': 'dark'}}%%\nflowchart LR\nA-->B", 422),
+            ("/html", b" " * 65537, 413),
+            ("/html", b"<script>document.write(1)</script>", 422),
+            ("/html", b'<img src="https://example.org/a.png">', 422),
+            ("/html", b'<p style="background:u\\72l(/etc/hostname)">x</p>', 422),
+            # The engine refuses these. The check of the source does not.
+            ("/html", b'<p style="font-family:Inter">x</p>', 422),
+            ("/html", "<p>\u4f60</p>".encode(), 422),
+            ("/html", b"<div>" * 600, 422),
+            ("/html", b'<p style="height:1400px">x</p>', 422),
+            ("/html", b'<p style="height:9999999px">x</p>', 422),
         ]
         for route, body, expected in cases:
             with self.subTest(route=route, size=len(body)):

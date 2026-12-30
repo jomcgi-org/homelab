@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <title>Restore card</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 16px;
+        background: linear-gradient(160deg, var(--color-band), #fff);
+      }
+      .card {
+        padding: 16px;
+        border: 1px solid var(--color-hairline);
+        border-radius: 14px;
+        background: var(--color-surface);
+        box-shadow: 0 6px 18px rgb(20 24 31 / 0.14);
+      }
+      h1 {
+        margin: 0;
+        font: 600 22px/1.2 var(--font-serif);
+      }
+      .facts {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        margin: 12px 0;
+      }
+      .facts b {
+        display: block;
+        font-size: 24px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      td {
+        padding: 6px 0;
+        border-top: 1px solid var(--color-hairline);
+      }
+      td + td {
+        text-align: right;
+        color: var(--color-ink2);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>The weekly restore passed ✅</h1>
+      <div class="facts">
+        <div><b>42 min</b>Total time</div>
+        <div><b>1.8 TB</b>Data → archive</div>
+      </div>
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 40" width="100%">
+        <defs>
+          <linearGradient id="fill">
+            <stop offset="0" stop-color="#2a6fd1" />
+            <stop offset="1" stop-color="#d92e44" />
+          </linearGradient>
+        </defs>
+        <rect width="300" height="40" rx="8" fill="url(#fill)" />
+        <text x="12" y="26" font-size="16" fill="#fff">Read, check, write</text>
+      </svg>
+      <table>
+        <tr>
+          <td>Photos 📷</td>
+          <td><code>photos.tar</code></td>
+        </tr>
+        <tr>
+          <td>Notes ⚠️</td>
+          <td><em>one file late</em></td>
+        </tr>
+      </table>
+    </div>
+  </body>
+</html>

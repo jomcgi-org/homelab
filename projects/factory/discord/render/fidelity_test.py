@@ -49,6 +49,10 @@ def layout(route, spec):
     return width, min(map(float, re.findall(r'font-size="([\d.]+)', svg)))
 
 
+def png_size(png):
+    return struct.unpack(">II", png[16:24])
+
+
 Box = namedtuple("Box", "left top right bottom text")
 
 
@@ -159,6 +163,11 @@ class PhoneLayout(unittest.TestCase):
         named = {name: int(width) for name, width in rows}
         wide = {}
         for path, route in fidelity.goldens():
+            if route == "/html":  # It has no drawing, and its width is fixed.
+                self.assertEqual(
+                    png_size(path.with_suffix(".png").read_bytes())[0], 1140
+                )
+                continue
             width, text = layout(route, path.read_bytes())
             print(f"{path.name}: {width:.0f} px wide, text of {text} px")
             if width > LAYOUT:
@@ -440,6 +449,37 @@ class PhoneLayout(unittest.TestCase):
             self.assertGreaterEqual(gap, LABEL_GAP, f"{one.text} and {next_one.text}")
 
 
+class Html(unittest.TestCase):
+    def draw(self, source):
+        status, result = fidelity.draw("/html", source.encode())
+        self.assertEqual(status, 200, result[:80])
+        return result
+
+    def test_a_page_takes_the_house_style_and_its_own(self):
+        text = "<p>Heron 1l0O</p>"
+        plain = self.draw(text)
+        sans = "font-family:'Source Sans 3';background:#fff"
+        self.assertEqual(plain, self.draw(f'<body style="{sans}">{text}'))
+        for style in ("background:#000", "color:red", "font-family:var(--font-mono)"):
+            self.assertNotEqual(plain, self.draw(f'<body style="{style}">{text}'))
+        self.assertEqual(png_size(plain)[0], 1140)
+        self.assertLess(png_size(plain)[1], 300)
+
+    def test_tailwind_reads_tw_and_its_own_sheet(self):
+        plain = png_size(self.draw("<h1>x</h1>"))
+        self.assertGreater(png_size(self.draw('<h1 tw="p-8">x</h1>')), plain)
+        sheet = '<style>@import "tailwindcss";</style><h1>x</h1>'
+        self.assertLess(png_size(self.draw(sheet)), plain)
+
+    def test_a_page_ends_at_its_memory_limit(self):
+        # Without the limit, these layers take 540 MB and give a picture. The
+        # pod has 512 MB.
+        layer = '<div style="opacity:.9;height:1300px;background:#eee">'
+        self.draw(layer + "x")
+        self.assertEqual(fidelity.draw("/html", (layer * 30).encode())[0], 422)
+        self.draw("<p>The server still answers</p>")
+
+
 class HouseTheme(unittest.TestCase):
     def setUp(self):
         files = map(Path, os.environ["HOUSE_THEME"].split())
@@ -505,6 +545,8 @@ def setUpModule():
         shim = shims / engine
         shim.write_text(SHIM.format(root=root, engine=engine, drawing=DRAWING))
         shim.chmod(0o755)
+    # takumi has no C library.
+    (shims / "takumi").symlink_to(root / "usr/local/bin/takumi")
     # This is the whole environment. Without HOME, the engines find no font or
     # font cache of the executor.
     server = subprocess.Popen(
