@@ -35,7 +35,8 @@ import (
 //	app_create/update/...      live apps of the server (apps.go)
 //
 // The server, the channel, the author and the scope come from the turn, never
-// from an argument.
+// from an argument. The model starts with a few of these tools and loads the
+// others in packs (tool_packs.go).
 
 const (
 	// turnToolTimeout bounds one call of a memory, history or reminder tool.
@@ -122,6 +123,11 @@ type turnTools struct {
 	budget time.Duration
 	// steps bounds the model calls; zero for maxOpenRouterToolSteps.
 	steps int
+	// fetchable reports whether web_fetch has a URL to open.
+	fetchable func() bool
+	// locked holds the tools that the model has to load first (staged); nil when
+	// list has them all.
+	locked *lockedTools
 }
 
 // has reports whether the turn has a tool with this name.
@@ -129,14 +135,15 @@ func (t turnTools) has(name string) bool {
 	return slices.ContainsFunc(t.list, func(tool turnTool) bool { return tool.spec.Function.Name == name })
 }
 
-// call runs a tool of the turn. A tool that the turn does not have is refused,
-// also when the bridge knows its name.
+// call runs a tool of the list. A tool that is not there is refused, also when the
+// bridge knows its name.
 func (t turnTools) call(ctx context.Context, name, args string) (any, *toolError) {
 	i := slices.IndexFunc(t.list, func(tool turnTool) bool { return tool.spec.Function.Name == name })
 	if i < 0 {
 		// The name is text of the model, so it is not for the log.
-		t.log.InfoContext(ctx, "tool refused", "tool", "unknown", "reason", errToolUnknown.reason)
-		return nil, errToolUnknown
+		refused := t.refusal(name)
+		t.log.InfoContext(ctx, "tool refused", "tool", "unknown", "reason", refused.reason)
+		return nil, refused
 	}
 	return t.list[i].run(ctx, args)
 }
@@ -180,7 +187,7 @@ func (t *turnTools) addWithin(limit time.Duration, name, description string, sch
 	})
 }
 
-// turnTools makes the tools of the turn of ctx.
+// turnTools makes all the tools that the turn of ctx may use.
 // invariant: HOME-2681-1
 // invariant: HOME-2798-1
 // invariant: HOME-2799-4
@@ -204,6 +211,7 @@ func (b *Bridge) turnTools(ctx context.Context) turnTools {
 		b.addRequestTools(ctx, &t, turn)
 	}
 	urls := newURLAllowlist(turn.urls)
+	t.fetchable = func() bool { return len(turn.urls) > 0 || !urls.empty() }
 	if c := b.Config.OpenRouter; c != nil && c.WebSearch && b.WebSearch != nil {
 		addWebSearchTool(&t, b.WebSearch, maxTurnSearches, urls)
 		b.addResearchTool(&t, turn)
@@ -211,7 +219,7 @@ func (b *Bridge) turnTools(ctx context.Context) turnTools {
 	if c := b.Config.OpenRouter; c != nil && c.WebFetch != nil && c.ExternalInspect != nil {
 		addWebFetchTool(&t, c.WebFetch, c.PDF, c.ExternalInspect, urls, maxTurnFetches)
 	}
-	if c := b.Config.OpenRouter; c.readsPDFs() && b.Images != nil {
+	if c := b.Config.OpenRouter; c.readsPDFs() && b.Images != nil && len(turn.pdfs) > 0 {
 		addPDFTool(&t, b.Images, c.PDF, c.ExternalInspect, turn.pdfs, maxTurnPDFReads)
 	}
 	if b.Render != nil {

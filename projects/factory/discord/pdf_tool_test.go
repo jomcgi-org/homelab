@@ -122,6 +122,8 @@ func TestATurnNamesItsPDFsAndReadsOneOnRequest(t *testing.T) {
 // invariant: HOME-2799-7
 func TestATurnReadsOnlyThePDFsItWasGiven(t *testing.T) {
 	const notGiven = "Not read: only a PDF that the task names"
+	// A turn without a PDF does not have pdf_read.
+	noTool := errToolUnknown.text
 	for name, c := range map[string]struct {
 		change     func(m *Message)
 		file, want string
@@ -132,11 +134,11 @@ func TestATurnReadsOnlyThePDFsItWasGiven(t *testing.T) {
 		"other case":      {attach(pdfFile("a.pdf")), "A.pdf", notGiven},
 		"an address":      {attach(pdfFile("a.pdf")), pdfFile("a.pdf").URL, notGiven},
 		"a path":          {attach(pdfFile("a.pdf")), "../2/a.pdf", notGiven},
-		"no PDF":          {nil, "a.pdf", notGiven},
+		"no PDF":          {nil, "a.pdf", noTool},
 		"no name":         {attach(pdfFile("a.pdf")), "", notGiven},
-		"a text file":     {attach(textFile("notes.txt", "text/plain")), "notes.txt", notGiven},
-		"a picture":       {attach(textFile("a.pdf", "image/png")), "a.pdf", notGiven},
-		"not a reply":     {func(m *Message) { m.Referenced = &Referenced{ID: "9", Attachments: []Attachment{pdfFile("a.pdf")}} }, "a.pdf", notGiven},
+		"a text file":     {attach(textFile("notes.txt", "text/plain")), "notes.txt", noTool},
+		"a picture":       {attach(textFile("a.pdf", "image/png")), "a.pdf", noTool},
+		"not a reply":     {func(m *Message) { m.Referenced = &Referenced{ID: "9", Attachments: []Attachment{pdfFile("a.pdf")}} }, "a.pdf", noTool},
 		"another host":    {attach(func() Attachment { a := pdfFile("a.pdf"); a.URL = "https://evil.example/a.pdf"; return a }()), "a.pdf", errPDFDownload.text},
 		"an own address":  {attach(func() Attachment { a := pdfFile("a.pdf"); a.URL = "http://bosun-gate:8080/a.pdf"; return a }()), "a.pdf", errPDFDownload.text},
 		"no address":      {attach(func() Attachment { a := pdfFile("a.pdf"); a.URL = ""; return a }()), "a.pdf", errPDFDownload.text},
@@ -155,7 +157,7 @@ func TestATurnReadsOnlyThePDFsItWasGiven(t *testing.T) {
 		if !strings.Contains(got, c.want) || good != (len(f.pdfs.got) == 1) || !good && len(f.pdfs.got)+len(f.inspector.reqs) != 0 {
 			t.Errorf("%s: %s, %d PDFs read", name, got, len(f.pdfs.got))
 		}
-		if c.want == notGiven && name != "a picture" && slices.ContainsFunc(f.cdn.seen, func(u *url.URL) bool { return strings.HasSuffix(u.Path, ".pdf") }) {
+		if (c.want == notGiven || c.want == noTool) && name != "a picture" && slices.ContainsFunc(f.cdn.seen, func(u *url.URL) bool { return strings.HasSuffix(u.Path, ".pdf") }) {
 			t.Errorf("%s: downloaded %v", name, f.cdn.seen)
 		}
 	}
@@ -368,7 +370,7 @@ func TestAPeerTurnGetsNoPDF(t *testing.T) {
 	f := newPDFs(t)
 	answerer, answered := scriptedOpenRouter(t, nil, says("At the lake."))
 	f.b.PeerAgent = answerer
-	asker, asked := scriptedOpenRouter(t, f.b, callsTools("", [2]string{"peer_ask", toolArgs(placeGuildB, "question", "Where is the heron?")}), says("done"))
+	asker, asked := scriptedOpenRouter(t, f.b, loads("peers"), callsTools("", [2]string{"peer_ask", toolArgs(placeGuildB, "question", "Where is the heron?")}), says("done"))
 	f.b.Agent = asker
 	m := tagged("700000000000000001", "read it")
 	m.GuildID, m.ChannelID, m.Attachments = placeGuildA, openA, []Attachment{pdfFile("a.pdf")}
@@ -397,7 +399,7 @@ func TestWhereATurnTakesNoPDF(t *testing.T) {
 	} {
 		f := newPDFs(t)
 		sent := f.message(t, func(m *Message) { reply(m); change(f.b, m) }, callsTools("", readCall("a.pdf")), says("done"))
-		if text := sent[0].prompt(t); namesPDFs(text) || strings.Contains(text, "a.pdf") || !strings.Contains(sent[1].result(t, 3), "Not read") || len(f.pdfs.got) != 0 {
+		if text := sent[0].prompt(t); namesPDFs(text) || strings.Contains(text, "a.pdf") || strings.Contains(toolNames(sent[0]), "pdf_read") || !strings.Contains(sent[1].result(t, 3), "Unknown tool") || len(f.pdfs.got) != 0 {
 			t.Errorf("%s: %s", name, text)
 		}
 	}

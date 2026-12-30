@@ -139,24 +139,24 @@ func TestATurnRunsAtMostThreeScripts(t *testing.T) {
 	f, runner := newTools(t), &fakeRunner{}
 	f.b.Config.OpenRouter.CodeRun = runner
 	call := callsTools("", [2]string{"code_run", scriptArgs("print(6*7) // heron")})
-	sent := f.turn(t, closedA, call, call, call, call, says("done"))
-	if len(sent) != 5 || len(runner.scripts) != 3 || runner.scripts[0] != "print(6*7) // heron" {
+	sent := f.turn(t, closedA, loads("code"), call, call, call, call, says("done"))
+	if len(sent) != 6 || len(runner.scripts) != 3 || runner.scripts[0] != "print(6*7) // heron" {
 		t.Fatalf("%d calls of the model, scripts %q", len(sent), runner.scripts)
 	}
-	if want := " code_run"; !strings.HasSuffix(toolNames(sent[0]), want) {
-		t.Fatalf("tools %q", toolNames(sent[0]))
+	if want := " code_run"; strings.Contains(toolNames(sent[0]), want) || !strings.HasSuffix(toolNames(sent[1]), want) {
+		t.Fatalf("tools %q, then %q", toolNames(sent[0]), toolNames(sent[1]))
 	}
-	codeRunTool := sent[0].Tools[len(sent[0].Tools)-1].Function
+	codeRunTool := sent[1].Tools[len(sent[1].Tools)-1].Function
 	if !strings.Contains(codeRunTool.Description, "ATTACHMENTS") || !strings.Contains(codeRunTool.Description, "QuickJS") || !strings.Contains(codeRunTool.Description, "no Node.js or Web APIs") {
 		t.Errorf("code_run description missing QuickJS boundary: %q", codeRunTool.Description)
 	}
 	if !strings.Contains(string(codeRunTool.Parameters), "uncaught error drops prior output") {
 		t.Errorf("code_run parameters missing error output note: %s", codeRunTool.Parameters)
 	}
-	if got, want := sent[1].result(t, 3), `{"output":"42\n","truncated":false,"note":"`+codeRunNote+`"}`; got != want {
+	if got, want := sent[2].result(t, 5), `{"output":"42\n","truncated":false,"note":"`+codeRunNote+`"}`; got != want {
 		t.Errorf("result %s, want %s", got, want)
 	}
-	if got := sent[4].result(t, 9); !strings.Contains(got, `{"error":"Not run: at most 3 code runs here.`) {
+	if got := sent[5].result(t, 11); !strings.Contains(got, `{"error":"Not run: at most 3 code runs here.`) {
 		t.Errorf("the fourth run gave %s", got)
 	}
 	if runner.left <= 20*time.Second || runner.left > 30*time.Second {
@@ -166,7 +166,7 @@ func TestATurnRunsAtMostThreeScripts(t *testing.T) {
 		t.Errorf("the log holds the script or its output: %s", log)
 	}
 	// The next turn has runs of its own.
-	f.turn(t, closedA, call, says("done"))
+	f.turn(t, closedA, loads("code"), call, says("done"))
 	if len(runner.scripts) != 4 {
 		t.Errorf("%d scripts", len(runner.scripts))
 	}
@@ -196,7 +196,7 @@ func TestAWrongScriptIsNotSentAndDoesNotCount(t *testing.T) {
 		t.Errorf("scripts %q", runner.scripts)
 	}
 	wrong, right := callsTools("", [2]string{"code_run", scriptArgs("")}), callsTools("", [2]string{"code_run", scriptArgs("print(1)")})
-	f.turn(t, openA, wrong, right, right, right, says("done"))
+	f.turn(t, openA, loads("code"), wrong, right, right, right, says("done"))
 	if len(runner.scripts) != 3 {
 		t.Errorf("%d scripts after a wrong one, want 3", len(runner.scripts))
 	}
@@ -247,8 +247,8 @@ func TestWhatTheModelReadsOfAScript(t *testing.T) {
 // invariant: HOME-2799-5
 func TestOnlyTheTurnsOfTheBridgeGetCodeRun(t *testing.T) {
 	f, runner := newTools(t), &fakeRunner{}
-	if sent := f.turn(t, openA, says("done")); strings.Contains(toolNames(sent[0]), "code_run") {
-		t.Errorf("without a runner: tools %q", toolNames(sent[0]))
+	if names := f.turn(t, openA, says("done"))[0].allTools(t); strings.Contains(names, "code_run") {
+		t.Errorf("without a runner: tools %q", names)
 	}
 	f.b.Config.OpenRouter.CodeRun = runner
 	answerer, answered := scriptedOpenRouter(t, nil, callsTools(`"content":"At the lake.",`, [2]string{"code_run", scriptArgs("print(1)")}))
@@ -300,9 +300,9 @@ func TestCodeRunSendsOnlyThisTurnsFetchedFiles(t *testing.T) {
 	f.b.Config.OpenRouter.CodeRun = client
 	const script = "print(ATTACHMENTS.length)"
 	call := callsTools("", [2]string{"code_run", scriptArgs(script)})
-	f.b.Agent, _ = scriptedOpenRouter(t, f.b, call, says("done"))
+	f.b.Agent, _ = scriptedOpenRouter(t, f.b, loads("code"), call, says("done"))
 	f.b.Turn(t.Context(), m)
-	f.turn(t, openA, call, says("done"))
+	f.turn(t, openA, loads("code"), call, says("done"))
 	if len(cdn.seen) != 4 || len(requests) != 2 || requests[0].Script != script || len(requests[0].Files) != 4 || requests[1].Files != nil {
 		t.Fatalf("%d downloads, %d eval calls, wrong script or files", len(cdn.seen), len(requests))
 	}

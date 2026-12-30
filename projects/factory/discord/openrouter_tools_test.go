@@ -68,14 +68,29 @@ func (f *toolFixture) turn(t *testing.T, channel string, responses ...string) []
 	return *sent
 }
 
-// call runs one tool in a turn and returns its result.
+// call runs one tool in a turn, after its pack when it is in one, and returns its
+// result.
 func (f *toolFixture) call(t *testing.T, channel, tool, args string) string {
 	t.Helper()
-	sent := f.turn(t, channel, callsTools("", [2]string{tool, args}), says("done"))
-	if len(sent) != 2 {
-		t.Fatalf("%s: %d calls of the model, want 2", tool, len(sent))
+	responses := []string{callsTools("", [2]string{tool, args}), says("done")}
+	if pack := packOf(tool); pack != nil {
+		responses = slices.Insert(responses, 0, loads(pack.name))
 	}
-	return sent[1].result(t, 3)
+	sent := f.turn(t, channel, responses...)
+	if len(sent) != len(responses) {
+		t.Fatalf("%s: %d calls of the model, want %d", tool, len(sent), len(responses))
+	}
+	last := sent[len(sent)-1]
+	return last.result(t, len(last.Messages)-1)
+}
+
+// loads is a response that loads packs.
+func loads(packs ...string) string {
+	var calls [][2]string
+	for _, pack := range packs {
+		calls = append(calls, [2]string{"tools_enable", `{"pack":"` + pack + `"}`})
+	}
+	return callsTools("", calls...)
 }
 
 func toolNames(r sentRequest) string {
@@ -86,8 +101,49 @@ func toolNames(r sentRequest) string {
 	return strings.Join(names, " ")
 }
 
+// allTools names each tool that a turn starts with or can load, in the order of the
+// packs.
+func (r sentRequest) allTools(t *testing.T) string {
+	t.Helper()
+	names := []string{toolNames(r)}
+	for _, tool := range r.Tools {
+		if tool.Function.Name != "tools_enable" {
+			continue
+		}
+		for line := range strings.Lines(tool.Function.Description) {
+			if _, list, ok := strings.Cut(strings.TrimSuffix(strings.TrimSpace(line), ")"), " ("); ok && strings.HasPrefix(line, "- ") {
+				names = append(names, strings.ReplaceAll(list, ",", ""))
+			}
+		}
+	}
+	return strings.Join(names, " ")
+}
+
+// packs are the packs that tools_enable offers.
+func (r sentRequest) packs(t *testing.T) string {
+	t.Helper()
+	for _, tool := range r.Tools {
+		if tool.Function.Name != "tools_enable" {
+			continue
+		}
+		var schema struct {
+			Properties struct {
+				Pack struct {
+					Enum []string `json:"enum"`
+				} `json:"pack"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(tool.Function.Parameters, &schema); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(schema.Properties.Pack.Enum, " ")
+	}
+	return ""
+}
+
 const (
-	historyNames  = " history_search history_around history_day"
+	coreNames     = "memory_recall history_search tools_enable"
+	pastNames     = " history_around history_day"
 	statsNames    = " server_activity bosun_usage"
 	reminderNames = " remind_create remind_list remind_cancel"
 	peerNames     = " peers_list peer_ask peer_post"
@@ -101,39 +157,40 @@ func TestATurnGetsTheToolsOfItsPlace(t *testing.T) {
 		change  func(f *toolFixture)
 		want    string
 	}{
-		"open":            {openA, nil, "memory_recall" + historyNames + reminderNames + peerNames},
-		"private":         {closedA, nil, "memory_recall" + historyNames + reminderNames},
-		"unknown channel": {missingA, nil, "memory_recall" + historyNames + reminderNames},
+		"open":            {openA, nil, coreNames + pastNames + reminderNames + peerNames},
+		"private":         {closedA, nil, coreNames + pastNames + reminderNames},
+		"unknown channel": {missingA, nil, coreNames + pastNames + reminderNames},
 		"no channel ID":   {"", nil, ""},
 		"no archive":      {closedA, func(f *toolFixture) { f.b.HistoryReader, f.b.Reminders = nil, nil }, "memory_recall"},
 		"no stored messages": {closedA, func(f *toolFixture) {
 			f.b.Config.Guilds[placeGuildA] = Guild{}
-		}, "memory_recall" + reminderNames},
+		}, "memory_recall tools_enable" + reminderNames},
 		"backfill only": {closedA, func(f *toolFixture) {
 			f.b.Config.Guilds[placeGuildA] = Guild{History: true}
-		}, "memory_recall" + historyNames + reminderNames},
-		"stats":                      {openA, func(f *toolFixture) { f.b.Stats = &fakeStats{} }, "memory_recall" + historyNames + statsNames + reminderNames + peerNames},
-		"private stats":              {closedA, func(f *toolFixture) { f.b.Stats = &fakeStats{} }, "memory_recall" + historyNames + statsNames + reminderNames},
+		}, coreNames + pastNames + reminderNames},
+		"stats":                      {openA, func(f *toolFixture) { f.b.Stats = &fakeStats{} }, coreNames + pastNames + statsNames + reminderNames + peerNames},
+		"private stats":              {closedA, func(f *toolFixture) { f.b.Stats = &fakeStats{} }, coreNames + pastNames + statsNames + reminderNames},
 		"stats without a channel ID": {"", func(f *toolFixture) { f.b.Stats = &fakeStats{} }, ""},
 		"stats of backfill only": {closedA, func(f *toolFixture) {
 			f.b.Stats, f.b.Config.Guilds[placeGuildA] = &fakeStats{}, Guild{History: true}
-		}, "memory_recall" + historyNames + statsNames + reminderNames},
+		}, coreNames + pastNames + statsNames + reminderNames},
 		"no messages to count": {closedA, func(f *toolFixture) {
 			f.b.Stats, f.b.Config.Guilds[placeGuildA] = &fakeStats{}, Guild{}
-		}, "memory_recall bosun_usage" + reminderNames},
+		}, "memory_recall tools_enable bosun_usage" + reminderNames},
 		"peer tools off": {openA, func(f *toolFixture) {
 			f.b.Config.OpenRouter.Peers = false
-		}, "memory_recall" + historyNames + reminderNames},
+		}, coreNames + pastNames + reminderNames},
 	} {
 		f := newTools(t)
 		if c.change != nil {
 			c.change(f)
 		}
 		sent := f.turn(t, c.channel, says("done"))
-		if len(sent) != 1 || toolNames(sent[0]) != c.want {
-			t.Errorf("%s: %d calls, tools %q, want %q", name, len(sent), toolNames(sent[0]), c.want)
+		if got := sent[0].allTools(t); len(sent) != 1 || got != c.want {
+			t.Errorf("%s: %d calls, tools %q, want %q", name, len(sent), got, c.want)
 		}
-		for _, tool := range sent[0].Tools {
+		sent = f.turn(t, c.channel, loads("reminders", "stats", "peers"), says("done"))
+		for _, tool := range sent[len(sent)-1].Tools {
 			if tool.Type != "function" || tool.Function.Description == "" || !json.Valid(tool.Function.Parameters) {
 				t.Errorf("%s: tool %+v", name, tool)
 			}
@@ -298,18 +355,18 @@ func TestAPeerAskFromATurnWithEachToolStaysWithoutTools(t *testing.T) {
 	f.b.Stats = &fakeStats{}
 	answerer, answered := scriptedOpenRouter(t, nil, callsTools(`"content":"At the lake.",`, [2]string{"history_search", `{"query":"heron"}`}))
 	f.b.PeerAgent = answerer
-	sent := f.turn(t, openA,
+	sent := f.turn(t, openA, loads("reminders", "peers"),
 		callsTools("",
 			[2]string{"memory_recall", `{"query":"heron"}`},
 			[2]string{"history_search", `{"query":"heron"}`},
 			[2]string{"remind_list", ""},
 			[2]string{"peer_ask", toolArgs(placeGuildB, "question", "Where is the heron?")}),
 		says("done"))
-	if len(sent) != 2 {
-		t.Fatalf("%d calls, want 2", len(sent))
+	if len(sent) != 3 {
+		t.Fatalf("%d calls, want 3", len(sent))
 	}
 	for i, want := range []string{`"memories":["own"`, "an old heron", `"reminders":[]`, `"answer":"At the lake."`} {
-		if got := sent[1].result(t, 3+i); !strings.Contains(got, want) {
+		if got := sent[2].result(t, 6+i); !strings.Contains(got, want) {
 			t.Errorf("result %d: %s, want %s", i, got, want)
 		}
 	}

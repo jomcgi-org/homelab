@@ -224,7 +224,7 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 
 	botToken := fileValue(cfg.token)
 	rest := &discord.REST{Base: opts.restBase, Token: botToken}
-	memory := &discord.Hindsight{BaseURL: strings.TrimSuffix(cfg.hindsightURL, "/"), Key: fileValue(cfg.hindsightKey), RecallTokens: 2000}
+	memory := &discord.Hindsight{BaseURL: strings.TrimSuffix(cfg.hindsightURL, "/"), Key: fileValue(cfg.hindsightKey), RecallTokens: 600}
 	bridge := &discord.Bridge{
 		Config:  policy,
 		Agent:   factory.defaultRunner(defaultPool).Stateless(),

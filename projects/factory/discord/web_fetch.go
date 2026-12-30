@@ -202,6 +202,16 @@ func (l *urlAllowlist) has(normal string) bool {
 	return l.urls[normal]
 }
 
+// empty reports whether no URL may open.
+func (l *urlAllowlist) empty() bool {
+	if l == nil {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.urls) == 0
+}
+
 // normalURL is the form in which URLs are compared and opened: a public URL with
 // its scheme and host in lowercase and without a fragment. Path and query stay.
 func normalURL(raw string) (string, error) {

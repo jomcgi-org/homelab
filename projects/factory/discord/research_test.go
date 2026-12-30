@@ -836,9 +836,9 @@ func TestAPeerTurnGetsNoWebTools(t *testing.T) {
 	answerer, answered := scriptedOpenRouter(t, nil, callsTools(`"content":"At the lake.",`,
 		[2]string{"web_search", queryArgs("heron")}, [2]string{"research_start", researchArgs}))
 	f.b.PeerAgent = answerer
-	sent := f.turn(t, openA, callsTools("", [2]string{"peer_ask", toolArgs(placeGuildB, "question", "Where is the heron?")}), says("done"))
+	sent := f.turn(t, openA, loads("peers"), callsTools("", [2]string{"peer_ask", toolArgs(placeGuildB, "question", "Where is the heron?")}), says("done"))
 	f.wait(t)
-	if got := sent[1].result(t, 3); !strings.Contains(got, `"answer":"At the lake."`) {
+	if got := sent[2].result(t, 5); !strings.Contains(got, `"answer":"At the lake."`) {
 		t.Errorf("peer_ask gave %s", got)
 	}
 	if len(*answered) != 1 || (*answered)[0].hasTools || len(f.web.queries)+len(f.model.prompts) != 0 {
