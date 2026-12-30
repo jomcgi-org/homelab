@@ -113,6 +113,12 @@ func nextReminderDue(due time.Time, repeat string, loc *time.Location, anchorDay
 		return time.Time{}, fmt.Errorf("archive: day %d of a monthly reminder", anchorDay)
 	}
 	y, m, d := due.In(loc).Date()
+	// A clock change over midnight moves a skipped time to the next date. The
+	// steps then start from the date that the time belongs to.
+	prev := time.Date(y, m, d-1, 0, 0, 0, 0, time.UTC)
+	if !localTime(prev.AddDate(0, 0, 1), second, loc).Equal(due) && localTime(prev, second, loc).Equal(due) {
+		y, m, d = prev.Date()
+	}
 	for i := 1; i <= maxReminderSteps; i++ {
 		// A date in UTC, so that the steps do not meet a clock change.
 		date := time.Date(y, m, d+i, 0, 0, 0, 0, time.UTC)
@@ -138,8 +144,8 @@ func secondOfDay(t time.Time) int { return t.Hour()*3600 + t.Minute()*60 + t.Sec
 
 // localTime is a second of a date in loc. time.Date does not say which time it
 // gives when a clock change skips or repeats one. This takes the first of two
-// equal times, and moves a skipped time later by the length of the gap, so the
-// date stays the same.
+// equal times, and moves a skipped time later by the length of the gap. The date
+// stays the same, but for a gap that ends at or after midnight (nextReminderDue).
 func localTime(date time.Time, second int, loc *time.Location) time.Time {
 	wall := date.Add(time.Duration(second) * time.Second)
 	_, before := wall.Add(-24 * time.Hour).In(loc).Zone()
@@ -204,7 +210,8 @@ func (r *Reminder) checkRepeat() error {
 }
 
 // CreateReminder stores r and returns it with its ID, or ErrReminderLimit when
-// its author has maxActive active reminders in the server. A lock for each author
+// its author has maxActive active reminders in the server. A second call for the
+// same message, text and schedule returns the first reminder. A lock for each author
 // keeps two calls at once from passing the limit together. It also deletes the
 // rows past ReminderRetention.
 func (s *Store) CreateReminder(ctx context.Context, r Reminder, maxActive int) (Reminder, error) {
@@ -231,9 +238,12 @@ func (s *Store) CreateReminder(ctx context.Context, r Reminder, maxActive int) (
 		existing, err := scanReminder(tx.QueryRowContext(ctx, `
 SELECT `+reminderColumns+` FROM discord_reminder r
 WHERE r.guild_id = $1::bigint AND r.author_id = $2::bigint AND r.message_id = $3::bigint
-	AND r.text = $4 AND r.due_at = $5 AND r.repeat = $6 AND r.fired_at IS NULL AND r.canceled_at IS NULL
+	AND r.text = $4 AND r.due_at = $5 AND r.repeat = $6
+	AND r.timezone = $7 AND r.remaining = $8 AND r.anchor_day = $9
+	AND r.fired_at IS NULL AND r.canceled_at IS NULL
 ORDER BY r.id LIMIT 1`,
-			r.GuildID, r.AuthorID, r.MessageID, r.Text, r.DueAt.UTC(), r.Repeat))
+			r.GuildID, r.AuthorID, r.MessageID, r.Text, r.DueAt.UTC(), r.Repeat,
+			r.Timezone, r.Remaining, r.AnchorDay))
 		if err == nil {
 			return existing, tx.Commit()
 		}

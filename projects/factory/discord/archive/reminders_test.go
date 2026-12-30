@@ -508,6 +508,89 @@ func TestARepeatingReminderDeduplicatesListsAndStops(t *testing.T) {
 	}
 }
 
+// A second call with another schedule is a correction, not a repeat.
+func TestAReminderWithAnotherScheduleIsNotADuplicate(t *testing.T) {
+	s, _, _ := setup(t)
+	due := time.Now().UTC().Truncate(time.Second)
+	base := repeating("a", "daily", "Europe/London", due, 5)
+	first := create(t, s, base)
+	seen := map[int64]string{first.ID: "first"}
+	for name, change := range map[string]func(r *Reminder){
+		"timezone": func(r *Reminder) { r.Timezone = "America/New_York" },
+		"count":    func(r *Reminder) { r.Remaining = 3 },
+		"no count": func(r *Reminder) { r.Remaining = 0 },
+		"day":      func(r *Reminder) { r.AnchorDay = due.Day()%31 + 1 },
+	} {
+		r := base
+		change(&r)
+		got := create(t, s, r)
+		if other, ok := seen[got.ID]; ok {
+			t.Errorf("%s: got the reminder of %s", name, other)
+		}
+		seen[got.ID] = name
+		if got.Timezone != r.Timezone || got.Remaining != r.Remaining || got.AnchorDay != r.AnchorDay {
+			t.Errorf("%s: %+v", name, got)
+		}
+		if again := create(t, s, r); again.ID != got.ID {
+			t.Errorf("%s: a repeat made reminder %d, want %d", name, again.ID, got.ID)
+		}
+	}
+	if again := create(t, s, base); again.ID != first.ID {
+		t.Errorf("a repeat made reminder %d, want %d", again.ID, first.ID)
+	}
+}
+
+// A clock change that skips the last hour of a day moves a reminder of that hour
+// to the next date, once. The later times keep their day.
+// invariant: HOME-2681-2
+func TestAClockChangeOverMidnightKeepsTheDay(t *testing.T) {
+	// Each zone goes from 23:00 to 00:00 of the next day.
+	const nuuk, dhaka = "America/Nuuk", "Asia/Dhaka"
+	for zone, c := range map[string][2]string{
+		nuuk:  {"2026-03-28 22:59", "2026-03-29 00:00"},
+		dhaka: {"2009-06-19 22:59", "2009-06-20 00:00"},
+	} {
+		if got := at(t, zone, c[0]).Add(time.Minute).Format("2006-01-02 15:04"); got != c[1] {
+			t.Fatalf("%s: a minute after %s is %s, want %s", zone, c[0], got, c[1])
+		}
+	}
+	s, _, _ := setup(t)
+	for name, c := range map[string]struct {
+		zone, repeat string
+		times        []string // Local; the first is the first due time.
+	}{
+		"weekly":  {nuuk, "weekly", []string{"2026-03-21 23:30", "2026-03-29 00:30", "2026-04-04 23:30", "2026-04-11 23:30"}},
+		"daily":   {nuuk, "daily", []string{"2026-03-27 23:30", "2026-03-29 00:30", "2026-03-29 23:30", "2026-03-30 23:30"}},
+		"monthly": {nuuk, "monthly", []string{"2026-02-28 23:30", "2026-03-29 00:30", "2026-04-28 23:30"}},
+		// The gap is on a Friday.
+		"weekdays": {dhaka, "weekdays", []string{"2009-06-18 23:30", "2009-06-20 00:30", "2009-06-22 23:30"}},
+		// The time of these is after the gap, so the date is their own.
+		"weekly, after the gap": {nuuk, "weekly", []string{"2026-03-22 00:30", "2026-03-29 00:30", "2026-04-05 00:30"}},
+		"first is after it":     {nuuk, "daily", []string{"2026-03-29 00:30", "2026-03-30 00:30"}},
+		// The clock goes back from 00:00 to 23:00 of the same day.
+		"daily, clocks back": {nuuk, "daily", []string{"2026-10-23 23:30", "2026-10-24 23:30", "2026-10-25 23:30"}},
+	} {
+		created := create(t, s, repeating(name, c.repeat, c.zone, at(t, c.zone, c.times[0]), 0))
+		for _, local := range c.times {
+			due := at(t, c.zone, local)
+			got, err := s.ClaimDueReminders(t.Context(), due, 10)
+			if err != nil || len(got) != 1 || got[0].ID != created.ID || !got[0].DueAt.Equal(due) {
+				t.Fatalf("%s: at %s: %+v, %v", name, local, got, err)
+			}
+		}
+		if err := s.StopReminder(t.Context(), created.ID, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// An outage over the gap also starts from the right day.
+	loc := at(t, nuuk, "2026-03-29 00:30").Location()
+	got, err := nextReminderDue(at(t, nuuk, "2026-03-29 00:30"), "weekly", loc, 0, 23*3600+30*60, at(t, nuuk, "2026-04-06 12:00"))
+	if want := at(t, nuuk, "2026-04-11 23:30"); err != nil || !got.Equal(want) {
+		t.Errorf("after an outage: %s (%v), want %s", got, err, want)
+	}
+}
+
 // A row that gives no next time fires once and does not block the others.
 func TestABadScheduleFiresOnce(t *testing.T) {
 	s, _, _ := setup(t)

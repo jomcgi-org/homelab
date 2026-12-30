@@ -2,9 +2,11 @@ package discord
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -309,5 +311,54 @@ func TestCatchUpKeepsARunningTurnsLiveMessage(t *testing.T) {
 	}
 	if len(rep.deletes) != 0 {
 		t.Errorf("deletes %v, want none", rep.deletes)
+	}
+}
+
+// A message as Discord's REST API sends it keeps its files in a catch-up turn.
+func TestCatchUpKeepsTheAttachments(t *testing.T) {
+	b, _, _ := newBridge(&fakeAgent{})
+	a, sent := scriptedOpenRouter(t, nil, says("done"))
+	b.Agent, b.Config.OpenRouter = a, &OpenRouterConfig{}
+	b.Config.Operator.UserID = "u1"
+	cdn := textCDN(map[string]cdnFile{"notes.txt": {contentType: "text/plain", body: []byte("heron notes")}})
+	cdn.files["media.discordapp.net/attachments/1/2/cat.jpg"] = cdnFile{contentType: "image/jpeg", body: []byte("cat")}
+	b.Images = &ImageFetcher{HTTP: cdn.client(t)}
+
+	id := at(b.now().Add(-time.Minute), 1)
+	var page []HistoryMessage
+	if err := json.Unmarshal([]byte(`[{
+		"id": "`+id+`", "channel_id": "`+channel+`", "type": 0, "content": "<@`+bot+`> what is this?",
+		"author": {"id": "u1", "username": "joe"}, "mentions": [{"id": "`+bot+`", "username": "bosun"}],
+		"attachments": [
+			{"id": "11", "filename": "cat.jpg", "content_type": "image/jpeg", "size": 3, "width": 10, "height": 10,
+				"url": "https://cdn.discordapp.com/attachments/1/2/cat.jpg?ex=a", "proxy_url": "https://media.discordapp.net/attachments/1/2/cat.jpg?ex=a"},
+			{"id": "12", "filename": "notes.txt", "content_type": "text/plain", "size": 11,
+				"url": "https://cdn.discordapp.com/attachments/1/2/notes.txt?ex=a", "proxy_url": "https://media.discordapp.net/attachments/1/2/notes.txt?ex=a"}],
+		"components": [], "embeds": [], "edited_timestamp": null}]`), &page); err != nil {
+		t.Fatal(err)
+	}
+	src := &catchUpSource{
+		channels: []Channel{{ID: channel, Type: 0, LastMessageID: id}},
+		messages: map[string][]HistoryMessage{channel: page},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if n := b.CatchUp(ctx, src, CatchUpWindow); n != 1 {
+		t.Fatalf("catch-up turns = %d, want 1", n)
+	}
+	if !b.Drain(10 * time.Second) {
+		t.Fatal("the turn did not end")
+	}
+	cancel()
+	b.Wait()
+	if len(*sent) != 1 {
+		t.Fatalf("%d model calls, want 1", len(*sent))
+	}
+	parts := promptParts(t, (*sent)[0])
+	if len(parts) != 2 || parts[1].ImageURL == nil || parts[1].ImageURL.URL != "data:image/jpeg;base64,Y2F0" {
+		t.Fatalf("parts = %+v", parts)
+	}
+	if want := `[{"filename":"notes.txt","content":"heron notes","truncated":false}]`; !strings.Contains(parts[0].Text, want) {
+		t.Errorf("prompt has no %s: %s", want, parts[0].Text)
 	}
 }

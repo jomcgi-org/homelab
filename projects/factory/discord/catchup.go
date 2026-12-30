@@ -141,6 +141,9 @@ func (b *Bridge) catchUpChannel(ctx context.Context, src CatchUpSource, gid stri
 	queued := 0
 	for _, h := range msgs {
 		m := h.Message
+		if len(h.Attachments) > 0 {
+			m.Attachments = h.Attachments // JSON fills only the outer field.
+		}
 		m.GuildID = gid // Discord's REST messages leave it out.
 		if m.ChannelID == "" {
 			m.ChannelID = c.ID

@@ -281,9 +281,18 @@ function preflightFile(name, text) {
   }
 }
 
+// The index of the last match of a global pattern, or -1. It reads the text as
+// it is: toLowerCase() makes some characters longer, such as U+0130, and that
+// moves each later index.
+function lastMatchIndex(text, pattern) {
+  let at = -1;
+  for (const match of text.matchAll(pattern)) at = match.index;
+  return at;
+}
+
 /** Puts the runtime tag before the last `</body>`, or at the end. */
 export function injectRuntime(html) {
-  const at = html.toLowerCase().lastIndexOf("</body>");
+  const at = lastMatchIndex(html, /<\/body>/gi);
   return at < 0
     ? `${html}\n${RUNTIME_TAG}\n`
     : `${html.slice(0, at)}${RUNTIME_TAG}\n${html.slice(at)}`;
@@ -292,7 +301,7 @@ export function injectRuntime(html) {
 /** Takes the page out of a model answer, with or without a code fence. */
 export function extractHtml(text) {
   const start = text.search(/<!doctype html|<html[\s>]/i);
-  const end = text.toLowerCase().lastIndexOf("</html>");
+  const end = lastMatchIndex(text, /<\/html>/gi);
   return start < 0 || end < start ? "" : `${text.slice(start, end + 7)}\n`;
 }
 
