@@ -97,6 +97,8 @@ type world struct {
 	envs  int
 	runID string
 
+	// wakes gets the signals to other workflows, if it is set.
+	wakes func(workflowID, signalName string, arg any) error
 	// older is a change of the workflow (workflow.GetVersion) that the runs do
 	// not have, because an older worker started them.
 	older string
@@ -364,6 +366,17 @@ func (o *inOrderSchedule) Go(ctx workflow.Context, name string, f func(workflow.
 		o.w.schedules(ctx, "")
 	}
 	return o.Next.Go(ctx, name, f)
+}
+
+// SignalExternalWorkflow answers a signal to a work item in its order. The mock
+// of the environment answers from a goroutine, and a seed has one trace.
+func (o *inOrderSchedule) SignalExternalWorkflow(ctx workflow.Context, workflowID, runID, signalName string, arg any) workflow.Future {
+	if o.w.wakes == nil {
+		return o.Next.SignalExternalWorkflow(ctx, workflowID, runID, signalName, arg)
+	}
+	future, set := workflow.NewFuture(ctx)
+	o.w.locked(func() { set.SetError(o.w.wakes(workflowID, signalName, arg)) })
+	return future
 }
 
 func (o *inOrder) InterceptActivity(_ context.Context, next interceptor.ActivityInboundInterceptor) interceptor.ActivityInboundInterceptor {

@@ -33,7 +33,7 @@ Code paths are relative to `projects/factory/`.
 | Component | Role | Code | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- |
 | `temporal-server` | Runs Temporal and admits each caller to one namespace | `v2/temporal-server/` | Workflow payloads of 16 KiB or less | `temporal-db` login, server certificate |
-| `factory-github-receiver` | Checks and stores each webhook delivery, then signals `PRReviewWorkflow` | `connector/cmd/github-receiver/` | GitHub webhook bodies | Webhook HMAC secret, `factory-webhook-db` login and pod certificate. Only the migration init container gets the `factory_migrator` login |
+| `factory-github-receiver` | Checks and stores each webhook delivery, then signals `PRReviewWorkflow` and an open `WorkItemWorkflow` | `connector/cmd/github-receiver/` | GitHub webhook bodies | Webhook HMAC secret, `factory-webhook-db` login and pod certificate. Only the migration init container gets the `factory_migrator` login |
 | `factory-artifacts` | Stores grants, turn files and review admission, and relays actor traces | `v2/artifacts/` | Uploads of each actor outside `factory-intsec` | Keys of bucket `factory-bundles`, login `factory_v2_artifacts`, Kubernetes API token for `TokenReview`; the owner login only in the migration init container |
 | `factory-artifacts-intsec` | The same program for `factory-intsec`, without migrations or a trace relay | `v2/artifacts/` | Uploads of `factory-intsec` actors | Keys of bucket `factory-intsec-bundles`, login `factory_v2_intsec`, Kubernetes API token for `TokenReview` |
 | `author-runner` | Runs work items, scheduled passes and the orphan sweep | `v2/worker/` | Turn status | Pod certificate, tokens for `api.ate-system.svc` and `factory-artifacts` |
@@ -54,7 +54,7 @@ One Go binary serves the six worker roles, and the role name is also the Tempora
 - **The actor is the sandbox:** `turn-agent` starts Claude Code and Codex without their own sandbox and permission prompts. The actor, its egress policy and its grant are the limits of a turn.
 - **Temporal access:** the stock Temporal image loads no custom claim mapper, so `v2/temporal-server/` wraps `temporal.NewServer`. The claim mapper reads the SPIFFE ID of the client certificate, and the authorizer rejects each ID that the namespace does not list.
 - **INTSEC isolation:** INTSEC turns read private security findings. They have their own Temporal namespace, runner, apply worker, atespace, artifacts instance, bucket and database login. An INTSEC worker does not start with a broker or push guard URL in its configuration. Its artifacts instance relays no traces, so finding text stays out of the shared trace store.
-- **Row-level security:** `factory_v2_artifacts` reads only rows outside `factory-intsec`, and `factory_v2_intsec` reads only rows inside it. The broker has no table rights: it calls three `SECURITY DEFINER` functions.
+- **Row-level security:** `factory_v2_artifacts` reads only rows outside `factory-intsec`, and `factory_v2_intsec` reads only rows inside it. The broker has no table rights: it calls three `SECURITY DEFINER` functions. `NOTIFY` has no row-level security, and each login can listen on each channel. So a notification about an INTSEC turn goes to its own channel and names nothing.
 - **Substrate access:** the provisioner `ate-system/ate-client` is the only bootstrap owner. An `AccessPolicy` gives the `editor` role in an atespace to the program that starts its turns: a runner, `factory-discord-bridge` for Bosun, or `t3-ate-bridge` for `t3-operator`. `author-runner` is also an editor of `t3-operator`, where `orphan-sweep` deletes lost actors. It can only read the Bosun atespaces, `live-apps` and `bosun-apps`. The editor of the last two is `ate-bridge` of `session-mesh`.
 
 | Temporal namespace | Admitted identities |
@@ -133,7 +133,9 @@ sequenceDiagram
   C->>A: GET /v1/assignment, /v1/inputs/*
   C->>A: POST /v1/progress, PUT /v1/blobs/*
   C->>A: POST /v1/commit
-  R->>A: read commit, revoke grant
+  R->>A: wait for the commit
+  A-->>R: commit
+  R->>A: revoke grant
   R->>S: DeleteActor (UID)
 ```
 
@@ -146,6 +148,21 @@ sequenceDiagram
 6. **One actor and one commit for each turn:** a grant binds one actor UID, and the first `POST /v1/commit` wins. The same commit again returns the first receipt, and another content gets HTTP 409. An orchestrator is different: its actor takes many requests on one grant ([Resident orchestrators](#resident-orchestrators)).
 7. **Orphan sweep:** the `orphan-sweep` pass deletes each actor that no open grant owns. It skips seeds and actors younger than 90 seconds, and reads the grants a second time before it deletes. The state of an actor does not count, so a parked orchestrator stays while its grant is open. The pass covers the Systrap atespaces that `author-runner` can edit, with the two orchestrator atespaces. The lifetime limit ends a lost coder or reviewer child. An INTSEC pass deletes the lost actors of its own atespace before it starts.
 8. **Outage of `factory-artifacts`:** `turn-agent` tries each input, upload and commit again until `factory-artifacts` takes or refuses it. It stops five minutes after its start if the model did not run yet, or ten minutes after the time of the turn. The workflow waits 30 minutes for the commit of an author turn, and 15 minutes for the commit of a review. A pass waits 10 minutes longer than the time of its turn. A run loses a turn whose commit comes later.
+9. **Waits:** a runner learns of a commit, a wake or a free review slot from a held request ([Event-driven waits](#event-driven-waits)).
+
+### Event-driven waits
+
+`AwaitTurnCommit` and `AcquireReviewSlot` hold a request on `factory-artifacts` until the event comes.
+
+| Endpoint | Ends at once when | Wait |
+| --- | --- | --- |
+| `GET /internal/v1/grants/{turn_id}/wait` | The turn commits, or its grant ends. With `request=N`: the wake of that request commits | `timeout`, 15 seconds by default, 25 at most |
+| `POST /internal/v1/review/admission/wait` | The admission gives the slot | The same |
+
+- **Between replicas:** the transaction that changes a row also sends a PostgreSQL `NOTIFY`, and each replica holds one connection with `LISTEN`. A replica wakes its own waits without PostgreSQL, so they need no `LISTEN` connection. After a new connection, a replica checks all its waits.
+- **Lost notification:** each wait reads the state before it starts and when it ends. So a lost notification costs 15 seconds at most.
+- **Between two waits:** `AwaitTurnCommit` reads the state of the actor, so it finds a crash in about 15 seconds. The lease of a dead review also ends without a notification, and the next request finds that.
+- **Older server:** after HTTP 404 or 405, the activity polls every 2 seconds until it ends.
 
 ## Resident orchestrators
 
@@ -166,7 +183,7 @@ stateDiagram-v2
 ```
 
 - **Request:** the workflow stages `requests/NNNN/base.bundle` and then `requests/NNNN/prompt.md` on the open grant. The files of the first turn are request 1.
-- **Wake:** `AwaitTurnCommit` reads the state of the actor at each poll, and calls `ResumeActor` while it is suspended. A call before the suspend has no effect, so one call is not enough.
+- **Wake:** `AwaitTurnCommit` reads the state of the actor before each wait, and calls `ResumeActor` while it is suspended. A call before the suspend has no effect, so one call is not enough.
 - **Answer:** each wake commits `wakes/NNNN/manifest.json`. The wake that carries a request also has the marker `wakes/NNNN/request-MMMM`, and the workflow takes only that wake. A wake for a mesh message changes no feature or portfolio state, and it charges the same grant.
 - **Grant:** `factory-artifacts` gives the roles `orchestrator`, `factory_orchestrator` and `perf_orchestrator` a grant of up to 7 days, the parked time of their mesh zones. Other roles get at most 24 hours. A new request makes the grant pending demand again, so a pool at zero gets a worker.
 - **New actor:** a turn gets a new grant and actor when the actor is gone or crashed, when the grant ends before the turn can, after 50 requests, or after two failed turns in a row.
@@ -303,7 +320,7 @@ stateDiagram-v2
 - **Author turn:** 30 minutes at most. The prompt includes the issue title and description. It quotes up to ten nonempty comments from the issue feed as untrusted data, newest first, with an 8 KiB limit. The coder commits its work in `/workspace`, because `patch.bundle` holds only commits. If the run has no patch yet, a turn that runs out of time, makes no commit or has a failed manifest leaves a receipt on the issue and ends the run.
 - **Review before the push:** the reviewer reads the committed candidate, and its blocking findings go back into the author's session. The review after the push is the gate. So the run pushes the patch that it has when this review fails or gives no report, and when the coder does not fix a finding.
 - **Publication:** `author-apply` verifies `patch.bundle` in an empty bare repository without hooks and checks its ancestry, commit and tree. It then pushes through `factory-push-guard` with its pod certificate and a GitHub App token. No other identity may push there. A push to an open PR names the head that the run read last, so it cannot remove a later commit.
-- **Delivery (`HOME-1513-1`):** the run reads the PR every 30 seconds, or every 5 minutes while a hold applies. The first fact that fits decides the next step ([table](v2/worker/specs/work_item_delivery/README.md#what-is-modelled)). A green head enters the merge queue without a separate approval. A draft, a human gate, a missing review report or a request for changes on an older head holds it. After a fault of the queue it goes back, twice at most for one head.
+- **Delivery (`HOME-1513-1`):** the run reads the PR at each `work-item-delivery-event`, and otherwise every 5 minutes. It reads the PR every 30 seconds while a required check runs or GitHub has no merge state yet. The receiver sends the signal for each event of the PR, and `PRReviewWorkflow` sends it for each verdict that it publishes. The first fact that fits decides the next step ([table](v2/worker/specs/work_item_delivery/README.md#what-is-modelled)). A green head enters the merge queue without a separate approval. A draft, a human gate, a missing review report or a request for changes on an older head holds it. After a fault of the queue it goes back, twice at most for one head.
 - **Later rounds:** a conflict, a failed required check, a request for changes or a removal by hand starts another round, two at most in a run. A round includes the review before the push, so it has up to three author turns. A `factory review` that waits for a person or for `pr-checks` starts none. After a conflict or a failed check of the merge group, the coder makes the change again on the current `main`. The prompt quotes the reviewer App or the person who asked, 8 KiB at most. It has the name of another failed check, but no name for a check of the merge group.
 - **Handover to a person:** the run files a human gate and ends when the PR needs a third round or when a later round leaves no usable patch. A third removal of a green head from the queue and a refusal by the push guard have the same effect. The run also hands over before its push would replace the commit of a person.
 - **Outages:** the run tries each step after a turn again for up to 24 hours. A conflict (HTTP 409) ends it at once, and the receipt of a turn without a patch gets only three attempts. If a turn of a later round fails, the run reads the PR again after 5 minutes.

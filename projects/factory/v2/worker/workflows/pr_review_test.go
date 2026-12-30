@@ -2,6 +2,7 @@ package workflows_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -296,5 +297,57 @@ func TestPRReviewOlderHistoryIgnoresTheQuota(t *testing.T) {
 		if slots != want {
 			t.Errorf("version %d: the run took %d slots, want %d", version, slots, want)
 		}
+	}
+}
+
+// The verdict wakes the work item that owns the PR, and only that one. The
+// result of the signal changes nothing for the review.
+func TestPRReviewWakesTheWorkItemOfThePR(t *testing.T) {
+	const branch, repo = "factory/home-3100", "jomcgi-org/homelab"
+	approved := workflows.WorkItemDeliverySignal{EventKind: "review_verdict", HeadSHA: "head", Summary: review.VerdictAuthorApproved}
+	for name, tc := range map[string]struct {
+		branch, repo string
+		binding      string
+		shadow       bool
+		version      workflow.Version
+		answer       error
+		want         string
+	}{
+		"a branch of the factory":      {branch: branch, repo: repo, version: 1, want: "wi/homelab/HOME/HOME-3100"},
+		"another case and binding":     {branch: "Factory/Home-3100", repo: "Jomcgi-org/homelab", binding: "other", version: 1, want: "wi/other/HOME/HOME-3100"},
+		"no open run of the item":      {branch: branch, repo: repo, version: 1, answer: errors.New("not found"), want: "wi/homelab/HOME/HOME-3100"},
+		"a branch of a session":        {branch: "t3/home-3100", repo: repo, version: 1},
+		"a branch with more text":      {branch: branch + "-fix", repo: repo, version: 1},
+		"a fork":                       {branch: branch, repo: "person/homelab", version: 1},
+		"a shadow review":              {branch: branch, repo: repo, shadow: true, version: 1},
+		"a history of an older worker": {branch: branch, repo: repo, version: workflow.DefaultVersion},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env, _, reviewActs := newGuardedPRReviewEnv(t)
+			env.OnGetVersion("pr-review-wakes-work-item", workflow.DefaultVersion, workflow.Version(1)).Return(tc.version)
+			env.OnActivity(reviewActs.PrepareReview, mock.Anything, mock.Anything).Return(
+				review.PrepareReviewResult{Action: review.ActionAuthorApproved, HeadSHA: "head", HeadRef: tc.branch, HeadRepo: tc.repo, AuthorApproved: true}, nil)
+			env.OnActivity(reviewActs.VerifyAndPublishReview, mock.Anything, mock.Anything).Return(
+				review.VerifyAndPublishResult{HeadSHA: "head", Verdict: review.VerdictAuthorApproved, Conclusion: review.ConclusionSuccess}, nil)
+			var got []string
+			env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, "", workflows.SignalWorkItemDeliveryEvent, approved).Return(
+				func(_, workflowID, _, _ string, _ any) error {
+					got = append(got, workflowID)
+					return tc.answer
+				})
+			env.ExecuteWorkflow(workflows.PRReviewWorkflow, workflows.PRReviewInput{
+				Owner: "jomcgi-org", Repo: "homelab", PRNumber: 1, HeadSHA: "head", Binding: tc.binding, ShadowMode: tc.shadow, IdleTimeoutSeconds: 10,
+			})
+			var out workflows.PRReviewResult
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatal(err)
+			}
+			if err := env.GetWorkflowResult(&out); err != nil || out.Verdict != review.VerdictAuthorApproved {
+				t.Errorf("the run ended with %+v, %v", out, err)
+			}
+			if strings.Join(got, " ") != tc.want {
+				t.Errorf("the run signals %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
