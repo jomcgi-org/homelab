@@ -142,7 +142,9 @@ var errFound = errors.New("finding")
 
 func (a *adapter) Detect(ctx context.Context, in detect.Input) ([]detect.Finding, error) {
 	var found []detect.Finding
-	text := string(in.Bytes)
+	// The text shares the memory of the input, which nobody changes during the call.
+	// Nothing keeps the text after it: a finding has only a rule ID and a class.
+	text := unsafe.String(unsafe.SliceData(in.Bytes), len(in.Bytes))
 	if clean, err := a.probe.clean(ctx, text); clean || err != nil {
 		return nil, err
 	}

@@ -3,13 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
-	"io"
+	"math/bits"
 	"mime"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
@@ -126,7 +128,7 @@ func (s *scanner) Check(ctx context.Context, check *authv3.CheckRequest) (*authv
 	}
 
 	body := req.GetRawBody()
-	var decoded string
+	var decoded []byte
 	if len(body) != 0 {
 		media, params, err := mime.ParseMediaType(headers["content-type"])
 		charset := params["charset"]
@@ -136,17 +138,12 @@ func (s *scanner) Check(ctx context.Context, check *authv3.CheckRequest) (*authv
 		switch {
 		case media == "text/plain":
 		case media == "application/json" || (strings.HasPrefix(media, "application/") && strings.HasSuffix(media, "+json")):
-			if !json.Valid(body) {
+			var valid bool
+			if decoded, valid = decodedJSONText(body); !valid {
 				return deny(codes.InvalidArgument, typev3.StatusCode_BadRequest, "invalid JSON body"), nil
 			}
-			if bytes.IndexByte(body, '\\') >= 0 {
-				decoded, err = decodedJSONText(scanCtx, body)
-				if err != nil {
-					if scanCtx.Err() != nil {
-						return scanBudgetResponse(ctx)
-					}
-					return deny(codes.InvalidArgument, typev3.StatusCode_BadRequest, "invalid JSON body"), nil
-				}
+			if scanCtx.Err() != nil {
+				return scanBudgetResponse(ctx)
 			}
 		default:
 			return deny(codes.InvalidArgument, typev3.StatusCode_UnsupportedMediaType, "unsupported content type"), nil
@@ -156,8 +153,8 @@ func (s *scanner) Check(ctx context.Context, check *authv3.CheckRequest) (*authv
 	if len(body) != 0 {
 		inputs = append(inputs, detect.Input{Bytes: body, Source: "body"})
 	}
-	if decoded != "" {
-		inputs = append(inputs, detect.Input{Bytes: []byte(decoded), Source: "body", Via: []string{"json"}})
+	if len(decoded) != 0 {
+		inputs = append(inputs, detect.Input{Bytes: decoded, Source: "body", Via: []string{"json"}})
 	}
 	// The caller's context, not scanCtx: the host applies the detector deadline
 	// itself and tells a caller that left (no verdict) from a deadline (a
@@ -185,28 +182,146 @@ func scanBudgetResponse(ctx context.Context) (*authv3.CheckResponse, error) {
 	return deny(codes.ResourceExhausted, typev3.StatusCode_ServiceUnavailable, "request exceeds scan work limit"), nil
 }
 
-// Scan decoded JSON strings in addition to the original text. Tokenization
-// visits each occurrence of a key, including values under duplicate keys.
-func decodedJSONText(ctx context.Context, body []byte) (string, error) {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var fields strings.Builder
-	for {
-		if err := ctx.Err(); err != nil {
-			return "", err
+// decodedJSONText returns the strings of a JSON text, each with a newline behind
+// it, and says whether the text is valid JSON. The scanner reads them in addition
+// to the original text. The result is nil when no string has an escape, because
+// the original text then shows each string as it is. body is valid UTF-8.
+//
+// This is one pass over the strings, which are almost all of a large request. A
+// quote outside a string always starts one, so the pass needs no other knowledge
+// of JSON: json.Valid gets the text with all strings empty and decides on the rest.
+// The pass visits each occurrence of a key, including values under duplicate keys.
+func decodedJSONText(body []byte) (decoded []byte, valid bool) {
+	const word = 8
+	// A string loses its quotes and gets a newline, and an escape is longer than
+	// its character. So the result is not longer than body. copyPlain writes whole
+	// words, which can go over the end.
+	text := make([]byte, len(body)+word)
+	var rest []byte // body with all strings empty
+	size, escaped := 0, false
+	for at := 0; ; {
+		quote := bytes.IndexByte(body[at:], '"')
+		if quote < 0 {
+			rest = append(rest, body[at:]...)
+			break
 		}
-		token, err := dec.Token()
-		if err == io.EOF {
-			return fields.String(), nil
+		rest = append(rest, body[at:at+quote+1]...)
+		rest = append(rest, '"')
+		at += quote + 1
+		for {
+			n := copyPlain(text[size:], body[at:])
+			at, size = at+n, size+n
+			if at == len(body) || body[at] < ' ' {
+				return nil, false
+			}
+			if body[at] == '"' {
+				at++
+				break
+			}
+			char, n := jsonEscape(body[at:])
+			if n == 0 {
+				return nil, false
+			}
+			escaped = true
+			at += n
+			if char < utf8.RuneSelf {
+				text[size] = byte(char)
+				size++
+			} else {
+				size += utf8.EncodeRune(text[size:], char)
+			}
 		}
-		if err != nil {
-			return "", err
-		}
-		if text, ok := token.(string); ok {
-			fields.WriteString(text)
-			fields.WriteByte('\n')
+		text[size] = '\n'
+		size++
+	}
+	if !json.Valid(rest) {
+		return nil, false
+	}
+	if !escaped {
+		return nil, true
+	}
+	return text[:size], true
+}
+
+// copyPlain copies src to dst up to the first quote, backslash or control
+// character, and returns the number of bytes before it. dst has room for eight
+// bytes more than src.
+func copyPlain(dst, src []byte) int {
+	const (
+		ones  = 0x0101010101010101
+		highs = 0x80 * ones
+	)
+	n := 0
+	for ; n+8 <= len(src); n += 8 {
+		word := binary.LittleEndian.Uint64(src[n:])
+		binary.LittleEndian.PutUint64(dst[n:], word)
+		// The high bit of a byte is set for each byte that stops the copy. A borrow
+		// can set more bits, but only above the first one.
+		quote, backslash := word^'"'*ones, word^'\\'*ones
+		stop := ((quote-ones)&^quote | (backslash-ones)&^backslash | (word-' '*ones)&^word) & highs
+		if stop != 0 {
+			return n + bits.TrailingZeros64(stop)/8
 		}
 	}
+	for ; n < len(src) && src[n] >= ' ' && src[n] != '"' && src[n] != '\\'; n++ {
+		dst[n] = src[n]
+	}
+	return n
+}
+
+// jsonEscape returns the character of the escape at the start of s and the length
+// of the escape, or 0 when it is not valid. Half of a surrogate pair stands for
+// U+FFFD, as in encoding/json.
+func jsonEscape(s []byte) (char rune, size int) {
+	if len(s) < 2 {
+		return 0, 0
+	}
+	switch s[1] {
+	case '"', '\\', '/':
+		return rune(s[1]), 2
+	case 'b':
+		return '\b', 2
+	case 'f':
+		return '\f', 2
+	case 'n':
+		return '\n', 2
+	case 'r':
+		return '\r', 2
+	case 't':
+		return '\t', 2
+	}
+	char, ok := unicodeEscape(s)
+	if !ok {
+		return 0, 0
+	}
+	if !utf16.IsSurrogate(char) {
+		return char, 6
+	}
+	if low, ok := unicodeEscape(s[6:]); ok {
+		if pair := utf16.DecodeRune(char, low); pair != utf8.RuneError {
+			return pair, 12
+		}
+	}
+	return utf8.RuneError, 6
+}
+
+// unicodeEscape reads \uXXXX at the start of s.
+func unicodeEscape(s []byte) (char rune, ok bool) {
+	if len(s) < 6 || s[0] != '\\' || s[1] != 'u' {
+		return 0, false
+	}
+	for _, c := range s[2:6] {
+		switch {
+		case '0' <= c && c <= '9':
+			c -= '0'
+		case 'a' <= c|0x20 && c|0x20 <= 'f':
+			c = c|0x20 - 'a' + 10
+		default:
+			return 0, false
+		}
+		char = char<<4 | rune(c)
+	}
+	return char, true
 }
 
 func deny(code codes.Code, status typev3.StatusCode, reason string) *authv3.CheckResponse {
