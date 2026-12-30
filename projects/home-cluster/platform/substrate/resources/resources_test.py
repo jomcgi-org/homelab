@@ -1848,6 +1848,30 @@ def test_atenet_egress_reaches_only_the_actor_port_of_roam_broker() -> None:
     ]
 
 
+def test_atenet_egress_reaches_the_live_app_state_proxy() -> None:
+    egress = _one(_docs(), "CiliumNetworkPolicy", "atenet-egress")["spec"]["egress"]
+    namespace = "k8s:io.kubernetes.pod.namespace"
+    # The worker pods of the same namespace have no listener for the gateway.
+    assert [
+        rule
+        for rule in egress
+        for peer in rule.get("toEndpoints", [])
+        if peer.get("matchLabels", {}).get(namespace) in ("live-apps", "bosun-apps")
+    ] == [
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        namespace: "live-apps",
+                        "app.kubernetes.io/name": "live-app-state",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+        }
+    ]
+
+
 def test_workerpool_crd_has_the_fork_platform_field() -> None:
     crd = _one(
         _docs(),

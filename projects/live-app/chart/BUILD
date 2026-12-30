@@ -5,6 +5,9 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 helm_chart(
     name = "chart",
+    images = {
+        "stateProxy.image": "//projects/live-app/state-proxy/image:image.info",
+    },
     lint = True,
     publish = True,
     visibility = ["//visibility:public"],

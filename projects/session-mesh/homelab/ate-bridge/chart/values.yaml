@@ -92,9 +92,22 @@ templateMap:
 # cluster domain at runtime so Substrate matches both forms. `rules: []` denies
 # all egress. A zone that is not in this map gets no policy.
 egressPolicyMap:
-  # The Discord bridge writes the files of a Bosun app, so the app calls nothing.
+  # The Discord bridge writes the files of a Bosun app, so the app calls no model
+  # and no mesh. It reaches only the store of its own state.
   bosun_app:
-    rules: []
+    rules:
+      - http:
+          hostnames:
+            - live-app-state.live-apps.svc
+          ports:
+            numbers: [8080]
+          effects:
+            replaceHeaders:
+              - header: authorization
+                prefix: "Bearer "
+                actorJwt:
+                  audiences: [live-app-state]
+                  expirationSeconds: 900
   coder:
     rules:
       - http:
@@ -120,6 +133,18 @@ egressPolicyMap:
                 prefix: "Bearer "
                 actorJwt:
                   audiences: [roam-broker]
+                  expirationSeconds: 900
+      - http:
+          hostnames:
+            - live-app-state.live-apps.svc
+          ports:
+            numbers: [8080]
+          effects:
+            replaceHeaders:
+              - header: authorization
+                prefix: "Bearer "
+                actorJwt:
+                  audiences: [live-app-state]
                   expirationSeconds: 900
 podSecurityContext:
   runAsNonRoot: true

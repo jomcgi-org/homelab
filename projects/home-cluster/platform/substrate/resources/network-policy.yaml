@@ -437,6 +437,17 @@ spec:
         - ports:
             - port: "8081"
               protocol: TCP
+    # The state of the live-apps and bosun-apps actors. live-app-state takes the
+    # object of an actor from the actor JWT that the gateway injects (audience
+    # live-app-state; projects/live-app/state-proxy).
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: live-apps
+            app.kubernetes.io/name: live-app-state
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
     # hindsight-discord's MCP recall for the homelab Discord Hermes agent,
     # with the recall token the gateway injects (HOME-909;
     # projects/hindsight-discord).

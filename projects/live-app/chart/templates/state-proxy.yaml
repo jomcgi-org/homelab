@@ -1,0 +1,256 @@
+{{- /*
+The proxy that keeps the state of each live app in Garage
+(projects/live-app/state-proxy). One StatefulSet in live-apps serves the actors
+of live-apps and of bosun-apps.
+*/}}
+{{- $s := .Values.stateProxy }}
+{{- if $s.enabled }}
+{{- if gt (int $s.replicas) 1 }}
+{{- fail "stateProxy.replicas must be 0 or 1: the lock of an actor is in the memory of one pod" }}
+{{- end }}
+{{- if not $s.actorAuth.atespaces }}
+{{- fail "stateProxy.actorAuth.atespaces must not be empty" }}
+{{- end }}
+{{- $ns := .Release.Namespace }}
+{{- $name := "live-app-state" }}
+{{- $secret := $s.bucket.secretName }}
+---
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: {{ $s.imagePullSecret.name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "live-app.stateLabels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+type: kubernetes.io/dockerconfigjson
+spec:
+  itemPath: {{ printf "vaults/%s/items/%s" $s.imagePullSecret.vault $s.imagePullSecret.item | quote }}
+---
+# A later wave than the pool: the pod starts only after garage-init, which runs
+# every 10 minutes, fills the Secret keys. StatefulSet (replicas <= 1) enforces
+# at-most-one pod across rollouts, pod deletions and node failures because
+# Garage ignores S3 conditional PutObject headers (If-Match / If-None-Match).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "live-app.stateLabels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+spec:
+  serviceName: {{ $name }}
+  replicas: {{ int $s.replicas }}
+  revisionHistoryLimit: 3
+  podManagementPolicy: OrderedReady
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      {{- include "live-app.stateSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "live-app.stateSelectorLabels" . | nindent 8 }}
+        # Garage admits S3 traffic only from labelled clients.
+        factory.jomcgi.dev/garage-client: "true"
+    spec:
+      terminationGracePeriodSeconds: 30
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      imagePullSecrets:
+        - name: {{ $s.imagePullSecret.name }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: live-app-state
+          image: {{ printf "%s@%s" $s.image.repository (required "stateProxy.image.digest is required" $s.image.digest) | quote }}
+          imagePullPolicy: {{ $s.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: LISTEN_ADDR
+              value: ":8080"
+            - name: ACTOR_JWT_ISSUER
+              value: {{ $s.actorAuth.issuer | quote }}
+            - name: ACTOR_JWT_AUDIENCE
+              value: {{ $s.actorAuth.audience | quote }}
+            - name: ACTOR_JWT_ATESPACES
+              value: {{ join "," $s.actorAuth.atespaces | quote }}
+            - name: ACTOR_JWT_CA_FILE
+              value: {{ $s.actorAuth.caFile | quote }}
+            # Require each key explicitly so kubelet holds startup until
+            # garage-init populates the Secret.
+            {{- range list "AWS_ENDPOINT_URL" "AWS_REGION" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "BUCKET" }}
+            - name: {{ . }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: {{ . }}
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            {{- toYaml $s.resources | nindent 12 }}
+          volumeMounts:
+            - name: substrate-servicedns
+              mountPath: {{ dir $s.actorAuth.caFile }}
+              readOnly: true
+      volumes:
+        # The CA certificates of the actor JWT issuer. The kubelet follows a rotation.
+        - name: substrate-servicedns
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: {{ $s.actorAuth.caSignerName }}
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: {{ base $s.actorAuth.caFile }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "live-app.stateLabels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "live-app.stateSelectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+---
+# Only the Substrate egress gateway calls the proxy, and it writes the actor JWT.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "live-app.stateLabels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "live-app.stateSelectorLabels" . | nindent 6 }}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.ate.namespace }}
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: garage
+            app.kubernetes.io/name: garage
+      toPorts:
+        - ports:
+            - port: "3900"
+              protocol: TCP
+    # The signing keys of the actor JWT issuer.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.ate.namespace }}
+            app: ate-idp-server
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+{{- /* A Garage key for the bucket, in the claim shape of the factory library
+(projects/shared/helm/factory-library/chart/templates/_buckets.tpl): garage-init
+fills the Secret, and only ArgoCD may write the claim. */}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: garage-claim-{{ printf "%s/%s" $ns $secret | sha256sum }}
+  namespace: garage
+  labels:
+    factory.jomcgi.dev/garage-claim: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+data:
+  namespace: {{ $ns | quote }}
+  secretName: {{ $secret | quote }}
+  bucket: {{ $s.bucket.name | quote }}
+  access: "readwrite"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secret }}
+  namespace: {{ $ns }}
+  labels:
+    factory.jomcgi.dev/garage-bucket: {{ $s.bucket.name | quote }}
+    factory.jomcgi.dev/garage-access: "readwrite"
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    helm.sh/resource-policy: keep
+type: Opaque
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $secret }}
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ $secret | quote }}]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $secret }}
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $secret }}
+subjects:
+  - kind: ServiceAccount
+    name: garage-init
+    namespace: garage
+{{- end }}

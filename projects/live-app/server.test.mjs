@@ -305,7 +305,13 @@ test("the variables make the options, and an empty one is the default", () => {
     LIVE_APP_EGRESS_AUTH_PLACEHOLDER: "true",
     LIVE_APP_ADMIN_GROUPS: "a b, c",
     LIVE_APP_LLM_MODELS: "",
+    LIVE_APP_STATE_URL: "http://state.test/v1/state",
+    LIVE_APP_STATE_TOKEN_FILE: "/token",
+    [["LIVE_APP_STATE", "TOKEN"].join("_")]: "t",
   });
+  assert.equal(options.stateUrl, "http://state.test/v1/state");
+  assert.equal(options.stateTokenFile, "/token");
+  assert.equal(options.stateToken, "t");
   assert.equal(options.requireMeshHeaders, false);
   assert.equal(options.allowAllAdmin, true);
   assert.equal(options.egressAuthPlaceholder, true);
@@ -546,6 +552,341 @@ test("the state has owners for its keys and stays after a restart", async (t) =>
   const next = await startApp(t, { root: app.root });
   const after = (await next.call("GET", "/_api/state", MEMBER)).json;
   assert.deepEqual(after, before);
+});
+
+/**
+ * A state proxy with the answers of projects/live-app/state-proxy. `fail` can
+ * answer in place of it, with a status or "hang", before or after the write.
+ */
+async function startStore(t, stored = null) {
+  const store = { stored, calls: [], fail: () => {} };
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const text = Buffer.concat(chunks).toString("utf8");
+    const body = text ? JSON.parse(text) : undefined;
+    const call = { method: req.method, headers: req.headers, body };
+    store.calls.push(call);
+    const answer = (status, json) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(typeof json === "string" ? json : JSON.stringify(json));
+    };
+    const failure = await store.fail(call);
+    if (failure === "hang") return;
+    if (failure) return answer(failure.status, failure.json ?? { ok: false });
+    if (req.method === "GET")
+      return store.stored
+        ? answer(200, store.stored)
+        : answer(404, { ok: false, error: "not_found" });
+    const currentRev = store.stored?.rev ?? 0;
+    if (Buffer.byteLength(JSON.stringify(body.state)) > 9 * 1024 * 1024)
+      return answer(413, { ok: false, error: "state_too_large" });
+    if (body.expectedRev !== currentRev)
+      return answer(409, { ok: false, error: "conflict", currentRev });
+    store.stored = { rev: body.rev, state: body.state };
+    return answer(200, { ok: true, rev: body.rev });
+  });
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  store.url = `http://127.0.0.1:${await listen(server)}/v1/state`;
+  store.puts = () => store.calls.filter(({ method }) => method === "PUT");
+  return store;
+}
+
+const readState = async (app) =>
+  (await app.call("GET", "/_api/state", MEMBER)).json;
+
+test("the state proxy fills the memory and gets each change first", async (t) => {
+  const store = await startStore(t, { rev: 7, state: { b: 1, gone: 2 } });
+  const app = await startApp(t, {
+    stateUrl: store.url,
+    egressAuthPlaceholder: true,
+  });
+  assert.deepEqual(await readState(app), {
+    rev: 7,
+    state: { b: 1, gone: 2 },
+  });
+  assert.equal(existsSync(path.join(app.root, "data/state.db")), false);
+
+  const page = await openEvents(t, app.port, MEMBER);
+  assert.equal((await page.next("hello")).rev, 7);
+  const change = '{"set":{"a":"é","__proto__":{"x":1}},"del":["gone"]}';
+  const written = await app.call("PATCH", "/_api/state", MEMBER, change);
+  assert.deepEqual(written.json, { ok: true, rev: 8 });
+  assert.equal(
+    JSON.stringify(store.stored),
+    '{"rev":8,"state":{"__proto__":{"x":1},"a":"é","b":1}}',
+  );
+  const event = await page.next("state");
+  assert.equal(event.rev, 8);
+  assert.equal(event.by, "u_member");
+  assert.deepEqual(await readState(app), store.stored);
+
+  // The memory answers each read, and each call has the placeholder.
+  assert.deepEqual(
+    store.calls.map(({ method }) => method),
+    ["GET", "PUT"],
+  );
+  for (const { headers } of store.calls)
+    assert.equal(headers.authorization, "Bearer actor-jwt");
+  assert.equal(store.puts()[0].headers["content-type"], "application/json");
+
+  // The next server has the same state.
+  await app.close();
+  const next = await startApp(t, { stateUrl: store.url });
+  assert.deepEqual(await readState(next), store.stored);
+});
+
+test("concurrent changes reach the state proxy one at a time", async (t) => {
+  const store = await startStore(t);
+  const app = await startApp(t, { stateUrl: store.url });
+  assert.deepEqual(await readState(app), { rev: 0, state: {} });
+  const answers = await Promise.all(
+    Array.from({ length: 12 }, (_, n) =>
+      app.call("PATCH", "/_api/state", MEMBER, { set: { [`k${n}`]: n } }),
+    ),
+  );
+  assert.deepEqual(
+    answers.map(({ json }) => json.rev).sort((a, b) => a - b),
+    Array.from({ length: 12 }, (_, n) => n + 1),
+  );
+  assert.equal(Object.keys(store.stored.state).length, 12);
+  assert.deepEqual(await readState(app), store.stored);
+});
+
+test("a conflict takes the stored state, and each open page reads it", async (t) => {
+  const store = await startStore(t, { rev: 1, state: { a: 1 } });
+  const app = await startApp(t, { stateUrl: store.url });
+  const page = await openEvents(t, app.port, MEMBER);
+  await page.next("hello");
+  const patch = (set) => app.call("PATCH", "/_api/state", MEMBER, { set });
+
+  store.stored = { rev: 2, state: { a: 2 } };
+  const lost = await patch({ a: 3 });
+  assert.equal(lost.status, 409);
+  assert.equal(lost.json.error, "state_conflict");
+  // A page accepts any revision after "hello", also the next one or a lower one.
+  assert.equal((await page.next("hello")).rev, 2);
+  assert.deepEqual(await readState(app), store.stored);
+  assert.equal((await patch({ a: 3 })).json.rev, 3);
+
+  // The stored state goes away: the memory has the only copy, and keeps it.
+  store.stored = null;
+  assert.equal((await patch({ a: 4 })).json.error, "state_unavailable");
+  assert.deepEqual(await readState(app), { rev: 3, state: { a: 3 } });
+});
+
+test("a change that the state proxy does not take leaves the memory", async (t) => {
+  const store = await startStore(t, { rev: 1, state: { a: 1 } });
+  const app = await startApp(t, { stateUrl: store.url, stateTimeoutMs: 200 });
+  const page = await openEvents(t, app.port, MEMBER);
+  await page.next("hello");
+  const patch = () =>
+    app.call("PATCH", "/_api/state", MEMBER, { set: { a: 2 } });
+  for (const failure of [
+    { status: 500 },
+    { status: 502, json: "no JSON" },
+    { status: 401 },
+    { status: 307 },
+    { status: 200, json: { ok: true, rev: 9 } },
+    "hang",
+  ]) {
+    store.fail = () => failure;
+    const refused = await patch();
+    assert.equal(refused.status, 503, JSON.stringify(failure));
+    assert.equal(refused.json.error, "state_unavailable");
+    assert.deepEqual(await readState(app), { rev: 1, state: { a: 1 } });
+  }
+  store.fail = () => ({ status: 413 });
+  assert.equal((await patch()).json.error, "state_too_large");
+  assert.equal(
+    page.events.some(({ event }) => event === "state"),
+    false,
+  );
+  store.fail = () => {};
+  assert.equal((await patch()).json.rev, 2);
+});
+
+test("the first start with the state proxy moves the local state to it", async (t) => {
+  const old = await startApp(t);
+  for (const set of [{ a: 1 }, { b: { c: "é" } }, { __proto__x: 1 }])
+    await old.call("PATCH", "/_api/state", MEMBER, { set });
+  const before = await readState(old);
+  await old.close();
+  assert.equal(before.rev, 3);
+
+  const store = await startStore(t);
+  const app = await startApp(t, { root: old.root, stateUrl: store.url });
+  assert.deepEqual(store.puts()[0].body, {
+    expectedRev: 0,
+    rev: 3,
+    state: before.state,
+  });
+  assert.deepEqual(await readState(app), before);
+  const set = { a: 2 };
+  await app.call("PATCH", "/_api/state", MEMBER, { set });
+  assert.equal(store.stored.rev, 4);
+  await app.close();
+
+  // The local file is old now, and the stored state has priority.
+  const next = await startApp(t, { root: old.root, stateUrl: store.url });
+  assert.equal((await readState(next)).state.a, 2);
+  assert.equal(store.puts().length, 2);
+});
+
+test("a local state.db without a change is not moved", async (t) => {
+  const old = await startApp(t);
+  await old.close();
+  const store = await startStore(t);
+  const app = await startApp(t, { root: old.root, stateUrl: store.url });
+  assert.deepEqual(await readState(app), { rev: 0, state: {} });
+  assert.equal(store.puts().length, 0);
+});
+
+test("a start tries again, and does not take an error for an empty state", async (t) => {
+  const stored = { rev: 4, state: { a: 1 } };
+  const store = await startStore(t, stored);
+  const failures = [
+    { status: 503 },
+    // A gateway can answer 404 when the proxy is not there.
+    { status: 404, json: "404 page not found" },
+  ];
+  store.fail = () => failures.shift();
+  const app = await startApp(t, { stateUrl: store.url });
+  assert.deepEqual(await readState(app), stored);
+  assert.equal(store.calls.length, 3);
+
+  store.fail = () => ({ status: 200, json: { rev: 1, state: [] } });
+  await assert.rejects(
+    startApp(t, { stateUrl: store.url }),
+    /state_unavailable/,
+  );
+  assert.equal(store.puts().length, 0);
+});
+
+test("a lost answer to the move of the local state does no harm", async (t) => {
+  const old = await startApp(t);
+  await old.call("PATCH", "/_api/state", MEMBER, { set: { a: 1 } });
+  await old.close();
+  const store = await startStore(t);
+  let lost = false;
+  store.fail = ({ method, body }) => {
+    if (method !== "PUT" || lost) return undefined;
+    lost = true;
+    store.stored = { rev: body.rev, state: body.state };
+    return { status: 502 };
+  };
+  const app = await startApp(t, { root: old.root, stateUrl: store.url });
+  assert.deepEqual(await readState(app), { rev: 1, state: { a: 1 } });
+  assert.equal(store.puts().length, 1);
+});
+
+test("the state has the same limits with and without the state proxy", async (t) => {
+  const many = Object.fromEntries(
+    Array.from({ length: 1999 }, (_, n) => [`k${n}`, 0]),
+  );
+  // Each entry has 1 byte of key and the quotes: 8 MiB less 4 bytes in all.
+  const text = "é".repeat((4 * 1024 * 1024 - 6) / 2);
+  const large = { a: text, b: text };
+  for (const [label, state, fits, over] of [
+    ["keys", many, { x: 1 }, { y: 1 }],
+    ["size", large, { c: 100 }, { c: 1000, d: 1 }],
+  ]) {
+    const store = await startStore(t, { rev: 1, state });
+    const remote = await startApp(t, { stateUrl: store.url });
+    const patch = (set) => remote.call("PATCH", "/_api/state", MEMBER, { set });
+    assert.equal((await patch(fits)).status, 200, label);
+    const puts = store.puts().length;
+    const refused = await patch(over);
+    assert.equal(refused.status, 413, label);
+    assert.equal(refused.json.error, "state_too_large");
+    assert.equal(store.puts().length, puts);
+    assert.equal((await readState(remote)).rev, 2);
+  }
+});
+
+test("a near-8 MiB local state.db with escaped keys migrates under the 9 MiB proxy rule", async (t) => {
+  const old = await startApp(t);
+  // Fill SQLite right up to 8 MiB raw key+value bytes, using quotes in keys
+  // so compacted JSON exceeds 8 MiB while staying well inside the 9 MiB proxy cap.
+  const escapedKey = (n) => `${String(n).padStart(4, "0")}_${'"'.repeat(180)}`;
+  const padValue = "x".repeat(4180);
+  for (let batch = 0; batch < 38; batch += 1) {
+    const set = {};
+    for (let i = 0; i < 50; i += 1) set[escapedKey(batch * 50 + i)] = padValue;
+    assert.equal(
+      (await old.call("PATCH", "/_api/state", MEMBER, { set })).status,
+      200,
+    );
+  }
+  const before = await readState(old);
+  const rawJsonBytes = Buffer.byteLength(JSON.stringify(before.state));
+  assert.ok(
+    rawJsonBytes > 8 * 1024 * 1024,
+    `expected > 8 MiB JSON, got ${rawJsonBytes}`,
+  );
+  assert.ok(
+    rawJsonBytes < 9 * 1024 * 1024,
+    `expected < 9 MiB JSON, got ${rawJsonBytes}`,
+  );
+  await old.close();
+
+  const store = await startStore(t);
+  const migrated = await startApp(t, { root: old.root, stateUrl: store.url });
+  assert.equal((await readState(migrated)).rev, before.rev);
+  assert.equal(Object.keys((await readState(migrated)).state).length, 1900);
+});
+
+test("startup against a hanging state proxy stops within the startup budget", async (t) => {
+  const store = await startStore(t);
+  store.fail = () => "hang";
+  const start = performance.now();
+  await assert.rejects(
+    startApp(t, {
+      stateUrl: store.url,
+      stateStartupBudgetMs: 180,
+      stateStartupAttemptMs: 80,
+    }),
+    /state_unavailable/,
+  );
+  const elapsed = performance.now() - start;
+  assert.ok(elapsed < 1000, `startup took ${elapsed} ms`);
+});
+
+test("the state token comes from its file at each call", async (t) => {
+  const store = await startStore(t);
+  const root = temporaryFolder(t);
+  const file = path.join(root, "token");
+  writeFileSync(file, "one\n");
+  const app = await startApp(t, {
+    root,
+    stateUrl: store.url,
+    stateTokenFile: file,
+  });
+  const patch = () =>
+    app.call("PATCH", "/_api/state", MEMBER, { set: { a: 1 } });
+  writeFileSync(file, "two\n");
+  assert.equal((await patch()).status, 200);
+  assert.deepEqual(
+    store.calls.map(({ headers }) => headers.authorization),
+    ["Bearer one", "Bearer two"],
+  );
+  rmSync(file);
+  assert.equal((await patch()).json.error, "state_token_unavailable");
+});
+
+test("a stop does not wait for a state proxy that hangs", async (t) => {
+  const store = await startStore(t, { rev: 1, state: {} });
+  const app = await startApp(t, { stateUrl: store.url });
+  store.fail = () => "hang";
+  const patch = app.call("PATCH", "/_api/state", MEMBER, { set: { a: 1 } });
+  patch.catch(() => {});
+  while (!store.puts().length) await new Promise((done) => setTimeout(done, 5));
+  const start = performance.now();
+  await app.close();
+  assert.ok(performance.now() - start < 10_000);
 });
 
 // ---------- 5. Model ----------

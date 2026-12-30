@@ -31,7 +31,7 @@ Each input is a variable. An empty variable means the default.
 | `LIVE_APP_PORT`, `PORT` | `8080` | The port |
 | `LIVE_APP_HOST` | `0.0.0.0`, or `127.0.0.1` when the header check is off | The address |
 | `LIVE_APP_DIR` | `live-app-data/app` | The page and its git repository |
-| `LIVE_APP_DATA_DIR` | `live-app-data/state` | `state.db`. It must be outside `public/` |
+| `LIVE_APP_DATA_DIR` | `live-app-data/state` | `state.db`, also the old one that moves to the state proxy. It must be outside `public/` |
 | `LIVE_APP_KIT_DIR` | The runfiles of Bazel | The folder with `kit.css` and `kit.js` |
 | `LIVE_APP_PUBLIC_HOST` | None | The only `Host` that the server answers |
 | `LIVE_APP_REQUIRE_MESH_HEADERS` | `true` | `false` lets a request with no user in, as `anonymous` |
@@ -46,6 +46,8 @@ Each input is a variable. An empty variable means the default.
 | `LIVE_APP_ALLOW_MEMBER_LLM` | `false` | `true` lets each signed-in user call the model |
 | `LIVE_APP_MESH_URL` | None | The full URL of the `ate-mesh` MCP endpoint |
 | `LIVE_APP_MESH_TOKEN_FILE`, `LIVE_APP_MESH_TOKEN` | None | The mesh credential of the sandbox |
+| `LIVE_APP_STATE_URL` | None | The full URL of the [state proxy](ARCHITECTURE.md#state). Without it, the state is in `state.db` |
+| `LIVE_APP_STATE_TOKEN_FILE`, `LIVE_APP_STATE_TOKEN` | None | The token of the state proxy. The server reads the file for each call |
 | `LIVE_APP_EGRESS_AUTH_PLACEHOLDER` | `false` | `true` sends `Bearer actor-jwt` when no token is set, so Substrate `replace_headers` injects the actor JWT |
 
 Do not set `LIVE_APP_DEV_USER` or `LIVE_APP_REQUIRE_MESH_HEADERS=false` in a sandbox.
@@ -102,7 +104,7 @@ grpcurl -import-path ate-mesh/proto -proto mesh/v1/provisioner.proto \
 kill "$forward"; rm -r "$certs"
 ```
 
-An actor that `kubectl ate create actor` makes has no egress policy, so its model and mesh calls fail until the launcher or `EnsureActor` runs for it.
+An actor that `kubectl ate create actor` makes has no egress policy, so its model, mesh and state calls fail until the launcher or `EnsureActor` runs for it.
 
 ### Restore a page
 
@@ -122,6 +124,10 @@ An actor that `kubectl ate create actor` makes has no egress policy, so its mode
 | Each page answers 401 | The request did not come through the ingress | Open the route of the ingress, or set `LIVE_APP_DEV_USER` on your machine |
 | A write answers 403 `origin_not_allowed` | A proxy changed the `Host` | Make the proxy keep the `Host` |
 | 503 `llm_token_unavailable` or `mesh_token_unavailable` | The token file is absent or empty | Check the mount of the file |
+| A change of the state answers 503 `state_unavailable` | `live-app-state` or Garage does not answer. The change is not in the memory of the app | Read the logs of `deploy/live-app-state` in `live-apps`, then send the change again |
+| A change of the state answers 409 `state_conflict` | The stored state was newer. Each page reads it again | Send the change again |
+| The app does not start, and logs `state GET failed` | The app does not start without its stored state | Repair `live-app-state`, then open the app again |
+| `live-app-state` restarts with `the S3 region, bucket and key pair are required` | `garage-init` did not fill `live-app-state-s3` yet. It runs every 10 minutes | Wait for its next run, then read its log |
 | A mutation answers 502 `llm_error` with `upstream_unreachable` after 60 s | `roam-broker` waits 60 s for the first header of an answer | Ask for a smaller change |
 | A model call answers 401 `unauthorized` from `roam-broker` | The actor has no egress policy, so the gateway wrote no token | Call `EnsureActor` for the actor |
 | An actor does not wake | The pool reached `maxReplicas` or no agent node has room for a worker | Check `kubectl -n live-apps describe hpa live-apps` and worker pod events, or suspend an unused actor |

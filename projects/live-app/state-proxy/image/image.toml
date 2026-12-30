@@ -1,0 +1,8 @@
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/live-app-state"
+entrypoint = ["/usr/local/bin/live-app-state"]
+build_test = true
+
+[[binaries]]
+target = "//projects/live-app/state-proxy/cmd/live-app-state"
+dest = "/usr/local/bin/live-app-state"

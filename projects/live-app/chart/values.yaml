@@ -24,3 +24,39 @@ pool:
     limits:
       cpu: "2"
       memory: 2Gi
+
+# The store of the shared state (projects/live-app/state-proxy). It serves the
+# actors of both atespaces, so only the release live-app turns it on.
+stateProxy:
+  enabled: false
+  # 0 or 1. The lock of an actor is in the memory of one pod.
+  replicas: 1
+  image:
+    # helm_chart(images = ...) sets the repository, tag and digest at build time.
+    repository: ghcr.io/jomcgi/homelab/projects/live-app-state
+    tag: latest
+    digest: ""
+    pullPolicy: IfNotPresent
+  imagePullSecret:
+    name: ghcr-imagepull-secret
+    vault: k8s-homelab
+    item: ghcr-read-permissions
+  bucket:
+    # Garage admits this namespace in garage/resources/bucket-owners.json.
+    name: live-app-state
+    secretName: live-app-state-s3
+  actorAuth:
+    issuer: https://idp.ate-system.svc
+    audience: live-app-state
+    caFile: /run/substrate-servicedns/trust-bundle.pem
+    caSignerName: servicedns.podcert.ate.dev/identity
+    atespaces:
+      - live-apps
+      - bosun-apps
+  # Each running actor can have one body of 9 MiB and its copies in memory.
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 256Mi

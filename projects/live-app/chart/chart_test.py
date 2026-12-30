@@ -1,7 +1,8 @@
-"""Render-test the live-app worker pool chart and its Argo CD Application."""
+"""Render-test the live-app chart and its Argo CD Applications."""
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import subprocess
@@ -22,6 +23,9 @@ _BOSUN_APPS_YAML = Path(
 )
 _POOL = "live-apps"
 _NAMESPACE = "live-apps"
+_DIGEST = "sha256:" + "a" * 64
+_STATE_ON = ("stateProxy.enabled=true", f"stateProxy.image.digest={_DIGEST}")
+_STATE_SECRET = "live-app-state-s3"
 
 
 def _render(*sets: str, values: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -66,7 +70,185 @@ def test_chart_renders_only_the_pool_objects(docs) -> None:
         ("HorizontalPodAutoscaler", _NAMESPACE, _POOL),
         ("CiliumNetworkPolicy", _NAMESPACE, "substrate-workers"),
     }
+    # The state proxy is off by default.
     assert _render("pool.enabled=false") == []
+
+
+@pytest.fixture(scope="module")
+def state() -> dict[str, dict[str, Any]]:
+    rendered = _render("pool.enabled=false", *_STATE_ON)
+    by_kind = {doc["kind"]: doc for doc in rendered}
+    assert len(by_kind) == len(rendered)
+    return by_kind
+
+
+def test_state_proxy_adds_only_its_own_objects(docs, state) -> None:
+    claim = hashlib.sha256(f"{_NAMESPACE}/{_STATE_SECRET}".encode()).hexdigest()
+    assert {
+        (kind, doc["metadata"]["namespace"], doc["metadata"]["name"])
+        for kind, doc in state.items()
+    } == {
+        ("OnePasswordItem", _NAMESPACE, "ghcr-imagepull-secret"),
+        ("StatefulSet", _NAMESPACE, "live-app-state"),
+        ("Service", _NAMESPACE, "live-app-state"),
+        ("CiliumNetworkPolicy", _NAMESPACE, "live-app-state"),
+        ("ConfigMap", "garage", f"garage-claim-{claim}"),
+        ("Secret", _NAMESPACE, _STATE_SECRET),
+        ("Role", _NAMESPACE, _STATE_SECRET),
+        ("RoleBinding", _NAMESPACE, _STATE_SECRET),
+    }
+    both = _render(*_STATE_ON)
+    assert len(both) == len(docs) + len(state)
+    assert all(doc in both for doc in [*docs.values(), *state.values()])
+
+
+def test_state_proxy_pod_is_restricted_and_single(state) -> None:
+    sts = state["StatefulSet"]["spec"]
+    # Two pods would each have their own lock for an actor; StatefulSet keeps
+    # at most one -0 pod across upgrades, deletions and node failures.
+    assert sts["serviceName"] == "live-app-state"
+    assert sts["replicas"] == 1
+    assert sts["podManagementPolicy"] == "OrderedReady"
+    assert sts["updateStrategy"] == {"type": "RollingUpdate"}
+    labels = sts["template"]["metadata"]["labels"]
+    assert sts["selector"]["matchLabels"].items() <= labels.items()
+    assert labels["app.kubernetes.io/name"] == "live-app-state"
+    assert labels["factory.jomcgi.dev/garage-client"] == "true"
+
+    pod = sts["template"]["spec"]
+    assert pod["terminationGracePeriodSeconds"] == 30
+    assert pod["automountServiceAccountToken"] is False
+    assert pod["enableServiceLinks"] is False
+    assert pod["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
+    assert pod["securityContext"] == {
+        "runAsNonRoot": True,
+        "runAsUser": 65532,
+        "runAsGroup": 65532,
+        "fsGroup": 65532,
+        "seccompProfile": {"type": "RuntimeDefault"},
+    }
+    (container,) = pod["containers"]
+    assert container["image"] == (
+        f"ghcr.io/jomcgi/homelab/projects/live-app-state@{_DIGEST}"
+    )
+    assert container["securityContext"] == {
+        "allowPrivilegeEscalation": False,
+        "readOnlyRootFilesystem": True,
+        "capabilities": {"drop": ["ALL"]},
+    }
+    env_values = {
+        item["name"]: item["value"] for item in container["env"] if "value" in item
+    }
+    assert env_values == {
+        "LISTEN_ADDR": ":8080",
+        "ACTOR_JWT_ISSUER": "https://idp.ate-system.svc",
+        "ACTOR_JWT_AUDIENCE": "live-app-state",
+        "ACTOR_JWT_ATESPACES": "live-apps,bosun-apps",
+        "ACTOR_JWT_CA_FILE": "/run/substrate-servicedns/trust-bundle.pem",
+    }
+    env_secrets = {
+        item["name"]: item["valueFrom"]["secretKeyRef"]
+        for item in container["env"]
+        if "valueFrom" in item
+    }
+    assert env_secrets == {
+        key: {"name": _STATE_SECRET, "key": key}
+        for key in (
+            "AWS_ENDPOINT_URL",
+            "AWS_REGION",
+            "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY",
+            "BUCKET",
+        )
+    }
+    assert "envFrom" not in container
+    assert container["readinessProbe"]["httpGet"] == {"path": "/readyz", "port": "http"}
+    assert container["livenessProbe"]["httpGet"] == {"path": "/healthz", "port": "http"}
+    assert container["volumeMounts"] == [
+        {
+            "name": "substrate-servicedns",
+            "mountPath": "/run/substrate-servicedns",
+            "readOnly": True,
+        }
+    ]
+    (volume,) = pod["volumes"]
+    assert volume["projected"]["sources"] == [
+        {
+            "clusterTrustBundle": {
+                "signerName": "servicedns.podcert.ate.dev/identity",
+                "labelSelector": {"matchLabels": {"podcert.ate.dev/canarying": "live"}},
+                "path": "trust-bundle.pem",
+            }
+        }
+    ]
+
+
+def test_state_proxy_talks_only_to_the_gateway_garage_and_the_issuer(state) -> None:
+    def flow(side: str, namespace: str, label: dict[str, str], port: str):
+        peer = {"k8s:io.kubernetes.pod.namespace": namespace, **label}
+        return {
+            side: [{"matchLabels": peer}],
+            "toPorts": [{"ports": [{"port": port, "protocol": "TCP"}]}],
+        }
+
+    pod = state["StatefulSet"]["spec"]["selector"]["matchLabels"]
+    garage = {"app.kubernetes.io/name": "garage"}
+    assert state["CiliumNetworkPolicy"]["spec"] == {
+        "endpointSelector": {"matchLabels": pod},
+        "ingress": [
+            flow("fromEndpoints", "ate-system", {"app": "atenet-egress"}, "8080")
+        ],
+        "egress": [
+            flow("toEndpoints", "garage", garage, "3900"),
+            flow("toEndpoints", "ate-system", {"app": "ate-idp-server"}, "8443"),
+        ],
+    }
+    service = state["Service"]["spec"]
+    assert service["type"] == "ClusterIP"
+    assert service["selector"] == pod
+    assert [port["port"] for port in service["ports"]] == [8080]
+
+
+def test_state_proxy_claims_its_bucket(state) -> None:
+    claim = state["ConfigMap"]
+    assert claim["metadata"]["labels"] == {"factory.jomcgi.dev/garage-claim": "true"}
+    assert claim["data"] == {
+        "namespace": _NAMESPACE,
+        "secretName": _STATE_SECRET,
+        "bucket": "live-app-state",
+        "access": "readwrite",
+    }
+    secret = state["Secret"]
+    assert "data" not in secret and "stringData" not in secret
+    annotations = secret["metadata"]["annotations"]
+    assert annotations["helm.sh/resource-policy"] == "keep"
+    assert annotations["argocd.argoproj.io/sync-options"] == "Prune=false,Delete=false"
+    assert state["Role"]["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["secrets"],
+            "resourceNames": [_STATE_SECRET],
+            "verbs": ["get", "update"],
+        }
+    ]
+    assert state["RoleBinding"]["roleRef"]["name"] == _STATE_SECRET
+    assert state["RoleBinding"]["subjects"] == [
+        {"kind": "ServiceAccount", "name": "garage-init", "namespace": "garage"}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("sets", "message"),
+    [
+        (["stateProxy.replicas=2"], "stateProxy.replicas must be 0 or 1"),
+        (["stateProxy.image.digest="], "stateProxy.image.digest is required"),
+        (["stateProxy.actorAuth.atespaces=null"], "atespaces must not be empty"),
+    ],
+)
+def test_state_proxy_refuses_unsafe_values(sets, message) -> None:
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        _render(*_STATE_ON, *sets)
+    assert message in error.value.stderr
 
 
 def test_namespace_admits_workers_and_survives_prune(docs) -> None:
@@ -190,7 +372,14 @@ def test_application_leaves_the_replica_count_to_the_hpa(docs) -> None:
             "namespace": pool["metadata"]["namespace"],
             "name": pool["metadata"]["name"],
             "jsonPointers": ["/spec/replicas"],
-        }
+        },
+        # garage-init fills the Secret.
+        {
+            "kind": "Secret",
+            "namespace": _NAMESPACE,
+            "name": _STATE_SECRET,
+            "jsonPointers": ["/data"],
+        },
     ]
     options = spec["syncPolicy"]["syncOptions"]
     assert "RespectIgnoreDifferences=true" in options
@@ -199,14 +388,18 @@ def test_application_leaves_the_replica_count_to_the_hpa(docs) -> None:
     assert "managedNamespaceMetadata" not in spec["syncPolicy"]
 
 
-def test_application_scales_to_zero(docs) -> None:
+def test_application_scales_to_zero_and_runs_the_state_proxy(docs, state) -> None:
     # ate-bridge exports pending wake demand, so the pool scales down to zero.
     app = yaml.safe_load(_APPLICATION_YAML.read_text())
     values = app["spec"]["source"]["helm"].get("valuesObject", {})
-    assert values == {"pool": {"minReplicas": 0}}
-    rendered = {doc["kind"]: doc for doc in _render(values=values)}
-    assert rendered["HorizontalPodAutoscaler"]["spec"]["minReplicas"] == 0
-    assert rendered == docs
+    assert values == {
+        "pool": {"minReplicas": 0},
+        "stateProxy": {"enabled": True, "replicas": 1},
+    }
+    assert docs["HorizontalPodAutoscaler"]["spec"]["minReplicas"] == 0
+    rendered = _render(f"stateProxy.image.digest={_DIGEST}", values=values)
+    assert len(rendered) == len(docs) + len(state)
+    assert all(doc in rendered for doc in [*docs.values(), *state.values()])
 
 
 def test_bosun_apps_application_is_the_same_pool_in_its_own_namespace(docs) -> None:
@@ -225,6 +418,8 @@ def test_bosun_apps_application_is_the_same_pool_in_its_own_namespace(docs) -> N
     }
     assert bosun["metadata"]["name"] == "bosun-apps"
     assert bosun["spec"]["source"]["helm"]["releaseName"] == "bosun-apps"
+    # The state proxy of live-apps serves both, so only live-app has its Secret.
+    assert live["spec"]["ignoreDifferences"].pop()["name"] == _STATE_SECRET
     # The two Applications differ only in the names, the values and the version.
     for app in (live, bosun):
         assert app["spec"]["source"].pop("targetRevision")

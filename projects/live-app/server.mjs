@@ -55,6 +55,14 @@ const MUTATE_BODY = 2048 * KIB;
 const HTML_LIMIT = 512 * KIB;
 const UPSTREAM_LIMIT = 4096 * KIB;
 const STATE_LIMIT = 8192 * KIB;
+// The proxy permits up to 9 MiB of compacted state JSON plus the rev wrapper.
+const STATE_ANSWER_LIMIT = STATE_LIMIT + 1024 * KIB + 1024;
+// The state proxy can read and write its bucket in one call, 10 s for each.
+const STATE_TIMEOUT_MS = 25_000;
+// Fit startup retries inside the 30 s actor wakeupProbe.
+const STATE_STARTUP_BUDGET_MS = 20_000;
+const STATE_STARTUP_ATTEMPT_MS = 5_000;
+const STATE_RETRY_MS = [250, 500, 1000, 2000, 4000];
 const MAX_STATE_KEYS = 2000;
 const MAX_PATCH_OPS = 100;
 const MAX_STREAMS = 200;
@@ -899,6 +907,188 @@ class State {
     }
     return rev;
   }
+
+  close() {
+    this.db.close();
+  }
+}
+
+/** Throws when the entries [key, value] are over the limits of the state. */
+function checkStateSize(entries) {
+  let size = 0;
+  for (const [key, value] of entries)
+    size += Buffer.byteLength(key) + Buffer.byteLength(JSON.stringify(value));
+  if (entries.length > MAX_STATE_KEYS || size > STATE_LIMIT)
+    throw new HttpError(413, "state_too_large");
+}
+
+/**
+ * The state in memory, with its durable copy behind the state proxy. A change
+ * is in memory only after the proxy has it.
+ */
+class RemoteState {
+  /** `refreshed` runs when the memory took a newer state from the proxy. */
+  constructor({
+    url,
+    token,
+    timeoutMs,
+    startupBudgetMs = STATE_STARTUP_BUDGET_MS,
+    startupAttemptMs = STATE_STARTUP_ATTEMPT_MS,
+    dataDir,
+    refreshed,
+  }) {
+    Object.assign(this, {
+      url,
+      token,
+      timeoutMs,
+      startupBudgetMs,
+      startupAttemptMs,
+      dataDir,
+      refreshed,
+    });
+    this.rev = 0;
+    this.data = {};
+    this.lock = makeLock();
+    this.stop = new AbortController();
+  }
+
+  async send(method, body, timeoutMs = this.timeoutMs) {
+    const token = this.token();
+    let status;
+    let answer;
+    try {
+      const response = await fetch(this.url, {
+        method,
+        headers: {
+          ...(token && { authorization: `Bearer ${token}` }),
+          ...(body && { "content-type": "application/json" }),
+        },
+        body: body && JSON.stringify(body),
+        // A redirect would send the token to another host.
+        redirect: "error",
+        signal: AbortSignal.any([
+          AbortSignal.timeout(Math.max(1, timeoutMs)),
+          this.stop.signal,
+        ]),
+      });
+      status = response.status;
+      answer = JSON.parse(await boundedText(response, STATE_ANSWER_LIMIT));
+    } catch (error) {
+      // The message of a JSON error can quote the state.
+      return this.fail(method, status ?? error.cause?.code ?? error.name);
+    }
+    return { status, answer };
+  }
+
+  fail(method, reason) {
+    console.error(`live-app: state ${method} failed (${reason})`);
+    throw new HttpError(503, "state_unavailable");
+  }
+
+  /** Reads the stored state, or null when the proxy has none. */
+  async load(timeoutMs = this.timeoutMs) {
+    const { status, answer } = await this.send("GET", undefined, timeoutMs);
+    // Only the answer of the proxy means "no state", not each 404.
+    if (status === 404 && answer?.error === "not_found") return null;
+    if (
+      status !== 200 ||
+      !Number.isSafeInteger(answer?.rev) ||
+      answer.rev < 1 ||
+      !isRecord(answer.state)
+    )
+      return this.fail("GET", status);
+    return { rev: answer.rev, data: answer.state };
+  }
+
+  /** Stores a state, and returns false when the proxy has another revision. */
+  async store(expectedRev, { rev, data }, timeoutMs = this.timeoutMs) {
+    const { status, answer } = await this.send(
+      "PUT",
+      {
+        expectedRev,
+        rev,
+        state: data,
+      },
+      timeoutMs,
+    );
+    if (status === 409) return false;
+    if (status === 413) throw new HttpError(413, "state_too_large");
+    if (status !== 200 || answer?.rev !== rev) this.fail("PUT", status);
+    return true;
+  }
+
+  /** Reads the state.db that an app had before it used the proxy. */
+  readLocal() {
+    if (!existsSync(path.join(this.dataDir, "state.db"))) return null;
+    const local = new State(this.dataDir);
+    try {
+      const { state, rev } = local.read();
+      return rev > 0 ? { rev, data: state } : null;
+    } finally {
+      local.close();
+    }
+  }
+
+  async hydrate(deadline) {
+    const budget = () =>
+      Math.min(this.startupAttemptMs, Math.max(1, deadline - Date.now()));
+    const stored = await this.load(budget());
+    if (stored) return stored;
+    const local = this.readLocal();
+    if (!local) return { rev: 0, data: {} };
+    if (!(await this.store(0, local, budget()))) this.fail("PUT", 409);
+    return local;
+  }
+
+  /** Fills the memory. Without the stored state, the app does not start. */
+  async start() {
+    const deadline = Date.now() + this.startupBudgetMs;
+    for (const delay of [...STATE_RETRY_MS, null]) {
+      try {
+        Object.assign(this, await this.hydrate(deadline));
+        return;
+      } catch (error) {
+        const remaining = deadline - Date.now();
+        if (error.status !== 503 || delay === null || remaining <= 0)
+          throw error;
+        await new Promise((done) =>
+          setTimeout(done, Math.min(delay, remaining)),
+        );
+      }
+    }
+  }
+
+  read() {
+    return { state: this.data, rev: this.rev };
+  }
+
+  patch({ set, del }) {
+    return this.lock(async () => {
+      const next = new Map(Object.entries(this.data));
+      for (const key of del) next.delete(key);
+      for (const [key, value] of Object.entries(set)) next.set(key, value);
+      const entries = [...next].sort(([a], [b]) => (a < b ? -1 : 1));
+      checkStateSize(entries);
+      // fromEntries makes an own property of each key, "__proto__" too.
+      const changed = { rev: this.rev + 1, data: Object.fromEntries(entries) };
+      if (!(await this.store(this.rev, changed))) {
+        const stored = await this.load();
+        // An object that went away is no newer state, so the memory stays.
+        if (!stored) return this.fail("GET", "no state after a conflict");
+        Object.assign(this, stored);
+        this.refreshed();
+        throw new HttpError(409, "state_conflict");
+      }
+      Object.assign(this, changed);
+      return this.rev;
+    });
+  }
+
+  /** Ends open calls. The proxy still completes a write that it has. */
+  close() {
+    this.stop.abort();
+    return this.lock(() => {});
+  }
 }
 
 const isRecord = (value) =>
@@ -956,6 +1146,18 @@ function readToken(file, value, code) {
   return token;
 }
 
+async function boundedText(response, limit) {
+  const decoder = new TextDecoder();
+  let text = "";
+  let size = 0;
+  for await (const chunk of response.body ?? []) {
+    size += chunk.length;
+    if (size > limit) throw new Error("answer too large");
+    text += decoder.decode(chunk, { stream: true });
+  }
+  return text;
+}
+
 /** Posts JSON to a configured upstream and returns its bounded JSON answer. */
 async function postJson(name, url, headers, body, timeoutMs) {
   let response;
@@ -969,13 +1171,7 @@ async function postJson(name, url, headers, body, timeoutMs) {
       redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),
     });
-    const decoder = new TextDecoder();
-    let size = 0;
-    for await (const chunk of response.body ?? []) {
-      size += chunk.length;
-      if (size > UPSTREAM_LIMIT) throw new Error("answer too large");
-      text += decoder.decode(chunk, { stream: true });
-    }
+    text = await boundedText(response, UPSTREAM_LIMIT);
   } catch (error) {
     const late = error.name === "TimeoutError";
     throw new HttpError(
@@ -1172,6 +1368,12 @@ export async function createLiveAppServer({
   meshUrl,
   meshTokenFile,
   meshToken,
+  stateUrl,
+  stateTokenFile,
+  stateToken,
+  stateTimeoutMs = STATE_TIMEOUT_MS,
+  stateStartupBudgetMs = STATE_STARTUP_BUDGET_MS,
+  stateStartupAttemptMs = STATE_STARTUP_ATTEMPT_MS,
   egressAuthPlaceholder = false,
 }) {
   appDir = path.resolve(appDir);
@@ -1214,7 +1416,21 @@ export async function createLiveAppServer({
     copyMissing(findFolder("starter/public", "index.html"), publicDir);
   const versions = new Versions(appDir);
   await versions.start();
-  const state = new State(dataDir);
+  const state = stateUrl
+    ? new RemoteState({
+        url: stateUrl,
+        token: () =>
+          readToken(stateTokenFile, stateToken, "state_token_unavailable") ||
+          (egressAuthPlaceholder ? "actor-jwt" : ""),
+        timeoutMs: stateTimeoutMs,
+        startupBudgetMs: stateStartupBudgetMs,
+        startupAttemptMs: stateStartupAttemptMs,
+        dataDir,
+        // A page reads the full state again on "hello".
+        refreshed: () => broadcast("hello", { build, rev: state.rev }),
+      })
+    : new State(dataDir);
+  await state.start?.();
   let build = fingerprint(publicDir);
 
   // ---------- Events ----------
@@ -1548,7 +1764,7 @@ export async function createLiveAppServer({
     "GET /_api/state": () => state.read(),
     "PATCH /_api/state": async (req, caller) => {
       const change = checkPatch(await readJson(req, STATE_BODY), caller);
-      const rev = state.patch(change, caller);
+      const rev = await state.patch(change, caller);
       broadcast("state", { rev, by: caller.user, ...change });
       return { ok: true, rev };
     },
@@ -1685,7 +1901,7 @@ export async function createLiveAppServer({
       clearTimeout(force);
       await versions.lock(() => {});
       clearTimeout(reloadTimer);
-      state.db.close();
+      await state.close();
     })();
     return closing;
   };
@@ -1722,6 +1938,9 @@ export function optionsFromEnvironment(env) {
     meshUrl: env.LIVE_APP_MESH_URL,
     meshTokenFile: env.LIVE_APP_MESH_TOKEN_FILE,
     meshToken: env.LIVE_APP_MESH_TOKEN,
+    stateUrl: env.LIVE_APP_STATE_URL,
+    stateTokenFile: env.LIVE_APP_STATE_TOKEN_FILE,
+    stateToken: env.LIVE_APP_STATE_TOKEN,
     egressAuthPlaceholder: env.LIVE_APP_EGRESS_AUTH_PLACEHOLDER === "true",
   };
   // An empty variable means the default.
