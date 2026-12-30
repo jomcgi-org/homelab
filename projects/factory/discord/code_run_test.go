@@ -138,7 +138,14 @@ func TestATurnRunsAtMostThreeScripts(t *testing.T) {
 		t.Fatalf("%d calls of the model, scripts %q", len(sent), runner.scripts)
 	}
 	if want := " code_run"; !strings.HasSuffix(toolNames(sent[0]), want) {
-		t.Errorf("tools %q", toolNames(sent[0]))
+		t.Fatalf("tools %q", toolNames(sent[0]))
+	}
+	codeRunTool := sent[0].Tools[len(sent[0].Tools)-1].Function
+	if !strings.Contains(codeRunTool.Description, "QuickJS") || !strings.Contains(codeRunTool.Description, "no Node.js or Web APIs") {
+		t.Errorf("code_run description missing QuickJS boundary: %q", codeRunTool.Description)
+	}
+	if !strings.Contains(string(codeRunTool.Parameters), "uncaught error drops prior output") {
+		t.Errorf("code_run parameters missing error output note: %s", codeRunTool.Parameters)
 	}
 	if got, want := sent[1].result(t, 3), `{"output":"42\n","truncated":false,"note":"`+codeRunNote+`"}`; got != want {
 		t.Errorf("result %s, want %s", got, want)
