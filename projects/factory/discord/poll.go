@@ -51,7 +51,7 @@ type PollAnswer struct {
 }
 
 // pollBlock is a fenced code block tagged `poll`.
-var pollBlock = regexp.MustCompile("(?s)```[ \\t]*poll[ \\t]*\\r?\\n(.*?)```")
+var pollBlock = regexp.MustCompile("(?s)```[ \\t]*(poll)[ \\t]*\\r?\\n(.*?)```")
 
 // pollMark holds a poll's place in Polls' text until Visuals has run.
 const pollMark = "\x01"
@@ -149,15 +149,18 @@ func pollEmoji(s string) bool {
 	return symbol
 }
 
-// Polls takes the first valid poll block out of an answer and leaves
-// pollMark in its place. A block that fails ParsePoll stays as text, and so
-// does every block after the first poll: one poll per answer. Call
-// PlacePoll on Visuals' text and memo afterwards.
+// Polls takes the first valid poll block, tagged or wrapped (unwrapBlock), out
+// of an answer and leaves pollMark in its place. A block that fails ParsePoll
+// stays as text, and so does every block after the first poll: one poll per
+// answer. Call PlacePoll on Visuals' text and memo afterwards.
 func Polls(answer string) (string, *Poll) {
 	answer = strings.ReplaceAll(answer, pollMark, "")
-	for _, m := range pollBlock.FindAllStringSubmatchIndex(answer, -1) {
-		if p, err := ParsePoll(answer[m[2]:m[3]]); err == nil {
-			return answer[:m[0]] + pollMark + answer[m[1]:], p
+	for _, b := range fencedBlocks(answer, pollBlock) {
+		if b.kind != "poll" {
+			continue
+		}
+		if p, err := ParsePoll(b.spec); err == nil {
+			return answer[:b.start] + pollMark + answer[b.end:], p
 		}
 	}
 	return answer, nil

@@ -612,9 +612,16 @@ func TestStripActionsLeavesNoBlock(t *testing.T) {
 		"```p```pin\n{}\n```in\n{}\n```":               "",
 		"```go\nfunc main() {}\n```":                   "```go\nfunc main() {}\n```",
 		"```share\nnot json\n``` text ```poll\nx\n```": "text",
+		"a\n" + wrappedReact + "\nb\n" + wrappedPoll:   "a\n\nb",
+		"```json\n{\"pin\"```pin\n{}\n```: {}}\n```":   "",
 	} {
 		if got := stripActions(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+	for _, in := range plainBlocks {
+		if got := stripActions(in); got != in {
+			t.Errorf("%q: %q, want no change", in, got)
 		}
 	}
 }

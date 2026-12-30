@@ -35,9 +35,17 @@ func TestPreviewTextHidesBlocksTheBridgeActsOn(t *testing.T) {
 		"See:\n<sv":                                                   "See:",
 		"Discord shows no `<svg>` tags.":                              "Discord shows no `<svg>` tags.",
 		"Done.\n```event\n{\"name\":\"Walk\"}\n```\n```share\n{\"x\"": "Done.",
+		"Ha.\n" + wrappedReact:                                        "Ha.",
+		"Vote:\n" + wrappedPoll + "\nok":                              "Vote:\n\nok",
+		"Ha.\n```json\n{\"react\": {\"emo":                            "Ha.",
 	} {
 		if got := PreviewText(in); got != want {
 			t.Errorf("PreviewText(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for _, in := range plainBlocks {
+		if got := PreviewText(in); got != in {
+			t.Errorf("PreviewText(%q) = %q, want no change", in, got)
 		}
 	}
 }

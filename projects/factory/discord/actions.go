@@ -207,65 +207,163 @@ func ParseReply(spec string) (string, error) {
 	return s.Target, nil
 }
 
-// TakeActions takes the first valid block of each kind out of an answer. A
-// block that fails its parser stays as text, and so does a second block of
-// a kind already taken: one action of each kind per answer.
+// take parses spec as an action of kind and keeps it. It reports false, and
+// changes nothing, for an unknown kind, a refused spec or a kind already taken.
+func (a *Actions) take(kind, spec string) bool {
+	switch kind {
+	case "react":
+		if a.React == nil {
+			if emoji, target, err := ParseReact(spec); err == nil {
+				a.React, a.ReactTarget = emoji, target
+				return true
+			}
+		}
+	case "thread":
+		if a.Thread == "" {
+			if name, target, err := ParseThread(spec); err == nil {
+				a.Thread, a.ThreadTarget = name, target
+				return true
+			}
+		}
+	case "pin":
+		if !a.Pin {
+			if target, err := ParsePin(spec); err == nil {
+				a.Pin, a.PinTarget = true, target
+				return true
+			}
+		}
+	case "reply":
+		if a.ReplyTarget == "" {
+			if target, err := ParseReply(spec); err == nil {
+				a.ReplyTarget = target
+				return true
+			}
+		}
+	case "explore":
+		if a.Explore == nil {
+			if req, err := ParseExplore(spec); err == nil {
+				a.Explore = &req
+				return true
+			}
+		}
+	case "event":
+		if a.Event == nil {
+			if e, err := ParseEvent(spec); err == nil {
+				a.Event = &e
+				return true
+			}
+		}
+	case "share":
+		if a.Share == nil {
+			if r, err := ParseShare(spec); err == nil {
+				a.Share = &r
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// fencedBlock is a part of an answer that can act in Discord: the text from
+// start to end, its kind (an action or poll) and its JSON.
+type fencedBlock struct {
+	start, end int
+	kind, spec string
+}
+
+// fencePair is a fence and the next one, which closes it. Reading every pair
+// keeps a closing fence from passing for the start of an untagged block.
+var fencePair = regexp.MustCompile("(?s)```(.*?)```")
+
+// wrapperInfo is the first line of a json or untagged block.
+var wrapperInfo = regexp.MustCompile(`^[ \t]*(?i:json)?[ \t]*\r?\n`)
+
+// unwrapBlock reads the text between two fences as a json or untagged block
+// that holds one object with one key, such as {"react": {"emoji": ["👍"]}}. Some
+// models write an action or a poll that way. Only a value that the parser of
+// its kind accepts counts, so other JSON stays text.
+func unwrapBlock(inner string) (kind, spec string, ok bool) {
+	info := wrapperInfo.FindString(inner)
+	if info == "" {
+		return "", "", false
+	}
+	d := json.NewDecoder(strings.NewReader(inner[len(info):]))
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return "", "", false
+	}
+	key, err := d.Token()
+	if err != nil {
+		return "", "", false
+	}
+	// A key is always a string; "}" of an empty object is not.
+	if kind, ok = key.(string); !ok {
+		return "", "", false
+	}
+	var value json.RawMessage
+	// A null would pass the parser of a block with no required field.
+	if err := d.Decode(&value); err != nil || value[0] != '{' {
+		return "", "", false
+	}
+	if t, err := d.Token(); err != nil || t != json.Delim('}') {
+		return "", "", false
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return "", "", false
+	}
+	spec = string(value)
+	if kind == "poll" {
+		_, err := ParsePoll(spec)
+		return kind, spec, err == nil
+	}
+	return kind, spec, new(Actions).take(kind, spec)
+}
+
+// fencedBlocks lists, in order, the blocks that tagged matches and the wrapped
+// blocks between them. The groups of tagged are the kind and the JSON.
+func fencedBlocks(text string, tagged *regexp.Regexp) []fencedBlock {
+	var out []fencedBlock
+	wrapped := func(from, to int) {
+		for _, m := range fencePair.FindAllStringSubmatchIndex(text[from:to], -1) {
+			if kind, spec, ok := unwrapBlock(text[from+m[2] : from+m[3]]); ok {
+				out = append(out, fencedBlock{from + m[0], from + m[1], kind, spec})
+			}
+		}
+	}
+	last := 0
+	for _, m := range tagged.FindAllStringSubmatchIndex(text, -1) {
+		wrapped(last, m[0])
+		out = append(out, fencedBlock{m[0], m[1], text[m[2]:m[3]], text[m[4]:m[5]]})
+		last = m[1]
+	}
+	wrapped(last, len(text))
+	return out
+}
+
+// dropWrapped removes each valid wrapped action or poll and leaves every other
+// fenced block.
+func dropWrapped(text string) string {
+	return fencePair.ReplaceAllStringFunc(text, func(block string) string {
+		if _, _, ok := unwrapBlock(block[3 : len(block)-3]); ok {
+			return ""
+		}
+		return block
+	})
+}
+
+// TakeActions takes the first valid block of each kind out of an answer, tagged
+// or wrapped (unwrapBlock). A block that fails its parser stays as text, and so
+// does a second block of a kind already taken: one action of each kind per
+// answer.
 func TakeActions(answer string) (string, Actions) {
 	var a Actions
 	var out strings.Builder
 	last := 0
-	for _, m := range actionBlock.FindAllStringSubmatchIndex(answer, -1) {
-		kind, spec := answer[m[2]:m[3]], answer[m[4]:m[5]]
-		ok := false
-		switch kind {
-		case "react":
-			if a.React == nil {
-				if emoji, target, err := ParseReact(spec); err == nil {
-					a.React, a.ReactTarget, ok = emoji, target, true
-				}
-			}
-		case "thread":
-			if a.Thread == "" {
-				if name, target, err := ParseThread(spec); err == nil {
-					a.Thread, a.ThreadTarget, ok = name, target, true
-				}
-			}
-		case "pin":
-			if !a.Pin {
-				if target, err := ParsePin(spec); err == nil {
-					a.Pin, a.PinTarget, ok = true, target, true
-				}
-			}
-		case "reply":
-			if a.ReplyTarget == "" {
-				if target, err := ParseReply(spec); err == nil {
-					a.ReplyTarget, ok = target, true
-				}
-			}
-		case "explore":
-			if a.Explore == nil {
-				if req, err := ParseExplore(spec); err == nil {
-					a.Explore, ok = &req, true
-				}
-			}
-		case "event":
-			if a.Event == nil {
-				if e, err := ParseEvent(spec); err == nil {
-					a.Event, ok = &e, true
-				}
-			}
-		case "share":
-			if a.Share == nil {
-				if r, err := ParseShare(spec); err == nil {
-					a.Share, ok = &r, true
-				}
-			}
-		}
-		if !ok {
+	for _, b := range fencedBlocks(answer, actionBlock) {
+		if !a.take(b.kind, b.spec) {
 			continue
 		}
-		out.WriteString(answer[last:m[0]])
-		last = m[1]
+		out.WriteString(answer[last:b.start])
+		last = b.end
 	}
 	out.WriteString(answer[last:])
 	return strings.TrimSpace(out.String()), a

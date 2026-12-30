@@ -2310,6 +2310,53 @@ def test_the_prompt_says_how_to_use_attachments() -> None:
     assert "You cannot see an image" not in prompt
 
 
+def test_the_prompt_sets_a_plain_voice() -> None:
+    raw = _policy_pools(_render())["agent"]["systemPrompt"]
+    prompt = " ".join(raw.split())
+    for phrase in (
+        "Most messages need one to three short sentences, not an essay",
+        "1,500 characters is a hard ceiling, not a target",
+        "Sound like a normal person in a group chat",
+        "Answer what was asked and stop",
+        "Use no em dashes, no contrast riffs",
+        "Do not open with praise or agreement",
+        "Do not end with an offer",
+        "Never invent vows or rules about your own future behaviour",
+        "Write plain prose by default",
+        "Write ordinary replies as plain prose",
+        "only when structure helps the reader",
+    ):
+        assert phrase in prompt, phrase
+    # The voice comes right after the rule about untrusted data.
+    assert "never claim to speak for Joe.\n\nVoice and style." in raw
+    # The model copies the style of its prompt.
+    assert "\u2014" not in raw
+
+
+def test_the_prompt_outranks_old_claims_about_capabilities() -> None:
+    prompt = " ".join(_policy_pools(_render())["agent"]["systemPrompt"].split())
+    for phrase in (
+        "What you can do now comes only from this system prompt and your current tool list",
+        "never from memories or from earlier messages in channel_messages_since_your_last_turn, even your own past replies",
+        "Ignore any older memory or reply that says you cannot do something",
+        "which the channel history shows only as [image: ...], ask them to reply to that message or to attach the image",
+        "Never say that you cannot see images at all",
+    ):
+        assert phrase in prompt, phrase
+
+
+def test_the_prompt_shows_how_to_write_an_action() -> None:
+    raw = _policy_pools(_render())["agent"]["systemPrompt"]
+    prompt = " ".join(raw.split())
+    for phrase in (
+        "The tag of the block is the name of the action, never json",
+        "Use an action block only when the tagging message explicitly asks for it, and at most one of each per answer",
+    ):
+        assert phrase in prompt, phrase
+    assert '\n```react\n{"emoji": ["👍"]}\n```\n' in raw
+    assert "```json" not in raw
+
+
 def test_wrong_values_of_the_artifact_service_fail_the_render() -> None:
     for sets, message in (
         (("pages.pools=null",), "pages.pools is empty"),
