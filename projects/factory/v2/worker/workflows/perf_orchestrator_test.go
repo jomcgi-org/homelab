@@ -100,7 +100,7 @@ func (p *perfWorld) StartExperiment(_ context.Context, in author.ExperimentStart
 	if len(p.open) != 0 {
 		p.broken("%s starts next to %v", in.IssueKey, p.open)
 	}
-	if in.BudgetPool != author.PerfPool || in.PerfWorkflowID != perfWorkflowID || in.EvaluatorTemplate != cmp.Or(p.evaluator, "evaluator-v2-r5") || in.BaselineSHA != p.lab.Baseline() {
+	if in.BudgetPool != author.PerfPool || in.PerfWorkflowID != perfWorkflowID || in.EvaluatorTemplate != cmp.Or(p.evaluator, "evaluator-v2-r6") || in.BaselineSHA != p.lab.Baseline() {
 		p.broken("the start is %+v", in)
 	}
 	p.open[in.IssueKey] = in
@@ -583,7 +583,7 @@ func (p *perfWorld) configure(in workflows.PerfConfigUpdate) *updateAnswer {
 func TestPerfWaitsForAnotherEvaluator(t *testing.T) {
 	p := newPerfWorld(t)
 	p.brain = func(int, string) string { return startPerf }
-	const detail = `evaluator template "evaluator-v2-r5" does not match baseline`
+	const detail = `evaluator template "evaluator-v2-r6" does not match baseline`
 	p.play(t, 90*time.Hour, func() {
 		p.at(time.Hour, func() { p.endsWith(workflows.ExperimentEvaluatorStale, detail) })
 		p.at(time.Hour+time.Second, func() {
@@ -594,16 +594,16 @@ func TestPerfWaitsForAnotherEvaluator(t *testing.T) {
 		p.at(80*time.Hour, func() {
 			s := p.status()
 			if len(p.runs) != 1 || p.turns != 1 || s.Metrics.Waiting != 1 || len(s.Targets) != 1 || s.Targets[0].Outcome != workflows.ExperimentEvaluatorStale ||
-				s.Targets[0].EvaluatorTemplate != "evaluator-v2-r5" || s.Targets[0].Detail != detail || !s.Targets[0].CooldownUntil.IsZero() {
+				s.Targets[0].EvaluatorTemplate != "evaluator-v2-r6" || s.Targets[0].Detail != detail || !s.Targets[0].CooldownUntil.IsZero() {
 				p.broken("%d turns, runs = %+v, status = %+v", p.turns, p.runs, s)
 			}
-			p.configure(workflows.PerfConfigUpdate{IdempotencyKey: "same", EvaluatorTemplate: "evaluator-v2-r5"})
+			p.configure(workflows.PerfConfigUpdate{IdempotencyKey: "same", EvaluatorTemplate: "evaluator-v2-r6"})
 		})
 		p.at(82*time.Hour, func() {
 			if len(p.runs) != 1 {
 				p.broken("the same template lifted the hold")
 			}
-			p.evaluator = "evaluator-v2-r6"
+			p.evaluator = "evaluator-v2-r7"
 			p.configure(workflows.PerfConfigUpdate{IdempotencyKey: "new", EvaluatorTemplate: p.evaluator})
 		})
 		p.at(82*time.Hour+10*time.Minute, func() {
@@ -624,12 +624,12 @@ func TestPerfWaitsForAReplayEvaluator(t *testing.T) {
 			if s := p.status(); len(p.runs) != 0 || s.Metrics.Waiting != 1 || s.ReplayEvaluatorTemplate != "" {
 				p.broken("runs = %+v, status = %+v", p.runs, s)
 			}
-			p.configure(workflows.PerfConfigUpdate{IdempotencyKey: "replay", ReplayEvaluatorTemplate: "replay-evaluator-v2-r1"})
+			p.configure(workflows.PerfConfigUpdate{IdempotencyKey: "replay", ReplayEvaluatorTemplate: "replay-evaluator-v2-r2"})
 		})
 		p.at(5*time.Hour, func() {
 			s := p.status()
-			if len(p.runs) != 1 || p.runs[0].ReplayEvaluatorTemplate != "replay-evaluator-v2-r1" || p.runs[0].EvaluatorTemplate != "evaluator-v2-r5" ||
-				s.ReplayEvaluatorTemplate != "replay-evaluator-v2-r1" || s.Active == nil || s.Active.EvaluatorTemplate != "replay-evaluator-v2-r1" {
+			if len(p.runs) != 1 || p.runs[0].ReplayEvaluatorTemplate != "replay-evaluator-v2-r2" || p.runs[0].EvaluatorTemplate != "evaluator-v2-r6" ||
+				s.ReplayEvaluatorTemplate != "replay-evaluator-v2-r2" || s.Active == nil || s.Active.EvaluatorTemplate != "replay-evaluator-v2-r2" {
 				p.broken("runs = %+v, status = %+v", p.runs, s)
 			}
 		})
@@ -645,7 +645,7 @@ func TestPerfTakesNewSettings(t *testing.T) {
 	var first, again *updateAnswer
 	p.playFrom(t, workflows.PerfOrchestratorInput{Heartbeat: 10 * time.Hour}, 6*time.Hour, func() {
 		p.at(time.Hour, func() {
-			if s := p.status(); s.Heartbeat != 10*time.Hour || s.OrchestratorTemplate != "orchestrator-v2-r5" || s.EvaluatorTemplate != "evaluator-v2-r5" {
+			if s := p.status(); s.Heartbeat != 10*time.Hour || s.OrchestratorTemplate != "orchestrator-v2-r5" || s.EvaluatorTemplate != "evaluator-v2-r6" {
 				p.broken("settings = %+v", s)
 			}
 			for _, in := range []workflows.PerfConfigUpdate{

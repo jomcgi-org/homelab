@@ -286,7 +286,7 @@ The contract is [`experiment.yaml`](../projects/factory/v2/worker/review/experim
 - **Baseline on 2026-12-30:** 10837.05 tokens, 28803.55 bytes and 2661 allocations for each pull request, the same in each run. The tokens come from a fixed rule, not from the tokenizer of a model.
 - **Build:** `/opt/factory-eval` has the Go compiler and the archives of all dependencies. A gate compiles the whole package of the candidate in a few seconds.
 - **Limit:** Gate 1 shows that a prompt keeps its content and its named instructions. It does not show that a model reviews as well with it, which broker-mediated reviewer replay ([HOME-2829](https://factory-plan.jomcgi.dev/factory/issue/HOME-2829), Slice 2 of [HOME-2831](https://factory-plan.jomcgi.dev/factory/issue/HOME-2831)) measures.
-- **Activation:** `evaluator-v2-r5` pins the `3906bcba6` seed with `/opt/egress-scan-oracle`, `/opt/factory-eval`, `/opt/discord-render-oracle`, and `/opt/envoy-oracle`.
+- **Activation:** `evaluator-v2-r6` pins the `5d2bf6a98` seed with `/opt/egress-scan-oracle`, `/opt/factory-eval`, `/opt/discord-render-oracle`, and `/opt/envoy-oracle`.
 
 ### Follow-on targets after the pilot
 
@@ -351,7 +351,7 @@ flowchart LR
 - **Gate 1.** [`rubrics.json`](../projects/factory/reviewer/eval/rubrics.json) matches findings to known defects without a person (`HOME-2829-4`). Each scored defect needs a failed check with its finding in `blocking_ids`. One missed defect fails the gate.
 - **Gate 2.** The metric is microdollars for each of the 14 scored pull requests. False blocks on controls are the guard metric. Each arm runs in a turn of its own.
 - **Incomplete replay.** A timeout, a refused call, an unreadable report, two findings with one ID or a changed file that the reviewer did not read (`FACT-10`) gives no decision. A missed defect in Gate 2 also gives none.
-- **Activation.** `replay-evaluator-v2-r1` pins the `3906bcba6` seed on the scale-to-zero `replay-evaluator-v2` pool (0 or 1 worker). The contract waits until an operator selects `replay-evaluator-v2-r1` in `PerfOrchestratorWorkflow`.
+- **Activation.** `replay-evaluator-v2-r2` pins the `5d2bf6a98` seed on the scale-to-zero `replay-evaluator-v2` pool (0 or 1 worker). The contract waits until an operator selects `replay-evaluator-v2-r2` in `PerfOrchestratorWorkflow`.
 
 [Joe chose](https://factory-plan.jomcgi.dev/factory/issue/HOME-2829#comment-42152) to keep the escape key `8973-home-1089` and replay the first commit of #9056 (`8fd5b002c4` on `main`).
 It added `--publish` and egress to Garage on port 3900. The next commit added the required pod label.
