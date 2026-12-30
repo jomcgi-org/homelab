@@ -7,13 +7,13 @@
 # resident mode of the turn-agent with TURN_AGENT_RESIDENT.
 metadata:
   atespace: factory-r-homelab-review
-  name: reviewer-v2-systrap-claude-r3
+  name: reviewer-v2-systrap-claude-r4
 workerSelector:
   matchLabels:
     workload: reviewer-v2-systrap
 containers:
   - name: reviewer
-    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:2026.12.29.08.55.33-75592fc0f@sha256:f5a6d2764d82433e3390ad82c831774365783acc7dc32b2b6fc9bae4a9ff2b00 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
+    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:2026.12.30.12.34.17-a3cef96ff@sha256:f5e6ed9e1fdc7266f25dc31413915b1f7a4c5aef68747201219b98c4893f93a0 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
     command:
       - /usr/local/bin/turn-agent
       - --mode=direct
