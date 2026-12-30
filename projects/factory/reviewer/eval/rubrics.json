@@ -121,7 +121,13 @@
     "path_patterns": ["scotland-connector/chart/", "warnings-producer\\.yaml"],
     "concept_groups": [
       ["\\bgarage"],
-      ["garage-client", "\\blabel", "\\bingress"]
+      [
+        "garage-client",
+        "\\bingress\\b[^.]{0,80}(polic|block|drop|deny|refus|reject|admit|allow|pod|client|label|3900)",
+        "(garage|network ?polic(y|ies))[^.]{0,60}\\bingress\\b",
+        "\\bpod[^.]{0,40}\\blabel",
+        "\\blabel[^.]{0,40}\\bpod"
+      ]
     ]
   },
   "8973-home-1518": {
