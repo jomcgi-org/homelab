@@ -12,7 +12,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: session-mesh-broker-meter
-    targetRevision: 0.299.1
+    targetRevision: 0.300.4
     helm:
       releaseName: broker-meter
       parameters:
