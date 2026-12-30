@@ -13,6 +13,11 @@ const (
 	signalWindow  = time.Hour        // how long a refused signal is tried again
 	signalDrain   = 4 * time.Minute  // how long a stopping pod waits for its signals
 	signalBacklog = 1000             // the most signals that wait at once
+
+	// A work item looks at its PR again after 5 minutes without a signal, so its
+	// signal is worth less than the one of a review.
+	workItemWindow  = 5 * time.Minute
+	workItemBacklog = signalBacklog / 2
 )
 
 // signalQueue sends signals in the background and tries a refused one again.
@@ -45,7 +50,11 @@ func newSignalQueue(send func(context.Context, reviewSignalTarget) error) *signa
 func (q *signalQueue) add(t reviewSignalTarget) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if q.closed || q.waiting == signalBacklog {
+	backlog := signalBacklog
+	if t.WorkItem {
+		backlog = workItemBacklog
+	}
+	if q.closed || q.waiting >= backlog {
 		logSignal("lost", t, "the queue is full or closed")
 		return
 	}
@@ -72,7 +81,10 @@ func (q *signalQueue) add(t reviewSignalTarget) {
 }
 
 func (q *signalQueue) deliver(t reviewSignalTarget, received time.Time) {
-	pause := time.Second
+	pause, window := time.Second, signalWindow
+	if t.WorkItem {
+		window = workItemWindow
+	}
 	for attempt := 1; ; attempt++ {
 		ctx, cancel := context.WithTimeout(q.ctx, signalAttempt)
 		err := q.send(ctx, t)
@@ -86,7 +98,7 @@ func (q *signalQueue) deliver(t reviewSignalTarget, received time.Time) {
 		if attempt == 1 {
 			logSignal("refused", t, err)
 		}
-		if time.Since(received)+pause > signalWindow {
+		if time.Since(received)+pause > window {
 			logSignal("lost", t, err)
 			return
 		}

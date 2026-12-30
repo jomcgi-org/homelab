@@ -84,6 +84,8 @@ type signalStarter interface {
 		workflow any,
 		workflowArgs ...any,
 	) (client.WorkflowRun, error)
+	// SignalWorkflow never starts a workflow. An empty run ID is the open run.
+	SignalWorkflow(ctx context.Context, workflowID, runID, signalName string, arg any) error
 	Close()
 }
 
@@ -91,18 +93,23 @@ type reviewSignalTarget struct {
 	WorkflowID string
 	Input      PRReviewInput
 	Signal     PRReviewSignal
+	// WorkItem says that WorkflowID is a WorkItemWorkflow. It gets the head, the
+	// kind and the action of Signal, and it is never started.
+	WorkItem bool
 }
 
 type (
-	prRef = struct{ Number int64 }
 	// findPRs returns the open PRs of a repository whose head is a commit.
 	findPRs func(ctx context.Context, repo int64, head string) ([]prRef, error)
+	// findWorkItem returns the issue key of the work item of a PR, or "".
+	findWorkItem func(ctx context.Context, repo, number int64) (string, error)
 )
 
 type temporalBridge struct {
 	client    signalStarter
 	taskQueue string
 	prs       findPRs
+	workItem  findWorkItem // nil: a merge group wakes no work item
 	queue     *signalQueue
 }
 
@@ -265,9 +272,15 @@ func (b *temporalBridge) notify(ctx context.Context, kind, deliveryID string, p 
 	for _, target := range buildReviewSignals(kind, deliveryID, p) {
 		b.queue.add(target)
 	}
+	for _, target := range b.workItemSignals(ctx, kind, deliveryID, p) {
+		b.queue.add(target)
+	}
 }
 
 func (b *temporalBridge) signal(ctx context.Context, t reviewSignalTarget) error {
+	if t.WorkItem {
+		return b.signalWorkItem(ctx, t)
+	}
 	opts := client.StartWorkflowOptions{ID: t.WorkflowID, TaskQueue: b.taskQueue}
 	_, err := b.client.SignalWithStartWorkflow(ctx, t.WorkflowID, signalPRHeadUpdated, t.Signal, opts, prReviewWorkflowName, t.Input)
 	return err
@@ -400,7 +413,7 @@ func buildReviewSignals(kind, deliveryID string, p payload) []reviewSignalTarget
 
 func buildCheckTargets(
 	makeTarget func(int64, PRReviewSignal) reviewSignalTarget,
-	prs []struct{ Number int64 },
+	prs []prRef,
 	headSHA, deliveryID, eventKind, action string,
 ) []reviewSignalTarget {
 	if len(prs) == 0 {
@@ -574,4 +587,13 @@ func (c *guardedClientOutbound) SignalWithStartWorkflow(ctx context.Context, in 
 		return nil, err
 	}
 	return c.Next.SignalWithStartWorkflow(ctx, in)
+}
+
+func (c *guardedClientOutbound) SignalWorkflow(ctx context.Context, in *interceptor.ClientSignalWorkflowInput) error {
+	if in.Arg != nil {
+		if err := validateTemporalValues(c.dc, in.Arg); err != nil {
+			return err
+		}
+	}
+	return c.Next.SignalWorkflow(ctx, in)
 }

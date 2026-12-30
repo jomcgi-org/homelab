@@ -276,3 +276,28 @@ func TestTemporalOutageDoesNotLoseADelivery(t *testing.T) {
 		}
 	})
 }
+
+// A work item looks at its PR again by itself, so its signals take no room from
+// the reviews and end earlier.
+func TestWorkItemSignalsGiveWayToReviews(t *testing.T) {
+	inQueue(t, until(2*time.Hour), func(q *queueTest) {
+		for i := range signalBacklog {
+			q.add(reviewSignalTarget{WorkflowID: fmt.Sprintf("wi%d", i), WorkItem: true})
+		}
+		q.mu.Lock()
+		waiting := q.waiting
+		q.mu.Unlock()
+		if waiting != workItemBacklog {
+			t.Errorf("%d signals of work items wait, want %d", waiting, workItemBacklog)
+		}
+		q.signal("pr1", "a")
+		time.Sleep(workItemWindow + time.Minute)
+		synctest.Wait()
+		q.mu.Lock()
+		waiting = q.waiting
+		q.mu.Unlock()
+		if waiting != 1 {
+			t.Errorf("%d signals wait after the window of the work items, want the one of the review", waiting)
+		}
+	})
+}
