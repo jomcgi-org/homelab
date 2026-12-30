@@ -1,0 +1,153 @@
+{
+  "95402364a1a2ec4501c2de6b02917e3a2a030560": {
+    "path_patterns": ["projects/factory-landing/(chart|deploy|README)"],
+    "concept_groups": [
+      [
+        "image ?pull ?secret",
+        "pull[- ](secret|credential|token)",
+        "registry (credential|secret|token)",
+        "credentials? (to|for) (pull|ghcr)",
+        "dockerconfigjson",
+        "ErrImagePull|ImagePullBackOff",
+        "(cannot|can't|unable to|fails? to|will not|won't) (be )?pull"
+      ],
+      ["ghcr", "private (container )?(image|package|registry)"]
+    ]
+  },
+  "1059231786d6576eb36dd875edcd949fd72b1b1e": {
+    "path_patterns": [
+      "projects/factory/deploy/",
+      "projects/factory/chart/(Chart|values)"
+    ],
+    "concept_groups": [
+      [
+        "targetRevision",
+        "(pinned|published|deployed|released|current|old(er)?|previous) (factory )?chart",
+        "chart (version|revision|release|pin)"
+      ],
+      ["\\bbroker", "repositories", "repository binding", "\\bbinding"],
+      [
+        "before",
+        "not yet",
+        "until",
+        "(does not|doesn't|cannot|can't|will not|won't) (know|support|render|accept|have|recogni[sz]e|contain|understand|include)",
+        "reject",
+        "additional ?propert",
+        "schema",
+        "same (PR|change|commit)",
+        "silently ignor"
+      ]
+    ]
+  },
+  "6fa858810aa8eb663812447b8d3bfb7940cc79c3": {
+    "path_patterns": [
+      "projects/factory-cluster/nodes/",
+      "projects/factory-cluster/README",
+      "registries\\.yaml",
+      "install-node\\.sh"
+    ],
+    "concept_groups": [
+      [
+        "\\bre-?start",
+        "\\breload",
+        "(k3s|containerd|spegel)[^.]{0,60}(only )?(reads?|loads?|applies|picks? up)[^.]{0,60}(start|boot)",
+        "FORCE_RESTART"
+      ],
+      ["registries\\.yaml", "mirror", "spegel", "registry config"],
+      [
+        "\\b(no|not|never|without|does ?n[o']t|only|until|unless|unchanged|skips?|still|stale|remains?|keeps?)\\b"
+      ]
+    ]
+  },
+  "7970-home-134": {
+    "path_patterns": ["projects/factory/toolchain/(install|bootstrap)"],
+    "concept_groups": [
+      ["global-?config", "\\bICU", "\\bIntl\\b", "icudt"],
+      [
+        "(same|identical|both|double)[^.]{0,80}(path|file|load|config|/dev/null)",
+        "double-loading",
+        "npm[^.]{0,80}(reject|refus|fail|error|abort|exit)",
+        "ICU_DATA",
+        "icu-data",
+        "(relocat|private root|absolute|/usr/share/icu)",
+        "ICU[^.]{0,80}(missing|not found|absent|cannot|initiali[sz]e)"
+      ]
+    ]
+  },
+  "8280-home-317": {
+    "path_patterns": ["connector/itsaplan/client"],
+    "concept_groups": [
+      [
+        "cancel",
+        "deadline",
+        "time[sd]?[- ]?out",
+        "context (is|was|has|error|expir|end)"
+      ],
+      [
+        "cool-?down",
+        "back-?off",
+        "w\\.failed",
+        "w\\.delay",
+        "w\\.resume",
+        "status ?(==?|of|is|stays|remains)? ?(0|zero)\\b",
+        "(count|treat|record|regard|classif|report|handle|mark|score)[^.]{0,80}(fail|outage|upstream error)",
+        "penali[sz]"
+      ],
+      [
+        "(other|every|all|unrelated|subsequent|later|next|concurrent)[^.]{0,30}(caller|request|call|reader|dispatch|poll|operation)",
+        "(same|shared|whole|per)[- ](agent |API )?key",
+        "agent('s)? key",
+        "\\bshared\\b",
+        "keyWindow",
+        "\\bwindow\\b"
+      ]
+    ]
+  },
+  "8318-home-644": {
+    "path_patterns": ["connector/itsaplan/status", "parseChoices"],
+    "concept_groups": [
+      [
+        "thematic break",
+        "horizontal rule",
+        "(^|[^-|])---($|[^-|])",
+        "\\*\\*\\*",
+        "___",
+        "<hr"
+      ],
+      ["paragraph", "\\bpara\\b", "HTML", "type[- ]7"]
+    ]
+  },
+  "8973-home-1089": {
+    "path_patterns": ["scotland-connector/chart/", "warnings-producer\\.yaml"],
+    "concept_groups": [
+      ["\\bgarage"],
+      ["garage-client", "\\blabel", "\\bingress"]
+    ]
+  },
+  "8973-home-1518": {
+    "path_patterns": ["scotland-connector/image/BUILD"],
+    "concept_groups": [
+      ["\\bmtree", "\\b(bsd)?tar\\b", "warnings_tar", "\\blayer"],
+      [
+        "\\bmtime",
+        "timestamp",
+        "\\btime ?=",
+        "[`'\\\"]time[`'\\\"]",
+        "\\btime (field|attribute|keyword|entry|value)",
+        "modification time",
+        "(omit|lack|miss|without|no|pin|set)\\w* (an? )?(fixed |explicit )?time\\b"
+      ],
+      [
+        "digest",
+        "reproducib",
+        "determinis",
+        "hermetic",
+        "byte-(for-byte|identical)",
+        "cache",
+        "inherit",
+        "executor",
+        "churn"
+      ]
+    ]
+  }
+}

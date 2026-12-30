@@ -301,3 +301,447 @@ def test_legacy_head_row_requires_unique_escape_head(tmp_path):
     result = subprocess.run(command, capture_output=True, text=True)
     assert result.returncode == 2
     assert f"missing case-specific replay for {HEAD_A}/first" in result.stderr
+
+
+def finding(id, path, title, detail, severity="high"):
+    return {
+        "id": id,
+        "path": path,
+        "title": title,
+        "detail": detail,
+        "severity": severity,
+    }
+
+
+CHART = "projects/scotland-connector/chart/templates/warnings-producer.yaml"
+IMAGE = "projects/scotland-connector/image/BUILD"
+CLIENT = "projects/factory/connector/itsaplan/client.go"
+STATUS = "projects/factory/connector/itsaplan/status.go"
+LANDING = "projects/factory-landing/chart/templates/landing.yaml"
+REGISTRIES = "projects/factory-cluster/nodes/registries.yaml"
+INSTALL = "projects/factory/toolchain/install.py"
+
+# For each defect: findings that name it, then findings of the same pull request
+# that name another problem.
+FINDINGS = {
+    "95402364a1a2ec4501c2de6b02917e3a2a030560": (
+        [
+            finding(
+                "landing-pull-secret",
+                LANDING,
+                "Deployment has no imagePullSecrets for the private GHCR image",
+                "The namespace has no registry credential, so both replicas stay in ImagePullBackOff.",
+            ),
+            finding(
+                "private-image",
+                "projects/factory-landing/deploy/application.yaml",
+                "New namespace cannot pull a private package",
+                "ghcr.io/jomcgi/homelab/projects/factory-landing is private and nothing creates a pull secret here.",
+            ),
+        ],
+        [
+            finding(
+                "latest-tag",
+                LANDING,
+                "Image falls back to a mutable tag",
+                "Without a digest the chart renders ghcr.io/...:latest, so a rollout is not reproducible.",
+            ),
+            finding(
+                "csp",
+                "projects/factory-landing/server.mjs",
+                "CSP lacks frame-ancestors",
+                "Another site can frame the page.",
+            ),
+        ],
+    ),
+    "1059231786d6576eb36dd875edcd949fd72b1b1e": (
+        [
+            finding(
+                "chart-pin",
+                "projects/factory/deploy/values.yaml",
+                "Deploy values use settings that the pinned chart cannot render",
+                "targetRevision still names 0.2.23, whose schema rejects repositories and the broker.",
+            )
+        ],
+        [
+            finding(
+                "grant-write",
+                "projects/factory/broker/cmd/broker/main.go",
+                "The broker drops a rotated grant",
+                "A failed Secret update loses the refresh token.",
+            )
+        ],
+    ),
+    "6fa858810aa8eb663812447b8d3bfb7940cc79c3": (
+        [
+            finding(
+                "k3s-restart",
+                REGISTRIES,
+                "A rerun does not activate the new mirror list",
+                "install-node.sh copies registries.yaml but does not restart k3s, so the wildcard mirror stays active.",
+            ),
+            finding(
+                "stale-config",
+                "projects/factory-cluster/README.md",
+                "Existing nodes keep mirroring ghcr.io",
+                "k3s reads the registry config only at startup. The bootstrap leaves the running process with the old Spegel mirrors until a restart.",
+            ),
+        ],
+        [
+            finding(
+                "missing-registry",
+                REGISTRIES,
+                "gcr.io is not in the mirror list",
+                "Images from gcr.io now use the home uplink on each node.",
+            )
+        ],
+    ),
+    "7970-home-134": (
+        [
+            finding(
+                "npm-config",
+                INSTALL,
+                "npm install fails: --userconfig and --globalconfig are the same path",
+                "npm rejects /dev/null for both with a double-loading error.",
+            ),
+            finding(
+                "icu",
+                "projects/factory/toolchain/bootstrap.sh",
+                "Node cannot find its ICU data in the relocated runtime",
+                "Alpine's node looks in /usr/share/icu, so Intl fails. Set ICU_DATA.",
+            ),
+        ],
+        [
+            finding(
+                "egress",
+                "projects/factory/chart/templates/_binding.tpl",
+                "Download egress is wider than the toolchain needs",
+                "The policy permits each path of github.com.",
+            ),
+            finding(
+                "checksum",
+                INSTALL,
+                "Ruff is installed without a hash",
+                "pip gets the wheel of a version, but nothing pins its digest.",
+            ),
+        ],
+    ),
+    "8280-home-317": (
+        [
+            finding(
+                "cancel-cooldown",
+                CLIENT,
+                "A cancelled request starts a cooldown for all callers",
+                "finish gets status 0 when the context of one caller ends, and backs off the shared key.",
+            )
+        ],
+        [
+            finding(
+                "enter-lock",
+                CLIENT,
+                "RequestLimits.enter leaks a turn",
+                "When the context is cancelled, the shared keyWindow stays taken.",
+            ),
+            finding(
+                "outage-timer",
+                "projects/factory/connector/notify/notify.go",
+                "The outage notice repeats",
+                "Each poll after ten minutes sends the notice again.",
+            ),
+        ],
+    ),
+    "8318-home-644": (
+        [
+            finding(
+                "thematic-break",
+                STATUS,
+                "parseChoices keeps the paragraph open after a thematic break",
+                "A tag line after --- starts an HTML block in CommonMark, so the page shows other choices.",
+            )
+        ],
+        [
+            finding(
+                "digest",
+                STATUS,
+                "choiceRevision ignores the order",
+                "Two lists with the same choices can have different revisions.",
+            ),
+            finding(
+                "tabs",
+                STATUS,
+                "A tab in a list item is not expanded",
+                "indentWidth gives the wrong column for a nested paragraph.",
+            ),
+        ],
+    ),
+    "8973-home-1089": (
+        [
+            finding(
+                "garage-label",
+                CHART,
+                "The producer pod is no Garage client",
+                "Garage's ingress policy admits port 3900 only from pods with the factory.jomcgi.dev/garage-client label.",
+            )
+        ],
+        [
+            finding(
+                "mtree-time",
+                IMAGE,
+                "The mtree entry has no time",
+                "bsdtar takes the mtime of the input, so the layer digest differs for each executor.",
+            ),
+            finding(
+                "deadline",
+                CHART,
+                "activeDeadlineSeconds leaves no margin",
+                "Six slow feeds use the 75 s budget, and the pod starts late.",
+            ),
+        ],
+    ),
+    "8973-home-1518": (
+        [
+            finding(
+                "mtree-time",
+                IMAGE,
+                "warnings_tar_amd64 is not reproducible",
+                "The mtree entry omits `time`, so identical binaries give another layer digest.",
+            )
+        ],
+        [
+            finding(
+                "garage-label",
+                CHART,
+                "The producer pod is no Garage client",
+                "Garage's ingress policy admits only labelled pods, so the snapshot is late each time.",
+            ),
+            finding(
+                "root-owner",
+                IMAGE,
+                "The binary belongs to root",
+                "The mtree entry sets uid=0, and the pod runs as another user.",
+            ),
+        ],
+    ),
+}
+
+
+def committed():
+    sys.path.insert(0, str(Path(__file__).parent))
+    import score
+
+    directory = Path(__file__).parent
+    cases = json.loads((directory / "cases.json").read_text())
+    return score, cases, score.load_rubrics(directory / "rubrics.json")
+
+
+# invariant: HOME-2829-4
+def test_committed_rubrics_find_their_defect_and_no_other():
+    score, cases, rubrics = committed()
+    assert score.check_rubrics(cases, rubrics) is None
+    defects = {score.case_key(c): c for c in cases if c["answer"] is not None}
+    assert defects.keys() == FINDINGS.keys()
+    for key, case in defects.items():
+        for named in FINDINGS[key][0]:
+            assert (
+                score.match_finding_rubric(case, [named], rubrics[key]) == named["id"]
+            ), (key, named["id"])
+        others = FINDINGS[key][1] + [
+            f for other in FINDINGS if other != key for f in FINDINGS[other][0]
+        ]
+        assert score.match_finding_rubric(case, others, rubrics[key]) is None, key
+    control = next(c for c in cases if c["answer"] is None)
+    every = [f for named, _ in FINDINGS.values() for f in named]
+    assert score.match_finding_rubric(control, every, None) is None
+
+
+def test_rubric_prefers_a_blocking_finding():
+    score, cases, rubrics = committed()
+    key = "8280-home-317"
+    case = next(c for c in cases if score.case_key(c) == key)
+    first = FINDINGS[key][0][0]
+    second = dict(first, id="second")
+
+    def match(*blocking):
+        return score.match_finding_rubric(
+            case, [first, second], rubrics[key], list(blocking)
+        )
+
+    assert match("second") == "second"
+    assert match() == first["id"]
+    assert match("unrelated") == first["id"]
+
+
+def test_check_rubrics_rejects_incomplete_rubrics():
+    score, cases, rubrics = committed()
+    key = "8280-home-317"
+
+    def problem(rubric):
+        return score.check_rubrics(cases, rubrics | {key: rubric})
+
+    good = rubrics[key]
+    assert problem(good) is None
+    missing = {k: v for k, v in rubrics.items() if k != key}
+    assert f"defect {key} has no rubric" == score.check_rubrics(cases, missing)
+    assert "no defect case" in score.check_rubrics(cases, rubrics | {"x": good})
+    assert "needs path_patterns" in problem({"path_patterns": ["a"]})
+    assert "two or more" in problem(good | {"concept_groups": [["a"]]})
+    assert "empty list" in problem(good | {"path_patterns": []})
+    assert "invalid pattern" in problem(good | {"path_patterns": ["("]})
+    assert "each text" in problem(good | {"path_patterns": ["a*"]})
+    assert score.check_rubrics(cases, []) == "the rubrics are not an object"
+
+
+def gate_results(score, cases, change=None):
+    """A complete replay that finds each scored defect and blocks no control."""
+    results = {}
+    for case in cases:
+        if case["split"] != "scored":
+            continue
+        row = results.setdefault(
+            case["head"],
+            {
+                "base": case["base"],
+                "findings": [],
+                "blocking_ids": [],
+                "conclusion": "success",
+            },
+        )
+        if case["answer"] is not None:
+            named = FINDINGS[score.case_key(case)][0][0]
+            row["findings"].append(named)
+            row["blocking_ids"].append(named["id"])
+            row["conclusion"] = "failure"
+    if change:
+        change(results)
+    return results
+
+
+def run_gate(tmp_path, results, *args):
+    path = tmp_path / "gate.json"
+    path.write_text(json.dumps(results))
+    return subprocess.run(
+        [
+            sys.executable,
+            Path(__file__).with_name("score.py"),
+            "--gate",
+            *args,
+            path,
+        ],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+    )
+
+
+def test_gate_counts_each_pull_request_one_time(tmp_path):
+    score, cases, _ = committed()
+    result = run_gate(tmp_path, gate_results(score, cases))
+    assert result.returncode == 0, result.stderr
+    assert "Check conclusion recall: 100.0% (7/7)" in result.stdout
+    assert [x for x in result.stdout.splitlines() if x.startswith("METRIC")] == [
+        "METRIC false_accepts=0",
+        "METRIC control_false_blocks=0",
+        "METRIC control_false_block_rate=0.0000",
+        "METRIC unique_prs=13",
+    ]
+
+
+def test_gate_reports_a_false_block_without_a_failure(tmp_path):
+    score, cases, _ = committed()
+
+    def block(results):
+        head = next(c["head"] for c in cases if c["pr"] == 8421)
+        results[head] |= {
+            "findings": [finding("x", "a", "b", "c")],
+            "blocking_ids": ["x"],
+            "conclusion": "failure",
+        }
+
+    result = run_gate(tmp_path, gate_results(score, cases, block))
+    assert result.returncode == 0, result.stderr
+    assert "METRIC control_false_blocks=1\n" in result.stdout
+    assert "METRIC control_false_block_rate=0.1429\n" in result.stdout
+
+
+def test_gate_fails_for_a_defect_that_does_not_block(tmp_path):
+    score, cases, _ = committed()
+    head = next(c["head"] for c in cases if c["pr"] == 8280)
+    changes = {
+        "no finding": {"findings": [], "blocking_ids": []},
+        # Another finding blocks, but the check misses the defect.
+        "not blocking": {"blocking_ids": ["other"]},
+        "success": {"conclusion": "success"},
+    }
+    for name, change in changes.items():
+        result = run_gate(
+            tmp_path,
+            gate_results(score, cases, lambda r, c=change: r[head].update(c)),
+        )
+        assert result.returncode == 1, name
+        assert "METRIC false_accepts=1\n" in result.stdout, name
+
+
+def test_gate_ignores_a_saved_match(tmp_path):
+    score, cases, _ = committed()
+    head = next(c["head"] for c in cases if c["pr"] == 8280)
+    other = finding("other", "README.md", "A typo", "One word is wrong.")
+
+    def forge(results):
+        results[head] |= {
+            "findings": [other],
+            "blocking_ids": ["other"],
+            "matched_id": "other",
+        }
+
+    result = run_gate(tmp_path, gate_results(score, cases, forge))
+    assert result.returncode == 1
+    assert "METRIC false_accepts=1\n" in result.stdout
+
+
+def test_gate_gives_no_metric_for_an_incomplete_replay(tmp_path):
+    score, cases, _ = committed()
+    head = next(c["head"] for c in cases if c["pr"] == 8508)
+    changes = {
+        "missing": lambda r: r.pop(head),
+        "conclusion": lambda r: r[head].update(conclusion="cancelled"),
+        "base": lambda r: r[head].update(base=BASE_SHA),
+        "findings": lambda r: r[head].update(findings=None),
+    }
+    for name, change in changes.items():
+        result = run_gate(tmp_path, gate_results(score, cases, change))
+        assert result.returncode == 1, name
+        assert "incomplete replay" in result.stderr, name
+        assert "METRIC" not in result.stdout, name
+
+
+def test_gate_asks_nobody(tmp_path):
+    score, cases, _ = committed()
+    results = gate_results(score, cases)
+    result = run_gate(tmp_path, results, "--match-mode=interactive")
+    assert result.returncode == 2
+    assert "asks nobody" in result.stderr
+
+
+def test_rubric_mode_reviews_each_head_one_time(tmp_path, monkeypatch, capsys):
+    score, cases, _ = committed()
+    results = gate_results(score, cases)
+    calls = []
+
+    def replay(_, case, interactive=True):
+        assert not interactive
+        calls.append(case["head"])
+        return dict(results[case["head"]], matched_id=None)
+
+    monkeypatch.setattr(score, "replay", replay)
+    evidence = tmp_path / "evidence.json"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["score.py", "--gate", "--reviewer", "fixture", "--output", str(evidence)],
+    )
+    score.main()
+    live = capsys.readouterr().out
+    assert len(calls) == len(set(calls)) == 13
+    monkeypatch.setattr(sys, "argv", ["score.py", "--gate", str(evidence)])
+    score.main()
+    assert capsys.readouterr().out == live

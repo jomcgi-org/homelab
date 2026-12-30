@@ -1,0 +1,463 @@
+{
+ "pr": 7914,
+ "base": "ad2416a2e19c0bc5d62f30aff9593c4943dfd450",
+ "head": "95402364a1a2ec4501c2de6b02917e3a2a030560",
+ "title": "feat(factory): add Astryx landing page and move ArgoCD hostname",
+ "body": "refactor(factory): make landing app independent of monolith:\n\nOwn the Vite package, built Astryx theme styling, tests and locked apko runtime under projects/factory-landing. Restore every monolith file to its pre-PR contents.\n\ntest(factory): guard built theme against inline style injection:\n\nRetain style-src self: Astryx 0.7.11 skips injection for built themes. Document the source check and assert that the page creates no inline style elements or attributes.",
+ "base_ref": "main",
+ "rules": {
+  "AGENTS.md": "# AGENTS.md\n\nBuild and run this homelab autonomously against Joe's goals, including\nimproving the factory itself. Choose simple reversible approaches, resolve\nroutine design choices and repair in-scope failures without asking permission.\n\nThe GKE hub (`homelab-hub`) runs every workload. The factory home cluster\n(`projects/factory-cluster/`, #7817) is being bootstrapped and runs no\nworkloads yet. Services live under `projects/<name>/`; Bazel builds them and\nArgoCD deploys their Helm charts.\n\n## Merge authority\n\nAn explicit request, accepted issue/spec, established goal or standing\nmaintenance policy authorizes implementation, review, merge and rollout.\nRoutine human review or a separate \"merge\" instruction is unnecessary.\nExisting approval covers the same action and scope.\n\nRoutine autonomous maintenance includes model choice and IDs, and supported\nCLI/runtime version bumps. Use proportionate compatibility checks, including\nthe service's dev conformance gate where applicable. Preserve the review, CI,\nmerge queue and verified rollout evidence below. Diagnose failed gates and\nrepair or roll back within scope. A model or version change alone needs no new\nhuman decision.\n\nThe public `jomcgi-org/homelab` repository is the authorized publication\ndestination for reviewed homelab model/runtime changes and their accompanying\ninfrastructure documentation. Joe confirmed this standing permission on\n2026-11-07.\n\nEscalate only conflicting goals, a human-owned constraint exception, unapproved\ndestructive work, or an explicit human-owned decision/hold. Name the decision\nand the rule requiring it. Keep independent work moving. If Joe may be away,\nthe delivery owner sends one `monolith-monolith-agent-notify` message when\navailable. Factory workers report to their dispatcher.\n\n## Factory roles\n\nFactory prompts and pinned task contracts decide roles, models, action order,\ntools and handoffs. A factory agent completes its assigned role and returns\nthe required artifact. The factory owns sequencing, retries, review and landing;\nworkers do not each start a second delivery workflow.\n\nRepository authority applies through the owner of each action. An implementer\ncan deliver a PR while an authorized landing owner merges and verifies it.\nFollow the assigned branch, scope and tool limits; broad autonomy never expands\na restricted worker's permissions. End-to-end delivery owners carry eligible\nwork through to completion without a routine handoff to Joe.\n\n## Delivery outcomes\n\nClaims need evidence: required checks and independent review must cover the\ncurrent PR head before landing through the merge queue. Changed behaviour\nneeds proportionate validation; docs need no invented test or planning phases.\nDeployment claims need a verified live rollout. Role completion, merged code\nand operational acceptance are distinct; report the actual state.\n\nGitHub Issues track outstanding work. Domain `ARCHITECTURE.md` files record\ndecisions. Read failure evidence before retrying and confirm inherited claims\nagainst current code, checks or live state.\n\n## Evolution\n\nContinuous self-improvement and useful delivery velocity are the prime goal.\nThe factory owns its working methods and budgets, and may add, adjust or remove\nthem to advance Joe's goals. Factory execution has no standing dollar cap.\nAgents may change prompts, tooling and these instructions through reviewed\ndelivery. Use the\n[evolution contract](docs/agents/evolution.md) for measurable experiments and\ndurable lessons. Factory prompts choose the work and its sequence.\n\n## Boundaries\n\n- GitOps: cluster access is read-only; manifests change through PRs. While\n  ArgoCD does not yet own the factory home cluster, Claude may write to it\n  with a `KUBECONFIG=~/.kube/factory.yaml` prefix.\n- Preserve required CI, independent review, merge queue, admission controls,\n  ownership and task limits. Never bypass gates or clear explicit holds.\n- CI owns chart version increases, deployment pin advances and image pushes;\n  lowering a deployment pin remains the revert lever.\n- Secrets use the 1Password Operator; internet traffic uses Cloudflare.\n  Preserve authentication and public/private data boundaries.\n- `human` means human-owned; `needs-human` requests a decision. Explicit\n  handoff is required to change human ownership; removing the label does not\n  resume an admitted receipt.\n- Use Conventional Commits and concise prose per `docs/writing.md`.\n\n## Commands and gotchas\n\nUse scoped `AGENTS.md` files and the [task-specific reference](docs/agents/reference.md)\nwhen relevant. `ci` is the local validation entry point; PR CI covers guests\nwithout it. Operational commands belong to the role that owns that action.\n"
+ },
+ "files": [
+  {
+   "path": "BUILD",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 1,
+   "sha": "70b48c8691ab1684adf11502f72e7c07005d8863",
+   "patch": "@@ -146,6 +146,6 @@ filegroup(\n         ],\n         allow_empty = True,\n         exclude = [\"**/node_modules/**\"],\n-    ),\n+    ) + [\"//projects/factory-landing:repo_docs\"],\n     visibility = [\"//projects/monolith:__pkg__\"],\n )"
+  },
+  {
+   "path": "MODULE.bazel",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 5,
+   "deletions": 1,
+   "sha": "2ecb15deb68c7b82acfb22878e8be91c00798e32",
+   "patch": "@@ -374,6 +374,10 @@ use_repo(postgres, \"postgres_test\")\n \n # Configure apko for container images\n apko = use_extension(\"@rules_apko//apko:extensions.bzl\", \"apko\")\n+apko.translate_lock(\n+    name = \"factory_landing_lock\",\n+    lock = \"//projects/factory-landing:apko.lock.json\",\n+)\n apko.translate_lock(\n     name = \"monolith_frontend_lock\",\n     lock = \"//projects/monolith/frontend:apko.lock.json\",\n@@ -478,7 +482,7 @@ apko.translate_lock(\n     name = \"embervm_runtime_pi_lock\",\n     lock = \"//projects/embervm/runtimes/pi:apko.lock.json\",\n )\n-use_repo(apko, \"embervm_conformance_lock\", \"embervm_lock\", \"embervm_noded_lock\", \"embervm_runtime_claude_lock\", \"embervm_runtime_k3s_agent_lock\", \"embervm_runtime_k3s_server_lock\", \"embervm_runtime_pi_lock\", \"embervm_runtime_postgres_lock\", \"embervm_runtime_python_lock\", \"embervm_scratch_prep_lock\", \"embervm_tokenbroker_lock\", \"embervm_xds_lock\", \"factory_broker_lock\", \"factory_connector_lock\", \"monolith_frontend_lock\", \"rootfs_builder_lock\", \"sandbox_elixir_lock\", \"sandbox_go_lock\", \"sandbox_javascript_lock\", \"sandbox_ocaml_lock\", \"sandbox_python_lock\", \"sandbox_rust_lock\", \"scotland_connector_lock\", \"shotter_lock\", \"stars_grid_apko_lock\")\n+use_repo(apko, \"embervm_conformance_lock\", \"embervm_lock\", \"embervm_noded_lock\", \"embervm_runtime_claude_lock\", \"embervm_runtime_k3s_agent_lock\", \"embervm_runtime_k3s_server_lock\", \"embervm_runtime_pi_lock\", \"embervm_runtime_postgres_lock\", \"embervm_runtime_python_lock\", \"embervm_scratch_prep_lock\", \"embervm_tokenbroker_lock\", \"embervm_xds_lock\", \"factory_broker_lock\", \"factory_connector_lock\", \"factory_landing_lock\", \"monolith_frontend_lock\", \"rootfs_builder_lock\", \"sandbox_elixir_lock\", \"sandbox_go_lock\", \"sandbox_javascript_lock\", \"sandbox_ocaml_lock\", \"sandbox_python_lock\", \"sandbox_rust_lock\", \"scotland_connector_lock\", \"shotter_lock\", \"stars_grid_apko_lock\")\n \n # Download multiarch archives (binaries from zip files)\n multiarch_http_archive = use_repo_rule(\"//bazel/tools/http:multiarch_http_archive.bzl\", \"multiarch_http_archive\")"
+  },
+  {
+   "path": "README.md",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 0,
+   "sha": "fcfc7976e87418ce2f85c8ffa93ff1dd6a6c3834",
+   "patch": "@@ -67,6 +67,7 @@ projects/             # All services, operators, websites, colocated with deploy\n ├── platform-gke/     #   GKE cluster-critical infrastructure overlays (Tailscale, ArgoCD, Otel, Cloudflare)\n ├── factory/          #   Reusable software factory: umbrella chart, connector and credential broker (#7817)\n ├── factory-cluster/  #   Factory home cluster: k3s node bootstrap, GitOps handoff and ArgoCD root (#7817)\n+├── factory-landing/  #   The factory's private landing page at factory.jomcgi.dev\n └── platform-factory/ #   Factory home cluster infrastructure Applications (ArgoCD, 1Password, Cloudflare)\n bazel/                # Build infrastructure (rules, tools, images)\n docs/                 # Cross-domain documentation and runbooks"
+  },
+  {
+   "path": "bazel/helm/BUILD",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 0,
+   "sha": "54c5c39973e64610e39d75f4046f96f6f3f1b63c",
+   "patch": "@@ -81,6 +81,7 @@ MANIFEST_SETS = [\n # the gate without leaving reviewable evidence here. The completeness test\n # below enforces the record against the source tree.\n SKIPPED_MANIFEST_SETS = {\n+    \"projects/factory-landing/chart\": \"Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by //projects/factory-landing/deploy:template_test and //projects/factory-landing/chart:landing_test.\",\n     \"projects/embervm/dev/deploy/values-store-validation-gke.yaml\": \"Default-off store validation overlay, rendered by its hermetic config test.\",\n     \"projects/embervm/dev/deploy/values-recovery-gke.yaml\": \"Recovery overlay, not rendered by CI.\",\n     \"projects/monolith/dev/deploy/values-recovery-gke.yaml\": \"Recovery overlay, not rendered by CI.\","
+  },
+  {
+   "path": "bazel/images/BUILD",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 3,
+   "deletions": 0,
+   "sha": "51582098aaf1bc6f266a5476cd824fa0928e8d22",
+   "patch": "@@ -38,6 +38,8 @@ multirun(\n         \"//projects/embervm/scratch-prep:image.push\",\n         \"//projects/embervm/tokenbroker/image:image.push\",\n         \"//projects/embervm/xds/image:image.push\",\n+        \"//projects/factory-landing/chart:chart.push\",\n+        \"//projects/factory-landing:image.push\",\n         \"//projects/factory/broker/image:image.push\",\n         \"//projects/factory/chart:chart.push\",\n         \"//projects/factory/connector/image:image.push\",\n@@ -80,6 +82,7 @@ multirun(\n     name = \"push_charts\",\n     commands = [\n         \"//projects/embervm/chart:chart.push\",\n+        \"//projects/factory-landing/chart:chart.push\",\n         \"//projects/factory/chart:chart.push\",\n         \"//projects/monolith-agents/chart:chart.push\",\n         \"//projects/monolith-public/chart:chart.push\","
+  },
+  {
+   "path": "bazel/images/digests/BUILD",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 0,
+   "sha": "968764a65f2b48b68c7c7b13d31304670b077fbc",
+   "patch": "@@ -26,6 +26,7 @@ oci_digest_manifest(\n         \"//projects/embervm/scratch-prep:image.info\": \"//projects/embervm/scratch-prep:image.push\",\n         \"//projects/embervm/tokenbroker/image:image.info\": \"//projects/embervm/tokenbroker/image:image.push\",\n         \"//projects/embervm/xds/image:image.info\": \"//projects/embervm/xds/image:image.push\",\n+        \"//projects/factory-landing:image.info\": \"//projects/factory-landing:image.push\",\n         \"//projects/factory/broker/image:image.info\": \"//projects/factory/broker/image:image.push\",\n         \"//projects/factory/connector/image:image.info\": \"//projects/factory/connector/image:image.push\",\n         \"//projects/firecracker/sandbox/elixir:image.info\": \"//projects/firecracker/sandbox/elixir:image.push\","
+  },
+  {
+   "path": "pnpm-lock.yaml",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 49,
+   "deletions": 0,
+   "sha": "afc0955c1cfa5c3559421a89889ecdcfd1f72184",
+   "patch": "@@ -63,6 +63,55 @@ importers:\n \n   projects/design-system: {}\n \n+  projects/factory-landing/web:\n+    dependencies:\n+      '@astryxdesign/core':\n+        specifier: 0.7.11\n+        version: 0.7.11(@stylexjs/stylex@0.19.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)\n+      '@astryxdesign/theme-neutral':\n+        specifier: 0.7.11\n+        version: 0.7.11(@astryxdesign/core@0.7.11(@stylexjs/stylex@0.19.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/react@19.3.0)(react@19.3.1)\n+      '@stylexjs/stylex':\n+        specifier: 0.19.1\n+        version: 0.19.1\n+      react:\n+        specifier: 19.3.1\n+        version: 19.3.1\n+      react-dom:\n+        specifier: 19.3.1\n+        version: 19.3.1(react@19.3.1)\n+    devDependencies:\n+      '@esbuild/linux-x64':\n+        specifier: 0.27.4\n+        version: 0.27.4\n+      '@rollup/rollup-linux-x64-gnu':\n+        specifier: 4.68.0\n+        version: 4.68.0\n+      '@testing-library/dom':\n+        specifier: 10.4.2\n+        version: 10.4.2\n+      '@testing-library/react':\n+        specifier: 16.3.3\n+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)\n+      '@types/react':\n+        specifier: 19.3.0\n+        version: 19.3.0\n+      '@types/react-dom':\n+        specifier: 19.3.0\n+        version: 19.3.0(@types/react@19.3.0)\n+      happy-dom:\n+        specifier: 20.8.9\n+        version: 20.8.9\n+      typescript:\n+        specifier: 6.0.2\n+        version: 6.0.2\n+      vite:\n+        specifier: '>=6.4.3 <7'\n+        version: 6.4.5(@types/node@22.19.7)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)\n+      vitest:\n+        specifier: '>=4.1.11 <5'\n+        version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@22.19.7)(happy-dom@20.8.9)(vite@6.4.5(@types/node@22.19.7)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))\n+\n   projects/monolith/frontend:\n     dependencies:\n       '@dagrejs/dagre':"
+  },
+  {
+   "path": "pnpm-workspace.yaml",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 0,
+   "sha": "41dca7e58b3d599022db5ca1461f11f0e750e61c",
+   "patch": "@@ -1,6 +1,7 @@\n # See https://pnpm.io/pnpm-workspace_yaml\n packages:\n   - projects/design-system\n+  - projects/factory-landing/web\n   - projects/monolith/frontend\n   - projects/monolith/web/grimoire\n "
+  },
+  {
+   "path": "projects/factory-cluster/README.md",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 13,
+   "deletions": 5,
+   "sha": "2c89f0fe3a7acfb1e9248d147f42efd6158d2aa5",
+   "patch": "@@ -8,7 +8,7 @@ Application per shared component.\n \n Status (2026-11-13): nodes rebuilt as three k3s servers on Cilium; 1Password\n Connect and ArgoCD run and sync `factory-root`. ArgoCD is published at\n-factory.jomcgi.dev behind Authentik (factory-auth.jomcgi.dev).\n+factory-argocd.jomcgi.dev behind Authentik (factory-auth.jomcgi.dev).\n \n ## Nodes\n \n@@ -149,6 +149,11 @@ That shows one node; run it against each agent pod for the whole cluster.\n \n ## factory.jomcgi.dev\n \n+The private entry point is a static Astryx landing page\n+(`projects/factory-landing/`). It links to itsaplan, Grafana, ArgoCD and\n+GitHub, including open factory PRs. kagent is marked coming soon until its\n+hostname is routed. The page makes no API calls and holds no credentials.\n+\n The only path in from the internet:\n \n 1. Cloudflare terminates TLS and sends the request down the `factory`\n@@ -163,13 +168,14 @@ The only path in from the internet:\n    every request in through Authentik with a gateway-wide OIDC\n    SecurityPolicy, then routes it. Routes attach only from the namespaces\n    listed in the chart's `routeNamespaces` (`edge`, `argocd`, `factory`,\n-   `grafana`),\n+   `grafana`, `factory-landing`),\n    matched by name.\n 4. The application can run its own Authentik login too; ArgoCD does.\n \n | Hostname | Route | Sign-in |\n | --- | --- | --- |\n-| factory.jomcgi.dev | `argocd/argocd-server` | Envoy OIDC (client `factory-edge`), then ArgoCD's OIDC (client `factory-argocd`); both admit only `authentik Admins` |\n+| factory.jomcgi.dev | `factory-landing/factory-landing` | Envoy OIDC (client `factory-edge`), only `authentik Admins` |\n+| factory-argocd.jomcgi.dev | `argocd/argocd-server` | Envoy OIDC (client `factory-edge`), then ArgoCD's OIDC (client `factory-argocd`); both admit only `authentik Admins` |\n | factory-auth.jomcgi.dev | `edge/authentik` | Authentik itself, with MFA required |\n | factory-plan.jomcgi.dev | `factory/factory-itsaplan` (`/backend` to the api, `/` to the web app) | Envoy OIDC (client `factory-edge`), then itsaplan's OIDC (client `factory-itsaplan`, invite-only) or its break-glass admin; both admit only `authentik Admins` |\n | factory-grafana.jomcgi.dev | `grafana/grafana` | Envoy OIDC (client `factory-edge`), then Grafana's OIDC (client `factory-grafana`); both admit only `authentik Admins` |\n@@ -198,8 +204,10 @@ EnvoyPatchPolicy, EnvoyExtensionPolicy, ClientTrafficPolicy and Backend\n objects live only in `edge`; any route with a parent in `cfgate-system` must\n be an HTTPRoute in `edge` whose only backend is `edge-proxy`, with no filters;\n only `edge` may route factory-auth.jomcgi.dev; routes in `factory` may\n-name only factory-plan.jomcgi.dev and routes in `grafana` only\n-factory-grafana.jomcgi.dev; and CloudflareDNS and\n+name only factory-plan.jomcgi.dev, routes in `grafana` only\n+factory-grafana.jomcgi.dev, routes in `argocd` only\n+factory-argocd.jomcgi.dev and routes in `factory-landing` only\n+factory.jomcgi.dev; and CloudflareDNS and\n CloudflareTunnel objects live only in `cfgate-system`. Envoy Gateway runs each\n proxy in its Gateway's namespace, so no other Gateway's proxy could run\n under the edge proxy's namespace and network identity."
+  },
+  {
+   "path": "projects/factory-landing/BUILD",
+   "previous_path": "",
+   "status": "added",
+   "additions": 43,
+   "deletions": 0,
+   "sha": "9415403163f863d8b5dd133b2fbd05741bd8476b",
+   "patch": "@@ -0,0 +1,43 @@\n+# gazelle:ignore\n+load(\"//bazel/tools/js:exec_filegroup.bzl\", \"exec_filegroup\")\n+load(\"//bazel/tools/oci:apko_image.bzl\", \"apko_image\")\n+\n+exec_filegroup(\n+    name = \"web_dist\",\n+    src = \"//projects/factory-landing/web:build\",\n+)\n+\n+genrule(\n+    name = \"static_tar\",\n+    srcs = [\n+        \"server.mjs\",\n+        \":web_dist\",\n+    ],\n+    outs = [\"static.tar\"],\n+    cmd = \"\"\"\n+        mkdir -p \"$(@D)/static-root/app/build/static\"\n+        cp -rL $(location :web_dist)/* \"$(@D)/static-root/app/build/static/\"\n+        cp $(location server.mjs) \"$(@D)/static-root/app/build/index.js\"\n+        echo '{\"type\":\"module\"}' > \"$(@D)/static-root/app/package.json\"\n+        tar -C \"$(@D)/static-root\" --owner=65532 --group=65532 -cf $@ app\n+    \"\"\",\n+)\n+\n+# Standalone, locked nonroot Node runtime; no monolith build inputs.\n+apko_image(\n+    name = \"image\",\n+    arm64 = False,\n+    config = \"apko.yaml\",\n+    contents = \"@factory_landing_lock//:contents\",\n+    tars = [\":static_tar\"],\n+)\n+\n+# Indexed through //:repo_docs so the factory does not modify the monolith.\n+filegroup(\n+    name = \"repo_docs\",\n+    srcs = glob(\n+        [\"**/*.md\"],\n+        exclude = [\"**/node_modules/**\"],\n+    ),\n+    visibility = [\"//:__pkg__\"],\n+)"
+  },
+  {
+   "path": "projects/factory-landing/README.md",
+   "previous_path": "",
+   "status": "added",
+   "additions": 37,
+   "deletions": 0,
+   "sha": "5c0fa9da4dc1788f944226b704a3207afe1a1295",
+   "patch": "@@ -0,0 +1,37 @@\n+# Factory landing\n+\n+A links-only Astryx page at `factory.jomcgi.dev`. The factory edge performs\n+Authentik sign-in before serving it. ArgoCD lives at\n+`factory-argocd.jomcgi.dev` and keeps its own OIDC sign-in behind the edge.\n+\n+`web/` is an independent Vite/React package, with Astryx core and the neutral\n+theme pinned to 0.7.11. Its local stylesheet carries the sheet palette and\n+typography values. The app and image have no monolith build inputs. From\n+`web/`:\n+\n+```sh\n+pnpm build\n+pnpm typecheck\n+pnpm test\n+```\n+\n+Bazel builds `//projects/factory-landing/web:build` and layers the static\n+output into `//projects/factory-landing:image`. `apko.yaml` and its lock\n+own the nonroot Node runtime. The Node HTTP server has no API, credentials\n+or application egress. CI publishes the image and Helm chart and writes\n+the chart version into `deploy/application.yaml`.\n+The chart's render regression test checks the route and runtime boundary.\n+\n+Validate with `ci`; PR CI covers factory guests without the local toolchain.\n+Live acceptance after rollout: an anonymous `/` redirects to Authentik;\n+sign-in opens the five cards; the ArgoCD link signs in at its new hostname.\n+Keep the Authentik admin/setup 403/404 probes and the edge's\n+`/oauth2-sentinel` 404 unchanged.\n+\n+The CSP keeps `style-src 'self'`. The app uses the neutral theme's `/built`\n+export and imports its `theme.css` into the Vite stylesheet. In\n+[Astryx 0.7.11's Theme](https://github.com/facebook/astryx/blob/v0.7.11/packages/core/src/theme/Theme.tsx),\n+`useThemeStyleInjection` returns immediately for `__built` themes. The\n+`csp.test.tsx` regression test checks that rendering this page creates no\n+inline style elements or attributes, so no inline hashes or\n+`'unsafe-inline'` exception is needed."
+  },
+  {
+   "path": "projects/factory-landing/apko.lock.json",
+   "previous_path": "",
+   "status": "added",
+   "additions": 388,
+   "deletions": 0,
+   "sha": "d15fa641b62425976ae2ddb9fd80c9f566a4a8f7",
+   "patch": "@@ -0,0 +1,388 @@\n+{\n+  \"version\": \"v1\",\n+  \"config\": {\n+    \"name\": \"projects/factory-landing/apko.yaml\",\n+    \"checksum\": \"sha256-/Ik9FwbDejlz7q3+M6cz99gWjMthyXZGRn3oSIMCgsY=\"\n+  },\n+  \"contents\": {\n+    \"keyring\": [\n+      {\n+        \"name\": \"packages.wolfi.dev/os/wolfi-signing.rsa.pub\",\n+        \"url\": \"https://packages.wolfi.dev/os/wolfi-signing.rsa.pub\",\n+        \"content\": \"-----BEGIN PUBLIC KEY-----\\nMIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEA5qQUHmzqX9oa/RS3OSgL\\nYTYB1mzvVmnWC0JXsAafdgRkavJ9xRhsXMKXWPKMghZw6UnkxuxQCZlB9UhaFqed\\nX7SWfQ8qRgECFmdGUjoeV7P3VUkg17RU0mUKsXZZF/2mU+jCGyk5eweKcLWrk6bn\\nlNNF1vBJ9EXbHdfvbQsA5GfLku5tJhqRJ4FVQAGCw+1JoSKu+o3q+6xP7z6kMfR9\\ncp54FSj48rTJUibbAv+cPtZ3AnbpjdyarV7SYMfxp14Q/KR0CJYDihG3CFoU+TaM\\ndr7LUrgXaYw7m7g8hA2PY1jF8aqDqVFjVu/csPKnKVQSqNHfm4C4gljwT6TDVhPe\\n6xKSGKfAUNvHx2RIqSsZJCh68Af+VnfuimbHMYzGhzV4/efihpJlYsDnOXJj/PeY\\nSbEIYG2yoI3AYvDFyFX2OAOtQ9d4TPs4zS4aDg4R3UseXLib46FX3ZTfIi1/W0IO\\neC3AFU5mK+02jq+7swcGbgzem30dFA/B3n8NQExJjF2WlGNJxFw2WnJQqKIkIh0s\\nkm5jaxJ28xYgik+bEgxy1LsilKTowdkbEPRKv36JGdap4dOEGR+LwZsM+ontF1AO\\nwY6tvwtZKJWhgj7ES3BdtiC1GA2htFnP90lA7KnKbSMOxwWtSCH8spitdPdzgI8G\\nSxrOb0SZs6ZFAxYYe3GlvS0CAwEAAQ==\\n-----END PUBLIC KEY-----\\n\"\n+      }\n+    ],\n+    \"build_repositories\": [],\n+    \"runtime_repositories\": [],\n+    \"repositories\": [\n+      {\n+        \"name\": \"packages.wolfi.dev/os/x86_64\",\n+        \"url\": \"https://packages.wolfi.dev/os/x86_64/APKINDEX.tar.gz\",\n+        \"architecture\": \"x86_64\"\n+      }\n+    ],\n+    \"packages\": [\n+      {\n+        \"name\": \"wolfi-baselayout\",\n+        \"url\": \"https://packages.wolfi.dev/os/x86_64/wolfi-baselayout-20230201-r29.apk\",\n+        \"version\": \"20230201-r29\",\n+        \"architecture\": \"x86_64\",\n+        \"signature\": {\n+          \"range\": \"\",\n+          \"checksum\": \"\"\n+        },\n+        \"control\": {\n+          \"range\": \"bytes=0-1932\",\n+          \"checksum\": \"sha1-mxVgkD4+r1cSUSeWo6ClkgNR1IA=\"\n+        },\n+        \"data\": {\n+          \"range\": \"bytes=1933-13952\",\n+          \"checksum\": \"sha256-5jOBVeXTWJEbL+Cnxj5Nu4klEL4SEB7IDMzT96rbkkA=\"\n+        },\n+        \"checksum\": \"Q1mxVgkD4+r1cSUSeWo6ClkgNR1IA=\"\n+      },\n+      {\n+        \"name\": \"ca-certificates-bundle\",\n+        \"url\": \"https://packages.wolfi.dev/os/x86_64/ca-certificates-bundle-20260413-r1.apk\",\n+        \"version\": \"20260413-r1\",\n+        \"architecture\": \"x86_64\",\n+        \"signature\": {\n+          \"range\": \"\",\n+          \"checksum\": \"\"\n+        },\n+        \"control\": {\n+          \"range\": \"bytes=0-8322\",\n+          \"checksum\": \"sha1-u3xyVyewNfx7ZzTDikWdOlY9Tt8=\"\n+        },\n+        \"data\": {\n+          \"range\": \"bytes=8323-137882\",\n+          \"checksum\": \"sha256-FfsoSAq28t7qTE1H+hPbrozu3BjgGiACoDMkS37a2G0=\"\n+        },\n+        \"checksum\": \"Q1u3xyVyewNfx7ZzTDikWdOlY9Tt8=\"\n+      },\n+      {\n+        \"name\": \"ld-linux-2.43\",\n+        \"url\": \"https://packages.wolfi.dev/os/x86_64/ld-linux-2.43-2.43-r15.apk\",\n+        \"version\": \"2.43-r15\",\n+        \"architecture\": \"x86_64\",\n+        \"signature\": {\n+          \"range\": \"\",\n+          \"checksum\": \"\"\n+        },\n+        \"control\": {\n+          \"range\": \"bytes=0-16654\",\n+          \"checksum\": \"sha1-1cw5KS54Gne6L/isyDpeA+EWloE=\"\n+        },\n+        \"data\": {\n+          \"range\": \"bytes=16655-150852\",\n+          \"checksum\": \"sha256-yJuVvAfoGyPH+vRAAF8eI8uGdBgPxJPn/UgaMO1JEUg=\"\n+        },\n+        \"checksum\": \"Q11cw5KS54Gne6L/isyDpeA+EWloE=\"\n+      },\n+      {\n+        \"name\": \"glibc-2.43-locale-posix\",\n+        \"url\": \"https://packages.wolfi.dev/os/x86_64/glibc-2.43-locale-posix-2.43-r15.apk\",\n+        \"version\": \"2.43-r15\",\n+        \"architecture\": \"x86_64\",\n+        \"signature\": {\n+          \"range\": \"\",\n+          \"checksum\": \"\"\n+        },\n+        \"control\": {\n+          \"range\": \"bytes=0-16619\",\n+          \"checksum\": \"sha1-DxOjOxPCpsx0MT5D8U9saQOsOYA=\"\n+        },\n+        \"data\": {\n+          \"range\": \"bytes=16620-93380\",\n+          \"checksum\": \"sha256-G6rVZ3oFIAcNduWGSLRGNvUAYro2cpZ5mOggPBkMQFw=\"\n+        },\n+        \"checksum\": \"Q1DxOjOxPCpsx0MT5D8U9saQOsOYA=\"\n+      },\n+      {\n+        \"name\": \"libgcc\",\n+        \"url\": \"https://packages.wolfi.dev/os/x86_64/libgcc-16.2.0-r0.apk\",\n+        \"version\": \"16.2.0-r0\",\n+        \"architecture\": \"x86_64\",\n+        \"signature\": {\n+          \"range\": \"\",\n+          \"checksum\": \"\"\n+        },\n+        \"control\": {\n+          \"range\": \"bytes=0-10563\",\n+          \"checksum\": \"sha1-tCpwlcP4haBDjOFa3aV8fkGv0lE=\"\n+        },\n+        \"data\": {\n+          \"range\": \"bytes=10564-106145\",\n+          \"checksum\": \"sha256-KzCw+4alCI3cqTpByvs92BsZ+aYLWTKhnzFYtTPfXTs=\"\n+        },\n+        \"checksum\": \"Q1tCpwlcP4haBDjOFa3aV8fkGv0lE=\"\n+      },\n+      {\n+        \"name\": \"glibc-2.43\",\n+        \"url\": \"https://packages.wolfi.dev/os/x86_64/glibc-2.43-2.43-r15.apk\",\n+        \"version\": \"2.43-r15\",\n+        \"architecture\": \"x86_64\",\n+        \"signature\": {\n+          \"range\": \"\",\n+          \"checksum\": \"\"\n+        },\n+        \"control\": {\n+          \"range\": \"bytes=0-16849\",\n+          \"checksum\": \"sha1-mDx2u0pNqoPGiFntifi77qnUoT0=\"\n+        },\n+        \"data\": {\n+          \"range\": \"bytes=16850-3072090\",\n+          \"checksum\": \"sha256-E5pvmLndtirK4mD9BvHvYJmOJwZi+FoKqXCmpRClgJg=\"\n+        },\n+        \"checksum\": \"Q1mDx2u0pNqoPGiFntifi77qnUoT0=\"\n+      },\n+      {\n+        \"name\": \"libbrotlicommon1\",\n+        \"url\": \"https://packages.wolfi.dev/os/x86_64/libbrotlicommon1-1.2.0-r3.apk\",\n+        \"version\": \"1.2.0-r3\",\n+        \"architecture\": \"x86_64\",\n+        \"signature\": {\n+          \"range\": \"\",\n+          \"checksum\": \"\"\n+        },\n+        \"control\": {\n+          \"range\": \"bytes=0-6793\",\n+          \"checksum\": \"sha1-jiywS9aIP3q1TI5UwC1zp/dsVr8=\"\n+        },\n+        \"data\": {\n+          \"range\": \"bytes=6794-76948\",\n+          \"checksum\": \"sha256-OarefY1K7DoAVQnI+gKBLCpdMFeyGlj9gEIfBGp3Fvg=\"\n+        },\n+        \"checksum\": \"Q1jiywS9aIP3q1TI5UwC1zp/dsVr8=\"\n+      },\n+      {\n+        \"name\": \"libbrotlienc1\",\n+        \"url\": \"https://packages.wolfi.dev/os/x86_64/libbrotlienc1-1.2.0-r3.apk\",\n+        \"version\": \"1.2.0-r3\",\n+        \"architecture\": \"x86_64\",\n+        \"signature\": {\n+          \"range\": \"\",\n+          \"checksum\": \"\"\n+        },\n+        \"control\": {\n+          \"range\": \"bytes=0-6811\",\n+          \"checksum\": \"sha1-rulXUw2hoSbJX76oQVOtcU4ddP4=\"\n+        },\n+        \"data\": {\n+          \"range\": \"bytes=6812-446988\",\n+          \"checksum\": \"sha256-MjVS+eTf1Y9Pjx9vF+tjQT+Yrisgdjr0M2p8BE9v6p4=\"\n+        },\n+        \"checksum\": \"Q1rulXUw2hoSbJX76oQVOtcU4ddP4=\"\n+      },\n+      {\n+        \"name\": \"c-ares\",\n+        \"url\": \"https://packages.wolfi.dev/os/x86_64/c-ares-1.34.8-r0.apk\",\n+        \"version\": \"1.34.8-r0\",\n+        \"architecture\": \"x86_64\",\n+        \"signature\": {\n+          \"range\": \"\",\n+          \"checksum\": \"\"\n+        },\n+        \"control\": {\n+          \"range\": \"bytes=0-8391\",\n+          \"checksum\": \"sha1-11RoGBx1m5F5GScNg+oe9D5GcRA=\"\n+        },\n+        \"data\": {\n+          \"range\": \"bytes=8392-158272\",\n+          \"checksum\": \"sha256-X8alub74T2BEATtjusqBKIhCL2NW3/4ZGToouWR6TrY=\"\n+        },\n+        \"checksum\": \"Q111RoGBx1m5F5GScNg+oe9D5GcRA=\"\n+      },\n+      {\n+        \"name\": \"icu78-data-full\",\n+        \"url\": \"https://packages.wolfi.dev/os/x86_64/icu78-data-full-78.3-r2.apk\",\n+        \"version\": \"78.3-r2\",\n+        \"architecture\": \"x86_64\",\n+        \"signature\": {\n+          \"range\": \"\",\n+          \"checksum\": \"\"\n+        },\n+        \"control\": {\n+          \"range\": \"bytes=0-8439\",\n+          \"checksum\": \"sha1-ZP+kOul6iQpuDbw19T62nU8f64w=\"\n+        },\n+        \"data\": {\n+          \"range\": \"bytes=8440-14027408\",\n+          \"checksum\": \"sha256-s7rIXBUYvqYFnDEg1HUipeTvF4LX9Ivl/OwY3wbZY58=\"\n+        },\n+        \"checksum\": \"Q1ZP+kOul6iQpuDbw19T62nU8f64w=\"\n+      },\n+      {\n+        \"name\": \"libstdc++\",\n+        \"url\": \"https://packages.wolfi.dev/os/x86_64/libstdc++-16.2.0-r0.apk\",\n+        \"version\": \"16.2.0-r0\",\n+        \"architecture\": \"x86_64\",\n+        \"signature\": {\n+          \"range\": \"\",\n+          \"checksum\": \"\"\n+        },\n+        \"control\": {\n+          \"range\": \"bytes=0-10567\",\n+          \"checksum\": \"sha1-Xj+lAQjR8ILnOQcRu8B6vvaTWIU=\"\n+        },\n+        \"data\": {\n+          \"range\": \"bytes=10568-1260681\",\n+          \"checksum\": \"sha256-3qd9OqqrVTg4hFKXhuYWnoGiCXHAa11U6KJq58WzL5c=\"\n+        },\n+        \"checksum\": \"Q1Xj+lAQjR8ILnOQcRu8B6vvaTWIU=\"\n+      },\n+      {\n+        \"name\": \"libicu78\",\n+        \"url\": \"https://packages.wolfi.dev/os/x86_64/libicu78-78.3-r2.apk\",\n+        \"version\": \"78.3-r2\",\n+        \"architecture\": \"x86_64\",\n+        \"signature\": {\n+          \"range\": \"\",\n+          \"checksum\": \"\"\n+        },\n+        \"control\": {\n+          \"range\": \"bytes=0-8543\",\n+          \"checksum\": \"sha1-1I6HbUHegeaAZ7mY+OYhL0VV+J0=\"\n+        },\n+        \"data\": {\n+          \"range\": \"bytes=8544-3159566\",\n+          \"checksum\": \"sha256-RV7RQsNj20bjbq1hqzyxAuwcPKn1OBfQp+JFBYagt54=\"\n+        },\n+        \"checksum\": \"Q11I6HbUHegeaAZ7mY+OYhL0VV+J0=\"\n+      },\n+      {\n+        \"name\": \"libuv\",\n+        \"url\": \"https://packages.wolfi.dev/os/x86_64/libuv-1.52.1-r1.apk\",\n+        \"version\": \"1.52.1-r1\",\n+        \"architecture\": \"x86_64\",\n+        \"signature\": {\n+          \"range\": \"\",\n+          \"checksum\": \"\"\n+        },\n+        \"control\": {\n+          \"range\": \"bytes=0-6293\",\n+          \"checksum\": \"sha1-ZlEHBy7u7Se1JgwURofQ2cuppn0=\"\n+        },\n+        \"data\": {\n+          \"range\": \"bytes=6294-128835\",\n+          \"checksum\": \"sha256-/1FtLApl6ohZxfoVIa/zmqOolDw109aZjeBUL9FXwBw=\"\n+        },\n+        \"checksum\": \"Q1ZlEHBy7u7Se1JgwURofQ2cuppn0=\"\n+      },\n+      {\n+        \"name\": \"libbrotlidec1\",\n+        \"url\": \"https://packages.wolfi.dev/os/x86_64/libbrotlidec1-1.2.0-r3.apk\",\n+        \"version\": \"1.2.0-r3\",\n+        \"architecture\": \"x86_64\",\n+        \"signature\": {\n+          \"range\": \"\",\n+          \"checksum\": \"\"\n+        },\n+        \"control\": {\n+          \"range\": \"bytes=0-6806\",\n+          \"checksum\": \"sha1-G/f4liNwY7eefOjRe3Dd3U9FM7o=\"\n+        },\n+        \"data\": {\n+          \"range\": \"bytes=6807-38364\",\n+          \"checksum\": \"sha256-U7AnPRqeMceKaariNoQB/dP2etJh98p2RzIrSMayits=\"\n+        },\n+        \"checksum\": \"Q1G/f4liNwY7eefOjRe3Dd3U9FM7o=\"\n+      },\n+      {\n+        \"name\": \"libnghttp2-14\",\n+        \"url\": \"https://packages.wolfi.dev/os/x86_64/libnghttp2-14-1.70.0-r2.apk\",\n+        \"version\": \"1.70.0-r2\",\n+        \"architecture\": \"x86_64\",\n+        \"signature\": {\n+          \"range\": \"\",\n+          \"checksum\": \"\"\n+        },\n+        \"control\": {\n+          \"range\": \"bytes=0-7811\",\n+          \"checksum\": \"sha1-oQRHF/5LZECCttiyB7bVkXopPYI=\"\n+        },\n+        \"data\": {\n+          \"range\": \"bytes=7812-109901\",\n+          \"checksum\": \"sha256-V3N73ehpJfQwWvL71PSF24KE3IpdRb9HTZFSCgr+yeM=\"\n+        },\n+        \"checksum\": \"Q1oQRHF/5LZECCttiyB7bVkXopPYI=\"\n+      },\n+      {\n+        \"name\": \"zlib\",\n+        \"url\": \"https://packages.wolfi.dev/os/x86_64/zlib-1.3.2-r4.apk\",\n+        \"version\": \"1.3.2-r4\",\n+        \"architecture\": \"x86_64\",\n+        \"signature\": {\n+          \"range\": \"\",\n+          \"checksum\": \"\"\n+        },\n+        \"control\": {\n+          \"range\": \"bytes=0-9127\",\n+          \"checksum\": \"sha1-uur/HAJCSzF/hyt+ffNYqiqGYAs=\"\n+        },\n+        \"data\": {\n+          \"range\": \"bytes=9128-73248\",\n+          \"checksum\": \"sha256-t35y9rhtwo05Lya7W99+zKvNIDde4vCmx+XTNgozvAc=\"\n+        },\n+        \"checksum\": \"Q1uur/HAJCSzF/hyt+ffNYqiqGYAs=\"\n+      },\n+      {\n+        \"name\": \"libcrypto3\",\n+        \"url\": \"https://packages.wolfi.dev/os/x86_64/libcrypto3-3.6.3-r5.apk\",\n+        \"version\": \"3.6.3-r5\",\n+        \"architecture\": \"x86_64\",\n+        \"signature\": {\n+          \"range\": \"\",\n+          \"checksum\": \"\"\n+        },\n+        \"control\": {\n+          \"range\": \"bytes=0-11120\",\n+          \"checksum\": \"sha1-Owan7JJqqV7bcXcmimjJC9Nsxpg=\"\n+        },\n+        \"data\": {\n+          \"range\": \"bytes=11121-2439662\",\n+          \"checksum\": \"sha256-2N5XjyaMruE8xdyhMSBnEssjH98387qJARQsW9FYfVQ=\"\n+        },\n+        \"checksum\": \"Q1Owan7JJqqV7bcXcmimjJC9Nsxpg=\"\n+      },\n+      {\n+        \"name\": \"libssl3\",\n+        \"url\": \"https://packages.wolfi.dev/os/x86_64/libssl3-3.6.3-r5.apk\",\n+        \"version\": \"3.6.3-r5\",\n+        \"architecture\": \"x86_64\",\n+        \"signature\": {\n+          \"range\": \"\",\n+          \"checksum\": \"\"\n+        },\n+        \"control\": {\n+          \"range\": \"bytes=0-11129\",\n+          \"checksum\": \"sha1-o3m1w5zIUp5iykPPjkz0YWnu1jw=\"\n+        },\n+        \"data\": {\n+          \"range\": \"bytes=11130-524661\",\n+          \"checksum\": \"sha256-XLnVrVKzZsNUOxdfTFzRJl7aTCF4zrCE99jDfmCxR68=\"\n+        },\n+        \"checksum\": \"Q1o3m1w5zIUp5iykPPjkz0YWnu1jw=\"\n+      },\n+      {\n+        \"name\": \"nodejs-22\",\n+        \"url\": \"https://packages.wolfi.dev/os/x86_64/nodejs-22-22.23.2-r1.apk\",\n+        \"version\": \"22.23.2-r1\",\n+        \"architecture\": \"x86_64\",\n+        \"signature\": {\n+          \"range\": \"\",\n+          \"checksum\": \"\"\n+        },\n+        \"control\": {\n+          \"range\": \"bytes=0-9049\",\n+          \"checksum\": \"sha1-ZdTmwITsmiUdKmzr/B7xWt9T9ws=\"\n+        },\n+        \"data\": {\n+          \"range\": \"bytes=9050-28648925\",\n+          \"checksum\": \"sha256-RbKa4UgyEo9LT3Hws2qSsJAoKa3oL8J2uSWlVkYyzJ8=\"\n+        },\n+        \"checksum\": \"Q1ZdTmwITsmiUdKmzr/B7xWt9T9ws=\"\n+      }\n+    ]\n+  }\n+}"
+  },
+  {
+   "path": "projects/factory-landing/apko.yaml",
+   "previous_path": "",
+   "status": "added",
+   "additions": 36,
+   "deletions": 0,
+   "sha": "7d50dbe4f56c4f5f343bce93f8f13a50f9b7ae98",
+   "patch": "@@ -0,0 +1,36 @@\n+contents:\n+  repositories:\n+    - https://packages.wolfi.dev/os\n+  keyring:\n+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub\n+  packages:\n+    - nodejs-22\n+    - ca-certificates-bundle\n+\n+archs:\n+  - x86_64\n+\n+cmd: node build/index.js\n+\n+work-dir: /app\n+\n+accounts:\n+  users:\n+    - username: nonroot\n+      uid: 65532\n+      gid: 65532\n+  groups:\n+    - groupname: nonroot\n+      gid: 65532\n+  run-as: 65532\n+\n+paths:\n+  - path: /app\n+    type: directory\n+    uid: 65532\n+    gid: 65532\n+    permissions: 0o755\n+\n+environment:\n+  NODE_ENV: production\n+  PORT: \"3000\""
+  },
+  {
+   "path": "projects/factory-landing/chart/BUILD",
+   "previous_path": "",
+   "status": "added",
+   "additions": 20,
+   "deletions": 0,
+   "sha": "82377ae6cb188d74244701102dd21d72a2cf242f",
+   "patch": "@@ -0,0 +1,20 @@\n+load(\"//bazel/helm:defs.bzl\", \"helm_chart\")\n+load(\"//bazel/tools/pytest:defs.bzl\", \"py_test\")\n+\n+helm_chart(\n+    name = \"chart\",\n+    images = {\"image\": \"//projects/factory-landing:image.info\"},\n+    publish = True,\n+    visibility = [\"//visibility:public\"],\n+)\n+\n+py_test(\n+    name = \"landing_test\",\n+    srcs = [\"landing_test.py\"],\n+    data = [\n+        \":chart\",\n+        \"@multitool//tools/helm\",\n+    ],\n+    env = {\"HELM_BIN\": \"$(rootpath @multitool//tools/helm)\"},\n+    deps = [\"@pip//pyyaml\"],\n+)"
+  },
+  {
+   "path": "projects/factory-landing/chart/Chart.yaml",
+   "previous_path": "",
+   "status": "added",
+   "additions": 6,
+   "deletions": 0,
+   "sha": "c19b01fd9cd68df37abd927c508649e2de85d083",
+   "patch": "@@ -0,0 +1,6 @@\n+apiVersion: v2\n+name: factory-landing\n+description: Static Astryx operator tools landing page\n+type: application\n+version: 0.1.0\n+appVersion: \"1.0.0\""
+  },
+  {
+   "path": "projects/factory-landing/chart/landing_test.py",
+   "previous_path": "",
+   "status": "added",
+   "additions": 51,
+   "deletions": 0,
+   "sha": "61b88c37cc33ef52fd6fc0ac26afa7355d01c84b",
+   "patch": "@@ -0,0 +1,51 @@\n+\"\"\"Render the private landing route, runtime and network boundary.\"\"\"\n+\n+import os\n+from pathlib import Path\n+import subprocess\n+\n+import yaml\n+\n+\n+def test_private_static_app():\n+    chart = Path(__file__).resolve().parent\n+    result = subprocess.run(\n+        [\n+            os.environ[\"HELM_BIN\"],\n+            \"template\",\n+            \"factory-landing\",\n+            str(chart),\n+            \"--namespace\",\n+            \"factory-landing\",\n+            \"--set\",\n+            \"image.digest=sha256:test\",\n+        ],\n+        check=True,\n+        capture_output=True,\n+        text=True,\n+    )\n+    docs = {doc[\"kind\"]: doc for doc in yaml.safe_load_all(result.stdout) if doc}\n+    route = docs[\"HTTPRoute\"][\"spec\"]\n+    assert route[\"hostnames\"] == [\"factory.jomcgi.dev\"]\n+    assert route[\"parentRefs\"] == [\n+        {\n+            \"group\": \"gateway.networking.k8s.io\",\n+            \"kind\": \"Gateway\",\n+            \"name\": \"edge\",\n+            \"namespace\": \"edge\",\n+        }\n+    ]\n+    assert \"filters\" not in route[\"rules\"][0]\n+    assert route[\"rules\"][0][\"backendRefs\"][0][\"name\"] == \"factory-landing\"\n+    pod = docs[\"Deployment\"][\"spec\"][\"template\"][\"spec\"]\n+    assert pod[\"automountServiceAccountToken\"] is False\n+    assert pod[\"securityContext\"][\"runAsNonRoot\"] is True\n+    container = pod[\"containers\"][0]\n+    assert container[\"image\"].endswith(\"@sha256:test\")\n+    assert container[\"securityContext\"][\"readOnlyRootFilesystem\"] is True\n+    assert \"envFrom\" not in container\n+    policy = docs[\"CiliumNetworkPolicy\"][\"spec\"]\n+    assert \"egress\" not in policy\n+    peer = policy[\"ingress\"][0][\"fromEndpoints\"][0][\"matchLabels\"]\n+    assert peer[\"k8s:io.kubernetes.pod.namespace\"] == \"edge\"\n+    assert peer[\"gateway.envoyproxy.io/owning-gateway-name\"] == \"edge\""
+  },
+  {
+   "path": "projects/factory-landing/chart/templates/landing.yaml",
+   "previous_path": "",
+   "status": "added",
+   "additions": 102,
+   "deletions": 0,
+   "sha": "eba307e4aabe3a6507b54b3b1120c95880317b09",
+   "patch": "@@ -0,0 +1,102 @@\n+apiVersion: apps/v1\n+kind: Deployment\n+metadata:\n+  name: factory-landing\n+spec:\n+  replicas: 2\n+  selector:\n+    matchLabels:\n+      app.kubernetes.io/name: factory-landing\n+  template:\n+    metadata:\n+      labels:\n+        app.kubernetes.io/name: factory-landing\n+    spec:\n+      automountServiceAccountToken: false\n+      securityContext:\n+        runAsNonRoot: true\n+        runAsUser: 65532\n+        runAsGroup: 65532\n+        seccompProfile:\n+          type: RuntimeDefault\n+      containers:\n+        - name: web\n+          image: \"{{ .Values.image.repository }}{{ if .Values.image.digest }}@{{ .Values.image.digest }}{{ else }}:{{ .Values.image.tag }}{{ end }}\"\n+          ports:\n+            - name: http\n+              containerPort: 8080\n+          securityContext:\n+            allowPrivilegeEscalation: false\n+            readOnlyRootFilesystem: true\n+            capabilities:\n+              drop: [ALL]\n+          resources:\n+            requests:\n+              cpu: 10m\n+              memory: 32Mi\n+            limits:\n+              memory: 128Mi\n+          readinessProbe:\n+            httpGet:\n+              path: /\n+              port: http\n+          livenessProbe:\n+            httpGet:\n+              path: /\n+              port: http\n+---\n+apiVersion: v1\n+kind: Service\n+metadata:\n+  name: factory-landing\n+spec:\n+  selector:\n+    app.kubernetes.io/name: factory-landing\n+  ports:\n+    - name: http\n+      port: 8080\n+      targetPort: http\n+---\n+apiVersion: gateway.networking.k8s.io/v1\n+kind: HTTPRoute\n+metadata:\n+  name: factory-landing\n+spec:\n+  parentRefs:\n+    - group: gateway.networking.k8s.io\n+      kind: Gateway\n+      name: edge\n+      namespace: edge\n+  hostnames:\n+    - {{ .Values.hostname }}\n+  rules:\n+    - matches:\n+        - path:\n+            type: PathPrefix\n+            value: /\n+      backendRefs:\n+        - group: \"\"\n+          kind: Service\n+          name: factory-landing\n+          port: 8080\n+          weight: 1\n+---\n+apiVersion: cilium.io/v2\n+kind: CiliumNetworkPolicy\n+metadata:\n+  name: factory-landing\n+spec:\n+  endpointSelector:\n+    matchLabels:\n+      app.kubernetes.io/name: factory-landing\n+  ingress:\n+    - fromEndpoints:\n+        - matchLabels:\n+            k8s:io.kubernetes.pod.namespace: edge\n+            gateway.envoyproxy.io/owning-gateway-name: edge\n+            gateway.envoyproxy.io/owning-gateway-namespace: edge\n+      toPorts:\n+        - ports:\n+            - port: \"8080\"\n+              protocol: TCP\n+  # No application egress; the cluster baseline permits DNS only."
+  },
+  {
+   "path": "projects/factory-landing/chart/values.yaml",
+   "previous_path": "",
+   "status": "added",
+   "additions": 5,
+   "deletions": 0,
+   "sha": "44a08e700a1e6014e7a1405f42cb8ff8147c1616",
+   "patch": "@@ -0,0 +1,5 @@\n+image:\n+  repository: ghcr.io/jomcgi/homelab/projects/factory-landing\n+  tag: latest\n+  digest: \"\" # CI supplies the content digest when packaging the chart.\n+hostname: factory.jomcgi.dev"
+  },
+  {
+   "path": "projects/factory-landing/deploy/BUILD",
+   "previous_path": "",
+   "status": "added",
+   "additions": 14,
+   "deletions": 0,
+   "sha": "931ddda42a83606534c27622e717d8ccd58d4fcd",
+   "patch": "@@ -0,0 +1,14 @@\n+load(\"//bazel/helm:defs.bzl\", \"argocd_app\")\n+\n+argocd_app(\n+    name = \"factory-landing\",\n+    chart = \"projects/factory-landing/chart\",\n+    chart_files = \"//projects/factory-landing/chart:chart\",\n+    namespace = \"factory-landing\",\n+    release_name = \"factory-landing\",\n+    tags = [\n+        \"helm\",\n+        \"template\",\n+    ],\n+    values_files = [\"//projects/factory-landing/chart:values.yaml\"],\n+)"
+  },
+  {
+   "path": "projects/factory-landing/deploy/application.yaml",
+   "previous_path": "",
+   "status": "added",
+   "additions": 33,
+   "deletions": 0,
+   "sha": "adae818ab66468fb7ddf9afbd95bb76008674cee",
+   "patch": "@@ -0,0 +1,33 @@\n+apiVersion: argoproj.io/v1alpha1\n+kind: Application\n+metadata:\n+  name: factory-landing\n+  namespace: argocd\n+  annotations:\n+    argocd.argoproj.io/sync-wave: \"4\"\n+  finalizers:\n+    - resources-finalizer.argocd.argoproj.io\n+spec:\n+  project: default\n+  source:\n+    repoURL: ghcr.io/jomcgi/homelab/charts\n+    chart: factory-landing\n+    targetRevision: 0.1.0\n+    helm:\n+      releaseName: factory-landing\n+  destination:\n+    server: https://kubernetes.default.svc\n+    namespace: factory-landing\n+  syncPolicy:\n+    automated:\n+      prune: true\n+      selfHeal: true\n+    syncOptions:\n+      - CreateNamespace=true\n+      - ServerSideApply=true\n+    retry:\n+      limit: 5\n+      backoff:\n+        duration: 5s\n+        factor: 2\n+        maxDuration: 3m"
+  },
+  {
+   "path": "projects/factory-landing/deploy/kustomization.yaml",
+   "previous_path": "",
+   "status": "added",
+   "additions": 4,
+   "deletions": 0,
+   "sha": "977dcfe0845180b72c2cbe25a6c4cdc761f11163",
+   "patch": "@@ -0,0 +1,4 @@\n+apiVersion: kustomize.config.k8s.io/v1beta1\n+kind: Kustomization\n+resources:\n+  - application.yaml"
+  },
+  {
+   "path": "projects/factory-landing/server.mjs",
+   "previous_path": "",
+   "status": "added",
+   "additions": 53,
+   "deletions": 0,
+   "sha": "1a9f13ea65d7a449ccd653212edf98ee376b0940",
+   "patch": "@@ -0,0 +1,53 @@\n+// Static files only. No API, credentials, proxying or directory listings.\n+import { createServer } from \"node:http\";\n+import { readFile } from \"node:fs/promises\";\n+import { extname, resolve, sep } from \"node:path\";\n+\n+const root = resolve(\"build/static\");\n+const types = {\n+  \".html\": \"text/html; charset=utf-8\",\n+  \".js\": \"text/javascript; charset=utf-8\",\n+  \".css\": \"text/css; charset=utf-8\",\n+  \".svg\": \"image/svg+xml\",\n+  \".woff2\": \"font/woff2\",\n+};\n+const headers = {\n+  \"X-Content-Type-Options\": \"nosniff\",\n+  \"Referrer-Policy\": \"no-referrer\",\n+  \"Cache-Control\": \"no-store\",\n+  \"Cloudflare-CDN-Cache-Control\": \"no-store\",\n+  // The web app imports a built Astryx theme as external CSS; csp.test.tsx\n+  // guards against introducing runtime style injection.\n+  \"Content-Security-Policy\":\n+    \"default-src 'none'; script-src 'self'; style-src 'self'; \" +\n+    \"img-src 'self' data:; font-src 'self'; connect-src 'none'; \" +\n+    \"base-uri 'none'; frame-ancestors 'none'; form-action 'none'\",\n+};\n+\n+createServer(async (request, response) => {\n+  if (request.method !== \"GET\" && request.method !== \"HEAD\") {\n+    response.writeHead(405, { ...headers, Allow: \"GET, HEAD\" }).end();\n+    return;\n+  }\n+  try {\n+    const pathname = decodeURIComponent(\n+      new URL(request.url, \"http://static\").pathname,\n+    );\n+    const file = resolve(\n+      root,\n+      `.${pathname === \"/\" ? \"/index.html\" : pathname}`,\n+    );\n+    if (!file.startsWith(root + sep) || !types[extname(file)]) {\n+      response.writeHead(404, headers).end();\n+      return;\n+    }\n+    const body = await readFile(file);\n+    response.writeHead(200, {\n+      ...headers,\n+      \"Content-Type\": types[extname(file)],\n+    });\n+    response.end(request.method === \"HEAD\" ? undefined : body);\n+  } catch {\n+    response.writeHead(404, headers).end();\n+  }\n+}).listen(8080, \"0.0.0.0\");"
+  },
+  {
+   "path": "projects/factory-landing/web/BUILD",
+   "previous_path": "",
+   "status": "added",
+   "additions": 85,
+   "deletions": 0,
+   "sha": "10c8bbba323e37bea2ae0e43961426e62cef51b5",
+   "patch": "@@ -0,0 +1,85 @@\n+# Hand-maintained rules_js app, independent of the monolith workspace package.\n+# gazelle:ignore\n+# gazelle:exclude src\n+load(\"@aspect_rules_js//js:defs.bzl\", \"js_library\", \"js_run_binary\")\n+load(\"@bazel_skylib//rules:build_test.bzl\", \"build_test\")\n+load(\"@npm//:defs.bzl\", \"npm_link_all_packages\")\n+load(\"@npm//projects/factory-landing/web:typescript/package_json.bzl\", typescript_bin = \"bin\")\n+load(\"@npm//projects/factory-landing/web:vite/package_json.bzl\", vite_bin = \"bin\")\n+load(\"@npm//projects/factory-landing/web:vitest/package_json.bzl\", vitest_bin = \"bin\")\n+\n+npm_link_all_packages(name = \"node_modules\")\n+\n+js_library(\n+    name = \"src\",\n+    srcs = glob(\n+        [\"src/**\"],\n+        exclude = [\n+            \"src/**/*.test.tsx\",\n+            \"src/setup.ts\",\n+        ],\n+    ) + [\n+        \"index.html\",\n+        \"package.json\",\n+        \"tsconfig.json\",\n+        \"vite.config.ts\",\n+    ],\n+    deps = [\n+        \":node_modules/@astryxdesign/core\",\n+        \":node_modules/@astryxdesign/theme-neutral\",\n+        \":node_modules/@esbuild/linux-x64\",\n+        \":node_modules/@rollup/rollup-linux-x64-gnu\",\n+        \":node_modules/@stylexjs/stylex\",\n+        \":node_modules/react\",\n+        \":node_modules/react-dom\",\n+        \":node_modules/vite\",\n+    ],\n+)\n+\n+vite_bin.vite_binary(name = \"vite\")\n+\n+js_run_binary(\n+    name = \"build\",\n+    srcs = [\":src\"],\n+    args = [\"build\"],\n+    chdir = package_name(),\n+    out_dirs = [\"dist\"],\n+    tool = \":vite\",\n+    visibility = [\"//projects/factory-landing:__pkg__\"],\n+)\n+\n+build_test(\n+    name = \"build_test\",\n+    targets = [\":build\"],\n+)\n+\n+js_library(\n+    name = \"test_src\",\n+    srcs = glob([\"src/**/*.test.tsx\"]) + [\n+        \"src/setup.ts\",\n+        \"vitest.config.ts\",\n+    ],\n+    deps = [\n+        \":node_modules/@testing-library/dom\",\n+        \":node_modules/@testing-library/react\",\n+        \":node_modules/@types/react\",\n+        \":node_modules/@types/react-dom\",\n+        \":node_modules/happy-dom\",\n+        \":node_modules/vitest\",\n+        \":src\",\n+    ],\n+)\n+\n+vitest_bin.vitest_test(\n+    name = \"test\",\n+    args = [\"run\"],\n+    chdir = package_name(),\n+    data = [\":test_src\"],\n+)\n+\n+typescript_bin.tsc_test(\n+    name = \"typecheck\",\n+    args = [\"--noEmit\"],\n+    chdir = package_name(),\n+    data = [\":test_src\"],\n+)"
+  },
+  {
+   "path": "projects/factory-landing/web/index.html",
+   "previous_path": "",
+   "status": "added",
+   "additions": 13,
+   "deletions": 0,
+   "sha": "04f0ba4f99fab179af0cd1dfe18895df269be55e",
+   "patch": "@@ -0,0 +1,13 @@\n+<!doctype html>\n+<html lang=\"en\">\n+  <head>\n+    <meta charset=\"UTF-8\" />\n+    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n+    <meta name=\"description\" content=\"Operator tools for the homelab factory.\" />\n+    <title>Factory · Homelab</title>\n+  </head>\n+  <body>\n+    <div id=\"root\"></div>\n+    <script type=\"module\" src=\"./src/main.tsx\"></script>\n+  </body>\n+</html>"
+  },
+  {
+   "path": "projects/factory-landing/web/package.json",
+   "previous_path": "",
+   "status": "added",
+   "additions": 30,
+   "deletions": 0,
+   "sha": "a2405b82eb3ca64e720cfe3e54c21cc0b31c48ed",
+   "patch": "@@ -0,0 +1,30 @@\n+{\n+  \"name\": \"@homelab/factory-landing-web\",\n+  \"private\": true,\n+  \"type\": \"module\",\n+  \"scripts\": {\n+    \"dev\": \"vite\",\n+    \"build\": \"vite build\",\n+    \"test\": \"vitest run\",\n+    \"typecheck\": \"tsc --noEmit\"\n+  },\n+  \"dependencies\": {\n+    \"@astryxdesign/core\": \"0.7.11\",\n+    \"@astryxdesign/theme-neutral\": \"0.7.11\",\n+    \"@stylexjs/stylex\": \"0.19.1\",\n+    \"react\": \"19.3.1\",\n+    \"react-dom\": \"19.3.1\"\n+  },\n+  \"devDependencies\": {\n+    \"@esbuild/linux-x64\": \"0.27.4\",\n+    \"@rollup/rollup-linux-x64-gnu\": \"4.68.0\",\n+    \"@testing-library/dom\": \"10.4.2\",\n+    \"@testing-library/react\": \"16.3.3\",\n+    \"@types/react\": \"19.3.0\",\n+    \"@types/react-dom\": \"19.3.0\",\n+    \"happy-dom\": \"20.8.9\",\n+    \"typescript\": \"6.0.2\",\n+    \"vite\": \"6.4.5\",\n+    \"vitest\": \"4.1.11\"\n+  }\n+}"
+  },
+  {
+   "path": "projects/factory-landing/web/src/App.test.tsx",
+   "previous_path": "",
+   "status": "added",
+   "additions": 28,
+   "deletions": 0,
+   "sha": "46d0074371dec1f65264d7ac2ed4f8c89c331d60",
+   "patch": "@@ -0,0 +1,28 @@\n+import { render, screen } from \"@testing-library/react\";\n+import { expect, it } from \"vitest\";\n+import { Theme } from \"@astryxdesign/core/theme\";\n+import { neutralTheme } from \"@astryxdesign/theme-neutral/built\";\n+import { App } from \"./App\";\n+import { paths } from \"./paths\";\n+\n+it(\"links to the operator tools and keeps unrouted kagent unavailable\", () => {\n+  render(\n+    <Theme theme={neutralTheme}>\n+      <App />\n+    </Theme>,\n+  );\n+  for (const [label, href] of [\n+    [\"Open itsaplan\", paths.plan],\n+    [\"Open Grafana\", paths.grafana],\n+    [\"Open ArgoCD\", paths.argocd],\n+    [\"Open GitHub\", paths.github],\n+    [\"Open factory PRs\", paths.pullRequests],\n+  ]) {\n+    expect(screen.getByRole(\"link\", { name: label }).getAttribute(\"href\")).toBe(\n+      href,\n+    );\n+  }\n+  expect(screen.getAllByRole(\"heading\", { level: 2 })).toHaveLength(5);\n+  expect(screen.getByText(\"Coming soon\")).toBeTruthy();\n+  expect(screen.queryByRole(\"link\", { name: /kagent/i })).toBeNull();\n+});"
+  },
+  {
+   "path": "projects/factory-landing/web/src/App.tsx",
+   "previous_path": "",
+   "status": "added",
+   "additions": 59,
+   "deletions": 0,
+   "sha": "4169edfd7f4ef16034933d44dfaeb296284b711f",
+   "patch": "@@ -0,0 +1,59 @@\n+import { Button } from \"@astryxdesign/core/Button\";\n+import { Card } from \"@astryxdesign/core/Card\";\n+import { Heading } from \"@astryxdesign/core/Heading\";\n+import { HStack, VStack } from \"@astryxdesign/core/Layout\";\n+import { Text } from \"@astryxdesign/core/Text\";\n+import { paths } from \"./paths\";\n+\n+const tools = [\n+  { name: \"itsaplan\", purpose: \"Work and the run queue.\", href: paths.plan },\n+  {\n+    name: \"kagent\",\n+    purpose: \"Agent sessions.\",\n+    href: paths.agents,\n+    comingSoon: true,\n+  },\n+  { name: \"Grafana\", purpose: \"Metrics.\", href: paths.grafana },\n+  { name: \"ArgoCD\", purpose: \"Deploy state.\", href: paths.argocd },\n+  { name: \"GitHub\", purpose: \"Source and pull requests.\", href: paths.github },\n+];\n+\n+export function App() {\n+  return (\n+    <main className=\"factory-page\">\n+      <VStack gap={6}>\n+        <header>\n+          <Text type=\"body\">Homelab / operator tools</Text>\n+          <Heading level={1}>Factory</Heading>\n+          <Text type=\"body\">Choose a tool to open its workspace.</Text>\n+        </header>\n+        <div className=\"factory-tools\">\n+          {tools.map((tool) => (\n+            <Card key={tool.name}>\n+              <VStack gap={3}>\n+                <Heading level={2}>{tool.name}</Heading>\n+                <Text type=\"body\">{tool.purpose}</Text>\n+                {tool.comingSoon ? (\n+                  <>\n+                    <Text type=\"body\">Coming soon</Text>\n+                    <Text type=\"body\">{tool.href}</Text>\n+                  </>\n+                ) : (\n+                  <HStack gap={2} wrap=\"wrap\">\n+                    <Button label={`Open ${tool.name}`} href={tool.href} />\n+                    {tool.name === \"GitHub\" && (\n+                      <Button\n+                        label=\"Open factory PRs\"\n+                        href={paths.pullRequests}\n+                      />\n+                    )}\n+                  </HStack>\n+                )}\n+              </VStack>\n+            </Card>\n+          ))}\n+        </div>\n+      </VStack>\n+    </main>\n+  );\n+}"
+  },
+  {
+   "path": "projects/factory-landing/web/src/csp.test.tsx",
+   "previous_path": "",
+   "status": "added",
+   "additions": 23,
+   "deletions": 0,
+   "sha": "783e449c6a9fe0788fb6d53a8fb4850b8fb767d0",
+   "patch": "@@ -0,0 +1,23 @@\n+import { render } from \"@testing-library/react\";\n+import { expect, it } from \"vitest\";\n+import { Theme } from \"@astryxdesign/core/theme\";\n+import { neutralTheme } from \"@astryxdesign/theme-neutral/built\";\n+import { App } from \"./App\";\n+\n+it(\"renders with the built theme without styles blocked by the CSP\", () => {\n+  // Astryx 0.7.11 Theme.tsx skips useThemeStyleInjection for __built themes.\n+  // main.tsx imports theme-neutral/theme.css into the external Vite bundle.\n+  expect(neutralTheme.__built).toBe(true);\n+  const existingStyles = [...document.querySelectorAll(\"style\")];\n+  const { container } = render(\n+    <Theme theme={neutralTheme}>\n+      <App />\n+    </Theme>,\n+  );\n+  expect([...document.querySelectorAll(\"style\")]).toEqual(existingStyles);\n+  expect(\n+    [...container.querySelectorAll(\"[style]\")]\n+      .map((element) => element.getAttribute(\"style\"))\n+      .filter(Boolean),\n+  ).toEqual([]);\n+});"
+  },
+  {
+   "path": "projects/factory-landing/web/src/main.tsx",
+   "previous_path": "",
+   "status": "added",
+   "additions": 18,
+   "deletions": 0,
+   "sha": "938443d129f1329401001b803a6418b6147603c6",
+   "patch": "@@ -0,0 +1,18 @@\n+import \"@astryxdesign/core/reset.css\";\n+import \"@astryxdesign/core/astryx.css\";\n+import \"@astryxdesign/theme-neutral/theme.css\";\n+import \"./palette.css\";\n+import \"./page.css\";\n+import { StrictMode } from \"react\";\n+import { createRoot } from \"react-dom/client\";\n+import { Theme } from \"@astryxdesign/core/theme\";\n+import { neutralTheme } from \"@astryxdesign/theme-neutral/built\";\n+import { App } from \"./App\";\n+\n+createRoot(document.getElementById(\"root\")!).render(\n+  <StrictMode>\n+    <Theme theme={neutralTheme}>\n+      <App />\n+    </Theme>\n+  </StrictMode>,\n+);"
+  },
+  {
+   "path": "projects/factory-landing/web/src/page.css",
+   "previous_path": "",
+   "status": "added",
+   "additions": 11,
+   "deletions": 0,
+   "sha": "67991c428eda830adfa999244340f91b755a2166",
+   "patch": "@@ -0,0 +1,11 @@\n+.factory-page {\n+  max-width: 72rem;\n+  margin-inline: auto;\n+  padding: var(--spacing-6);\n+}\n+\n+.factory-tools {\n+  display: grid;\n+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));\n+  gap: var(--spacing-4);\n+}"
+  },
+  {
+   "path": "projects/factory-landing/web/src/palette.css",
+   "previous_path": "",
+   "status": "added",
+   "additions": 39,
+   "deletions": 0,
+   "sha": "a40638f647433498705f523370aaeecca8010384",
+   "patch": "@@ -0,0 +1,39 @@\n+/* Sheet palette and typography, copied as values so this app stands alone.\n+ * The pinned neutral theme supplies the built component CSS and spacing.\n+ */\n+[data-astryx-theme=\"neutral\"] {\n+  --color-accent: light-dark(#1f4f9f, #d3a45f);\n+  --color-on-accent: light-dark(#ffffff, #181a20);\n+  --color-text-accent: light-dark(#1f4f9f, #d3a45f);\n+  --color-icon-accent: light-dark(#1f4f9f, #d3a45f);\n+  --color-background-body: light-dark(#ffffff, #181a20);\n+  --color-background-surface: light-dark(#ffffff, #181a20);\n+  --color-background-card: light-dark(#ffffff, #181a20);\n+  --color-background-muted: light-dark(#f5f6f8, #1c1e26);\n+  --color-text-primary: light-dark(#26231c, #e8e5dc);\n+  --color-text-secondary: light-dark(#625d50, #a5a297);\n+  --color-border: light-dark(#d5d7dc, #393b43);\n+  --color-border-emphasized: light-dark(#77766f, #82847e);\n+  --focus-outline-color: light-dark(#1f4f9f, #d3a45f);\n+  --font-family-body: \"Avenir Next\", \"Segoe UI\", system-ui, sans-serif;\n+  --font-family-heading: \"Iowan Old Style\", \"Palatino Linotype\", Palatino, Georgia, serif;\n+  --radius-inner: 0;\n+  --radius-element: 0;\n+  --radius-container: 0;\n+  --radius-page: 0;\n+  --shadow-low: none;\n+  --shadow-med: none;\n+  --shadow-high: none;\n+}\n+\n+html,\n+body,\n+#root {\n+  min-height: 100%;\n+}\n+\n+body {\n+  margin: 0;\n+  background: var(--color-background-body);\n+  color: var(--color-text-primary);\n+}"
+  },
+  {
+   "path": "projects/factory-landing/web/src/paths.ts",
+   "previous_path": "",
+   "status": "added",
+   "additions": 9,
+   "deletions": 0,
+   "sha": "fe0a4ba2d857830462d1410980e721c1074e2f50",
+   "patch": "@@ -0,0 +1,9 @@\n+export const paths = {\n+  plan: \"https://factory-plan.jomcgi.dev\",\n+  agents: \"https://factory-agents.jomcgi.dev\",\n+  grafana: \"https://factory-grafana.jomcgi.dev\",\n+  argocd: \"https://factory-argocd.jomcgi.dev\",\n+  github: \"https://github.com/jomcgi-org/homelab\",\n+  pullRequests:\n+    \"https://github.com/jomcgi-org/homelab/pulls?q=is%3Apr+is%3Aopen+head%3Afactory%2F\",\n+};"
+  },
+  {
+   "path": "projects/factory-landing/web/src/setup.ts",
+   "previous_path": "",
+   "status": "added",
+   "additions": 4,
+   "deletions": 0,
+   "sha": "b37ae6c55d582e1b03f5f95b76afc87485fda407",
+   "patch": "@@ -0,0 +1,4 @@\n+import { cleanup } from \"@testing-library/react\";\n+import { afterEach } from \"vitest\";\n+\n+afterEach(cleanup);"
+  },
+  {
+   "path": "projects/factory-landing/web/tsconfig.json",
+   "previous_path": "",
+   "status": "added",
+   "additions": 19,
+   "deletions": 0,
+   "sha": "4e62e4407b9a60a4a06af2ad687f686606517568",
+   "patch": "@@ -0,0 +1,19 @@\n+{\n+  \"compilerOptions\": {\n+    \"target\": \"ES2022\",\n+    \"lib\": [\"ES2023\", \"DOM\", \"DOM.Iterable\"],\n+    \"module\": \"ESNext\",\n+    \"moduleResolution\": \"bundler\",\n+    \"jsx\": \"react-jsx\",\n+    \"strict\": true,\n+    \"noUncheckedIndexedAccess\": true,\n+    \"noUnusedLocals\": true,\n+    \"noUnusedParameters\": true,\n+    \"skipLibCheck\": true,\n+    \"isolatedModules\": true,\n+    \"verbatimModuleSyntax\": true,\n+    \"noEmit\": true,\n+    \"types\": [\"vite/client\"]\n+  },\n+  \"include\": [\"src\", \"vite.config.ts\", \"vitest.config.ts\"]\n+}"
+  },
+  {
+   "path": "projects/factory-landing/web/vite.config.ts",
+   "previous_path": "",
+   "status": "added",
+   "additions": 17,
+   "deletions": 0,
+   "sha": "44b9fa7bfabb22e610526b0035f77c022eca18b0",
+   "patch": "@@ -0,0 +1,17 @@\n+import { defineConfig } from \"vite\";\n+\n+export default defineConfig({\n+  base: \"/\",\n+  esbuild: { jsx: \"automatic\" },\n+  build: {\n+    outDir: \"dist\",\n+    target: \"es2022\",\n+    assetsInlineLimit: 0,\n+    modulePreload: { polyfill: false },\n+    rollupOptions: {\n+      onwarn(warning, warn) {\n+        if (warning.code !== \"MODULE_LEVEL_DIRECTIVE\") warn(warning);\n+      },\n+    },\n+  },\n+});"
+  },
+  {
+   "path": "projects/factory-landing/web/vitest.config.ts",
+   "previous_path": "",
+   "status": "added",
+   "additions": 11,
+   "deletions": 0,
+   "sha": "bc9938bbb8b5bd89338248f8b1da09572388b6dd",
+   "patch": "@@ -0,0 +1,11 @@\n+import { defineConfig } from \"vitest/config\";\n+\n+export default defineConfig({\n+  esbuild: { jsx: \"automatic\" },\n+  test: {\n+    environment: \"happy-dom\",\n+    include: [\"src/**/*.test.tsx\"],\n+    setupFiles: [\"src/setup.ts\"],\n+    css: false,\n+  },\n+});"
+  },
+  {
+   "path": "projects/monolith/chat/orchestrator_bundle.md",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 0,
+   "sha": "d811445c3b5e10c47ab08ca553978caabae805b4",
+   "patch": "@@ -84,6 +84,7 @@ Top-level projects/ directories:\n - embervm\n - factory\n - factory-cluster\n+- factory-landing\n - firecracker\n - gke-apps\n - gke-cluster"
+  },
+  {
+   "path": "projects/platform-factory/edge-admission/resources/policies.yaml",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 10,
+   "deletions": 0,
+   "sha": "06445d8f1d6863e83b471d5904efeb19f0747a5d",
+   "patch": "@@ -230,6 +230,16 @@ spec:\n          object.spec.hostnames.all(h, h == 'factory-grafana.jomcgi.dev'))\n       message: >-\n         Routes in the grafana namespace must name only factory-grafana.jomcgi.dev.\n+    - expression: >-\n+        request.namespace != 'factory-landing' ||\n+        (has(object.spec.hostnames) && size(object.spec.hostnames) > 0 &&\n+         object.spec.hostnames.all(h, h == 'factory.jomcgi.dev'))\n+      message: Routes in factory-landing must name only factory.jomcgi.dev.\n+    - expression: >-\n+        request.namespace != 'argocd' ||\n+        (has(object.spec.hostnames) && size(object.spec.hostnames) > 0 &&\n+         object.spec.hostnames.all(h, h == 'factory-argocd.jomcgi.dev'))\n+      message: Routes in argocd must name only factory-argocd.jomcgi.dev.\n ---\n apiVersion: admissionregistration.k8s.io/v1\n kind: ValidatingAdmissionPolicyBinding"
+  },
+  {
+   "path": "projects/platform-factory/edge-tunnel/resources/route.yaml",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 0,
+   "sha": "5b2cb2bec969b21873c47f71bd14c0b6d6af5e1a",
+   "patch": "@@ -23,6 +23,7 @@ spec:\n   # One entry per hostname with a route on the edge Gateway.\n   hostnames:\n     - factory.jomcgi.dev\n+    - factory-argocd.jomcgi.dev\n     - factory-auth.jomcgi.dev\n     - factory-plan.jomcgi.dev\n     - factory-grafana.jomcgi.dev"
+  },
+  {
+   "path": "projects/platform-factory/edge/chart/BUILD",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 12,
+   "deletions": 0,
+   "sha": "c8fa22ace593b4acb9a3dce49c1ed1dd1322adfc",
+   "patch": "@@ -1,4 +1,5 @@\n load(\"//bazel/helm:defs.bzl\", \"argocd_app\", \"helm_chart\")\n+load(\"//bazel/tools/pytest:defs.bzl\", \"py_test\")\n \n helm_chart(\n     name = \"chart\",\n@@ -18,3 +19,14 @@ argocd_app(\n     ],\n     values_files = [\"values.yaml\"],\n )\n+\n+py_test(\n+    name = \"edge_test\",\n+    srcs = [\"edge_test.py\"],\n+    data = [\n+        \":chart\",\n+        \"@multitool//tools/helm\",\n+    ],\n+    env = {\"HELM_BIN\": \"$(rootpath @multitool//tools/helm)\"},\n+    deps = [\"@pip//pyyaml\"],\n+)"
+  },
+  {
+   "path": "projects/platform-factory/edge/chart/edge_test.py",
+   "previous_path": "",
+   "status": "added",
+   "additions": 66,
+   "deletions": 0,
+   "sha": "7dfea1a35a08fb031fb3ee5190fe628b76d20451",
+   "patch": "@@ -0,0 +1,66 @@\n+\"\"\"Landing and ArgoCD keep the gateway sign-in and Authentik path guards.\"\"\"\n+\n+import os\n+from pathlib import Path\n+import subprocess\n+\n+import yaml\n+\n+\n+def test_edge_guards():\n+    result = subprocess.run(\n+        [\n+            os.environ[\"HELM_BIN\"],\n+            \"template\",\n+            \"edge\",\n+            str(Path(__file__).parent),\n+            \"--namespace\",\n+            \"edge\",\n+        ],\n+        capture_output=True,\n+        text=True,\n+        check=True,\n+    )\n+    docs = {\n+        (d[\"kind\"], d[\"metadata\"][\"name\"]): d\n+        for d in yaml.safe_load_all(result.stdout)\n+        if d\n+    }\n+    gateway = docs[\"Gateway\", \"edge\"][\"spec\"]\n+    namespaces = gateway[\"listeners\"][0][\"allowedRoutes\"][\"namespaces\"]\n+    assert namespaces[\"from\"] == \"Selector\"\n+    admitted = namespaces[\"selector\"][\"matchExpressions\"][0][\"values\"]\n+    assert {\"factory-landing\", \"argocd\", \"grafana\"} <= set(admitted)\n+    policy = docs[\"SecurityPolicy\", \"edge-authentik-oidc\"][\"spec\"]\n+    assert policy[\"targetRefs\"] == [\n+        {\n+            \"group\": \"gateway.networking.k8s.io\",\n+            \"kind\": \"Gateway\",\n+            \"name\": \"edge\",\n+        }\n+    ]\n+    assert policy[\"oidc\"][\"clientID\"] == \"factory-edge\"\n+    sentinel = docs[\"HTTPRoute\", \"oidc-sentinel\"][\"spec\"]\n+    assert sentinel[\"hostnames\"] == [\"factory.jomcgi.dev\"]\n+    assert sentinel[\"rules\"][0][\"matches\"][0][\"path\"][\"value\"] == \"/oauth2-sentinel\"\n+    assert (\n+        docs[\"HTTPRouteFilter\", \"oidc-sentinel\"][\"spec\"][\"directResponse\"][\"statusCode\"]\n+        == 404\n+    )\n+    route = docs[\"HTTPRoute\", \"authentik\"][\"spec\"]\n+    assert route[\"hostnames\"] == [\"factory-auth.jomcgi.dev\"]\n+    blocked = {m[\"path\"][\"value\"] for m in route[\"rules\"][0][\"matches\"]}\n+    assert {\n+        \"/if/admin\",\n+        \"/if/flow/initial-setup\",\n+        \"/api/v3/flows/executor/initial-setup\",\n+    } <= blocked\n+    assert (\n+        route[\"rules\"][0][\"filters\"][0][\"extensionRef\"][\"name\"] == \"authentik-forbidden\"\n+    )\n+    assert (\n+        docs[\"HTTPRouteFilter\", \"authentik-forbidden\"][\"spec\"][\"directResponse\"][\n+            \"statusCode\"\n+        ]\n+        == 403\n+    )"
+  },
+  {
+   "path": "projects/platform-factory/edge/chart/templates/network-policy.yaml",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 9,
+   "deletions": 0,
+   "sha": "aa4f287d3e8172acb9d1b388bdaee5f9d5b5cc3b",
+   "patch": "@@ -126,3 +126,12 @@ spec:\n         - ports:\n             - port: \"3000\"\n               protocol: TCP\n+    # Static operator landing page.\n+    - toEndpoints:\n+        - matchLabels:\n+            k8s:io.kubernetes.pod.namespace: factory-landing\n+            app.kubernetes.io/name: factory-landing\n+      toPorts:\n+        - ports:\n+            - port: \"8080\"\n+              protocol: TCP"
+  },
+  {
+   "path": "projects/platform-factory/edge/chart/values.yaml",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 0,
+   "sha": "3fc93a878de9068a36eb210efe77302fa82c38b3",
+   "patch": "@@ -51,6 +51,7 @@ routeNamespaces:\n   - factory\n   # Grafana at factory-grafana.jomcgi.dev (projects/platform-factory/grafana).\n   - grafana\n+  - factory-landing\n \n # Host of the permanent route that keeps the OIDC filter on the listener\n # (templates/oidc-sentinel.yaml)."
+  },
+  {
+   "path": "projects/platform-factory/kustomization.yaml",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 0,
+   "sha": "f3797d284dc520fd4795d5ce3772c1c1ae80cee7",
+   "patch": "@@ -24,4 +24,5 @@ resources:\n   - ../factory/deploy # The software factory: kagent (projects/factory/)\n   - ./prometheus # Prometheus and kube-state-metrics: the operators' metrics store\n   - ./grafana # Grafana at factory-grafana.jomcgi.dev: dashboards over Prometheus\n+  - ../factory-landing/deploy # Static operator tools at factory.jomcgi.dev\n   - ./edge-tunnel # Publishes the edge hostnames; deployed last, removed first"
+  },
+  {
+   "path": "projects/platform/ARCHITECTURE.md",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 1,
+   "sha": "2f1727d4a6ed9484e4ff48c69fbfb6e66e9b599c",
+   "patch": "@@ -8,7 +8,7 @@ The cluster infrastructure: the pieces every service depends on, plus the repo-l\n \n **The GKE hub** (`homelab-hub`, a zonal Standard cluster in `europe-west2`) has served every public and private workload since the 2026-08-31 cutover: the monolith with its public and agents tiers, EmberVM, Context Forge, authentik, the ingress, and the inference embeddings pod. It is the always-on hub and the sole management plane: the plan to bring already-owned nodes back as UK home capacity was dropped on 2026-09-18 because the household is moving ([#4964](https://github.com/jomcgi-org/homelab/issues/4964) closed, not planned). The former teardown and GKE GPU proposals ([#5485](https://github.com/jomcgi-org/homelab/issues/5485), [#5461](https://github.com/jomcgi-org/homelab/issues/5461)) closed as not planned and authorize no hardware disposal. The home k3s configuration was retired from the repository in [#6914](https://github.com/jomcgi-org/homelab/issues/6914) (section 3 records why).\n \n-**The factory home cluster** is the second cluster, bootstrapped on 2026-11-13 for the replacement factory ([#7817](https://github.com/jomcgi-org/homelab/issues/7817)). It is three k3s 1.37 servers with embedded etcd on the rebuilt home nodes, and runs no workloads yet. Its node bootstrap and root are in `projects/factory-cluster/` and its platform Applications in `projects/platform-factory/`. The root uses the same parent pattern as the hub (`factory-root` syncs `root/`). Its Cloudflare Tunnel and DNS records are Gateway API resources reconciled by cfgate, not dashboard settings. The tunnel's only origin is an Envoy Gateway in the `edge` namespace whose gateway-wide SecurityPolicy signs every request in through the factory's own Authentik (factory-auth.jomcgi.dev), without Cloudflare Access; applications such as ArgoCD at `factory.jomcgi.dev` run their own Authentik login behind it. ValidatingAdmissionPolicies keep Gateways, tunnel routes, the edge namespace label and Envoy's proxy and auth objects inside `edge`, in every namespace. The node inventory, pinned versions and the inputs kept outside Git are in `projects/factory-cluster/README.md`.\n+**The factory home cluster** is the second cluster, bootstrapped on 2026-11-13 for the replacement factory ([#7817](https://github.com/jomcgi-org/homelab/issues/7817)). It is three k3s 1.37 servers with embedded etcd on the rebuilt home nodes, and runs no workloads yet. Its node bootstrap and root are in `projects/factory-cluster/` and its platform Applications in `projects/platform-factory/`. The root uses the same parent pattern as the hub (`factory-root` syncs `root/`). Its Cloudflare Tunnel and DNS records are Gateway API resources reconciled by cfgate, not dashboard settings. The tunnel's only origin is an Envoy Gateway in the `edge` namespace whose gateway-wide SecurityPolicy signs every request in through the factory's own Authentik (factory-auth.jomcgi.dev), without Cloudflare Access; applications such as ArgoCD at `factory-argocd.jomcgi.dev` run their own Authentik login behind it. ValidatingAdmissionPolicies keep Gateways, tunnel routes, the edge namespace label and Envoy's proxy and auth objects inside `edge`, in every namespace. The node inventory, pinned versions and the inputs kept outside Git are in `projects/factory-cluster/README.md`.\n \n The hub's in-cluster ArgoCD syncs one root Application. The hub's root (`hub`) is committed at `projects/gke-cluster/root/root-application.yaml`, deliberately absent from the kustomization it syncs, and synced on merge by a parent Application `hub-root` (`projects/gke-cluster/hub-root-application.yaml`) that watches only that directory. A root that synced itself could be broken by a commit to itself with nothing left to sync the fix; the parent never syncs its own definition, which is the one object applied by hand, once. It syncs two hand-maintained trees. `projects/platform-gke/` holds one Application per shared component, each pointing at the chart under `projects/platform/` with a `values-gke.yaml` overlay. `projects/gke-apps/` holds one Application per workload, consuming the service's `deploy/values.yaml` plus `values-gke.yaml` through a `$values` git ref.\n "
+  },
+  {
+   "path": "projects/platform/argocd/BUILD",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 0,
+   "sha": "e6e83a9984102c1343e9ef7a34adeea19ed38ead",
+   "patch": "@@ -70,6 +70,7 @@ py_test(\n         \"Chart.lock\",\n         \"Chart.yaml\",\n         \"values.yaml\",\n+        \"values-factory.yaml\",\n         \"values-gke.yaml\",\n         \"@multitool//tools/helm\",\n     ] + glob(["
+  },
+  {
+   "path": "projects/platform/argocd/upgrade_test.py",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 39,
+   "deletions": 0,
+   "sha": "003f7d22403ade9b48e3fba84f0a6ba323b70433",
+   "patch": "@@ -131,3 +131,42 @@ def test_application_set_lease_permissions_do_not_expand(resources):\n             \"verbs\": [\"get\", \"update\", \"create\"],\n         },\n     ]\n+\n+\n+def test_factory_hostname_and_oidc():\n+    chart = Path(__file__).resolve().parent\n+    result = subprocess.run(\n+        [\n+            os.environ.get(\"HELM_BIN\", \"helm\"),\n+            \"template\",\n+            \"argocd\",\n+            str(chart),\n+            \"--namespace\",\n+            \"argocd\",\n+            \"-f\",\n+            str(chart / \"values.yaml\"),\n+            \"-f\",\n+            str(chart / \"values-factory.yaml\"),\n+        ],\n+        capture_output=True,\n+        text=True,\n+        timeout=120,\n+        check=True,\n+    )\n+    docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]\n+    route = next(doc for doc in docs if doc[\"kind\"] == \"HTTPRoute\")\n+    assert route[\"spec\"][\"hostnames\"] == [\"factory-argocd.jomcgi.dev\"]\n+    assert route[\"spec\"][\"parentRefs\"][0][\"namespace\"] == \"edge\"\n+    cm = next(\n+        doc\n+        for doc in docs\n+        if doc[\"kind\"] == \"ConfigMap\" and doc[\"metadata\"][\"name\"] == \"argocd-cm\"\n+    )\n+    assert cm[\"data\"][\"url\"] == \"https://factory-argocd.jomcgi.dev\"\n+    oidc = yaml.safe_load(cm[\"data\"][\"oidc.config\"])\n+    assert oidc[\"clientID\"] == \"factory-argocd\"\n+    assert (\n+        oidc[\"issuer\"]\n+        == \"https://factory-auth.jomcgi.dev/application/o/factory-argocd/\"\n+    )\n+    assert oidc[\"clientSecret\"] == \"$argocd-authentik-oidc:client-secret\""
+  },
+  {
+   "path": "projects/platform/argocd/values-factory.yaml",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 3,
+   "deletions": 3,
+   "sha": "817976fd7d85ec294b8ca8814cdd31a6bb072e45",
+   "patch": "@@ -1,6 +1,6 @@\n # Factory home cluster overlay (projects/platform-factory/argocd).\n #\n-# The UI is published at factory.jomcgi.dev through the edge Gateway\n+# The UI is published at factory-argocd.jomcgi.dev through the edge Gateway\n # (projects/platform-factory/edge/), which signs every request in through\n # Authentik before it reaches ArgoCD; ArgoCD then runs its own Authentik OIDC\n # login. The tunnel terminates TLS at Cloudflare and forwards plain HTTP, so\n@@ -19,7 +19,7 @@ argo-cd:\n           name: edge\n           namespace: edge\n       hostnames:\n-        - factory.jomcgi.dev\n+        - factory-argocd.jomcgi.dev\n     resources:\n       requests:\n         cpu: 25m\n@@ -50,7 +50,7 @@ argo-cd:\n         memory: 128Mi\n   configs:\n     cm:\n-      url: https://factory.jomcgi.dev\n+      url: https://factory-argocd.jomcgi.dev\n       # Sign-in is Authentik only. Break-glass is kubectl, or the argocd CLI\n       # in --core mode, with the cluster kubeconfig\n       # (projects/factory-cluster/README.md)."
+  },
+  {
+   "path": "projects/platform/authentik/blueprint_tags_test.py",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 20,
+   "deletions": 0,
+   "sha": "8e5e847223f55f8aa117888db080eac6f5bd2b60",
+   "patch": "@@ -276,3 +276,23 @@ def test_grimoire_enrollment_requires_invitation_and_grants_no_admin_groups():\n                 str(blueprint),\n                 \"exec\",\n             )\n+\n+\n+def test_factory_edge_and_argocd_callback_hosts():\n+    # BaseLoader preserves custom blueprint tags as scalar/sequence data.\n+    blueprint = pathlib.Path(__file__).parent / \"factory-blueprints/factory-auth.yaml\"\n+    entries = yaml.load(blueprint.read_text(), Loader=yaml.BaseLoader)[\"entries\"]\n+    providers = {\n+        entry.get(\"id\"): entry[\"attrs\"]\n+        for entry in entries\n+        if entry[\"model\"] == \"authentik_providers_oauth2.oauth2provider\"\n+    }\n+    edge_urls = {uri[\"url\"] for uri in providers[\"edge-provider\"][\"redirect_uris\"]}\n+    assert \"https://factory.jomcgi.dev/oauth2/callback\" in edge_urls\n+    assert \"https://factory-argocd.jomcgi.dev/oauth2/callback\" in edge_urls\n+    assert providers[\"argocd-provider\"][\"redirect_uris\"] == [\n+        {\n+            \"matching_mode\": \"strict\",\n+            \"url\": \"https://factory-argocd.jomcgi.dev/auth/callback\",\n+        }\n+    ]"
+  },
+  {
+   "path": "projects/platform/authentik/factory-blueprints/factory-auth.yaml",
+   "previous_path": "",
+   "status": "modified",
+   "additions": 4,
+   "deletions": 2,
+   "sha": "1999dee5e5144b0119bb6a0fc79f4b48612d9419",
+   "patch": "@@ -42,6 +42,8 @@ entries:\n       redirect_uris:\n         - matching_mode: strict\n           url: https://factory.jomcgi.dev/oauth2/callback\n+        - matching_mode: strict\n+          url: https://factory-argocd.jomcgi.dev/oauth2/callback\n         - matching_mode: strict\n           url: https://factory-plan.jomcgi.dev/oauth2/callback\n         - matching_mode: strict\n@@ -98,7 +100,7 @@ entries:\n         ]\n       redirect_uris:\n         - matching_mode: strict\n-          url: https://factory.jomcgi.dev/auth/callback\n+          url: https://factory-argocd.jomcgi.dev/auth/callback\n       authorization_flow:\n         !Find [\n           authentik_flows.flow,\n@@ -127,7 +129,7 @@ entries:\n     attrs:\n       name: Factory ArgoCD\n       provider: !KeyOf argocd-provider\n-      meta_launch_url: https://factory.jomcgi.dev/\n+      meta_launch_url: https://factory-argocd.jomcgi.dev/\n       meta_description: ArgoCD on the factory home cluster.\n \n   # ── 3. Who may sign in ───────────────────────────────────────────────────"
+  }
+ ]
+}

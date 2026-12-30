@@ -150,6 +150,8 @@ type PilotTurnInput struct {
 	StaticConfigPath   string            `json:"static_config_path,omitempty"`
 	Env                map[string]string `json:"env,omitempty"`
 	TargetFiles        []string          `json:"target_files,omitempty"`
+	MaxSpendMicros     int64             `json:"max_spend_micros,omitempty"` // of the grant, or no limit when zero
+	MaxConcurrency     int               `json:"max_concurrency,omitempty"`  // of the model calls, or one when zero
 }
 
 // PilotTurnResult is the compact committed receipt of a Slice 1 pilot turn.
@@ -205,6 +207,8 @@ func PilotTurnReserveInput(workflowID string, in PilotTurnInput) activities.Rese
 		InputManifest:  in.InputManifest,
 		InputKeys:      in.InputKeys,
 		Assignment:     pilotTurnAssignment(in),
+		BudgetMicros:   in.MaxSpendMicros,
+		MaxConcurrency: in.MaxConcurrency,
 	}
 }
 

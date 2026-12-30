@@ -27,7 +27,7 @@ func (f *fakeExperimentClient) perfCommand(t *testing.T, args ...string) (string
 
 func TestPerfStart(t *testing.T) {
 	f := &fakeExperimentClient{}
-	out, err := f.perfCommand(t, "start", "--heartbeat=2h", "--evaluator-template=evaluator")
+	out, err := f.perfCommand(t, "start", "--heartbeat=2h", "--evaluator-template=evaluator", "--replay-evaluator-template=replay")
 	if err != nil || !strings.Contains(out, `"workflow_id": "`+perfID+`"`) {
 		t.Fatalf("out = %s, err = %v", out, err)
 	}
@@ -35,7 +35,7 @@ func TestPerfStart(t *testing.T) {
 	if !ok || f.started[0] != perfID || f.lastStartOpts.TaskQueue != "author-runner" || !f.lastStartOpts.WorkflowExecutionErrorWhenAlreadyStarted {
 		t.Fatalf("started %v with %+v", f.started, f.lastStartOpts)
 	}
-	if in.Binding != "homelab" || in.Project != "HOME" || in.Heartbeat != 2*time.Hour || in.EvaluatorTemplate != "evaluator" || len(in.AllowedOperators) != 1 ||
+	if in.Binding != "homelab" || in.Project != "HOME" || in.Heartbeat != 2*time.Hour || in.EvaluatorTemplate != "evaluator" || in.ReplayEvaluatorTemplate != "replay" || len(in.AllowedOperators) != 1 ||
 		in.FactoryWorkflowID != workflows.FactoryOrchestratorWorkflowID("homelab") {
 		t.Fatalf("input = %+v", in)
 	}
@@ -93,7 +93,7 @@ func TestPerfStartAfterAClosedRun(t *testing.T) {
 
 func TestPerfUpdate(t *testing.T) {
 	f := &fakeExperimentClient{}
-	args := []string{"update", "--by=jomcgi", "--evaluator-template=e3", "--orchestrator-template=o6", "--heartbeat=30m", "--key=k"}
+	args := []string{"update", "--by=jomcgi", "--evaluator-template=e3", "--replay-evaluator-template=r4", "--orchestrator-template=o6", "--heartbeat=30m", "--key=k"}
 	if _, err := f.perfCommand(t, args...); err == nil {
 		t.Fatal("updated a perf orchestrator that does not run")
 	}
@@ -102,7 +102,7 @@ func TestPerfUpdate(t *testing.T) {
 	if err != nil || !strings.Contains(out, `"accepted": true`) {
 		t.Fatalf("out = %s, err = %v", out, err)
 	}
-	want := workflows.PerfConfigUpdate{Operator: "jomcgi", IdempotencyKey: "k", EvaluatorTemplate: "e3", OrchestratorTemplate: "o6", Heartbeat: 30 * time.Minute}
+	want := workflows.PerfConfigUpdate{Operator: "jomcgi", IdempotencyKey: "k", EvaluatorTemplate: "e3", ReplayEvaluatorTemplate: "r4", OrchestratorTemplate: "o6", Heartbeat: 30 * time.Minute}
 	if f.update.WorkflowID != perfID || f.update.UpdateName != workflows.UpdatePerfConfig || f.update.WaitForStage != client.WorkflowUpdateStageCompleted || f.update.Args[0] != want {
 		t.Fatalf("update = %+v", f.update)
 	}

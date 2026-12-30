@@ -13,8 +13,30 @@ LINUX_AMD64 = [
 
 CORPUS = glob(["corpus/*.json"])
 
-ORACLE_INPUTS = CORPUS + [
+# The pinned pull requests of the live replay, without their answers.
+LIVE_FIXTURES = {
+    "//projects/factory/reviewer/eval:fixtures/%s.json" % name: "live-fixtures/%s.json" % name
+    for name in [
+        "manifest",
+        "7894",
+        "7914",
+        "7970",
+        "8032",
+        "8280",
+        "8307",
+        "8318",
+        "8348",
+        "8400",
+        "8418",
+        "8421",
+        "8508",
+        "8973",
+    ]
+}
+
+ORACLE_INPUTS = CORPUS + LIVE_FIXTURES.keys() + [
     "replay_eval.go",
+    "stage_live.go",
     "//projects/factory/v2/worker/review:oracle_inputs",
 ]
 
@@ -38,16 +60,20 @@ oracle_layer(
     files = {
         "gate": "gate",
         "replay_eval.go": "replay_eval.go",
+        "stage_live.go": "stage_live.go",
         ":oracle_sha256": "oracle.sha256",
         ":review_test_list": "review_test.list",
-    } | {f: f for f in CORPUS},
+    } | {f: f for f in CORPUS} | LIVE_FIXTURES,
     package = "//projects/factory/v2/worker/review",
     target_compatible_with = LINUX_AMD64,
     test_deps = [
         "//projects/factory/v2/worker/payloadguard",
         "@io_temporal_go_sdk//testsuite",
     ],
-    visibility = ["//projects/factory/v2/seeds/evaluator:__pkg__"],
+    visibility = [
+        "//projects/factory/v2/seeds/evaluator:__pkg__",
+        "//projects/factory/v2/seeds/replay-evaluator:__pkg__",
+    ],
 )
 
 # Runs the gates of experiment.yaml on the sources of this commit.

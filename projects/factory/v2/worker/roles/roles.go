@@ -264,6 +264,11 @@ func LoadConfig(path string) (Config, error) {
 	return cfg, nil
 }
 
+// isEvaluatorAtespace reports the atespaces of activities.IsEvaluatorAtespace.
+func isEvaluatorAtespace(sp string) bool {
+	return sp == "factory-r-homelab-evaluator" || sp == "factory-r-homelab-replay-evaluator"
+}
+
 // NormalizeAndValidate fills safe role-derived defaults and checks required fields.
 func (c *Config) NormalizeAndValidate() error {
 	r, err := Parse(string(c.Role))
@@ -400,7 +405,7 @@ func (c *Config) NormalizeAndValidate() error {
 		if sp == "" {
 			return fmt.Errorf("worker config: remoteExecAtespaces[%d] must be non-empty", i)
 		}
-		if sp == NamespaceFactoryIntsec || sp == "factory-r-homelab-evaluator" {
+		if sp == NamespaceFactoryIntsec || isEvaluatorAtespace(sp) {
 			return fmt.Errorf("worker config: remoteExecAtespaces forbids %q", sp)
 		}
 		c.RemoteExecAtespaces[i] = sp
@@ -420,7 +425,7 @@ func (c *Config) NormalizeAndValidate() error {
 	}
 	for i, sp := range c.FactoryObserveAtespaces {
 		sp = strings.TrimSpace(sp)
-		if sp == NamespaceFactoryIntsec || sp == "factory-r-homelab-evaluator" {
+		if sp == NamespaceFactoryIntsec || isEvaluatorAtespace(sp) {
 			return fmt.Errorf("worker config: factoryObserveAtespaces forbids %q", sp)
 		}
 		if !slices.Contains(c.FactoryRunAtespaces, sp) {

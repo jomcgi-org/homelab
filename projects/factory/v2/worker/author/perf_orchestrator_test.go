@@ -99,6 +99,7 @@ func parseContract(raw []byte) (author.PerfContract, error) {
 	return author.PerfContract{
 		IssueKey: c.IssueKey, TargetArea: c.TargetArea, BudgetUnits: uint64(c.Execution.BudgetMicrodollars), Metric: c.BenchmarkGate.Metric,
 		Direction: c.BenchmarkGate.Direction, MinDeltaPct: c.BenchmarkGate.MinDeltaPct, TargetValue: c.BenchmarkGate.TargetValue,
+		BrokerReplay: c.Evaluator.IsBrokerReplay(),
 	}, nil
 }
 
@@ -125,6 +126,11 @@ func (p *perfWorld) fund(units uint64) {
 	}); err != nil {
 		p.t.Fatal(err)
 	}
+}
+
+// replay gives the contract a broker_replay evaluator.
+func (p *perfWorld) replay() {
+	p.lab.Push(map[string]string{experimenttest.ContractPath: strings.NewReplacer(experimenttest.ReplayContract()...).Replace(experimenttest.Contract)})
 }
 
 func (p *perfWorld) input() author.PerfInput {
@@ -303,6 +309,25 @@ func TestPerfGates(t *testing.T) {
 				target.EvaluatorTemplate, target.Rerun = "evaluator", true
 				in.Targets = []author.PerfTarget{target}
 			}, author.PerfMetrics{Ready: 1}, "",
+		},
+		"a replay without its evaluator": {
+			func(p *perfWorld, _ *author.PerfInput) { p.replay() },
+			author.PerfMetrics{Waiting: 1},
+			"no replay evaluator template is configured",
+		},
+		"a replay with its evaluator": {
+			func(p *perfWorld, in *author.PerfInput) {
+				p.replay()
+				in.ReplayEvaluatorTemplate = "replay-evaluator"
+			}, author.PerfMetrics{Ready: 1}, "",
+		},
+		"a stale replay evaluator": {
+			func(p *perfWorld, in *author.PerfInput) {
+				p.replay()
+				target := p.target("evaluator_stale")
+				target.EvaluatorTemplate, in.ReplayEvaluatorTemplate = "replay-evaluator", "replay-evaluator"
+				in.Targets = []author.PerfTarget{target}
+			}, author.PerfMetrics{Waiting: 1}, "evaluator template replay-evaluator does not match the oracle; update --replay-evaluator-template",
 		},
 		"a done issue": {
 			func(p *perfWorld, _ *author.PerfInput) {

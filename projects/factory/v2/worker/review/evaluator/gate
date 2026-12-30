@@ -2,11 +2,11 @@
 # Judges the review package of one tree of the repository, from its root.
 # experiment.yaml runs it as
 #
-#   /opt/factory-eval/gate unit|replay|bench
+#   /opt/factory-eval/gate unit|replay|bench|stage-live
 #
 # Only the review package comes from the tree. The compiler, the archives of the
-# standard library and of the dependencies, replay_eval.go and the corpus come from
-# this directory, which CI built. So a gate needs no network, no module cache and
+# standard library and of the dependencies, replay_eval.go, stage_live.go, the corpus
+# and live-fixtures come from this directory, which CI built. So a gate needs no network, no module cache and
 # no C compiler.
 set -eu
 oracle=$(cd "$(dirname "$0")" && pwd)
@@ -95,11 +95,11 @@ sources() { # <package clause>, or nothing for the files that are not tests
 	done
 }
 
-build_judge() {
+build_judge() { # <name>: replay_eval or stage_live
 	# shellcheck disable=SC2046 # no path has a space
-	compile "$module/$area" "$work/review.a" $(sources "")
-	compile main "$work/replay_eval.a" "$oracle/replay_eval.go"
-	link "$work/replay_eval.a" "$work/replay_eval"
+	[ -f "$work/review.a" ] || compile "$module/$area" "$work/review.a" $(sources "")
+	compile main "$work/$1.a" "$oracle/$1.go"
+	link "$work/$1.a" "$work/$1"
 }
 
 # tests_of <package> <file>...: the entries of the test list of testing.MainStart
@@ -166,10 +166,11 @@ unit)
 	# A candidate that the judge cannot call is wrong. In Gate 2 it would be a fault
 	# of the evaluator.
 	sed -i '/review_with_tests\.a$/d; /review_test\.a$/d' "$work/compile.cfg" "$work/link.cfg"
-	build_judge
+	build_judge replay_eval
+	build_judge stage_live
 	;;
 replay)
-	build_judge
+	build_judge replay_eval
 	"$work/replay_eval" -mode=replay -corpus="$oracle/corpus" >"$work/log" || {
 		cat "$work/log"
 		exit 1
@@ -181,11 +182,17 @@ replay)
 	}
 	;;
 bench)
-	build_judge
+	build_judge replay_eval
 	"$work/replay_eval" -mode=bench -corpus="$oracle/corpus"
 	;;
+stage-live)
+	# It writes the prompts of the live replay and judges nothing. The runner of
+	# //projects/factory/reviewer/eval gives them to a model.
+	build_judge stage_live
+	"$work/stage_live" -fixtures="$oracle/live-fixtures" -out="$PWD/.replay-stage/prompts.json"
+	;;
 *)
-	echo "usage: gate unit|replay|bench" >&2
+	echo "usage: gate unit|replay|bench|stage-live" >&2
 	exit 64
 	;;
 esac

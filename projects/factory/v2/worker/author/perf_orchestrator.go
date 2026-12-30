@@ -60,6 +60,17 @@ type PerfContract struct {
 	Direction   string   `json:"direction"`
 	MinDeltaPct float64  `json:"min_delta_pct"`
 	TargetValue *float64 `json:"target_value,omitempty"`
+	// BrokerReplay says that the contract needs the replay evaluator.
+	BrokerReplay bool `json:"broker_replay,omitempty"`
+}
+
+// evaluator gives the template that the contract uses, and the flag that sets it.
+// The template is empty when the replay evaluator is not provisioned.
+func (c PerfContract) evaluator(in PerfInput) (template, flag string) {
+	if c.BrokerReplay {
+		return in.ReplayEvaluatorTemplate, "--replay-evaluator-template"
+	}
+	return in.EvaluatorTemplate, "--evaluator-template"
 }
 
 // ExperimentStart starts the ExperimentWorkflow of a contract.
@@ -76,6 +87,8 @@ type ExperimentStart struct {
 	BudgetPool        string
 	PerfWorkflowID    string
 	RunKey            string
+
+	ReplayEvaluatorTemplate string
 }
 
 // ExperimentRun is a run of ExperimentWorkflow, as its start recorded it.
@@ -283,7 +296,7 @@ type PerfTarget struct {
 // wait says why the target does not run again now, or "". A plateau or a met
 // target lasts until the target area changes on the base branch. A stale evaluator
 // lasts until the workflow has another evaluator template.
-func (t PerfTarget) wait(tree, sha, evaluatorTemplate string, now time.Time) (why string, saturated bool) {
+func (t PerfTarget) wait(tree, sha, evaluatorTemplate, flag string, now time.Time) (why string, saturated bool) {
 	switch same := t.BaselineSHA == sha || (t.Tree != "" && t.Tree == tree); {
 	case t.Rerun:
 		return "", false
@@ -293,7 +306,7 @@ func (t PerfTarget) wait(tree, sha, evaluatorTemplate string, now time.Time) (wh
 		if t.EvaluatorTemplate != "" && t.EvaluatorTemplate != evaluatorTemplate {
 			return "", false
 		}
-		return fmt.Sprintf("evaluator template %s does not match the oracle; update --evaluator-template or steer to rerun", cmp.Or(t.EvaluatorTemplate, evaluatorTemplate)), false
+		return fmt.Sprintf("evaluator template %s does not match the oracle; update %s or steer to rerun", cmp.Or(t.EvaluatorTemplate, evaluatorTemplate), flag), false
 	case same && (t.Outcome == perfTargetMet || t.Outcome == perfPlateau):
 		return fmt.Sprintf("its last run ended with %s, and %s did not change since then", t.Outcome, t.TargetArea), true
 	case now.Before(t.CooldownUntil):
@@ -317,6 +330,8 @@ type PerfInput struct {
 	FactoryWorkflowID string `json:"factory_workflow_id,omitempty"`
 	// EvaluatorTemplate is the one that the next experiment gets.
 	EvaluatorTemplate string `json:"evaluator_template,omitempty"`
+	// ReplayEvaluatorTemplate is the one for a broker_replay contract.
+	ReplayEvaluatorTemplate string `json:"replay_evaluator_template,omitempty"`
 }
 
 // PerfMetrics are the numbers of a snapshot in the workflow state and in the
@@ -569,16 +584,21 @@ func (a *AuthorApplyActivities) perf(ctx context.Context, in PerfInput) (*perfSn
 // a contract that is short of units needs nothing else. A contract is a standing
 // goal, and its issue is often Done, so the column of the issue is no gate.
 func (a *AuthorApplyActivities) gatePerf(ctx context.Context, c *perfCandidate, in PerfInput, p *perfSnapshot, b *board, runs []PortfolioRun, busy []AreaPeer, experimentOpen bool) error {
+	template, flag := c.evaluator(in)
 	if at := slices.IndexFunc(in.Targets, func(t PerfTarget) bool { return t.ContractPath == c.ContractPath }); at >= 0 {
 		t := in.Targets[at]
 		c.LastOutcome, c.LastDetail, c.Plateaus = t.Outcome, t.Detail, t.Plateaus
 		var saturated bool
-		if c.Wait, saturated = t.wait(c.Tree, p.BaseSHA, in.EvaluatorTemplate, p.TakenAt); saturated {
+		if c.Wait, saturated = t.wait(c.Tree, p.BaseSHA, template, flag, p.TakenAt); saturated {
 			c.Status = perfSaturated
 		}
 		if c.Wait != "" {
 			return nil
 		}
+	}
+	if c.BrokerReplay && template == "" {
+		c.Wait = "no replay evaluator template is configured"
+		return nil
 	}
 	issue, err := b.tracker.FindTrackerIssue(ctx, in.Project, c.IssueKey)
 	if err != nil {
@@ -809,7 +829,7 @@ func (a *AuthorApplyActivities) StartPerfExperiment(ctx context.Context, in Star
 	run, err := a.Experiments.StartExperiment(ctx, ExperimentStart{
 		Binding: in.Binding, Project: in.Project, IssueKey: c.IssueKey, IssueID: c.issueID, Repository: in.Repository, BaseRef: in.BaseRef,
 		ContractPath: c.ContractPath, BaselineSHA: p.BaseSHA, EvaluatorTemplate: in.EvaluatorTemplate, BudgetPool: PerfPool,
-		PerfWorkflowID: in.PerfWorkflowID, RunKey: in.RunKey,
+		PerfWorkflowID: in.PerfWorkflowID, RunKey: in.RunKey, ReplayEvaluatorTemplate: in.ReplayEvaluatorTemplate,
 	})
 	if err != nil || run == nil {
 		return none, err
@@ -817,9 +837,10 @@ func (a *AuthorApplyActivities) StartPerfExperiment(ctx context.Context, in Star
 	if run.BaselineSHA != p.BaseSHA {
 		return a.startedPerf(ctx, in, run) // an attempt that ran at the same time was first
 	}
+	template, _ := c.evaluator(in.PerfInput)
 	return StartPerfExperimentResult{Started: true, Run: PerfRun{
 		IssueKey: c.IssueKey, IssueID: c.issueID, ContractPath: c.ContractPath, TargetArea: c.TargetArea, BaselineSHA: p.BaseSHA, Tree: c.Tree, StartedAt: p.TakenAt,
-		EvaluatorTemplate: in.EvaluatorTemplate,
+		EvaluatorTemplate: template,
 	}}, nil
 }
 
@@ -849,9 +870,10 @@ func (a *AuthorApplyActivities) startedPerf(ctx context.Context, in StartPerfExp
 	if err != nil {
 		return none, err
 	}
+	template, _ := c.evaluator(in.PerfInput)
 	return StartPerfExperimentResult{Started: true, Run: PerfRun{
 		IssueKey: run.IssueKey, IssueID: run.IssueID, ContractPath: run.ContractPath, TargetArea: c.TargetArea, BaselineSHA: sha, Tree: tree, StartedAt: run.StartedAt,
-		EvaluatorTemplate: in.EvaluatorTemplate,
+		EvaluatorTemplate: template,
 	}}, nil
 }
 

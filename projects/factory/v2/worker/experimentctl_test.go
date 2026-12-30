@@ -189,6 +189,10 @@ func TestExperimentStart(t *testing.T) {
 func TestExperimentStartRefuses(t *testing.T) {
 	t.Setenv("FACTORY_V2_TEMPORAL_ADDRESS", "temporal:7233")
 	good := pilotContract(t)
+	replay, err := os.ReadFile("../../../../projects/factory/reviewer/eval/experiment.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, tc := range map[string]struct {
 		client   fakeExperimentClient
 		contract string
@@ -209,6 +213,10 @@ func TestExperimentStartRefuses(t *testing.T) {
 		"a stray argument":  {contract: good, args: startArgs("now"), want: "unexpected argument"},
 		"an unknown action": {args: []string{"pause"}, want: "unknown command"},
 		"no action":         {want: "no command"},
+		"no template for a live replay": {
+			contract: string(replay), args: startArgs("--contract-path=projects/factory/reviewer/eval/experiment.yaml"),
+			want: "a broker_replay contract needs --replay-evaluator-template",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := tc.client

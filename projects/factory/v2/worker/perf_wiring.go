@@ -125,7 +125,7 @@ func (r *liveExperimentRunner) StartExperiment(ctx context.Context, in author.Ex
 	input := workflows.ExperimentInput{
 		Binding: in.Binding, Project: in.Project, IssueKey: in.IssueKey, IssueID: in.IssueID, Repository: in.Repository, BaseRef: in.BaseRef,
 		ContractPath: in.ContractPath, BaselineSHA: in.BaselineSHA, EvaluatorTemplate: in.EvaluatorTemplate,
-		BudgetPool: in.BudgetPool, PerfWorkflowID: in.PerfWorkflowID,
+		BudgetPool: in.BudgetPool, PerfWorkflowID: in.PerfWorkflowID, ReplayEvaluatorTemplate: in.ReplayEvaluatorTemplate,
 	}
 	options := experimentStart(input, in.RunKey)
 	_, err := r.Temporal.ExecuteWorkflow(ctx, options, workflows.ExperimentWorkflow, input)
@@ -263,5 +263,6 @@ func parsePerfContract(raw []byte) (author.PerfContract, error) {
 	return author.PerfContract{
 		IssueKey: c.IssueKey, TargetArea: c.TargetArea, BudgetUnits: uint64(c.Execution.BudgetMicrodollars), Metric: c.BenchmarkGate.Metric,
 		Direction: c.BenchmarkGate.Direction, MinDeltaPct: c.BenchmarkGate.MinDeltaPct, TargetValue: c.BenchmarkGate.TargetValue,
+		BrokerReplay: c.Evaluator.IsBrokerReplay(),
 	}, nil
 }

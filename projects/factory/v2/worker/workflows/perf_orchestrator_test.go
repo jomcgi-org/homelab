@@ -165,7 +165,7 @@ func (p *perfWorld) start(in workflows.PerfOrchestratorInput) error {
 			if err != nil {
 				return author.PerfContract{}, err
 			}
-			return author.PerfContract{IssueKey: c.IssueKey, TargetArea: c.TargetArea, BudgetUnits: uint64(c.Execution.BudgetMicrodollars)}, nil
+			return author.PerfContract{IssueKey: c.IssueKey, TargetArea: c.TargetArea, BudgetUnits: uint64(c.Execution.BudgetMicrodollars), BrokerReplay: c.Evaluator.IsBrokerReplay()}, nil
 		},
 		Tracker: &author.ItsaplanClient{BaseURL: p.tracker.URL, APIKey: "key"},
 	})
@@ -609,6 +609,28 @@ func TestPerfWaitsForAnotherEvaluator(t *testing.T) {
 		p.at(82*time.Hour+10*time.Minute, func() {
 			if s := p.status(); len(p.runs) != 2 || s.Active == nil || s.Active.EvaluatorTemplate != p.evaluator || s.EvaluatorTemplate != p.evaluator {
 				p.broken("after the update: runs = %+v, status = %+v", p.runs, s)
+			}
+		})
+	})
+}
+
+// A broker_replay contract waits until an update names its evaluator template.
+func TestPerfWaitsForAReplayEvaluator(t *testing.T) {
+	p := newPerfWorld(t)
+	p.lab.Push(map[string]string{experimenttest.ContractPath: strings.NewReplacer(experimenttest.ReplayContract()...).Replace(experimenttest.Contract)})
+	p.brain = func(int, string) string { return startPerf }
+	p.play(t, 10*time.Hour, func() {
+		p.at(4*time.Hour, func() {
+			if s := p.status(); len(p.runs) != 0 || s.Metrics.Waiting != 1 || s.ReplayEvaluatorTemplate != "" {
+				p.broken("runs = %+v, status = %+v", p.runs, s)
+			}
+			p.configure(workflows.PerfConfigUpdate{IdempotencyKey: "replay", ReplayEvaluatorTemplate: "replay-evaluator-v2-r1"})
+		})
+		p.at(5*time.Hour, func() {
+			s := p.status()
+			if len(p.runs) != 1 || p.runs[0].ReplayEvaluatorTemplate != "replay-evaluator-v2-r1" || p.runs[0].EvaluatorTemplate != "evaluator-v2-r3" ||
+				s.ReplayEvaluatorTemplate != "replay-evaluator-v2-r1" || s.Active == nil || s.Active.EvaluatorTemplate != "replay-evaluator-v2-r1" {
+				p.broken("runs = %+v, status = %+v", p.runs, s)
 			}
 		})
 	})

@@ -50,6 +50,8 @@ const (
 	isolatedReady      = "ready"
 	// candidateID is the user of the command when turn-agent runs as root.
 	candidateID = 65533
+	// sandboxNamespaces has no CLONE_NEWNET, which only a command of the candidate gets.
+	sandboxNamespaces = syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS | syscall.CLONE_NEWPID | syscall.CLONE_NEWIPC | syscall.CLONE_NEWUTS
 )
 
 // procOptional lets the unit tests run in a container that masks a part of
@@ -74,18 +76,8 @@ func isolatedCommand(cmd *exec.Cmd, dir, root, command string) (started func(), 
 	cmd.Path, cmd.Args = self, []string{self, isolatedSubcommand, dir, root, command}
 	cmd.Dir = "/"
 	cmd.ExtraFiles = []*os.File{w}
-	attr := &syscall.SysProcAttr{
-		Setpgid:     true,
-		Cloneflags:  syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS | syscall.CLONE_NEWPID | syscall.CLONE_NEWNET | syscall.CLONE_NEWIPC | syscall.CLONE_NEWUTS,
-		UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Geteuid(), Size: 1}},
-		GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getegid(), Size: 1}},
-	}
-	if os.Geteuid() == 0 {
-		attr.UidMappings[0].HostID, attr.GidMappings[0].HostID = candidateID, candidateID
-		attr.GidMappingsEnableSetgroups = true // to drop the groups of root
-		attr.Credential = &syscall.Credential{Uid: 0, Gid: 0}
-	}
-	cmd.SysProcAttr = attr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: sandboxNamespaces | syscall.CLONE_NEWNET}
+	sandboxUser(cmd.SysProcAttr)
 	check = func() error {
 		defer r.Close()
 		msg := make([]byte, 1024)
@@ -96,6 +88,26 @@ func isolatedCommand(cmd *exec.Cmd, dir, root, command string) (started func(), 
 		return nil
 	}
 	return func() { w.Close() }, check, nil
+}
+
+// sandboxUser maps the root of the new user namespace to a user without rights
+// outside of it.
+func sandboxUser(attr *syscall.SysProcAttr) {
+	attr.UidMappings = []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Geteuid(), Size: 1}}
+	attr.GidMappings = []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getegid(), Size: 1}}
+	if os.Geteuid() == 0 {
+		attr.UidMappings[0].HostID, attr.GidMappings[0].HostID = candidateID, candidateID
+		attr.GidMappingsEnableSetgroups = true // to drop the groups of root
+		attr.Credential = &syscall.Credential{Uid: 0, Gid: 0}
+	}
+}
+
+// exitCode gives the code of a command as a shell does.
+func exitCode(state *os.ProcessState) int {
+	if ws, ok := state.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return 128 + int(ws.Signal())
+	}
+	return state.ExitCode()
 }
 
 // isolatedMain is PID 1 of the namespaces. It returns the code of the command.
@@ -121,10 +133,7 @@ func isolatedMain(dir, root, command string) int {
 	fmt.Fprint(status, isolatedReady)
 	status.Close()
 	_ = cmd.Wait()
-	if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-		return 128 + int(ws.Signal())
-	}
-	return cmd.ProcessState.ExitCode()
+	return exitCode(cmd.ProcessState)
 }
 
 func enterSandbox(dir, root string) error {
@@ -133,7 +142,7 @@ func enterSandbox(dir, root string) error {
 		run  func() error
 	}{
 		{"loopback", loopbackUp},
-		{"mounts", func() error { return mountSandbox(dir, root) }},
+		{"mounts", func() error { return mountSandbox(dir, root, isolatedSource) }},
 		{"privileges", dropPrivileges},
 	} {
 		if err := step.run(); err != nil {
@@ -209,8 +218,9 @@ func linkUp(index int) error {
 	return errors.New("no answer from netlink")
 }
 
-// mountSandbox builds the new root and makes it the root of this process.
-func mountSandbox(dir, root string) error {
+// mountSandbox builds the new root and makes it the root of this process. It shows
+// dir at source, and no other directory except systemDirs.
+func mountSandbox(dir, root, source string) error {
 	mount := func(source, target, fstype string, flags uintptr, data string) error {
 		if err := syscall.Mount(source, target, fstype, flags, data); err != nil {
 			return fmt.Errorf("mount %s: %w", target, err)
@@ -254,7 +264,7 @@ func mountSandbox(dir, root string) error {
 			}
 		}
 	}
-	if err := bind(dir, at(isolatedSource), 0); err != nil {
+	if err := bind(dir, at(source), 0); err != nil {
 		return err
 	}
 

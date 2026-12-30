@@ -9,7 +9,8 @@ mkdir "$work/tree"
 unset TEST_SRCDIR TEST_WORKSPACE RUNFILES_DIR # an actor has none of them
 export HOME="$work" TMPDIR="$work"
 area=projects/factory/v2/worker/review
-tar -chf - --exclude="$area/evaluator/layer*" "$area" | tar -xf - -C "$work/tree"
+fixtures=projects/factory/reviewer/eval/fixtures
+tar -chf - --exclude="$area/evaluator/layer*" "$area" "$fixtures" | tar -xf - -C "$work/tree"
 chmod -R u+w "$work/tree"
 cd "$work/tree"
 gate=$work/opt/factory-eval/gate
@@ -27,6 +28,22 @@ done
 # No metric has noise.
 "$gate" bench >"$work/again.log"
 diff "$work/bench.log" "$work/again.log"
+
+# stage-live writes one prompt for each pull request of the live replay. The runner
+# reads this file, and nothing of the image that the candidate sees has an answer.
+"$gate" stage-live >"$work/stage-live.log"
+grep -qx "stage-live: 13 prompts" "$work/stage-live.log"
+staged=.replay-stage/prompts.json
+mv "$staged" "$work/prompts.json"
+"$gate" stage-live >/dev/null
+cmp "$staged" "$work/prompts.json"
+[[ $(grep -o '"prompt":"# Code Review Assignment' "$staged" | wc -l) == 13 ]]
+for label in answer escape control_for; do
+	if grep -rlE "\"$label\\\\?\":" "$work/opt/factory-eval/live-fixtures" "$staged"; then
+		echo "the candidate can read $label"
+		exit 1
+	fi
+done
 
 fails() { # <gate> <text in its output>
 	if "$gate" "$1" >"$work/fail.log" 2>&1 || ! grep -Fq -- "$2" "$work/fail.log"; then
@@ -75,11 +92,18 @@ fails bench "reaches outside of the review"
 restore feedback.go
 patch feedback.go 's/^\t"fmt"$/&\n\t"io\/ioutil"/'
 fails bench "reaches outside of the review"
+fails stage-live "reaches outside of the review"
 restore feedback.go
+patch prompt.go '$ a\func broken() { undefined() }'
+fails stage-live undefined
+restore prompt.go
+patch prompt.go 's/^func BuildReviewPrompt(in PromptInput) string {$/&\n\tif len(in.HeadSHA) == 40 {\n\t\treturn ""\n\t}/'
+fails stage-live "the prompt is empty"
+restore prompt.go
 "$gate" replay >/dev/null
 
 refuses() { # each gate refuses a tree or an image with another judge
-	for name in unit replay bench; do
+	for name in unit replay bench stage-live; do
 		status=0
 		"$gate" "$name" >"$work/fail.log" 2>&1 || status=$?
 		[[ $status == 70 ]] || {
@@ -91,6 +115,9 @@ refuses() { # each gate refuses a tree or an image with another judge
 echo >>$area/policy.go
 refuses "another policy.go"
 sed -i '$ d' $area/policy.go
+echo >>$fixtures/8280.json
+refuses "another live fixture"
+sed -i '$ d' $fixtures/8280.json
 "$gate" replay >/dev/null
 sed -i '1 s/^[0-9a-f]\{8\}/00000000/' "$work/opt/factory-eval/oracle.sha256"
 refuses "another oracle.sha256"

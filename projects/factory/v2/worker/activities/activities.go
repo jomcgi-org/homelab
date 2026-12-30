@@ -57,6 +57,19 @@ func DeterministicActorName(turnID string, generation int) string {
 // for factory-artifacts (OPT-1).
 const EvaluatorAtespace = "factory-r-homelab-evaluator"
 
+// ReplayEvaluatorAtespace holds the evaluator actors that replay reviews with a
+// live model (RFC 4 section 7). They get a token only for factory-artifacts and
+// factory-broker.
+const ReplayEvaluatorAtespace = "factory-r-homelab-replay-evaluator"
+
+// IsEvaluatorAtespace reports an atespace whose actors run the code of a
+// candidate. No configuration opens session-mesh, remote-exec, factory-run or
+// factory-observe for it.
+// invariant: HOME-2829-1
+func IsEvaluatorAtespace(atespace string) bool {
+	return atespace == EvaluatorAtespace || atespace == ReplayEvaluatorAtespace
+}
+
 // DefaultFactoryRunAudience is the actor JWT audience that factory-run verifies.
 const DefaultFactoryRunAudience = "factory-run"
 
@@ -261,7 +274,7 @@ func (a *RunnerActivities) sessionMeshEnabledFor(atespace string) bool {
 		return false
 	}
 	sp := strings.TrimSpace(atespace)
-	if sp == "" || sp == EvaluatorAtespace || len(a.SessionMeshAtespaces) == 0 {
+	if sp == "" || IsEvaluatorAtespace(sp) || len(a.SessionMeshAtespaces) == 0 {
 		return false
 	}
 	if sp == "factory-intsec" && !a.AllowIntsecSessionMesh {
@@ -279,7 +292,7 @@ func (a *RunnerActivities) remoteExecEnabledFor(atespace string) bool {
 		return false
 	}
 	sp := strings.TrimSpace(atespace)
-	if sp == "" || sp == "factory-intsec" || sp == EvaluatorAtespace {
+	if sp == "" || sp == "factory-intsec" || IsEvaluatorAtespace(sp) {
 		return false
 	}
 	return slices.Contains(a.RemoteExecAtespaces, sp)
@@ -298,7 +311,7 @@ func clusterHostnames(host string) []string {
 // invariant: HOME-2512-1
 func (a *RunnerActivities) factoryRunEnabledFor(atespace string) bool {
 	sp := strings.TrimSpace(atespace)
-	if strings.TrimSpace(a.FactoryRunActorHost) == "" || sp == "" || sp == EvaluatorAtespace || sp == "factory-intsec" {
+	if strings.TrimSpace(a.FactoryRunActorHost) == "" || sp == "" || IsEvaluatorAtespace(sp) || sp == "factory-intsec" {
 		return false
 	}
 	return slices.Contains(a.FactoryRunAtespaces, sp)
@@ -398,7 +411,7 @@ func (a *RunnerActivities) ReserveGrant(ctx context.Context, in ReserveGrantInpu
 	if poolNamespace == "" {
 		// Pending demand must match the shared pool's HPA namespace.
 		switch poolName {
-		case "orchestrator-v2", "coder-v2-systrap", "reviewer-v2-systrap", "evaluator-v2":
+		case "orchestrator-v2", "coder-v2-systrap", "reviewer-v2-systrap", "evaluator-v2", "replay-evaluator-v2":
 			poolNamespace = "substrate-" + poolName
 		default:
 			poolNamespace = in.Atespace
@@ -630,8 +643,9 @@ func (a *RunnerActivities) CreateActorEgressPolicy(ctx context.Context, in Creat
 	}
 
 	// An evaluator runs the code of a candidate and calls no model, so it gets no
-	// broker token (OPT-1).
-	if brokerHost := strings.TrimSpace(a.BrokerActorHost); brokerHost != "" && in.Atespace != EvaluatorAtespace {
+	// broker token (OPT-1). The replay evaluator calls a model, and its turn-agent
+	// keeps the candidate in a sandbox without a network.
+	if brokerHost := strings.TrimSpace(a.BrokerActorHost); brokerHost != "" && strings.TrimSpace(in.Atespace) != EvaluatorAtespace {
 		rules = append(rules, &ateapi.EgressRule{
 			Http: &ateapi.HttpRule{
 				Hostnames: []string{brokerHost},

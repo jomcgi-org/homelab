@@ -59,6 +59,8 @@ projects/factory/discord/artifacts/house-3/**
 
 # corpus.json and oracle.sha256 have the digest of the exact bytes of each case.
 projects/factory/v2/worker/review/evaluator/corpus/*.json
+# manifest.json has the digest of the exact bytes of each fixture.
+projects/factory/reviewer/eval/fixtures/*.json
 
 # Each line is one request, one route or one principal of the conformance test.
 # Prettier would give each header its own lines.

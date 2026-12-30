@@ -70,11 +70,14 @@ type ExperimentInput struct {
 	// PerfWorkflowID gets the end of the experiment.
 	PerfWorkflowID string `json:"perf_workflow_id,omitempty"`
 
-	EvaluatorTemplate string  `json:"evaluator_template"`
-	StepThresholdPct  float64 `json:"step_threshold_pct,omitempty"` // twice min_delta_pct when zero
-	MinTrialUnits     uint64  `json:"min_trial_units,omitempty"`    // the least budget of one more turn
-	ExplorerUnits     uint64  `json:"explorer_units,omitempty"`     // the first envelope of each explorer
-	MaxTurnSeconds    int     `json:"max_turn_seconds,omitempty"`
+	EvaluatorTemplate string `json:"evaluator_template"`
+	// ReplayEvaluatorTemplate evaluates a contract with a broker_replay evaluator.
+	ReplayEvaluatorTemplate string `json:"replay_evaluator_template,omitempty"`
+
+	StepThresholdPct float64 `json:"step_threshold_pct,omitempty"` // twice min_delta_pct when zero
+	MinTrialUnits    uint64  `json:"min_trial_units,omitempty"`    // the least budget of one more turn
+	ExplorerUnits    uint64  `json:"explorer_units,omitempty"`     // the first envelope of each explorer
+	MaxTurnSeconds   int     `json:"max_turn_seconds,omitempty"`
 
 	ExplorerAtespace string `json:"explorer_atespace,omitempty"`
 	ExplorerTemplate string `json:"explorer_template,omitempty"`
@@ -93,6 +96,7 @@ type ExperimentInput struct {
 	StartedAt       time.Time          `json:"started_at,omitzero"`
 	Limits          *experiment.Limits `json:"limits,omitempty"`
 	Funded          bool               `json:"funded,omitempty"`
+	ReplayFunded    bool               `json:"replay_funded,omitempty"`
 	BaselineMetrics map[string]float64 `json:"baseline_metrics,omitempty"`
 	BestSHA         string             `json:"best_sha,omitempty"`
 	BestMetrics     map[string]float64 `json:"best_metrics,omitempty"`
@@ -336,6 +340,13 @@ func (x *experimentRun) budget(explorer string, units uint64) author.ExperimentB
 	return author.ExperimentBudget{Pool: x.state.BudgetPool, IssueKey: x.state.IssueKey, RunID: x.state.RunID, Explorer: explorer, AmountUnits: units}
 }
 
+// replayBudget is the account of the live model calls of the evaluator.
+func (x *experimentRun) replayBudget(units uint64) author.ExperimentBudget {
+	b := x.budget("", units)
+	b.Replay = true
+	return b
+}
+
 func (x *experimentRun) balance(ctx workflow.Context, explorer string) (author.BudgetBalance, error) {
 	var out author.BudgetBalance
 	err := x.do(ctx, x.apply.GetExperimentBudgetBalance, x.budget(explorer, 0), &out)
@@ -371,13 +382,16 @@ func (x *experimentRun) open() error {
 		if err := x.do(x.ctx, x.acts.OpenExperiment, experiment.OpenExperimentInput{Ref: x.ref(), Repository: s.Repository, BaseRef: s.BaseRef}, &opened); err != nil {
 			return err
 		}
+		if opened.Limits.BrokerReplay && s.ReplayEvaluatorTemplate == "" {
+			return temporal.NewNonRetryableApplicationError("the contract needs a replay evaluator, and no replay_evaluator_template is set", experiment.InvalidContract, nil)
+		}
 		s.BaselineSHA, s.Limits = opened.BaselineSHA, &opened.Limits
 		if s.StepThresholdPct <= 0 {
 			s.StepThresholdPct = 2 * opened.Limits.MinDeltaPct
 		}
 		if s.ExplorerUnits == 0 {
 			// The rest pays for the orchestrator and for the top-ups.
-			s.ExplorerUnits = max(1, opened.Limits.BudgetUnits/uint64(opened.Limits.Explorers+1))
+			s.ExplorerUnits = max(1, (opened.Limits.BudgetUnits-opened.Limits.ReplayBudgetUnits)/uint64(opened.Limits.Explorers+1))
 		}
 	}
 	if !s.Funded {
@@ -386,9 +400,19 @@ func (x *experimentRun) open() error {
 			return err
 		}
 	}
+	if s.Limits.ReplayBudgetUnits > 0 && !s.ReplayFunded {
+		s.ReplayFunded = true
+		if err := x.do(x.ctx, x.apply.AllocateExperimentBudget, x.replayBudget(s.Limits.ReplayBudgetUnits), nil); err != nil {
+			return err
+		}
+	}
 	if s.BaselineMetrics == nil {
 		var baseline experiment.MeasureBaselineResult
-		if err := x.evaluate(x.ctx, x.acts.MeasureBaseline, experiment.MeasureBaselineInput{Ref: x.ref(), EvaluatorTemplate: s.EvaluatorTemplate}, &baseline); err != nil {
+		in := experiment.MeasureBaselineInput{Ref: x.ref(), EvaluatorTemplate: s.EvaluatorTemplate}
+		if s.Limits.BrokerReplay {
+			in.ReplayEvaluatorTemplate, in.BudgetPool = s.ReplayEvaluatorTemplate, s.BudgetPool
+		}
+		if err := x.evaluate(x.ctx, x.acts.MeasureBaseline, in, &baseline); err != nil {
 			return err
 		}
 		s.BaselineMetrics, s.BestSHA, s.BestMetrics = baseline.Metrics, s.BaselineSHA, baseline.Metrics
@@ -680,16 +704,41 @@ func (x *experimentRun) evaluator(ctx workflow.Context) {
 	}
 }
 
+// replayable reports whether the replay account can pay for one more decision:
+// one replay in Gate 1 and one in Gate 2, at the cost of the best commit.
+func (x *experimentRun) replayable(ctx workflow.Context) (bool, error) {
+	limits := x.state.Limits
+	if !limits.BrokerReplay {
+		return true, nil
+	}
+	var account author.BudgetBalance
+	if err := x.do(ctx, x.apply.GetExperimentBudgetBalance, x.replayBudget(0), &account); err != nil {
+		return false, err
+	}
+	cost := 2 * x.state.BestMetrics[limits.MeterMetric] * float64(limits.UniquePRs)
+	return float64(account.AvailableUnits) >= cost, nil
+}
+
 func (x *experimentRun) trial(ctx workflow.Context, c *submission) {
 	s, e := &x.state, c.explorer
+	if ok, err := x.replayable(ctx); err != nil {
+		workflow.GetLogger(ctx).Error("the replay account has no answer", "error", err)
+	} else if !ok {
+		x.halt(ExperimentBudget)
+		return
+	}
 	s.Trials++
 	e.Trials++
 	x.evaluating = s.Trials
 	var out experiment.TrialOutcome
-	err := x.evaluate(ctx, x.acts.RunTrial, experiment.RunTrialInput{
+	in := experiment.RunTrialInput{
 		Ref: x.ref(), ExplorerTurn: c.turn, EvaluatorTemplate: s.EvaluatorTemplate, Trial: s.Trials, Explorer: e.ID,
 		Microdollars: int64(c.spent), BestSHA: s.BestSHA, BestMetrics: s.BestMetrics,
-	}, &out)
+	}
+	if s.Limits.BrokerReplay {
+		in.ReplayEvaluatorTemplate, in.BudgetPool = s.ReplayEvaluatorTemplate, s.BudgetPool
+	}
+	err := x.evaluate(ctx, x.acts.RunTrial, in, &out)
 	x.evaluating = 0
 	if err != nil {
 		if x.halted() {
@@ -924,6 +973,11 @@ func (x *experimentRun) cleanup() {
 	}
 	ctx, cancel := x.cleanContext(x.ctx)
 	defer cancel()
+	if s.ReplayFunded {
+		if err := workflow.ExecuteActivity(ctx, x.apply.ReclaimExperimentBudget, x.replayBudget(0)).Get(ctx, nil); err != nil {
+			workflow.GetLogger(ctx).Error("replay budget reclaim failed", "experiment", s.IssueKey, "error", err)
+		}
+	}
 	if err := workflow.ExecuteActivity(ctx, x.apply.ReclaimExperimentBudget, x.budget("", 0)).Get(ctx, nil); err != nil {
 		workflow.GetLogger(ctx).Error("experiment budget reclaim failed", "experiment", s.IssueKey, "error", err)
 	}

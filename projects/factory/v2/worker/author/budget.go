@@ -131,12 +131,14 @@ type ChildBudgetTransferInput struct {
 
 // ExperimentBudget names an envelope of one run of an experiment (RFC 4). It is
 // the envelope of the experiment in its pool, or with an Explorer the one of that
-// explorer in the experiment. Pool is PerfPool, or empty for the factory pool.
+// explorer in the experiment, or with Replay the one of its reviewer replay.
+// Pool is PerfPool, or empty for the factory pool.
 type ExperimentBudget struct {
 	Pool        string `json:"pool,omitempty"`
 	IssueKey    string `json:"issue_key"`
 	RunID       string `json:"run_id"`
 	Explorer    string `json:"explorer,omitempty"` // such as e1
+	Replay      bool   `json:"replay,omitempty"`   // the model calls of the replay evaluator
 	AmountUnits uint64 `json:"amount_units,omitempty"`
 }
 
@@ -337,6 +339,9 @@ func (a *AuthorApplyActivities) GetWorkItemBudgetBalance(ctx context.Context, in
 // TurnSuffix ends the turn ID of an actor that this envelope pays for.
 func (in ExperimentBudget) TurnSuffix() string {
 	suffix := ExperimentTurnSuffix(in.IssueKey, in.Explorer)
+	if in.Replay {
+		suffix += ".replay"
+	}
 	if in.Pool == PerfPool {
 		return ".perf" + suffix
 	}
@@ -353,6 +358,11 @@ func (a *AuthorApplyActivities) experimentPaths(in ExperimentBudget) (parent, pa
 		return "", "", errors.New("experiment budget requires a HOME key and run ID")
 	case pool != factoryPool && pool != PerfPool:
 		return "", "", refuse(RefusedIntent, "%q does not pay for experiments", CutText(pool, 64))
+	case in.Replay && in.Explorer != "":
+		return "", "", refuse(RefusedIntent, "the replay envelope has no explorer")
+	case in.Replay:
+		parent = pool + "/exp=" + in.IssueKey
+		return parent, parent + "/replay=eval", nil
 	case in.Explorer == "":
 		return pool, pool + "/exp=" + in.IssueKey, nil
 	case !explorerID.MatchString(in.Explorer):
@@ -364,7 +374,18 @@ func (a *AuthorApplyActivities) experimentPaths(in ExperimentBudget) (parent, pa
 
 // requestKey is the same for each attempt of one move.
 func (in ExperimentBudget) requestKey() string {
+	if in.Replay {
+		return in.RunID + "-replay"
+	}
 	return strings.TrimSuffix(in.RunID+"-"+in.Explorer, "-")
+}
+
+// label names the envelope in the reason of a move.
+func (in ExperimentBudget) label() string {
+	if in.Replay {
+		return in.IssueKey + " replay"
+	}
+	return strings.TrimSpace(in.IssueKey + " " + in.Explorer)
 }
 
 // AllocateExperimentBudget opens an envelope from its parent.
@@ -378,7 +399,7 @@ func (a *AuthorApplyActivities) AllocateExperimentBudget(ctx context.Context, in
 	}
 	_, err = a.Meter.Allocate(ctx, &meshv1.AllocateRequest{
 		RequestId: "allocate-exp-" + in.requestKey(), ParentPath: parent, ChildPath: path,
-		AmountUnits: in.AmountUnits, Reason: strings.TrimSpace("Start experiment " + in.IssueKey + " " + in.Explorer),
+		AmountUnits: in.AmountUnits, Reason: "Start experiment " + in.label(),
 	})
 	return budgetError(err)
 }
@@ -389,7 +410,7 @@ func (a *AuthorApplyActivities) ReclaimExperimentBudget(ctx context.Context, in 
 	if err != nil {
 		return err
 	}
-	return a.reclaim(ctx, "reclaim-exp-"+in.requestKey(), path, parent, strings.TrimSpace("Finish experiment "+in.IssueKey+" "+in.Explorer))
+	return a.reclaim(ctx, "reclaim-exp-"+in.requestKey(), path, parent, "Finish experiment "+in.label())
 }
 
 // TransferExplorerBudget tops up an explorer from its own experiment, to at most

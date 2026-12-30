@@ -186,6 +186,39 @@ func TestLiveEvaluatorRunner(t *testing.T) {
 	}
 }
 
+// A replay turn goes to its own zone, with a grant for one model and a spend cap.
+func TestLiveEvaluatorRunnerRoutesAReplay(t *testing.T) {
+	grants := newFakeGrantStore()
+	turn := experiment.EvaluatorTurn{
+		TurnID: "t7-gate2-1.exp.HOME-7.replay", ActorTemplate: "tpl", BaseSHA: "base", Command: []string{"turn-agent", "evaluate", "{}"}, MaxTurnSeconds: 600,
+		BrokerReplay: true, Model: "claude-sonnet-5-6", MaxSpendMicros: 8_000_000,
+		Stage: func(context.Context) ([]activities.InputRef, error) { return nil, nil },
+	}
+	f := &evaluatorTemporal{run: evaluatorRun{res: workflows.PilotTurnResult{ManifestSHA256: "sum"}}}
+	if _, err := (&liveEvaluatorRunner{Temporal: f, Grants: grants}).RunEvaluatorTurn(t.Context(), turn); err != nil || len(f.started) != 1 {
+		t.Fatalf("err = %v, started %d", err, len(f.started))
+	}
+	in := f.started[0]
+	if f.opts.ID != "pilot-turn/factory-r-homelab-replay-evaluator/"+turn.TurnID || in.Atespace != "factory-r-homelab-replay-evaluator" ||
+		in.Pool != "replay-evaluator-v2" || in.PoolNamespace != "substrate-replay-evaluator-v2" || in.Role != "evaluator" || len(in.Env) != 0 {
+		t.Fatalf("options = %+v, input = %+v", f.opts, in)
+	}
+	grant := grants.grants[turn.TurnID]
+	if !reflect.DeepEqual(grant.ModelAllowlist, []string{turn.Model}) || grant.BudgetMicros != turn.MaxSpendMicros || grant.MaxConcurrency != experiment.ReplayConcurrency {
+		t.Fatalf("grant = %+v", grant)
+	}
+	for name, edit := range map[string]func(*experiment.EvaluatorTurn){
+		"no model": func(turn *experiment.EvaluatorTurn) { turn.Model = "" },
+		"no cap":   func(turn *experiment.EvaluatorTurn) { turn.MaxSpendMicros = 0 },
+	} {
+		bad, f := turn, &evaluatorTemporal{}
+		edit(&bad)
+		if _, err := (&liveEvaluatorRunner{Temporal: f, Grants: newFakeGrantStore()}).RunEvaluatorTurn(t.Context(), bad); err == nil || len(f.started) != 0 {
+			t.Errorf("%s: err = %v, started %d", name, err, len(f.started))
+		}
+	}
+}
+
 // A cancel of the activity frees the one worker of the evaluator pool. A restart
 // of author-apply does not, because the next attempt reads the same turn.
 func TestLiveEvaluatorRunnerCancelsItsTurn(t *testing.T) {
