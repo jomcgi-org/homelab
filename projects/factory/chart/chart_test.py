@@ -396,6 +396,167 @@ def test_factory_run_isolation_and_security() -> None:
     assert "legacy bosun" in res.stderr
 
 
+_DOCS_FLAVOR = {
+    "description": "Public documentation search",
+    "workers_ai": True,
+    "endpoints": [
+        {
+            "name": "docs",
+            "url": "https://docs.example.com/mcp",
+            "tools_allowlist": ["search_docs"],
+        }
+    ],
+}
+_DOCS_ENDPOINT = {**_DOCS_FLAVOR["endpoints"][0], "tools": [{"name": "search_docs"}]}
+
+
+def _render_flavors(
+    flavors: dict[str, Any], caller_flavors: dict[str, list[str]], *args: str
+) -> subprocess.CompletedProcess[str]:
+    return _render_raw(
+        "-f",
+        str(_DEPLOY),
+        "--set-json",
+        f"factoryRun.flavors={json.dumps(flavors)}",
+        "--set-json",
+        f"factoryRun.callerFlavors={json.dumps(caller_flavors)}",
+        *args,
+    )
+
+
+def _factory_run_callers(docs: list[dict[str, Any]]) -> dict[str, Any]:
+    config = _one(docs, "ConfigMap", "factory-run-catalog", "factory")
+    catalog = yaml.safe_load(config["data"]["catalog.yaml"])
+    assert set(catalog) == {"callers"}
+    return catalog["callers"]
+
+
+def test_factory_run_flavors_attach_endpoints_to_callers() -> None:
+    before = _factory_run_callers(_render())
+    res = _render_flavors(
+        {"docs": _DOCS_FLAVOR},
+        {
+            "discord-homelab": ["docs"],
+            "factory-r-homelab": ["docs"],
+            "factory-unused": [],
+        },
+    )
+    assert res.returncode == 0, res.stderr
+    docs = [d for d in yaml.safe_load_all(res.stdout) if d]
+    callers = _factory_run_callers(docs)
+
+    assert callers.pop("discord-homelab") == {
+        "workers_ai": True,
+        "endpoints": [_DOCS_ENDPOINT],
+    }
+    coder = callers.pop("factory-r-homelab")
+    coder_before = before.pop("factory-r-homelab")
+    assert coder_before["endpoints"]
+    assert coder == {
+        "workers_ai": True,
+        "endpoints": [_DOCS_ENDPOINT, *coder_before["endpoints"]],
+    }
+    # Every other caller stays the same, and an empty list admits nobody.
+    assert callers == before
+
+    pod = _one(docs, "Deployment", "factory-run", "factory")["spec"]["template"]["spec"]
+    env = {e["name"]: e.get("value") for e in pod["containers"][0]["env"]}
+    atespaces = env["ACTOR_JWT_ATESPACES"].split(",")
+    assert "discord-homelab" in atespaces
+    assert "factory-unused" not in atespaces
+
+
+def test_factory_run_unattached_flavor_changes_no_manifest() -> None:
+    res = _render_flavors({"docs": _DOCS_FLAVOR}, {})
+    assert res.returncode == 0, res.stderr
+    assert res.stdout == _render_raw("-f", str(_DEPLOY)).stdout
+
+
+def test_factory_run_flavor_without_endpoints_can_join_a_zero_mcp_caller() -> None:
+    res = _render_flavors({"ai": {"workers_ai": True}}, {"factory-fable": ["ai"]})
+    assert res.returncode == 0, res.stderr
+    callers = _factory_run_callers([d for d in yaml.safe_load_all(res.stdout) if d])
+    assert callers["factory-fable"] == {"workers_ai": True, "endpoints": []}
+
+
+def _endpoint(name: str, tool: str, url: str = "http://mcp.example.svc/mcp") -> Any:
+    return {"name": name, "url": url, "tools_allowlist": [tool]}
+
+
+_REVIEW = "factory-r-homelab-review"
+_REVIEWER_ON = ("--set", "factoryRun.callers.reviewers={homelab}")
+
+
+# Without _REVIEWER_ON the flavour itself admits the reviewer atespace, which
+# deploy/values.yaml leaves out of callers.reviewers.
+@pytest.mark.parametrize("args", [(), _REVIEWER_ON])
+@pytest.mark.parametrize(
+    ("endpoint", "message"),
+    [
+        (_endpoint("memory", "recall"), "must not include memory"),
+        (
+            _endpoint("notes", "recall", "http://hindsight-api.hindsight.svc:8888/mcp"),
+            "must not include memory",
+        ),
+        (_endpoint("ci", "ci_log"), "must not include ci_log"),
+        (_endpoint("factory-db", "x"), "must not include factory-db/SQL"),
+        (_endpoint("db", "factory_sql"), "must not include factory-db/SQL"),
+        (_endpoint("db", "factory_schema"), "must not include factory-db/SQL"),
+    ],
+)
+def test_factory_run_flavor_keeps_reviewer_isolation(
+    endpoint: dict[str, Any], message: str, args: tuple[str, ...]
+) -> None:
+    res = _render_flavors({"f": {"endpoints": [endpoint]}}, {_REVIEW: ["f"]}, *args)
+    assert res.returncode != 0
+    assert message in res.stderr, res.stderr
+
+
+@pytest.mark.parametrize(
+    ("atespace", "endpoint", "message"),
+    [
+        ("factory-discord-agent", _endpoint("docs", "x"), "legacy bosun"),
+        ("discord-unsafe", _endpoint("requests", "x"), "HOME-938"),
+        ("discord-unsafe", _endpoint("discord-memory", "x"), "HOME-938"),
+        (
+            "discord-unsafe",
+            _endpoint("r", "x", "http://bosun-requests.factory-discord.svc/mcp"),
+            "HOME-938",
+        ),
+        (
+            "discord-unsafe",
+            _endpoint("m", "x", "http://hindsight-api.hindsight-discord.svc:8888/mcp"),
+            "HOME-938",
+        ),
+        ("factory-fable", _endpoint("docs", "x"), "must keep endpoints empty"),
+        ("factory-r-homelab", _endpoint("observe", "x"), "duplicate endpoint name"),
+        ("factory-r-homelab", _endpoint("docs", "metrics"), "duplicate tool name"),
+        (
+            "discord-homelab",
+            {"name": "docs", "url": "https://docs.example.com/mcp"},
+            "needs a tools_allowlist",
+        ),
+    ],
+)
+def test_factory_run_flavor_guards_fail_the_render(
+    atespace: str, endpoint: dict[str, Any], message: str
+) -> None:
+    res = _render_flavors({"f": {"endpoints": [endpoint]}}, {atespace: ["f"]})
+    assert res.returncode != 0
+    assert message in res.stderr, res.stderr
+
+
+def test_factory_run_rejects_unknown_and_overlapping_flavors() -> None:
+    res = _render_flavors({"docs": _DOCS_FLAVOR}, {"discord-homelab": ["dosc"]})
+    assert res.returncode != 0
+    assert 'unknown flavor "dosc"' in res.stderr
+
+    flavors = {"docs": _DOCS_FLAVOR, "more": {"endpoints": [_endpoint("docs", "x")]}}
+    res = _render_flavors(flavors, {"discord-homelab": ["docs", "more"]})
+    assert res.returncode != 0
+    assert "duplicate endpoint name" in res.stderr
+
+
 def _factory_run_eval(docs: list[dict[str, Any]]) -> dict[str, Any]:
     """Each place where a render turns on POST /eval of factory-run."""
     pod = _one(docs, "Deployment", "factory-run", "factory")["spec"]["template"]["spec"]

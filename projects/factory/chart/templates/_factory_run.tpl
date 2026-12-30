@@ -27,6 +27,8 @@ Enforces all REVIEW.md caller isolation rules:
   or discord-memory (HOME-938).
 - Reviewers never receive memory, ci_log, or (under repositoryReads) factory-db.
 - Zero-internal-MCP callers always have endpoints: [] and workers_ai: true.
+callerFlavors are resolved into plain caller endpoints before these checks, so
+every rule covers flavour endpoints too.
 */}}
 {{- define "factory.factoryRunCatalog" -}}
 {{- $fr := .Values.factoryRun -}}
@@ -104,9 +106,10 @@ Enforces all REVIEW.md caller isolation rules:
 {{- $_ := set $callers $r.namespace (dict "workers_ai" true "endpoints" $endpoints) -}}
 {{- end -}}
 
-{{- if has $r.name ($c.reviewers | default list) -}}
+{{- /* Record every reviewer atespace: callerFlavors can admit one that callers.reviewers omits. */ -}}
 {{- $revNs := include "factory.reviewerNamespace" (dict "root" $ "binding" $r) -}}
 {{- $_ := set $reviewerAtespaces $revNs (dict "repo" $r.name "repoReads" (not (empty $repoReads))) -}}
+{{- if has $r.name ($c.reviewers | default list) -}}
 {{- $endpoints := list -}}
 {{- if and $observed $repoReads -}}
 {{- $revReads := list "metrics" "alerts" "rollout_status" "k8s_get" "logs" -}}
@@ -157,6 +160,49 @@ Enforces all REVIEW.md caller isolation rules:
 {{- $_ := set $callers $ns (deepCopy $override) -}}
 {{- end -}}
 
+{{- /* 5. Named tool flavours: resolved here, flavour endpoints first. */ -}}
+{{- $flavors := $fr.flavors | default dict -}}
+{{- range $ns, $names := ($fr.callerFlavors | default dict) -}}
+{{- if $names -}}
+{{- $caller := index $callers $ns | default dict -}}
+{{- $workersAI := $caller.workers_ai | default false -}}
+{{- $endpoints := list -}}
+{{- range $name := $names -}}
+{{- if not (hasKey $flavors $name) -}}
+{{- fail (printf "factoryRun.callerFlavors.%s names unknown flavor %q" $ns $name) -}}
+{{- end -}}
+{{- $flavor := index $flavors $name | default dict -}}
+{{- $workersAI = or $workersAI ($flavor.workers_ai | default false) -}}
+{{- range $ep := ($flavor.endpoints | default list) -}}
+{{- if empty $ep.tools_allowlist -}}
+{{- fail (printf "factoryRun.flavors.%s endpoint %q needs a tools_allowlist" $name ($ep.name | default "")) -}}
+{{- end -}}
+{{- $resolved := deepCopy $ep -}}
+{{- if empty $ep.tools -}}
+{{- $_ := set $resolved "tools" (include "factory.factoryRunStaticTools" $ep.tools_allowlist | fromJsonArray) -}}
+{{- end -}}
+{{- $endpoints = append $endpoints $resolved -}}
+{{- end -}}
+{{- end -}}
+{{- $endpoints = concat $endpoints ($caller.endpoints | default list) -}}
+{{- $seenNames := dict -}}
+{{- $seenTools := dict -}}
+{{- range $ep := $endpoints -}}
+{{- if hasKey $seenNames $ep.name -}}
+{{- fail (printf "factoryRun caller %s has duplicate endpoint name %q" $ns $ep.name) -}}
+{{- end -}}
+{{- $_ := set $seenNames $ep.name true -}}
+{{- range $tool := ($ep.tools_allowlist | default list | uniq) -}}
+{{- if hasKey $seenTools $tool -}}
+{{- fail (printf "factoryRun caller %s has duplicate tool name %q" $ns $tool) -}}
+{{- end -}}
+{{- $_ := set $seenTools $tool true -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $callers $ns (merge (dict "workers_ai" $workersAI "endpoints" $endpoints) $caller) -}}
+{{- end -}}
+{{- end -}}
+
 {{- /* Enforce REVIEW.md security boundaries on the final catalog. */ -}}
 {{- if hasKey $callers "factory-discord-agent" -}}
 {{- fail "factoryRun must not admit legacy bosun atespace factory-discord-agent (HOME-162 rule 3)" -}}
@@ -164,15 +210,15 @@ Enforces all REVIEW.md caller isolation rules:
 {{- range $glove := ($o.glovesAtespaces | default (list "discord-unsafe")) -}}
 {{- if hasKey $callers $glove -}}
 {{- range $ep := (index $callers $glove).endpoints | default list -}}
-{{- if or (eq $ep.name "requests") (eq $ep.name "discord-memory") (contains "bosun-requests" ($ep.url | default "")) -}}
+{{- if or (eq $ep.name "requests") (eq $ep.name "discord-memory") (contains "bosun-requests" ($ep.url | default "")) (contains "hindsight-api.hindsight-discord." ($ep.url | default "")) -}}
 {{- fail (printf "factoryRun catalog for gloves-off atespace %s must not include %s (HOME-938)" $glove $ep.name) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- range $revNs, $meta := $reviewerAtespaces -}}
-{{- range $ep := (index $callers $revNs).endpoints | default list -}}
-{{- if eq $ep.name "memory" -}}
+{{- range $ep := (index $callers $revNs | default dict).endpoints | default list -}}
+{{- if or (eq $ep.name "memory") (contains "hindsight-api." ($ep.url | default "")) -}}
 {{- fail (printf "factoryRun catalog for reviewer atespace %s must not include memory (HOME-130)" $revNs) -}}
 {{- end -}}
 {{- if has "ci_log" ($ep.tools_allowlist | default list) -}}

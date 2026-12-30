@@ -34,6 +34,36 @@ flowchart TD
 - **Capacity:** `--eval-max-concurrent` (2) bounds the children of `/eval` in one pod. The slot is free after the delete call. The answer does not wait for that call.
 - **Language:** The script runs in QuickJS without `Intl`, so it has no time zone names. Its clock is UTC.
 
+## Tool flavours
+
+A flavour is a named, reusable set of MCP endpoints, each with a fixed tool allowlist. One `run(script)` can chain the tools of every flavour that its caller has. Declare the flavour and bind it to an atespace in the factory chart values:
+
+```yaml
+factoryRun:
+  flavors:
+    docs:
+      description: Public documentation search
+      workers_ai: true
+      endpoints:
+        - name: docs
+          url: https://docs.example.com/mcp # Streamable HTTP
+          tools_allowlist: [search_docs]
+          auth: none
+          tools: # optional descriptors for find_tools
+            - name: search_docs
+              description: Search the public documentation.
+              input_schema: { type: object, properties: { query: { type: string } } }
+  callerFlavors:
+    factory-r-homelab: [docs]
+```
+
+- **Composition:** Flavour endpoints come first, in the listed order. `workers_ai` is on if the caller or one of its flavours sets it. An atespace without a caller entry gets one.
+- **Checks:** The render fails for an unknown flavour, an endpoint without `tools_allowlist`, or a duplicate endpoint or tool name. The caller isolation rules of the chart also apply to flavour endpoints.
+- **Egress for `run`:** The child uses the egress rights of the invoking actor. That actor must have egress to the MCP server, and a flavour does not grant it.
+- **Egress for `find_tools` and `call`:** The `factory-run` pod connects itself. Its network policy admits only the servers that [`factory-run.yaml`](../chart/templates/factory-run.yaml) lists. For another server, `find_tools` uses the static `tools`, and `call` fails until that policy has a rule. If `tools` is absent, the chart sets it to the allowlisted names.
+
+A catalog file can also hold `flavors` at the top level and `flavors: [<name>]` in a caller. `factory-run` resolves them at load time. The chart resolves `callerFlavors` itself and writes only callers.
+
 ## Security boundaries
 
 - Every `/mcp` request requires a verified Substrate actor JWT (`actorjwt.Verifier`, audience `factory-run`, non-empty `ACTOR_JWT_ATESPACES`, rejects `worker-for-actor` tokens).
