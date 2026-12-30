@@ -25,7 +25,8 @@ flowchart LR
   APP -- "keyed upserts" --> ITSA[itsaplan]
   APP -- "requests author App tokens" --> BRK
   APP -- "requests reviewer tokens, sends comments" --> RBRK[factory-review-broker]
-  ATT[factory-ci-attester] -- "CI record after a pass" --> ART
+  APP -- "patch of a coder, before its review" --> ATT[factory-ci-attester]
+  ATT -- "CI record after a pass" --> ART
   ATT -- "fixed pr-checks run, no token" --> CIS["bazel-rbe sandbox<br/>(untrusted, no credential)"]
 ```
 
@@ -42,7 +43,7 @@ Code paths are relative to `projects/factory/`.
 | `author-runner` | Runs work items, scheduled passes and the orphan sweep | `v2/worker/` | Turn status | Pod certificate, tokens for `api.ate-system.svc` and `factory-artifacts` |
 | `reviewer-runner` | Runs `PRReviewWorkflow` | `v2/worker/` | Turn status | The same as `author-runner` |
 | `intsec-runner` | Runs the INTSEC passes | `v2/worker/` | Turn status | Pod certificate, tokens for `api.ate-system.svc` and `factory-artifacts-intsec` |
-| `author-apply` | Checks and pushes patches, opens and queues PRs, writes the tracker | `v2/worker/` | Committed bundles, issue and PR text | Pod certificate, tokens for `factory-artifacts`, `factory-broker` and `bosun-notify` (no code uses the last one), tracker key of `factory-coordinator` |
+| `author-apply` | Checks and pushes patches, opens and queues PRs, writes the tracker | `v2/worker/` | Committed bundles, issue and PR text | Pod certificate, tokens for `factory-artifacts`, `factory-broker`, `factory-ci-attester` and `bosun-notify` (no code uses the last one), tracker key of `factory-coordinator` |
 | `review-apply` | Checks review bundles and publishes `factory review`. Its `model-verifier` sidecar re-runs the TLA+ models that a report names | `v2/worker/` | Committed bundles, PR text and comments | Pod certificate, tokens for `factory-artifacts`, `factory-broker` and `factory-review-broker`, read-only tracker key of `factory-reviewer` (unused until the goal check) |
 | `intsec-apply` | Writes INTSEC results to the tracker | `v2/worker/` | Committed bundles of `factory-intsec` | Pod certificate, token for `factory-artifacts-intsec`, tracker keys of `homelab-intsec` and `homelab-intsec-fix` |
 | `turn-agent` | Runs one turn in an actor: reads inputs, runs the CLI, commits the result | `v2/turn-agent/`, `v2/seeds/` | Repository content, tool output, model output | None (`FACT-1`, `FACT-2`) |
@@ -320,7 +321,7 @@ stateDiagram-v2
 - **Fresh at each publish:** the rules and the invariants on the base branch, required checks, human gates, approval of the exact head (`FACT-11`), merge-group checks and the model runs that the review names. When the PR, its rules or its invariants changed after the review read them, there is no check, and the run reads the PR again.
 - **Hold:** the merge queue does not wait for a turn. So a check that passes fails before the next turn, or during it, when the PR needs a person.
 - **Failures:** after an outage the same round starts again in 1 to 10 minutes, or at the next signal. After 3 turns in a row without a complete report, the check says "No review report", and the next turn comes after a longer wait.
-- **Reuse:** `candidate_review_v1` stores the findings of a review. It reuses findings only, and never a verdict or an approval. One prompt builder serves both reviews, and it leaves out the PR number, the URL and the pull ref. The review after the push uses the findings of the review before it when both have the same `basis_hash`. A review before the push does not know the open findings of the last head, so it fits only when there are none. A trusted comment on the PR, or a change of its rules on `main`, starts a new review.
+- **Reuse:** `candidate_review_v1` stores the findings of a review. It reuses findings only, and never a verdict or an approval. One prompt builder serves both reviews, and it leaves out the PR number, the URL and the pull ref. The review after the push uses the findings of the review before it when both have the same `basis_hash`. In a later round, `author-apply` reads the trusted comments and the open findings of the last head from the PR. It uses the code and the lists of `review-apply`, so the hash fits in each round. A trusted comment after that read, or a change of the rules on `main`, starts a new review.
 - **Rules (`FACT-9`):** the root `AGENTS.md` and `REVIEW.md`, and the `REVIEW.md` of each directory above a changed path, also above the old path of a rename. An `Includes:` line adds more files, 10 for each file and five levels deep. All are from the base branch. A failed read stops the review, and so does a changed path with `..` or a control character.
 - **Files of the reviewer:** `/workspace` has the changed files, and `.factory-review/pr.patch` has the diff. With `v2.review.fullCheckout`, `/workspace` is a checkout of the whole repository at the head. Then `review-apply` fetches the commits from `github.com` and stages them as `base.bundle` (the merge base) and `patch.bundle`. When the PR contains a merge, or its merge base is too far away, `base.bundle` is the head itself, and there is no `patch.bundle`. A PR that has its own `.factory-review` gets no `pr.patch`.
 - **Rollout of the checkout:** The chart sets `v2.review.fullCheckout` to `false` by default. `deploy/values.yaml` enables it with `reviewer-v2-systrap-claude-r4`, which pins the isolated `seeds/claude` image. The review before the push always has the checkout.
@@ -344,6 +345,7 @@ This record says that the trusted CI runner passed the full `pr-checks` profile 
 ```mermaid
 flowchart LR
   session["ci attest, node session"] -->|commit and bundle| attester["factory-ci-attester"]
+  coder["author-apply, patch of a coder"] -->|commit and bundle| attester
   attester -->|fixed command| sandbox["New bazel-rbe sandbox"]
   sandbox -->|exit code| attester
   attester -->|POST after exit code 0| store["factory-artifacts"]
@@ -356,7 +358,8 @@ flowchart LR
 - **Writer (`REV-1`):** only a ServiceAccount in `v2.artifacts.ciAttesterSubjects`. The live list has `factory-ci-attester` only. An actor token always gets HTTP 403 on this route, for reads too. `factory-artifacts-intsec` does not have these routes, and its database role cannot read the table.
 - **Attester:** `POST /internal/v1/attest` takes the names of a commit and a Git bundle, and never a command. The attester keeps its own copy of `main`. It checks that the bundle gives exactly this head and tree on this merge base, and runs none of the candidate's code itself. It reads the command from `pr-checks.yml` of the merge base. A commit that changes a file of the profile gets HTTP 422, so it always runs the full checks on GitHub.
 - **Sandbox of an attested run:** a new session of the release `attest-bazel-remote` for each run, which only the attester can reach. It holds no token of the attester. The candidate's own tests run there, as they do in a PR runner, so a record is as true as a check of the PR. The merge group runs each check again.
-- **Callers:** a ServiceAccount in `v2.ciAttester.callerRoles` with a token for `factory-ci-attester`, or [`ci attest`](../../docs/agents/reference.md#commands) from the node session. Its loopback listener has no token check, because the RBAC of the port forward is the authentication. An actor token gets HTTP 403. `author-apply` is allowed and does not call it yet.
+- **Callers:** a ServiceAccount in `v2.ciAttester.callerRoles` with a token for `factory-ci-attester`, or [`ci attest`](../../docs/agents/reference.md#commands) from the node session. Its loopback listener has no token check, because the RBAC of the port forward is the authentication. An actor token gets HTTP 403. The live list has `author-apply` only.
+- **One run:** the attester runs one commit at a time, and another caller gets HTTP 429. An upload that takes longer than two minutes gets HTTP 408, so a stalled caller does not keep the place.
 - **Reader for `pr-checks`:** `GET /v1/ci-attestations` takes actor tokens of `v2.artifacts.ciReaderAtespaces` (`bazel-rbe`), for reads only. The runner sends a placeholder, and the egress gateway puts the actor JWT in its place.
 - **Profile digest:** the hash of the files in [`ci_profile_files.txt`](../../bazel/tools/ci/ci_profile_files.txt). `pr-checks` reads them from the PR head, and `PrepareReview` from the merge base.
 - **No verdict (`REV-2`):** a record never makes `factory review` green, because `VerifyAndPublishReview` reads the required checks from GitHub. A failed lookup is a miss, and the turn then waits.
@@ -369,7 +372,10 @@ stateDiagram-v2
   [*] --> Blocked: open blocker
   [*] --> Author: no blocker
   Blocked --> Author: checked every 60 seconds
-  Author --> PrePush: committed patch
+  Author --> CI: committed patch
+  CI --> Author: failed, 3 rounds at most
+  CI --> PrePush: passed, or no result
+  CI --> Publish: failed, no round left
   PrePush --> Author: blocking finding, 3 rounds at most
   PrePush --> Publish: passed, no answer, or no round left
   Publish --> Delivery: open PR
@@ -383,10 +389,21 @@ stateDiagram-v2
 - **Start:** `itsaplan-reconcile` starts at most one item in each pass, highest priority first, and at most two run at the same time. An item is a Todo issue that has a coding agent as delegate, no human assignee and no open blocker. The labels `human`, `needs-human`, `hold`, `security` and `deferred` hold an item back.
 - **Failed runs:** The pass counts failed, timed out, canceled and terminated runs for the exact workflow ID in Temporal's seven days of history. At three, it posts one keyed comment on the Todo issue, assigns it to Joe and clears the delegate. The issue stays with Joe after the history expires.
 - **Author turn:** 30 minutes at most. The prompt includes the issue title and description. It quotes up to ten nonempty comments from the issue feed as untrusted data, newest first, with an 8 KiB limit. The coder commits its work in `/workspace`, because `patch.bundle` holds only commits. If the run has no patch yet, a turn that runs out of time, makes no commit or has a failed manifest leaves a receipt on the issue and ends the run.
+- **CI before the push (`v2.author.prePushCIEnabled`):** `author-apply` sends each verified patch to [`factory-ci-attester`](#candidate_ci_v1). The next step depends on the answer:
+
+  | Answer | Next step |
+  | --- | --- |
+  | Pass | The review starts, and `pr-checks` accepts the record after the push |
+  | Failed checks | The coder gets the lines that name a failure and the end of the test logs, 6 KiB at most. No review starts |
+  | Refused commit, for example a change of the profile | The review starts, and `pr-checks` on GitHub runs all the checks |
+  | Another commit in a run | The request starts again after one minute |
+  | Outage | Four tries in about two minutes, and then the review starts |
+
+  After 75 minutes without an answer the review starts. The result is no gate, so the run also pushes a patch that failed in the last round.
 - **Review before the push:** the reviewer reads the committed candidate, and its blocking findings go back into the author's session. The review after the push is the gate. So the run pushes the patch that it has when this review fails or gives no report, and when the coder does not fix a finding.
 - **Publication:** `author-apply` verifies `patch.bundle` in an empty bare repository without hooks and checks its ancestry, commit and tree. It then pushes through `factory-push-guard` with its pod certificate and a GitHub App token. No other identity may push there. A push to an open PR names the head that the run read last, so it cannot remove a later commit.
 - **Delivery (`HOME-1513-1`):** the run reads the PR at each `work-item-delivery-event`, and otherwise every 5 minutes. It reads the PR every 30 seconds while a required check runs or GitHub has no merge state yet. The receiver sends the signal for each event of the PR, and `PRReviewWorkflow` sends it for each verdict that it publishes. The first fact that fits decides the next step ([table](v2/worker/specs/work_item_delivery/README.md#what-is-modelled)). A green head enters the merge queue without a separate approval. A draft, a human gate, a missing review report or a request for changes on an older head holds it. After a fault of the queue it goes back, twice at most for one head.
-- **Later rounds:** a conflict, a failed required check, a request for changes or a removal by hand starts another round, two at most in a run. A round includes the review before the push, so it has up to three author turns. A `factory review` that waits for a person or for `pr-checks` starts none. After a conflict or a failed check of the merge group, the coder makes the change again on the current `main`. The prompt quotes the reviewer App or the person who asked, 8 KiB at most. It has the name of another failed check, but no name for a check of the merge group.
+- **Later rounds:** a conflict, a failed required check, a request for changes or a removal by hand starts another round, two at most in a run. A round includes the CI and the review before the push, so it has up to three author turns. A `factory review` that waits for a person or for `pr-checks` starts none. After a conflict or a failed check of the merge group, the coder makes the change again on the current `main`. The prompt quotes the reviewer App or the person who asked, 8 KiB at most. It has the name of another failed check, but no name for a check of the merge group.
 - **Handover to a person:** the run files a human gate and ends when the PR needs a third round or when a later round leaves no usable patch. A third removal of a green head from the queue and a refusal by the push guard have the same effect. The run also hands over before its push would replace the commit of a person.
 - **Outages:** the run tries each step after a turn again for up to 24 hours. A conflict (HTTP 409) ends it at once, and the receipt of a turn without a patch gets only three attempts. If a turn of a later round fails, the run reads the PR again after 5 minutes.
 - **Operator updates:** `work-item-steer` and `work-item-decide` check the operator, the head SHA, the revision and an idempotency key before they write history.
@@ -503,7 +520,6 @@ Delete a row when its work is live.
 | Deferred starts | Nothing starts an issue with the label `deferred` on its start date | HOME-2518 |
 | Factory and perf orchestrator | No client lists the areas of mesh peers, so only the open runs show busy areas | HOME-2797 |
 | Resident orchestrators | The code keeps an orchestrator parked between turns and `orchestrator-v2-r5` runs the seed with request markers, but no live park, suspend and wake cycle was verified yet | HOME-2784 |
-| Trusted CI records | `author-apply` does not ask `factory-ci-attester` for a record yet, so only a node session makes one | [RFC 5](../../docs/rfc-005-fast-event-driven-pr-review.md) section 8, Slice 4 |
 | Perf orchestrator | Nothing started it yet. `broker-meter` must have the perf pool first | HOME-2822 |
 | Experiment evaluator | Explorer seeds have no Rust compiler, so an explorer cannot build or measure its patch | [RFC 4](../../docs/rfc-004-verification-guided-optimization.md) section 7, Slice 4c |
 | Agent passes | Ten passes have no effect, so no daily summary or drift finding reaches the tracker or Discord | HOME-2509 |

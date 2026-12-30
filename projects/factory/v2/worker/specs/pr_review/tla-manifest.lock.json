@@ -44,8 +44,8 @@
       "kind": "action",
       "file": "projects/factory/v2/worker/review/activities.go",
       "symbol": "ReviewApplyActivities.PrepareReview",
-      "body": "sha256:e9360685e69e0898a7fdc5a29d8c9522bc5a13d4c6293ecbfd5d8ea39d49385f",
-      "callee_slice": "sha256:c1824ed824104801d3806e2f7d14111cbaf77f56cf6e646e0a8d745404a6fe03",
+      "body": "sha256:77452bb4ec87cf91ac378697052c1a33abd5520e52000fc9dc8e8aaef133a566",
+      "callee_slice": "sha256:a5be1cc5ef00534cd4ad00563861c9f8604ba7460b528e813d2a2912881e9183",
       "callees": {
         "ComputeDigest": "sha256:e3899ba3df390500aef8f3b8c595299d1ca4735ba49e17a96418eb017dd13017",
         "EvaluateHumanGates": "sha256:71160a732d8cca48868c4bf8d6ebb77e738383cee9bd68f8ccc5a57ec6cd3116",
@@ -69,11 +69,10 @@
         "basisPriorFindings": "sha256:d2b25c4c15910a5d28b41fc2c477e3a10a1cb4b68221d7e1733442f104b9fd1e",
         "compactTargetFiles": "sha256:533f2a08c113182f7d22f83724f071d8ee5e89841e979281116b20a1a680bffc",
         "extractChangedPaths": "sha256:9f475ac49c1417837b07db108427d6df0c3c9e77efbb6539ba8c6738c656bf18",
-        "filterTrustedComments": "sha256:6f7d36c24dcdea7668455f6b60fdf2b0e871ee79b11eef98a84c1c512d7b91dd",
         "firstNonEmpty": "sha256:9046c85f900b33541eb38ca4434970cf1e62ca3841dd02e2dca649454c917808",
         "mergeGroups": "sha256:49c38aab8227ae49ebe4b69a579e24e0c4c734be2f64585853979440a883cbd0",
         "payloadFiles": "sha256:c19a6156f8627cb782576748a2e6e4a40faab3fe9061800cb431698123a77334",
-        "readReviewState": "sha256:f45b00e16e3b21c346a4fab5e95baa731cb09c9379cd8c1db99fb3bb073f73a1",
+        "readDiscussion": "sha256:c795ecae3f0baccdb6fd19e0eb951f5d7cae35bb63a992c264ecb9001cc90f96",
         "verifiedAuthor": "sha256:bd83957c17074f2c24cd50a0bf8cf560c87588713897c6778a5042ee3e2c6208"
       }
     },
@@ -109,8 +108,8 @@
       "kind": "action",
       "file": "projects/factory/v2/worker/review/activities.go",
       "symbol": "ReviewApplyActivities.StageReviewInputs",
-      "body": "sha256:ef5843ba63bce9b75bfc1925fa420bd07845b17545764140d3d1c409a2657dda",
-      "callee_slice": "sha256:6556f35ad7c2c73003087c081212a9bdad3735213232e93cdd3bb45e5554ceae",
+      "body": "sha256:81884445b740e512ec0f99755c26a7851ee1a1fedbc8758da57317b205f9328f",
+      "callee_slice": "sha256:55ff9d2f5b48d2330cbbbb31ae520ae87227c56abe024ccc09cd8d8ad0fcac11",
       "callees": {
         "BuildReviewPrompt": "sha256:e9b4e3bcdc31af162bb565704ec2b7ce3f3dc0010e50409f8529eb1f78fc22f9",
         "ComputeDigest": "sha256:e3899ba3df390500aef8f3b8c595299d1ca4735ba49e17a96418eb017dd13017",
@@ -125,9 +124,8 @@
         "basisPriorFindings": "sha256:d2b25c4c15910a5d28b41fc2c477e3a10a1cb4b68221d7e1733442f104b9fd1e",
         "compactTargetFiles": "sha256:533f2a08c113182f7d22f83724f071d8ee5e89841e979281116b20a1a680bffc",
         "containsFold": "sha256:dc4161b8b1a608e69c257e6f0ebe622419aec32fd0f676c2b71660ce78827307",
-        "filterTrustedComments": "sha256:6f7d36c24dcdea7668455f6b60fdf2b0e871ee79b11eef98a84c1c512d7b91dd",
         "firstNonEmpty": "sha256:9046c85f900b33541eb38ca4434970cf1e62ca3841dd02e2dca649454c917808",
-        "readReviewState": "sha256:f45b00e16e3b21c346a4fab5e95baa731cb09c9379cd8c1db99fb3bb073f73a1",
+        "readDiscussion": "sha256:c795ecae3f0baccdb6fd19e0eb951f5d7cae35bb63a992c264ecb9001cc90f96",
         "verifiedAuthor": "sha256:bd83957c17074f2c24cd50a0bf8cf560c87588713897c6778a5042ee3e2c6208"
       }
     },

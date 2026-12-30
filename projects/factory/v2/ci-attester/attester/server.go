@@ -6,6 +6,7 @@ package attester
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,10 @@ import (
 const (
 	maxMetaBytes = 4 << 10
 	pingPeriod   = 15 * time.Second
+
+	// defaultReceiveTimeout is enough for a bundle of the maximum size at 5 Mbit/s
+	// or more. A caller in the cluster needs some seconds.
+	defaultReceiveTimeout = 2 * time.Minute
 )
 
 // Config has the parts of a Server.
@@ -34,6 +39,8 @@ type Config struct {
 	Image  *SeedImage
 	// Timeout limits one run, with its wait for a worker.
 	Timeout time.Duration
+	// ReceiveTimeout limits the upload of one request. Zero is 2 minutes.
+	ReceiveTimeout time.Duration
 	// TTL is the life of a record. factory-artifacts accepts 24 hours at most.
 	TTL            time.Duration
 	MaxBundleBytes int64
@@ -72,9 +79,26 @@ func (s *Server) attest(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), s.Timeout)
 	defer cancel()
 
+	// An upload that stops must not keep the lock. After an error the deadline
+	// stays, because net/http then reads the rest of the body before the answer.
+	conn := http.NewResponseController(w)
+	if err := conn.SetReadDeadline(time.Now().Add(cmp.Or(s.ReceiveTimeout, defaultReceiveTimeout))); err != nil {
+		s.Logger.Error("no read deadline", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "")
+		return
+	}
 	want, bundle, err := s.receive(w, r)
 	if bundle != "" {
 		defer os.Remove(bundle)
+	}
+	if err == nil {
+		// The deadline is only for the upload. During the run net/http reads the
+		// connection to see if the caller is gone, and an error there ends the run.
+		err = conn.SetReadDeadline(time.Time{})
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		writeError(w, http.StatusRequestTimeout, "upload_timeout", "the upload took too long")
+		return
 	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())

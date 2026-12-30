@@ -8,10 +8,14 @@
       "kind": "action",
       "file": "projects/factory/v2/worker/workflows/work_item.go",
       "symbol": "runWorkItemV2",
-      "body": "sha256:411578162025ab88c679f965e9dff357aff9a1ee1802426e4760aabd93946383",
-      "callee_slice": "sha256:c47e72984fa55afd0888bde634292d38da3357fe09fd2c53917778c48ae41ea9",
+      "body": "sha256:856cb86d4e32db6cba58c980f6e97b9a172fc6194e1f36332cc82021af7c840c",
+      "callee_slice": "sha256:c3fe188273de92d08ba2795747930364b44c01c9b7bd5a2301ac8c61fd201922",
       "callees": {
-        "deliverWorkItem": "sha256:64d89b62766278ce5f8552bafd37a2875f58192d6bcb8aaad9ced799288fe5b6"
+        "deliverWorkItem": "sha256:9e568c19a82d980acb7276dde0e03b2664845d514a8c37788807a22311cd490f",
+        "recordOutcome": "sha256:591d34c1b620d9652724a8c2ebbc228ba9d2f8a0bf05118582e5232e7032defe",
+        "startOutcome": "sha256:a769ac0d89df5d2219d0c5027a7e9aaa85fc3731fedccdb1a85ed6fa2ba9a7b5",
+        "tellFeature": "sha256:502ba6270c025f5c8a340aa5846b2c0f7f1a849283f29e3ccf308ed8b8da823a",
+        "tellOrchestrator": "sha256:762aa3c71240d57ca55e4eaa50c985584c8a8d654c9faa088921e1ecc51ae366"
       }
     },
     {
@@ -19,16 +23,17 @@
       "kind": "action",
       "file": "projects/factory/v2/worker/workflows/work_item.go",
       "symbol": "deliverWorkItem",
-      "body": "sha256:64d89b62766278ce5f8552bafd37a2875f58192d6bcb8aaad9ced799288fe5b6",
-      "callee_slice": "sha256:20c8cf29e0435506bed64495fe90db44b35215f9cb73629b1c0e387a6e97f6b0",
+      "body": "sha256:9e568c19a82d980acb7276dde0e03b2664845d514a8c37788807a22311cd490f",
+      "callee_slice": "sha256:4cb3f5358adcbde281d5337d593c2b59785b44cbf0d6f7b6bc28578139336e91",
       "callees": {
         "DrainHandlersAndSignals": "sha256:789c117f204cd97b649ea7f5e230b51ebaa63a6632bdd0b0ef930a1bad3c6c8d",
         "ShouldContinueAsNew": "sha256:1505473f85e44d74601746269fe0ec300e5eb602da399559f1c8a89a1b313916",
         "WorkItemAuthorTurnID": "sha256:d04b22c30dc524bbceb1e9ca9f2ddaddd04fc8add1593fc601e055218d7569f5",
         "WorkItemPrePushTurnID": "sha256:0d093664b708cb61fbca8c3604ed616c3f453357b7bd2549517c586485104f0c",
         "WorkItemWorkflowID": "sha256:08cde3fb03b03831539801e636f3209dadf8811c0a29e1884f93ab90557aebe7",
-        "executeAuthorTurn": "sha256:fdab25f51329d6a530c85cc5fa960856eb8ec3401f4f913c9dcae8c22ac39a76",
-        "executePrePushReviewTurn": "sha256:6ee66d45b8adbafc7e5da182d3f38823188f0dff72f3440eed2f050504588e30",
+        "budgetTurnSuffix": "sha256:0dfa7122f92227afd44644d27e04fc62a1fdc5b31ccfc5be079f36415b6cbd85",
+        "executeAuthorTurn": "sha256:b2a9498c029a74f1283d6d132f42c0e37d402a4eab5b90578ef92947bb9cbfdf",
+        "executePrePushReviewTurn": "sha256:4cca0857a3a779b21fd1824b3c96d381051d349a92be75cd825a4a987782f6b2",
         "firstNonEmpty": "sha256:9046c85f900b33541eb38ca4434970cf1e62ca3841dd02e2dca649454c917808",
         "shortHash": "sha256:1a086f9486e0ddba0f6a453b81347eefbd19468c1e4b42384d85a678ccf5151a"
       }
@@ -123,10 +128,11 @@
       "kind": "assumption",
       "file": "projects/factory/v2/worker/live_wiring.go",
       "symbol": "liveItsaplanReconciler.ReconcileItsaplan",
-      "body": "sha256:f33e4798186ef5c6f8345aed998adc52872f0d6818de029792d9b0aa81206e18",
-      "callee_slice": "sha256:634ac8325a45fa6db145f78a593aa126b2ac1a3016ea0232be2e6333a19466a8",
+      "body": "sha256:47bf3a99dab08e3aa84757822de63a5c949359fd33fffd59547566ca91301563",
+      "callee_slice": "sha256:8d32b51e69a5d67d19cf868d848d405f65186078ddcf3fb218a603e5b81279f5",
       "callees": {
         "hasBlockedLabel": "sha256:d24d42a7dbcbfc5f6420e1ec84fea593e0a079514853dc1b608689dd8d318d6c",
+        "homelabWorkItem": "sha256:c101fc5c85932b72059ee32fac80905153fee482b0096841effe77a9795fcb91",
         "liveItsaplanReconciler.fetchMainSHA": "sha256:106b9a1135e702e55eb030ef835e8985fb6fafb36915c3b1c3cfb21a5ddbf81a",
         "liveItsaplanReconciler.handOverFailedItem": "sha256:ecb5dc57d6b6fb202ed7a800525467d5e4e8a564a170f2a6291c7726d9a95c5a",
         "liveItsaplanReconciler.hasOpenBlocker": "sha256:239649b5a079825e06b36d8109213f4e430edc33b2956e7eb4897a52d2f30291"

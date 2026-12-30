@@ -229,6 +229,24 @@ type InspectAuthorTurnResult struct {
 	ChangedFileCount    int      `json:"changed_file_count,omitempty"`
 }
 
+// RunCandidateCIInput asks for pr-checks of the verified patch of an author turn.
+type RunCandidateCIInput struct {
+	WorkItemKey  string `json:"work_item_key"`
+	AuthorTurnID string `json:"author_turn_id"`
+	Repository   string `json:"repository"`
+	BaseSHA      string `json:"base_sha"`
+	HeadSHA      string `json:"head_sha"`
+	TreeSHA      string `json:"tree_sha"`
+}
+
+// RunCandidateCIResult is the result of pr-checks before the push.
+type RunCandidateCIResult struct {
+	Outcome       string   `json:"outcome"`
+	AttestationID string   `json:"attestation_id,omitempty"` // of a pass
+	Reason        string   `json:"reason,omitempty"`         // of a failure or a skip
+	Notes         []string `json:"notes,omitempty"`          // of a failure, for the author
+}
+
 // StagePrePushReviewInputsInput stages PR-independent prompt.md (omitting PR
 // number, URL, and pull ref) and patch inputs for a pre-push reviewer turn.
 type StagePrePushReviewInputsInput struct {
@@ -245,6 +263,8 @@ type StagePrePushReviewInputsInput struct {
 	InvariantBaseDigest string   `json:"invariant_base_digest"`
 	TargetFiles         []string `json:"target_files,omitempty"`
 	ExistingPRNum       int      `json:"existing_pr_number,omitempty"`
+	Binding             string   `json:"binding,omitempty"`
+	ReviewerModel       string   `json:"reviewer_model,omitempty"`
 }
 
 // StagePrePushReviewInputsResult returns the staged inputs for the reviewer turn.
@@ -252,6 +272,7 @@ type StagePrePushReviewInputsResult struct {
 	StagedInputs    []activities.InputRef `json:"staged_inputs,omitempty"`
 	PromptInputName string                `json:"prompt_input_name,omitempty"`
 	TargetFiles     []string              `json:"target_files,omitempty"`
+	BasisHash       string                `json:"basis_hash,omitempty"`
 }
 
 // EvaluatePrePushReviewInput verifies the pre-push reviewer turn's FACT-10
@@ -270,6 +291,7 @@ type EvaluatePrePushReviewInput struct {
 	InvariantBaseDigest string   `json:"invariant_base_digest"`
 	TargetFiles         []string `json:"target_files,omitempty"`
 	ManifestSHA256      string   `json:"manifest_sha256,omitempty"` // without it no review is stored
+	ExistingPRNum       int      `json:"existing_pr_number,omitempty"`
 }
 
 // EvaluatePrePushReviewResult summarizes pre-push review findings for the hot loop.

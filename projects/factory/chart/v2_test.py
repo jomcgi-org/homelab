@@ -495,6 +495,78 @@ def test_v2_ci_attester_refuses_unsafe_values(override: str, error: str) -> None
         _render("v2.enabled=true", override)
 
 
+def test_v2_author_apply_asks_for_ci_before_the_push() -> None:
+    """RFC 5 slice 4: only author-apply gets the URL, the token and the route."""
+    defaults = yaml.safe_load((_CHART / "values.yaml").read_text())["v2"]
+    assert defaults["author"]["prePushCIEnabled"] is False
+
+    def config(docs: list[dict[str, Any]], role: str) -> dict[str, Any]:
+        return yaml.safe_load(
+            _one(docs, "ConfigMap", f"{role}-config")["data"]["config.yaml"]
+        )
+
+    def users(docs: list[dict[str, Any]]) -> set[tuple[str, str]]:
+        return {
+            (d["kind"], d["metadata"]["name"])
+            for d in docs
+            if "ci-attester" in yaml.safe_dump(d)
+            and "ci-attester" not in d["metadata"]["name"]
+            and "artifacts" not in d["metadata"]["name"]
+        }
+
+    docs = _render("v2.enabled=true")
+    cfg = config(docs, "author-apply")
+    assert cfg["ciAttesterUrl"] == "http://factory-ci-attester.factory.svc:8080"
+    assert cfg["ciAttesterTokenFile"] == "/var/run/ci-attester/token"
+    assert users(docs) == {
+        ("ConfigMap", "author-apply-config"),
+        ("Deployment", "author-apply"),
+        ("CiliumNetworkPolicy", "author-apply"),
+    }
+    # One basis_hash needs the same comments on both sides of the push.
+    reviewer = config(docs, "review-apply")
+    for key in ("trustedCommenters", "humanApprovers"):
+        assert cfg[key] == reviewer[key] == ["jomcgi"]
+
+    pod = _one(docs, "Deployment", "author-apply")["spec"]["template"]["spec"]
+    (volume,) = [v for v in pod["volumes"] if v["name"] == "ci-attester-token"]
+    assert volume["projected"]["sources"] == [
+        {
+            "serviceAccountToken": {
+                "audience": "factory-ci-attester",
+                "expirationSeconds": 3600,
+                "path": "token",
+            }
+        }
+    ]
+    mounts = {m["name"]: m for m in pod["containers"][0]["volumeMounts"]}
+    assert mounts["ci-attester-token"] == {
+        "name": "ci-attester-token",
+        "mountPath": "/var/run/ci-attester",
+        "readOnly": True,
+    }
+    egress = _one(docs, "CiliumNetworkPolicy", "author-apply")["spec"]["egress"]
+    (rule,) = [r for r in egress if "ci-attester" in yaml.safe_dump(r)]
+    assert rule == {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "factory",
+                    "app.kubernetes.io/name": "factory-ci-attester",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+    }
+
+    off = _render("v2.enabled=true", "v2.author.prePushCIEnabled=false")
+    assert users(off) == set()
+    assert "ciAttesterUrl" not in config(off, "author-apply")
+    assert config(off, "author-apply")["trustedCommenters"] == ["jomcgi"]
+    with pytest.raises(Exception, match="requires author-apply"):
+        _render("v2.enabled=true", "v2.ciAttester.callerRoles=null")
+
+
 def test_v2_artifacts_intsec_schema_rejects_otlp_endpoint() -> None:
     res = subprocess.run(
         [

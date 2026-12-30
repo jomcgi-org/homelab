@@ -218,6 +218,9 @@ type Config struct {
 	ItsaplanURL       string `yaml:"itsaplanUrl"`
 	ItsaplanKeyFile   string `yaml:"itsaplanKeyFile"`
 	AuthorBaseRepoDir string `yaml:"authorBaseRepoDir"`
+	// An empty URL turns off pr-checks before the push (RFC 5).
+	CIAttesterURL       string `yaml:"ciAttesterUrl"`
+	CIAttesterTokenFile string `yaml:"ciAttesterTokenFile"`
 
 	// Optional Slice 4 scheduled pass reconciliation configuration.
 	ReconcileSchedules bool     `yaml:"reconcileSchedules"`
@@ -307,6 +310,14 @@ func (c *Config) NormalizeAndValidate() error {
 			if err := validatePushGuardURL(c.PushGuardURL); err != nil {
 				return fmt.Errorf("worker config: %w", err)
 			}
+		}
+	}
+	if strings.TrimSpace(c.CIAttesterURL) != "" {
+		if c.Role != RoleAuthorApply {
+			return fmt.Errorf("worker config: role %s forbids ciAttesterUrl", c.Role)
+		}
+		if strings.TrimSpace(c.CIAttesterTokenFile) == "" {
+			return errors.New("worker config: ciAttesterUrl requires ciAttesterTokenFile")
 		}
 	}
 	if c.Role.IsIntsec() {

@@ -272,6 +272,9 @@ v2:
     humanGateLabels: [human, needs-human, hold]
     trustedCommenters: [jomcgi]
     requiredChecks: [pr-checks]
+  # RFC 5 slice 4: pr-checks for each patch of a coder before its review.
+  author:
+    prePushCIEnabled: true
   schedules:
     reconcile: true
     paused: false

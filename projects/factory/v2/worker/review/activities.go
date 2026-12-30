@@ -407,8 +407,8 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 	}
 
 	// Filter trusted comments in ID order for basis_hash and prompt.
-	trusted := filterTrustedComments(a.Policy, comments)
-	prior := readReviewState(comments).prior(pr.HeadSHA)
+	talk := readDiscussion(a.Policy, comments, pr.HeadSHA)
+	trusted, prior := talk.Trusted, talk.prior
 
 	// Build canonical candidate_review_v1 basis_hash. Each reviewer has its own.
 	basis := func(r reviewer) string {
@@ -632,8 +632,8 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 		return StageReviewInputsResult{}, baseRulesError(err)
 	}
 	rulesDigest := ComputeDigest(rulesMap)
-	trusted := filterTrustedComments(a.Policy, comments)
-	prior := readReviewState(comments).prior(pr.HeadSHA)
+	talk := readDiscussion(a.Policy, comments, pr.HeadSHA)
+	trusted, prior := talk.Trusted, talk.prior
 
 	// Only a PR of a maintainer needs the read of the shared head.
 	author := ""

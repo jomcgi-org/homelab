@@ -136,6 +136,56 @@ func basisPriorFindings(prior []Finding) []BasisPriorFinding {
 	return out
 }
 
+// Discussion is what the comments of a PR give to the review of one head. The
+// review before the push and the one after it read it here, so both have the same
+// prompt and the same basis_hash.
+type Discussion struct {
+	Trusted  []BasisComment // in ID order
+	prior    headReview
+	comments []Comment
+	policy   GatePolicy
+}
+
+func readDiscussion(policy GatePolicy, comments []Comment, headSHA string) Discussion {
+	return Discussion{
+		Trusted: filterTrustedComments(policy, comments), prior: readReviewState(comments).prior(headSHA),
+		comments: comments, policy: policy,
+	}
+}
+
+// CommentLister reads the comments of a PR. GitHubReader is one.
+type CommentLister interface {
+	ListPullRequestComments(ctx context.Context, owner, repo string, prNumber int) ([]Comment, error)
+}
+
+// ReadDiscussion reads the discussion of a PR for a review of headSHA, also when
+// headSHA is not on GitHub yet.
+func ReadDiscussion(ctx context.Context, gh CommentLister, policy GatePolicy, owner, repo string, prNumber int, headSHA string) (Discussion, error) {
+	comments, err := gh.ListPullRequestComments(ctx, owner, repo, prNumber)
+	if err != nil {
+		return Discussion{}, fmt.Errorf("list PR comments: %w", err)
+	}
+	return readDiscussion(policy, comments, headSHA), nil
+}
+
+// PriorFindings are the findings that the last review of an earlier head left open.
+func (d Discussion) PriorFindings() []Finding { return d.prior.Open }
+
+// BasisPriorFindings are the PriorFindings of a BasisInput.
+func (d Discussion) BasisPriorFindings() []BasisPriorFinding { return basisPriorFindings(d.prior.Open) }
+
+// BeforePush applies the rules for a later head to the findings of a review before
+// the push. A finding of the last review stays open until the reviewer accounts
+// for it. A human gate from before is not in the result: only a person clears it,
+// so it must not keep the author from the push. No new finding becomes low here,
+// because GitHub cannot compare a commit that it does not have.
+func (d Discussion) BeforePush(reported []Finding, account []PreviousAccount) []Finding {
+	settled := laterRound{prior: d.prior.Open, account: account, decided: decidedBy(d.policy, d.comments)}.settle(reported)
+	return slices.DeleteFunc(settled, func(f Finding) bool {
+		return IsHumanGateFinding(f) && slices.ContainsFunc(d.prior.Open, func(p Finding) bool { return p.ID == f.ID })
+	})
+}
+
 // changedLines is a DiffScope with the lines that changed.
 type changedLines struct {
 	DiffScope

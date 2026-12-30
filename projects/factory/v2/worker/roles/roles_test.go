@@ -297,6 +297,21 @@ orphanAtespaces:
 		t.Fatal("expected error for github.com pushGuardUrl")
 	}
 
+	// Only author-apply asks for CI before the push, and it needs a token.
+	attested := cfg
+	attested.CIAttesterURL = "http://factory-ci-attester.factory.svc:8080"
+	if err := attested.NormalizeAndValidate(); err == nil {
+		t.Fatal("expected error for ciAttesterUrl without a token file")
+	}
+	attested.CIAttesterTokenFile = "/var/run/ci-attester/token"
+	if err := attested.NormalizeAndValidate(); err != nil {
+		t.Fatalf("ciAttesterUrl of author-apply: %v", err)
+	}
+	attested.Role, attested.TaskQueue = roles.RoleReviewApply, ""
+	if err := attested.NormalizeAndValidate(); err == nil {
+		t.Fatal("expected error for ciAttesterUrl of review-apply")
+	}
+
 	// Reject non-intsec role targeting factory-intsec namespace.
 	cross := cfg
 	cross.Namespace = roles.NamespaceFactoryIntsec

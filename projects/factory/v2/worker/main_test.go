@@ -206,6 +206,23 @@ func TestBuildAuthorApplyActivitiesWiring(t *testing.T) {
 		t.Fatalf("Tokens = %#v, want BrokerTokenSource with /github/connector-token", gh.Tokens)
 	}
 
+	// Without names to trust, a comment of anyone would reach the reviewer.
+	if acts.Comments != nil || acts.CandidateCI != nil {
+		t.Fatalf("Comments = %T and CandidateCI = %T, want none until the config has them", acts.Comments, acts.CandidateCI)
+	}
+	cfg.TrustedCommenters, cfg.HumanApprovers = []string{"writer"}, []string{"approver"}
+	applyOverrides(&cfg, overrideValues{ciAttesterURL: "http://factory-ci-attester.factory.svc:8080", ciAttesterTokenFile: "/var/run/ci-attester/token"})
+	if acts, err = buildAuthorApplyActivities(cfg); err != nil {
+		t.Fatal(err)
+	}
+	policy := buildReviewApplyActivities(cfg).Policy
+	if acts.Comments == nil || !slices.Equal(acts.ReviewPolicy.TrustedCommenters, policy.TrustedCommenters) || !slices.Equal(acts.ReviewPolicy.HumanApprovers, policy.HumanApprovers) {
+		t.Fatalf("Comments = %T with the policy %+v, want the lists of review-apply %+v", acts.Comments, acts.ReviewPolicy, policy)
+	}
+	if ci, ok := acts.CandidateCI.(*author.HTTPCandidateCI); !ok || ci.BaseURL != "http://factory-ci-attester.factory.svc:8080" || ci.TokenFile != "/var/run/ci-attester/token" {
+		t.Fatalf("CandidateCI = %+v", acts.CandidateCI)
+	}
+
 	bad := cfg
 	bad.PushGuardURL = "https://github.com/jomcgi-org/homelab.git"
 	if _, err := buildAuthorApplyActivities(bad); err == nil {

@@ -51,6 +51,11 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- end }}
 {{- $rev := .Values.v2.review }}
 {{- $aut := .Values.v2.author }}
+{{- $attester := .Values.v2.ciAttester }}
+{{- $prePushCI := and $aut.prePushCIEnabled $attester.enabled }}
+{{- if and $prePushCI (not (has "author-apply" $attester.callerRoles)) }}
+{{- fail "v2.author.prePushCIEnabled requires author-apply in v2.ciAttester.callerRoles" }}
+{{- end }}
 {{- $sched := .Values.v2.schedules }}
 {{- $meter := .Values.v2.brokerMeter }}
 {{- $quota := .Values.v2.quota | default dict }}
@@ -159,6 +164,13 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $_ := set $workerCfg "brokerUrl" (printf "http://%s.%s.svc:%d" (include "factory.brokerName" $) $ns (int $.Values.broker.adminPort)) }}
 {{- $_ := set $workerCfg "brokerTokenFile" "/var/run/broker/token" }}
 {{- $_ := set $workerCfg "githubApiBaseUrl" $aut.githubApiBaseUrl }}
+{{- /* As for review-apply: the reviews before and after a push read the same comments. */}}
+{{- $_ := set $workerCfg "humanApprovers" $rev.humanApprovers }}
+{{- $_ := set $workerCfg "trustedCommenters" $rev.trustedCommenters }}
+{{- if $prePushCI }}
+{{- $_ := set $workerCfg "ciAttesterUrl" (printf "http://factory-ci-attester.%s.svc:%d" $ns (int $attester.port)) }}
+{{- $_ := set $workerCfg "ciAttesterTokenFile" "/var/run/ci-attester/token" }}
+{{- end }}
 {{- if hasKey $quota "codexScheduledMaxUsedPercent" }}
 {{- $_ := set $workerCfg "codexScheduledMaxUsedPercent" (int $quota.codexScheduledMaxUsedPercent) }}
 {{- end }}
@@ -359,6 +371,11 @@ spec:
             - name: bosun-notify-token
               mountPath: /var/run/bosun-notify
               readOnly: true
+            {{- if $prePushCI }}
+            - name: ci-attester-token
+              mountPath: /var/run/ci-attester
+              readOnly: true
+            {{- end }}
             - name: author-tmp
               mountPath: /tmp
             {{- end }}
@@ -472,6 +489,15 @@ spec:
                   audience: bosun-notify
                   expirationSeconds: 3600
                   path: token
+        {{- if $prePushCI }}
+        - name: ci-attester-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: factory-ci-attester
+                  expirationSeconds: 3600
+                  path: token
+        {{- end }}
         - name: author-tmp
           emptyDir:
             sizeLimit: 2Gi
@@ -609,6 +635,16 @@ spec:
         - ports:
             - port: "8443"
               protocol: TCP
+    {{- if $prePushCI }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app.kubernetes.io/name: factory-ci-attester
+      toPorts:
+        - ports:
+            - port: {{ $attester.port | quote }}
+              protocol: TCP
+    {{- end }}
     {{- include "factory.outsideEgress" (list "api.github.com" "github.com") | nindent 4 }}
     {{- end }}
     {{- if eq $role "review-apply" }}
