@@ -60,6 +60,10 @@ type SyncStats struct {
 	Errors           int
 }
 
+type turnFeature struct {
+	key, title string
+}
+
 // Syncer polls t3-ate-bridge and imports/reconciles matching sessions in T3 Code.
 type Syncer struct {
 	cfg        Config
@@ -73,6 +77,7 @@ type Syncer struct {
 	enrichedLinks      map[string]struct{}
 	lastSyncedMsgCount map[string]int
 	turnIDs            map[string]string                // of the actors in the last list, by <atespace>/<name>
+	turnFeatures       map[string]turnFeature           // feature of those turns, so an ended turn keeps its folder
 	lastHistory        map[string]protocol.ActorSummary // gone actors whose thread lacks the transcript, by thread
 }
 
@@ -756,19 +761,31 @@ func (s *Syncer) readBridge(ctx context.Context, stats *SyncStats) (*bridgeView,
 	view.actors = slices.Clone(resp.Actors)
 	acp.SortActorsForSessionList(view.actors)
 	turnIDs := make(map[string]string)
+	turnFeatures := make(map[string]turnFeature)
 	for i := range view.actors {
 		a := &view.actors[i]
 		ref := a.Atespace + "/" + a.Name
 		// The list names active turns only, and the actor outlives its turn for a while.
 		if a.TurnID == "" {
-			a.TurnID = s.turnIDs[ref]
+			if prevTurn := s.turnIDs[ref]; prevTurn != "" {
+				a.TurnID = prevTurn
+				if a.FeatureKey == "" {
+					if prevFeat, ok := s.turnFeatures[ref]; ok {
+						a.FeatureKey, a.FeatureTitle = prevFeat.key, prevFeat.title
+					}
+				}
+			}
 		}
 		if a.TurnID != "" {
 			turnIDs[ref] = a.TurnID
+			if a.FeatureKey != "" {
+				turnFeatures[ref] = turnFeature{key: a.FeatureKey, title: a.FeatureTitle}
+			}
 		}
 		view.byRef[ref] = *a
 	}
 	s.turnIDs = turnIDs
+	s.turnFeatures = turnFeatures
 	return view, nil
 }
 

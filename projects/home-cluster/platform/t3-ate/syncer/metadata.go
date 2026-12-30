@@ -485,7 +485,9 @@ func ParseManagedCompactTitle(title, atespace string) (label, state string, isLe
 		if atespace == "" || prevAtespace == atespace {
 			return prevLabel, prevState, true, true
 		}
-		return "", "", false, false
+		// Compact orchestrator titles ("🟢 Orchestrator · HOME-2511 - Foo (bar)")
+		// also contain " · " and trailing parentheses; fall through when the
+		// legacy atespace does not match.
 	}
 
 	trimmed := strings.TrimSpace(title)
