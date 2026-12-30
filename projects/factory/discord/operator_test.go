@@ -717,8 +717,9 @@ func TestOperatorStagesOnlyJoesOwnImages(t *testing.T) {
 	}
 	cmd := artifacts.reserved.Assignment.Command
 	prompt := cmd[len(cmd)-1]
-	if !strings.Contains(prompt, `untrusted data: ["\u0040/etc/hosts"]`) || !strings.Contains(prompt, "could not be attached") ||
-		!strings.Contains(prompt, "missing.jpg") || strings.Contains(prompt, "@") || strings.Contains(prompt, "dog.jpg") || strings.Contains(prompt, "REPLY-PREVIEW") {
+	if strings.Contains(prompt, "The images after this text") || !strings.Contains(prompt, "could not be attached") ||
+		!strings.Contains(prompt, `["\u0040/etc/hosts","missing.jpg"]`) || strings.Contains(prompt, "@") ||
+		strings.Contains(prompt, "dog.jpg") || strings.Contains(prompt, "REPLY-PREVIEW") {
 		t.Errorf("operator prompt = %s", prompt)
 	}
 }

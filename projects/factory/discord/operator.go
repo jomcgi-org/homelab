@@ -267,7 +267,19 @@ func (b *Bridge) operatorTurn(ctx context.Context, m Message) {
 		var missed []string
 		images, missed = b.Images.Fetch(fetchCtx, m.Attachments)
 		cancel()
-		prompt = withImages(prompt, images, missed, false)
+		// DirectATERunner stages images as numbered inputs, but the turn agent
+		// does not forward them to Claude yet. Report them as unavailable in
+		// the prompt so the operator model never assumes it can see them.
+		if _, directATE := b.Operator.(*DirectATERunner); directATE {
+			unavailable := make([]string, 0, len(images)+len(missed))
+			for _, img := range images {
+				unavailable = append(unavailable, img.Filename)
+			}
+			unavailable = append(unavailable, missed...)
+			prompt = withImages(prompt, nil, unavailable, false)
+		} else {
+			prompt = withImages(prompt, images, missed, false)
+		}
 	}
 	start := time.Now()
 	answer, err := b.Operator.Turn(context.WithValue(ctx, turnRecordKey{}, &record), m.ChannelID, m.ID, prompt, images...)
