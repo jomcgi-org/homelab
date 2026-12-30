@@ -92,6 +92,28 @@ native(seen.join("\n"));`)
 	}
 }
 
+// Top-level declarations share the outer block with the preamble, so shadowing
+// print or other builtins must neither break the preamble nor capture the mark.
+// invariant: HOME-928-2
+func TestAScriptThatDeclaresBuiltinsStillWorksAndSeesNoMark(t *testing.T) {
+	f := quickEval(t)
+	out := f.result(t, `const print = console.log, JSON = null, Reflect = null, String = null, TypeError = null, Object = null;
+print(1);
+emit("svg", "<svg/>");`)
+	if out.Output != "1\n" || !reflect.DeepEqual(out.Artifacts, []evalapi.Artifact{{Kind: "svg", Source: "<svg/>"}}) {
+		t.Errorf("const shadow: %+v", out)
+	}
+
+	f2 := quickEval(t)
+	out2 := f2.result(t, `const seen = [];
+function print(s) { seen.push(String(s)); }
+emit("svg", "<svg/>");
+console.log(seen.length);`)
+	if out2.Output != "0\n" || !reflect.DeepEqual(out2.Artifacts, []evalapi.Artifact{{Kind: "svg", Source: "<svg/>"}}) {
+		t.Errorf("hoisted print: %+v", out2)
+	}
+}
+
 func TestEmitKeepsItsLimits(t *testing.T) {
 	kind, source, count, size := emitErrors[0], emitErrors[1], emitErrors[2], emitErrors[3]
 	for script, want := range map[string]string{
