@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -649,6 +650,61 @@ func TestSessionMeshAllowlistGrantAndEgressPolicy(t *testing.T) {
 	}
 	if got := len(ateCtl.egressRules[2]); got != 2 {
 		t.Fatalf("t3-operator egress rules = %d, want 2 without session-mesh", got)
+	}
+}
+
+func TestRemoteExecEgressPolicyAllowlist(t *testing.T) {
+	const host, audience = "factory-bazel-remote-ate-ci-runner.ate-system.svc", "factory-bazel-remote"
+	newRunner := func() *DirectATETurnRunner {
+		return &DirectATETurnRunner{
+			ArtifactsURL:        "http://factory-artifacts.factory.svc:8080",
+			RemoteExecActorHost: host,
+			RemoteExecAudience:  " " + audience + " ",
+			// The last two stay closed also when the list has them.
+			RemoteExecAtespaces: []string{"factory-r-homelab", "factory-r-homelab-review", intsecAtespace, evaluatorAtespace},
+			ClusterDomain:       "example.test",
+		}
+	}
+	for _, tc := range []struct {
+		name, atespace string
+		change         func(*DirectATETurnRunner)
+		wantPort       int32 // 0: no rule
+	}{
+		{"coder", "factory-r-homelab", nil, 8080},
+		{"reviewer", "factory-r-homelab-review", nil, 8080},
+		{"configured port", "factory-r-homelab", func(r *DirectATETurnRunner) { r.RemoteExecPort = 9000 }, 9000},
+		{"planner", "factory-r-homelab-planner", nil, 0},
+		{"operator", "t3-operator", nil, 0},
+		{"intsec", "factory-intsec", nil, 0},
+		{"evaluator", " factory-r-homelab-evaluator ", nil, 0},
+		{"no atespace", " ", func(r *DirectATETurnRunner) { r.RemoteExecAtespaces = []string{""} }, 0},
+		{"no host", "factory-r-homelab", func(r *DirectATETurnRunner) { r.RemoteExecActorHost = " " }, 0},
+		{"no audience", "factory-r-homelab", func(r *DirectATETurnRunner) { r.RemoteExecAudience = " " }, 0},
+		{"no list", "factory-r-homelab", func(r *DirectATETurnRunner) { r.RemoteExecAtespaces = nil }, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := newRunner()
+			if tc.change != nil {
+				tc.change(runner)
+			}
+			rules := runner.buildEgressRules(tc.atespace)
+			if len(rules) < 2 {
+				t.Fatalf("egress rules = %+v, want artifacts and broker first", rules)
+			}
+			var want []protocol.ActorEgressRuleSpec
+			if tc.wantPort != 0 {
+				want = []protocol.ActorEgressRuleSpec{{
+					Hostnames: []string{host + ".example.test", host},
+					Ports:     []int32{tc.wantPort},
+					ReplaceHeaders: []protocol.ActorJWTHeaderSpec{{
+						Header: "Authorization", Prefix: "Bearer ", Audiences: []string{audience}, ExpirationSeconds: 900,
+					}},
+				}}
+			}
+			if got := rules[2:]; len(got) != len(want) || (len(want) > 0 && !reflect.DeepEqual(got, want)) {
+				t.Fatalf("rules after artifacts and broker = %+v, want %+v", got, want)
+			}
+		})
 	}
 }
 

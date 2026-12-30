@@ -95,6 +95,17 @@ spec:
             - {{ printf "--session-mesh-actor-host=%s" .Values.sessionMesh.host | quote }}
             - {{ printf "--session-mesh-atespaces=%s" (join "," (.Values.sessionMesh.allowedAtespaces | default list)) | quote }}
             {{- end }}
+            {{- if .Values.remoteExec.enabled }}
+            {{- range list "factory-intsec" "factory-r-homelab-evaluator" }}
+            {{- if has . ($.Values.remoteExec.allowedAtespaces | default list) }}
+            {{- fail (printf "remoteExec.allowedAtespaces forbids %s" .) }}
+            {{- end }}
+            {{- end }}
+            - {{ printf "--remote-exec-actor-host=%s" .Values.remoteExec.host | quote }}
+            - {{ printf "--remote-exec-port=%d" (int .Values.remoteExec.port) | quote }}
+            - {{ printf "--remote-exec-audience=%s" .Values.remoteExec.audience | quote }}
+            - {{ printf "--remote-exec-atespaces=%s" (join "," (.Values.remoteExec.allowedAtespaces | default list)) | quote }}
+            {{- end }}
             {{- if .Values.unixSocket.enabled }}
             - {{ printf "--unix-socket=%s/%s" .Values.unixSocket.hostDir .Values.unixSocket.filename | quote }}
             - --unix-socket-mode=0660

@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -37,6 +39,7 @@ func TestChartFlagsReachTheOptions(t *testing.T) {
 		"--temporal-address=temporal", "--temporal-namespace=namespace", "--temporal-server-name=temporal-name",
 		"--temporal-tls-cert=cert", "--temporal-tls-key=key", "--temporal-tls-ca=temporal-ca",
 		"--ate-endpoint=ate", "--ate-server-name=ate-name", "--ate-ca-file=ate-ca", "--ate-token-file=ate-token",
+		"--remote-exec-actor-host=remote", "--remote-exec-port=9000", "--remote-exec-audience=audience", "--remote-exec-atespaces=a,b",
 		"--t3-mcp-atespaces=t3-operator,other",
 		"--unix-socket=socket", "--unix-socket-mode=0600", "--api-unix-only=true", "--listen=", "--probe=/readyz",
 	})
@@ -45,6 +48,7 @@ func TestChartFlagsReachTheOptions(t *testing.T) {
 		temporalAddress: "temporal", temporalNamespace: "namespace", temporalServerName: "temporal-name",
 		temporalTLSCert: "cert", temporalTLSKey: "key", temporalTLSCA: "temporal-ca",
 		ateEndpoint: "ate", ateServerName: "ate-name", ateCAFile: "ate-ca", ateTokenFile: "ate-token",
+		remoteExecActorHost: "remote", remoteExecPort: 9000, remoteExecAudience: "audience", remoteExecAtespaces: "a,b",
 		t3MCPAtespaces: "t3-operator,other",
 		unixSocket:     "socket", unixSocketMode: "0600", apiUnixOnly: true, probePath: "/readyz",
 		authMode: "none", authUserHeader: "X-Forwarded-User", authGroupsHeader: "X-Forwarded-Groups",
@@ -65,6 +69,58 @@ func TestT3MCPAtespacesNeverHaveIntsec(t *testing.T) {
 	}
 	if got, err := bridge.ParseT3MCPAtespaces(opts.t3MCPAtespaces); err == nil {
 		t.Errorf("factory-intsec is accepted: %v", got)
+	}
+}
+
+func TestRemoteExecFlagsFailClosed(t *testing.T) {
+	const host, audience, atespaces = "--remote-exec-actor-host=remote.ate-system.svc", "--remote-exec-audience=factory-bazel-remote", "--remote-exec-atespaces= factory-r-homelab ,factory-r-homelab-review,"
+	for name, tc := range map[string]struct {
+		args []string
+		want string // empty: accepted
+	}{
+		"off":               {nil, ""},
+		"complete":          {[]string{host, audience, atespaces}, ""},
+		"highest port":      {[]string{host, audience, atespaces, "--remote-exec-port=65535"}, ""},
+		"intsec":            {[]string{host, audience, "--remote-exec-atespaces=factory-r-homelab, factory-intsec "}, "forbids factory-intsec"},
+		"evaluator":         {[]string{host, audience, "--remote-exec-atespaces=factory-r-homelab-evaluator"}, "forbids factory-r-homelab-evaluator"},
+		"intsec, no host":   {[]string{"--remote-exec-atespaces=factory-intsec"}, "forbids factory-intsec"},
+		"no host":           {[]string{audience, atespaces}, "requires"},
+		"no audience":       {[]string{host, "--remote-exec-audience= ", atespaces}, "requires"},
+		"port 0":            {[]string{host, audience, atespaces, "--remote-exec-port=0"}, "not a port"},
+		"port 65536":        {[]string{host, audience, atespaces, "--remote-exec-port=65536"}, "not a port"},
+		"host, bad port":    {[]string{host, "--remote-exec-port=-1"}, "not a port"},
+		"audience bad port": {[]string{audience, "--remote-exec-port=65536"}, "not a port"},
+	} {
+		// The bridge stops on the missing config file after it accepts the flags.
+		want := tc.want
+		if want == "" {
+			want = "no such file"
+		}
+		args := append([]string{"--config=" + t.TempDir() + "/missing.json", "--artifacts-url=http://127.0.0.1:1"}, tc.args...)
+		if err := run(args, slog.New(slog.DiscardHandler)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error = %v, want %q", name, err, want)
+		}
+	}
+}
+
+func TestRemoteExecFlagsReadTheEnvironment(t *testing.T) {
+	if opts, err := parseFlags(nil); err != nil || opts.remoteExecPort != 8080 || opts.remoteExecAtespaces != "" {
+		t.Errorf("default = %+v, %v; want port 8080 and no atespace", opts, err)
+	}
+	t.Setenv("T3_ATE_REMOTE_EXEC_ACTOR_HOST", "remote")
+	t.Setenv("T3_ATE_REMOTE_EXEC_PORT", "9000")
+	t.Setenv("T3_ATE_REMOTE_EXEC_AUDIENCE", "audience")
+	t.Setenv("T3_ATE_REMOTE_EXEC_ATESPACES", "factory-r-homelab, factory-r-homelab-review")
+	opts, err := parseFlags(nil)
+	if err != nil || opts.remoteExecActorHost != "remote" || opts.remoteExecPort != 9000 || opts.remoteExecAudience != "audience" {
+		t.Errorf("options = %+v, %v", opts, err)
+	}
+	if got, err := opts.checkRemoteExec(); err != nil || !slices.Equal(got, []string{"factory-r-homelab", "factory-r-homelab-review"}) {
+		t.Errorf("atespaces = %q, %v", got, err)
+	}
+	t.Setenv("T3_ATE_REMOTE_EXEC_PORT", "http")
+	if _, err := parseFlags(nil); err == nil {
+		t.Error("a port that is not a number is accepted")
 	}
 }
 

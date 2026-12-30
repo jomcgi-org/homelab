@@ -351,6 +351,12 @@ type DirectATETurnRunner struct {
 	BrokerActorHost      string
 	SessionMeshActorHost string
 	SessionMeshAtespaces []string
+	// RemoteExec* open factory-bazel-remote, the Bazel session server, to the
+	// actors of RemoteExecAtespaces. A zero port means 8080.
+	RemoteExecActorHost string
+	RemoteExecPort      int32
+	RemoteExecAudience  string
+	RemoteExecAtespaces []string
 	// T3MCPAtespaces are the atespaces whose actors can call T3 Code tools.
 	T3MCPAtespaces     []string
 	ClusterDomain      string
@@ -380,6 +386,16 @@ func (r *DirectATETurnRunner) sessionMeshEnabledFor(atespace string) bool {
 		return false
 	}
 	return slices.Contains(r.SessionMeshAtespaces, sp)
+}
+
+// remoteExecEnabledFor reports if the actors of an atespace can call
+// factory-bazel-remote. No configuration opens it for INTSEC or the evaluator.
+func (r *DirectATETurnRunner) remoteExecEnabledFor(atespace string) bool {
+	if strings.TrimSpace(r.RemoteExecActorHost) == "" || strings.TrimSpace(r.RemoteExecAudience) == "" {
+		return false
+	}
+	sp := strings.TrimSpace(atespace)
+	return sp != "" && !remoteExecForbidden(sp) && slices.Contains(r.RemoteExecAtespaces, sp)
 }
 
 func (r *DirectATETurnRunner) logger() *slog.Logger {
@@ -526,6 +542,26 @@ func (r *DirectATETurnRunner) buildEgressRules(atespace string) []protocol.Actor
 				},
 			})
 		}
+	}
+	// The session server verifies this JWT: its sub owns the session, and its
+	// atespace sets the permissions.
+	if r.remoteExecEnabledFor(atespace) {
+		port := r.RemoteExecPort
+		if port <= 0 {
+			port = defaultRemoteExecPort
+		}
+		rules = append(rules, protocol.ActorEgressRuleSpec{
+			Hostnames: expandClusterHosts(r.RemoteExecActorHost, domain),
+			Ports:     []int32{port},
+			ReplaceHeaders: []protocol.ActorJWTHeaderSpec{
+				{
+					Header:            "Authorization",
+					Prefix:            "Bearer ",
+					Audiences:         []string{strings.TrimSpace(r.RemoteExecAudience)},
+					ExpirationSeconds: 900,
+				},
+			},
+		})
 	}
 	return rules
 }

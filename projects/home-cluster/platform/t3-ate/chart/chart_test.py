@@ -426,6 +426,39 @@ def test_session_mesh_flags_opt_in_and_enabled_in_deploy_values() -> None:
     )
 
 
+def test_remote_exec_flags_opt_in_and_enabled_in_deploy_values() -> None:
+    def render(*sets: str, deploy: bool) -> tuple[list[str], dict[str, Any]]:
+        docs = _render(*sets, use_deploy_values=deploy)
+        pod = _one(docs, "Deployment", "t3-ate-bridge")["spec"]["template"]["spec"]
+        args = pod["containers"][0]["args"]
+        policy = _one(docs, "CiliumNetworkPolicy", "t3-ate-bridge")["spec"]
+        return [a for a in args if a.startswith("--remote-exec-")], policy
+
+    assert render(deploy=False)[0] == []
+
+    flags, policy = render(deploy=True)
+    assert flags == [
+        "--remote-exec-actor-host=factory-bazel-remote-ate-ci-runner.ate-system.svc",
+        "--remote-exec-port=8080",
+        "--remote-exec-audience=factory-bazel-remote",
+        "--remote-exec-atespaces=factory-r-homelab,factory-r-homelab-review,"
+        "factory-r-homelab-orchestrator,factory-r-homelab-factory-orchestrator",
+    ]
+    # Only actors call the session server, so the bridge gets no egress to it.
+    assert policy == render("remoteExec.enabled=false", deploy=True)[1]
+
+
+@pytest.mark.parametrize("atespace", ["factory-intsec", "factory-r-homelab-evaluator"])
+def test_remote_exec_forbids_atespace(atespace: str) -> None:
+    with pytest.raises(
+        AssertionError, match=f"remoteExec.allowedAtespaces forbids {atespace}"
+    ):
+        _render(
+            "remoteExec.enabled=true",
+            f"remoteExec.allowedAtespaces={{factory-r-homelab,{atespace}}}",
+        )
+
+
 def test_t3_mcp_atespaces_reach_the_bridge_without_new_egress() -> None:
     def args(*sets: str, deploy: bool = True) -> list[str]:
         docs = _render(*sets, use_deploy_values=deploy)

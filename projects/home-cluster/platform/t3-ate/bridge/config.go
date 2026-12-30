@@ -15,8 +15,13 @@ import (
 const (
 	defaultTemporalNamespace = "factory"
 
-	// intsecAtespace never gets session-mesh or T3 Code tools.
+	// intsecAtespace never gets session-mesh, T3 Code tools or the Bazel session server.
 	intsecAtespace = "factory-intsec"
+
+	// evaluatorAtespace holds no credential (OPT-1), so it never gets the Bazel session server.
+	evaluatorAtespace = "factory-r-homelab-evaluator"
+
+	defaultRemoteExecPort = 8080
 )
 
 // ParseT3MCPAtespaces reads a comma-separated allowlist of atespaces whose
@@ -37,6 +42,27 @@ func ParseT3MCPAtespaces(csv string) ([]string, error) {
 		out = append(out, atespace)
 	}
 	return out, nil
+}
+
+// ParseRemoteExecAtespaces reads a comma-separated allowlist of atespaces whose
+// actors can call factory-bazel-remote. An empty list opens it for no actor.
+func ParseRemoteExecAtespaces(csv string) ([]string, error) {
+	var out []string
+	for _, part := range strings.Split(csv, ",") {
+		atespace := strings.TrimSpace(part)
+		if atespace == "" {
+			continue
+		}
+		if remoteExecForbidden(atespace) {
+			return nil, fmt.Errorf("remote-exec-atespaces forbids %s", atespace)
+		}
+		out = append(out, atespace)
+	}
+	return out, nil
+}
+
+func remoteExecForbidden(atespace string) bool {
+	return atespace == intsecAtespace || atespace == evaluatorAtespace
 }
 
 // Config defines the bridge's config-driven authorized agent registry of
