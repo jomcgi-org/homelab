@@ -24,7 +24,10 @@ _ARTIFACTS_RULE = {
             {
                 "header": "Authorization",
                 "prefix": "Bearer ",
-                "actorJwt": {"audiences": ["factory-artifacts"]},
+                "actorJwt": {
+                    "audiences": ["factory-artifacts"],
+                    "expirationSeconds": 900,
+                },
             }
         ]
     },

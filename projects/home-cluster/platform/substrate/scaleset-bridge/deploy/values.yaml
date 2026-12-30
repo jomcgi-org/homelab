@@ -126,6 +126,7 @@ egress:
             actorJwt:
               audiences:
                 - factory-artifacts
+              expirationSeconds: 900
 
 workerPool:
   # WorkerPool/bazel-rbe and its HPA stay in gvisor-fork/bazel-rbe-pool.yaml
