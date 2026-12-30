@@ -41,6 +41,7 @@ const (
 	FeatureChildBudget = "budget"
 
 	// The kinds of a FeatureEscalation.
+	EscalatePerfPool      = "perf_pool"      // the perf orchestrator needs units, and no feature does
 	EscalateChildCap      = "child_cap"      // more than twice a child's initial envelope
 	EscalateFeatureBudget = "feature_budget" // the feature envelope is empty
 
@@ -1238,7 +1239,7 @@ func (f *featureRun) settle(res FeatureResult, err error) {
 	}
 	f.outcome.ReviewRounds = f.state.Reworks
 	settled := recordOutcome(f.ctx, *f.outcome)
-	tellFactory(f.ctx, f.state.FactoryWorkflowID, SignalFactoryFeatureCompleted, FeatureCompletedSignal{
+	tellOrchestrator(f.ctx, f.state.FactoryWorkflowID, SignalFactoryFeatureCompleted, FeatureCompletedSignal{
 		FeatureKey: f.state.IssueKey, Outcome: f.outcome.Outcome, ReviewRounds: f.state.Reworks, SettledUnits: settled,
 	})
 }

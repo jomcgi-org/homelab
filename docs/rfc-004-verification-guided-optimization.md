@@ -171,7 +171,7 @@ sequenceDiagram
 
 - Explorers join `{kind: "exp", key: "<HOME-N>"}` alongside `{kind: "area", key: "<target_area>"}`.
 - Setting `TURN_AGENT_INBOX_POLL_SEC=5` in the experiment assignment delivers peer `notify` messages through `turn-agent`'s `PostToolUse` hook (`projects/factory/v2/turn-agent/inbox.go`) before the peer's next tool call.
-- The turn IDs of an experiment end with `.exp.<HOME-N>` or `.exp.<HOME-N>.explorer.eK`. `broker-meter` reads the envelope from this end: `exp=<HOME-N>` for the orchestrator, and `exp=<HOME-N>/explorer=eK` for an explorer.
+- The turn IDs of an experiment end with `.exp.<HOME-N>` or `.exp.<HOME-N>.explorer.eK`. `broker-meter` reads the envelope from this end: `exp=<HOME-N>` for the orchestrator, and `exp=<HOME-N>/explorer=eK` for an explorer. With `.perf.exp.` in this place, the envelope is in the perf pool.
 - Peer messages use compact JSON payloads (`kind: "dead_end" | "profile_hint" | "invariant_failure" | "hypothesis_claim"`).
 - `inbox.go` treats peer messages as untrusted data (`messageRules`). A peer can inform another peer to pivot, and can never force a stop or alter its task limits (`VAL-7`, `OPT-5`).
 

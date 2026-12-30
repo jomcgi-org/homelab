@@ -763,11 +763,18 @@ func TestTurnEnvelope(t *testing.T) {
 	const turn = "feature-HOME-HOME-2793-12345678-t1"
 	for id, want := range map[string]struct {
 		feature, item, exp, explorer string
-		denied                       bool
+		perf, denied                 bool
 	}{
 		turn:                                       {},
 		turn + ".exp.HOME-2900":                    {exp: "HOME-2900"},
 		turn + ".exp.HOME-2900.explorer.e2":        {exp: "HOME-2900", explorer: "e2"},
+		turn + ".perf.exp.HOME-2900":               {perf: true, exp: "HOME-2900"},
+		turn + ".perf.exp.HOME-2900.explorer.e2":   {perf: true, exp: "HOME-2900", explorer: "e2"},
+		turn + ".perf.":                            {denied: true},
+		turn + ".perf.exp.":                        {denied: true},
+		turn + ".perf.wi.HOME-1":                   {denied: true},
+		turn + ".perf.perf.exp.HOME-1":             {denied: true},
+		turn + ".exp.HOME-1.perf.exp.HOME-1":       {denied: true},
 		turn + ".exp.":                             {denied: true},
 		turn + ".exp.HOME-0":                       {denied: true},
 		turn + ".exp.HOME-1.explorer.":             {denied: true},
@@ -800,7 +807,7 @@ func TestTurnEnvelope(t *testing.T) {
 		turn + ".feature.HOME-1.wi.HOME-2.trailer": {denied: true},
 	} {
 		got, err := turnEnvelope(id)
-		if got != (envelopeKeys{want.feature, want.item, want.exp, want.explorer}) || (err != nil) != want.denied {
+		if got != (envelopeKeys{want.perf, want.feature, want.item, want.exp, want.explorer}) || (err != nil) != want.denied {
 			t.Errorf("turnEnvelope(%q) = %+v, %v, want %+v", id, got, err, want)
 		}
 	}
@@ -824,6 +831,8 @@ func TestPostgresGrantChargesEnvelope(t *testing.T) {
 		child   = feature + "/wi=HOME-2794"
 		item    = testPool + "/wi=HOME-2795"
 		exp     = testPool + "/exp=HOME-2900"
+		perf    = testPool + "/perf"
+		perfExp = perf + "/exp=HOME-2900"
 	)
 	for turn, tc := range map[string]struct{ parent, path string }{
 		"wi-HOME-HOME-2795-12345678-t1.wi.HOME-2795":                   {testPool, item},
@@ -832,6 +841,7 @@ func TestPostgresGrantChargesEnvelope(t *testing.T) {
 		"wi-HOME-HOME-2794-12345678-t1.feature.HOME-2793.wi.HOME-2794": {feature, child},
 		"exp-HOME-HOME-2900-12345678-t1.exp.HOME-2900":                 {testPool, exp},
 		"exp-HOME-HOME-2900-12345678-e2-t1.exp.HOME-2900.explorer.e2":  {exp, exp + "/explorer=e2"},
+		"exp-HOME-2900-123456789012-e2-t1.perf.exp.HOME-2900":          {perf, perfExp},
 	} {
 		t.Run(turn, func(t *testing.T) {
 			f := newEnvelopeFixture(t)
@@ -1064,6 +1074,47 @@ func TestPostgresExperimentEnvelopes(t *testing.T) {
 		code(t, err, codes.OK)
 	}
 	f.want(t, map[string]envelope{testPool: {1000, 0, 0}, exp: {}, e1: {}, e2: {}})
+}
+
+// The factory pool funds the perf pool, which pays for its own experiments and
+// gives its free units back.
+func TestPostgresPerfPool(t *testing.T) {
+	const (
+		perf = testPool + "/perf"
+		exp  = perf + "/exp=HOME-2900"
+		e1   = exp + "/explorer=e1"
+	)
+	f := newEnvelopeFixture(t)
+	b, ctx := f.replica(), t.Context()
+	for _, q := range []*meshv1.AllocateRequest{
+		allocate("perf", testPool, perf, 100), allocate("exp", perf, exp, 80), allocate("e1", exp, e1, 40),
+	} {
+		_, err := b.Allocate(ctx, q)
+		code(t, err, codes.OK)
+	}
+	f.want(t, map[string]envelope{testPool: {1000, 0, 100}, perf: {100, 0, 80}, exp: {80, 0, 40}, e1: {40, 0, 0}})
+	_, err := b.Allocate(ctx, allocate("more", perf, perf+"/exp=HOME-2901", 40))
+	code(t, err, codes.ResourceExhausted)
+	for _, q := range []*meshv1.AllocateRequest{
+		allocate("wi", perf, perf+"/wi=HOME-1", 1), allocate("feature", perf, perf+"/feature=HOME-1", 1),
+		allocate("nested", perf, perf+"/perf", 1), allocate("skip", testPool, perf+"/exp=HOME-2901", 1),
+	} {
+		_, err := b.Allocate(ctx, q)
+		code(t, err, codes.InvalidArgument)
+	}
+	for _, path := range []string{e1, exp} {
+		_, err := b.Reclaim(ctx, reclaim("end"+path[len(path)-2:], path))
+		code(t, err, codes.OK)
+	}
+	_, err = b.Transfer(ctx, transfer("back", perf, testPool, 60))
+	code(t, err, codes.OK)
+	f.want(t, map[string]envelope{testPool: {1000, 0, 40}, perf: {40, 0, 0}, exp: {}, e1: {}})
+
+	var funded, daily int64
+	if err := f.db.QueryRow(`SELECT funded,daily_budget FROM factory_v2.mesh_meter_accounts
+		WHERE path='tenant=homelab/factory-pool/perf' AND parent_path='tenant=homelab/factory-pool'`).Scan(&funded, &daily); err != nil || funded != 0 || daily != 0 {
+		t.Fatalf("the seeded perf pool has %d units and a daily budget of %d, %v", funded, daily, err)
+	}
 }
 
 // The migrations and schema.sql must define the same function.

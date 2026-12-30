@@ -683,3 +683,39 @@ func TestFactoryReplacesAnActorBeforeItsGrantEnds(t *testing.T) {
 		t.Fatalf("grants = %v, actors = %v, requests = %v", p.world.grants, p.actors, p.requests)
 	}
 }
+
+// The perf orchestrator asks for units, and the factory orchestrator decides.
+func TestFactoryFillsThePerfPool(t *testing.T) {
+	p := newPortfolioWorld(t)
+	p.tracker.Edit(featID, func(i *featuretest.Issue) { i.Column = featuretest.Backlog }) // nothing else to decide
+	p.brain = func(_ int, prompt string) string {
+		if !strings.Contains(prompt, "asks for 15000000 units") || !strings.Contains(prompt, "a faster filter") {
+			p.broken("the turn does not know the ask:\n%s", prompt)
+		}
+		return `{"kind": "transfer_budget", "from_key": "factory-pool", "to_key": "perf-pool", "amount_units": 15000000, "reason": "r"}`
+	}
+	ask := workflows.BudgetEscalationSignal{
+		RequestKey: "k", WorkflowID: perfWorkflowID, FeatureKey: author.PerfPoolKey, Kind: workflows.EscalatePerfPool, AmountUnits: 15 * featUnit, Reason: "a faster filter",
+	}
+	p.play(t, 100*time.Minute, func() {
+		p.at(10*time.Minute, func() {
+			other := ask
+			other.WorkflowID = "perf-orchestrator/other/HOME"
+			p.env.SignalWorkflow(workflows.SignalFactoryBudgetEscalation, other)
+		})
+		p.at(20*time.Minute, func() {
+			if p.turns != 0 {
+				p.broken("an ask of another workflow started a turn")
+			}
+			p.env.SignalWorkflow(workflows.SignalFactoryBudgetEscalation, ask)
+		})
+		p.at(90*time.Minute, func() {
+			if s := p.status(); s.Metrics.PerfAvailable != 15*featUnit || len(s.Escalations) != 0 {
+				p.broken("status = %+v", s)
+			}
+		})
+	})
+	if _, _, _, free := p.meter.Balance(author.PerfPool); free != 15*featUnit || p.turns != 1 || len(p.grants) != 0 {
+		t.Fatalf("the perf pool has %d units after %d turns, grants = %+v", free, p.turns, p.grants)
+	}
+}

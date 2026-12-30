@@ -41,13 +41,21 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
 )
 
+// operatorCommands run in place of the worker.
+var operatorCommands = map[string]func(ctx context.Context, args []string) error{
+	experimentCommand: runExperimentCommand,
+	perfCommand:       runPerfCommand,
+}
+
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == experimentCommand {
-		if err := runExperimentCommand(context.Background(), os.Args[2:]); err != nil {
-			fmt.Fprintf(os.Stderr, "worker %s: %v\n", experimentCommand, err)
-			os.Exit(1)
+	if len(os.Args) > 1 {
+		if run := operatorCommands[os.Args[1]]; run != nil {
+			if err := run(context.Background(), os.Args[2:]); err != nil {
+				fmt.Fprintf(os.Stderr, "worker %s: %v\n", os.Args[1], err)
+				os.Exit(1)
+			}
+			return
 		}
-		return
 	}
 	var (
 		configPath                 = flag.String("config", envOr("FACTORY_V2_CONFIG", ""), "Path to worker YAML config file")
@@ -356,6 +364,7 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 		w.RegisterWorkflow(workflows.FeatureWorkflow)
 		w.RegisterWorkflow(workflows.FactoryOrchestratorWorkflow)
 		w.RegisterWorkflow(workflows.ExperimentWorkflow)
+		w.RegisterWorkflow(workflows.PerfOrchestratorWorkflow)
 		w.RegisterWorkflow(workflows.ScheduledPassWorkflow)
 		w.RegisterWorkflow(workflows.PilotTurnWorkflow)
 		w.RegisterActivity(runnerActs)
@@ -382,6 +391,7 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 		authorActs.Meter = meter
 		authorActs.WorkItems = &liveWorkItemRunner{Temporal: temporalClient, GitHub: authorActs.GitHub}
 		authorActs.Features = &liveFeatureRunner{Temporal: temporalClient}
+		authorActs.Experiments, authorActs.Contracts = &liveExperimentRunner{Temporal: temporalClient}, parsePerfContract
 		authorActs.Outcomes = author.NewOutcomeMetrics(reg)
 		authorActs.MaxQuotaPercent = cfg.CodexCoderMaxUsedPercent
 		if base := strings.TrimRight(strings.TrimSpace(cfg.BrokerURL), "/"); base != "" {

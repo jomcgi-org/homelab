@@ -17,7 +17,11 @@ import (
 )
 
 const (
-	factoryPool          = "tenant=homelab/factory-pool"
+	factoryPool = "tenant=homelab/factory-pool"
+	// PerfPool is the part of the factory pool that pays for the experiments of
+	// the perf orchestrator.
+	PerfPool = factoryPool + "/perf"
+
 	WorkItemBudgetMicros = 10_000_000
 	// FeatureBudgetMicros is the default envelope of a feature ($30).
 	FeatureBudgetMicros = 30_000_000
@@ -69,14 +73,28 @@ func NewBudgetMeter(endpoint, tokenFile, caFile string) (BudgetMeter, func() err
 }
 
 func FactoryPoolAvailable(ctx context.Context, meter BudgetMeter) (uint64, error) {
+	return poolAvailable(ctx, meter, factoryPool)
+}
+
+// PerfPoolAvailable reads the free units of the perf pool. A ledger without the
+// account has no units for experiments.
+func PerfPoolAvailable(ctx context.Context, meter BudgetMeter) (uint64, error) {
+	units, err := poolAvailable(ctx, meter, PerfPool)
+	if grpcstatus.Code(err) == codes.NotFound {
+		return 0, nil
+	}
+	return units, err
+}
+
+func poolAvailable(ctx context.Context, meter BudgetMeter, path string) (uint64, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	res, err := meter.GetBalance(ctx, &meshv1.GetBalanceRequest{Path: factoryPool})
+	res, err := meter.GetBalance(ctx, &meshv1.GetBalanceRequest{Path: path})
 	if err != nil {
 		return 0, err
 	}
-	if res.GetBalance().GetPath() != factoryPool {
-		return 0, errors.New("meter returned the wrong factory pool")
+	if res.GetBalance().GetPath() != path {
+		return 0, errors.New("meter returned the wrong pool")
 	}
 	return res.Balance.Available, nil
 }
@@ -112,9 +130,10 @@ type ChildBudgetTransferInput struct {
 }
 
 // ExperimentBudget names an envelope of one run of an experiment (RFC 4). It is
-// the envelope of the experiment in the factory pool, or with an Explorer the one
-// of that explorer in the experiment.
+// the envelope of the experiment in its pool, or with an Explorer the one of that
+// explorer in the experiment. Pool is PerfPool, or empty for the factory pool.
 type ExperimentBudget struct {
+	Pool        string `json:"pool,omitempty"`
 	IssueKey    string `json:"issue_key"`
 	RunID       string `json:"run_id"`
 	Explorer    string `json:"explorer,omitempty"` // such as e1
@@ -124,6 +143,7 @@ type ExperimentBudget struct {
 // ExplorerBudgetTransferInput asks for a top-up of an explorer inside one
 // experiment, with the rules of ChildBudgetTransferInput.
 type ExplorerBudgetTransferInput struct {
+	Pool               string `json:"pool,omitempty"`
 	IssueKey           string `json:"issue_key"`
 	Explorer           string `json:"explorer"`
 	RequestKey         string `json:"request_key"`
@@ -314,19 +334,31 @@ func (a *AuthorApplyActivities) GetWorkItemBudgetBalance(ctx context.Context, in
 	return balance, err
 }
 
+// TurnSuffix ends the turn ID of an actor that this envelope pays for.
+func (in ExperimentBudget) TurnSuffix() string {
+	suffix := ExperimentTurnSuffix(in.IssueKey, in.Explorer)
+	if in.Pool == PerfPool {
+		return ".perf" + suffix
+	}
+	return suffix
+}
+
 // experimentPaths gives the envelope and its parent.
 func (a *AuthorApplyActivities) experimentPaths(in ExperimentBudget) (parent, path string, err error) {
+	pool := cmp.Or(in.Pool, factoryPool)
 	switch {
 	case a.Meter == nil:
 		return "", "", errors.New("experiment budget requires a meter")
 	case !homeIssue.MatchString(in.IssueKey) || in.RunID == "":
 		return "", "", errors.New("experiment budget requires a HOME key and run ID")
+	case pool != factoryPool && pool != PerfPool:
+		return "", "", refuse(RefusedIntent, "%q does not pay for experiments", CutText(pool, 64))
 	case in.Explorer == "":
-		return factoryPool, factoryPool + "/exp=" + in.IssueKey, nil
+		return pool, pool + "/exp=" + in.IssueKey, nil
 	case !explorerID.MatchString(in.Explorer):
 		return "", "", refuse(RefusedIntent, "%q is not an explorer", CutText(in.Explorer, 64))
 	}
-	parent = factoryPool + "/exp=" + in.IssueKey
+	parent = pool + "/exp=" + in.IssueKey
 	return parent, parent + "/explorer=" + in.Explorer, nil
 }
 
@@ -366,7 +398,7 @@ func (a *AuthorApplyActivities) TransferExplorerBudget(ctx context.Context, in E
 	if in.Explorer == "" {
 		return refuse(RefusedIntent, "a top-up in %s needs its explorer", in.IssueKey)
 	}
-	parent, path, err := a.experimentPaths(ExperimentBudget{IssueKey: in.IssueKey, RunID: in.RequestKey, Explorer: in.Explorer})
+	parent, path, err := a.experimentPaths(ExperimentBudget{Pool: in.Pool, IssueKey: in.IssueKey, RunID: in.RequestKey, Explorer: in.Explorer})
 	if err != nil {
 		return err
 	}

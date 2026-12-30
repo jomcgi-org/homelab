@@ -133,6 +133,7 @@ type FactoryOrchestratorInput struct {
 	Escalations  []FactoryEscalation     `json:"escalations,omitempty"`
 	Days         []author.OutcomeDay     `json:"days,omitempty"`
 	LastDecision string                  `json:"last_decision,omitempty"`
+	PerfAsk      *author.PerfBudgetAsk   `json:"perf_ask,omitempty"` // for the next turn
 	Metrics      author.PortfolioMetrics `json:"metrics,omitzero"`
 	Resident     *ResidentActor          `json:"resident,omitempty"` // the orchestrator, parked between turns
 }
@@ -232,22 +233,27 @@ func (f *factoryRun) handlers() error {
 	}
 	return workflow.SetUpdateHandlerWithOptions(f.ctx, UpdateFactorySteer, f.steer,
 		workflow.UpdateHandlerOptions{Validator: func(_ workflow.Context, req HumanSteerUpdate) error {
-			switch action := strings.ToLower(strings.TrimSpace(req.Action)); {
-			case action != "" && action != "stop" && action != "wake":
-				return fmt.Errorf("unknown action %q", author.CutText(req.Action, 64))
-			case action == "" && strings.TrimSpace(req.Instructions) == "":
-				return errors.New("instructions are required")
-			}
-			expected := f.state.Revision
-			if req.ExpectedRevision != nil && req.IdempotencyKey != f.state.LastSteerKey {
-				expected = *req.ExpectedRevision
-			}
-			return author.ValidateOperatorUpdate(author.OperatorUpdateValidationInput{
-				Operator: req.Operator, AllowedOperators: f.state.AllowedOperators, IdempotencyKey: req.IdempotencyKey,
-				ExpectedRevision: expected, CurrentRevision: f.state.Revision,
-			})
+			return req.validate(f.state.AllowedOperators, f.state.LastSteerKey, f.state.Revision)
 		}},
 	)
+}
+
+// validate checks an update of a singleton against its state.
+func (req HumanSteerUpdate) validate(operators []string, lastKey string, revision int) error {
+	switch action := strings.ToLower(strings.TrimSpace(req.Action)); {
+	case action != "" && action != "stop" && action != "wake":
+		return fmt.Errorf("unknown action %q", author.CutText(req.Action, 64))
+	case action == "" && strings.TrimSpace(req.Instructions) == "":
+		return errors.New("instructions are required")
+	}
+	expected := revision
+	if req.ExpectedRevision != nil && req.IdempotencyKey != lastKey {
+		expected = *req.ExpectedRevision
+	}
+	return author.ValidateOperatorUpdate(author.OperatorUpdateValidationInput{
+		Operator: req.Operator, AllowedOperators: operators, IdempotencyKey: req.IdempotencyKey,
+		ExpectedRevision: expected, CurrentRevision: revision,
+	})
 }
 
 var issueKeys = regexp.MustCompile(`\bHOME-[1-9][0-9]*\b`)
@@ -278,13 +284,15 @@ func (f *factoryRun) steer(_ workflow.Context, req HumanSteerUpdate) (FeatureUpd
 	return FeatureUpdateAck{Accepted: true, IdempotencyKey: req.IdempotencyKey, Revision: s.Revision}, nil
 }
 
-// note adds text for the next turn, and keeps the newest text.
-func (f *factoryRun) note(text string) {
-	notes := strings.TrimSpace(f.state.Notes + "\n\n" + strings.TrimSpace(text))
+func (f *factoryRun) note(text string) { f.state.Notes = addNote(f.state.Notes, text) }
+
+// addNote adds text for the next turn, and keeps the newest text.
+func addNote(notes, text string) string {
+	notes = strings.TrimSpace(notes + "\n\n" + strings.TrimSpace(text))
 	if over := len(notes) - maxFactoryNotes; over > 0 {
 		notes = strings.ToValidUTF8(notes[over:], "")
 	}
-	f.state.Notes = notes
+	return notes
 }
 
 func (f *factoryRun) attempts(key string) *FactoryAttempts {
@@ -367,6 +375,11 @@ func (f *factoryRun) receiveAsk() bool {
 		return false
 	}
 	s := &f.state
+	if sig.Kind == EscalatePerfPool && sig.WorkflowID == PerfOrchestratorWorkflowID(s.Binding, s.Project) && sig.AmountUnits > 0 {
+		s.PerfAsk = &author.PerfBudgetAsk{AmountUnits: sig.AmountUnits, Reason: author.CutText(sig.Reason, 200)}
+		s.Due = true
+		return true
+	}
 	if !issueKeys.MatchString(sig.FeatureKey) || sig.RequestKey == "" || sig.WorkflowID != FeatureWorkflowID(s.Binding, s.Project, sig.FeatureKey) {
 		workflow.GetLogger(f.ctx).Warn("ignored a budget escalation that is not from a feature", "feature", sig.FeatureKey)
 		return true
@@ -497,7 +510,7 @@ func (f *factoryRun) portfolioInput(turnID string) author.PortfolioInput {
 	s := &f.state
 	in := author.PortfolioInput{
 		TurnID: turnID, Binding: s.Binding, Project: s.Project, Repository: s.Repository, BaseRef: s.BaseRef, MaxActive: s.MaxActive,
-		Active: s.Active, Outcomes: author.SummarizeOutcomes(s.Days, workflow.Now(f.ctx)), Notes: s.Notes,
+		Active: s.Active, Outcomes: author.SummarizeOutcomes(s.Days, workflow.Now(f.ctx)), PerfAsk: s.PerfAsk, Notes: s.Notes,
 	}
 	for _, a := range s.Attempts {
 		in.Watch = append(in.Watch, a.IssueKey)
@@ -534,7 +547,7 @@ func (f *factoryRun) wake() error {
 	defer f.askAboutOldEscalations()
 
 	open := slices.ContainsFunc(s.Escalations, func(e FactoryEscalation) bool { return !e.Asked })
-	if s.Metrics.Ready == 0 && !open && !s.Steered {
+	if s.Metrics.Ready == 0 && !open && !s.Steered && s.PerfAsk == nil {
 		s.LastDecision = "Nothing to decide."
 		return nil
 	}
@@ -630,7 +643,7 @@ func (f *factoryRun) turn() error {
 	s := &f.state
 	s.TurnSequence++
 	ref := author.FactoryTurnRef{TurnID: FactoryTurnID(s.Project, s.RunID, s.TurnSequence)}
-	revision, notes := s.Revision, s.Notes
+	revision, notes, perfAsk := s.Revision, s.Notes, s.PerfAsk
 	cli, model := orchestratorCLI(s.OrchestratorCLI, s.OrchestratorModel)
 	pool := cmp.Or(s.OrchestratorPool, "orchestrator-v2")
 	in := f.portfolioInput(ref.TurnID)
@@ -684,6 +697,9 @@ func (f *factoryRun) turn() error {
 		return nil
 	}
 	s.Notes, s.Steered = strings.TrimSpace(strings.TrimPrefix(s.Notes, notes)), false
+	if s.PerfAsk == perfAsk {
+		s.PerfAsk = nil // the turn saw it, and the perf orchestrator can ask again
+	}
 	f.applyIntents(ref, intents)
 	return f.ctx.Err()
 }
@@ -761,11 +777,18 @@ func (f *factoryRun) start(in author.FactoryIntentSummary, reserved uint64) (boo
 }
 
 // transfer moves units and answers the escalation of the feature. When the pool
-// cannot pay, a person decides (VAL-3).
+// cannot pay, a person decides (VAL-3). The perf orchestrator reads its pool at
+// each wake, so a move between the two pools needs no answer.
 func (f *factoryRun) transfer(in author.FactoryIntentSummary) error {
 	s := &f.state
 	if !s.BudgetEnabled {
 		return errors.New("the factory runs without a budget")
+	}
+	if in.IssueKey == author.PerfPoolKey || in.IssueKey == author.PoolKey {
+		return f.do(f.apply.TransferPortfolioBudget, author.TransferPortfolioBudgetInput{
+			Binding: s.Binding, Project: s.Project, FromKey: in.FromKey, ToKey: in.IssueKey,
+			RequestKey: f.request(in.IssueKey), AmountUnits: in.AmountUnits, Reason: in.Reason,
+		}, nil)
 	}
 	child := in.ChildKey
 	ask := FactoryEscalation{WorkflowID: FeatureWorkflowID(s.Binding, s.Project, in.IssueKey)}
@@ -883,15 +906,15 @@ func recordOutcome(ctx workflow.Context, in author.OutcomeInput) uint64 {
 	return spend.SettledUnits
 }
 
-// tellFactory sends the end of a run to the factory orchestrator, which also
-// reads the open runs at each wake.
-func tellFactory(ctx workflow.Context, factoryWorkflowID, signal string, event any) {
-	if factoryWorkflowID == "" {
+// tellOrchestrator sends the end of a run to the factory orchestrator or the perf
+// orchestrator, which also reads the open runs at each wake.
+func tellOrchestrator(ctx workflow.Context, workflowID, signal string, event any) {
+	if workflowID == "" {
 		return
 	}
 	ctx, cancel := workflow.NewDisconnectedContext(ctx)
 	defer cancel()
-	if err := workflow.SignalExternalWorkflow(ctx, factoryWorkflowID, "", signal, event).Get(ctx, nil); err != nil {
-		workflow.GetLogger(ctx).Warn("the factory orchestrator did not get the end of the run", "signal", signal, "error", err)
+	if err := workflow.SignalExternalWorkflow(ctx, workflowID, "", signal, event).Get(ctx, nil); err != nil {
+		workflow.GetLogger(ctx).Warn("the orchestrator did not get the end of the run", "signal", signal, "error", err)
 	}
 }

@@ -61,6 +61,12 @@ type ExperimentInput struct {
 	// head of BaseRef at the start is the baseline.
 	BaselineSHA string `json:"baseline_sha,omitempty"`
 
+	// BudgetPool pays for the experiment. It is author.PerfPool, or empty for the
+	// factory pool.
+	BudgetPool string `json:"budget_pool,omitempty"`
+	// PerfWorkflowID gets the end of the experiment.
+	PerfWorkflowID string `json:"perf_workflow_id,omitempty"`
+
 	EvaluatorTemplate string  `json:"evaluator_template"`
 	StepThresholdPct  float64 `json:"step_threshold_pct,omitempty"` // twice min_delta_pct when zero
 	MinTrialUnits     uint64  `json:"min_trial_units,omitempty"`    // the least budget of one more turn
@@ -173,6 +179,7 @@ func ExperimentWorkflow(ctx workflow.Context, in ExperimentInput) (res Experimen
 	defer func() {
 		if !workflow.IsContinueAsNewError(retErr) {
 			x.cleanup()
+			x.tellPerf(res, retErr)
 		}
 	}()
 	return x.run()
@@ -313,7 +320,7 @@ func (x *experimentRun) evaluate(parent workflow.Context, act, in, out any) erro
 }
 
 func (x *experimentRun) budget(explorer string, units uint64) author.ExperimentBudget {
-	return author.ExperimentBudget{IssueKey: x.state.IssueKey, RunID: x.state.RunID, Explorer: explorer, AmountUnits: units}
+	return author.ExperimentBudget{Pool: x.state.BudgetPool, IssueKey: x.state.IssueKey, RunID: x.state.RunID, Explorer: explorer, AmountUnits: units}
 }
 
 func (x *experimentRun) balance(ctx workflow.Context, explorer string) (author.BudgetBalance, error) {
@@ -629,7 +636,7 @@ func (x *experimentRun) explorerAtespace() string {
 // turnID names a turn. broker-meter reads the envelope from its end.
 func (x *experimentRun) turnID(explorer string) string {
 	return fmt.Sprintf("exp-%s-%s-t%d%s", x.expID, firstNonEmpty(explorer, "orchestrator"), x.state.TurnSequence,
-		author.ExperimentTurnSuffix(x.state.IssueKey, explorer))
+		x.budget(explorer, 0).TurnSuffix())
 }
 
 func (x *experimentRun) watch(stopped func() bool) stopWatch {
@@ -841,7 +848,7 @@ func (x *experimentRun) applyIntent(ctx workflow.Context, turn author.Experiment
 		e.recordPrior(balance.UsedUnits)
 		s.RequestSeq++
 		return x.do(ctx, x.apply.TransferExplorerBudget, author.ExplorerBudgetTransferInput{
-			IssueKey: s.IssueKey, Explorer: e.ID, RequestKey: fmt.Sprintf("%s-%d", s.RunID, s.RequestSeq),
+			Pool: s.BudgetPool, IssueKey: s.IssueKey, Explorer: e.ID, RequestKey: fmt.Sprintf("%s-%d", s.RunID, s.RequestSeq),
 			InitialAmountUnits: s.ExplorerUnits, FundedUnits: balance.FundedUnits, PriorUsedUnits: e.PriorUsed, AmountUnits: in.AmountUnits, Reason: in.Reason,
 		}, nil)
 	}
@@ -888,7 +895,7 @@ func (x *experimentRun) cleanContext(parent workflow.Context) (workflow.Context,
 }
 
 // cleanup deletes each actor that is left and returns the units: first from the
-// explorers to the experiment, and then to the factory pool.
+// explorers to the experiment, and then to its pool.
 func (x *experimentRun) cleanup() {
 	if x.cleaned {
 		return
@@ -907,6 +914,19 @@ func (x *experimentRun) cleanup() {
 	if err := workflow.ExecuteActivity(ctx, x.apply.ReclaimExperimentBudget, x.budget("", 0)).Get(ctx, nil); err != nil {
 		workflow.GetLogger(ctx).Error("experiment budget reclaim failed", "experiment", s.IssueKey, "error", err)
 	}
+}
+
+// tellPerf sends the end of the experiment to the perf orchestrator that started
+// it. An operator start has none.
+func (x *experimentRun) tellPerf(res ExperimentResult, err error) {
+	outcome := x.reason
+	if err != nil && outcome != ExperimentStopped {
+		outcome = ExperimentFailed
+	}
+	tellOrchestrator(x.ctx, x.state.PerfWorkflowID, SignalPerfExperimentCompleted, PerfExperimentCompletedSignal{
+		IssueKey: x.state.IssueKey, ContractPath: x.state.ContractPath, BaselineSHA: x.state.BaselineSHA, BestSHA: x.state.BestSHA,
+		Outcome: outcome, Trials: x.state.Trials, PRNumber: res.PRNumber,
+	})
 }
 
 func (x *experimentRun) result() ExperimentResult {

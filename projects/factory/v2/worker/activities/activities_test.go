@@ -671,6 +671,7 @@ func TestReserveGrantTurnsOnTheResidentMode(t *testing.T) {
 	}{
 		"feature orchestrator":     {"orchestrator", "mesh", "", "true"},
 		"factory orchestrator":     {"factory_orchestrator", "mesh", "", "true"},
+		"perf orchestrator":        {"perf_orchestrator", "mesh", "", "true"},
 		"the assignment turns off": {"orchestrator", "mesh", "false", "false"},
 		"no mesh":                  {"orchestrator", "other", "", ""},
 		"coder":                    {"coder", "mesh", "", ""},
@@ -1271,6 +1272,7 @@ func TestReserveGrantLiveEvents(t *testing.T) {
 		{"triage", "factory-r-homelab-planner", true},
 		{"orchestrator", "factory-r-homelab-orchestrator", true},
 		{"factory_orchestrator", "factory-r-homelab-factory-orchestrator", true},
+		{"perf_orchestrator", "factory-r-homelab-orchestrator", true},
 		{"intsec", "factory-intsec", false},
 		{"coder", "factory-intsec", false},
 		{"arbiter", "factory-arbiter", false},

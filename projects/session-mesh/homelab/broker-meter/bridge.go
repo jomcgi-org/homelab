@@ -34,8 +34,8 @@ var (
 	modelName      = regexp.MustCompile("^[a-zA-Z0-9_./:-]{1,256}$")
 	// turnSuffix is the end of a turn ID that names an envelope. See turnEnvelope.
 	turnSuffix = regexp.MustCompile(`^(?:\.feature\.(HOME-[1-9][0-9]*))?(?:\.wi\.(HOME-[1-9][0-9]*))?$|` +
-		`^\.exp\.(HOME-[1-9][0-9]*)(?:\.explorer\.(e[1-9][0-9]{0,2}))?$`)
-	turnSuffixStart = regexp.MustCompile(`\.(?:feature|wi|exp)\.`)
+		`^(\.perf)?\.exp\.(HOME-[1-9][0-9]*)(?:\.explorer\.(e[1-9][0-9]{0,2}))?$`)
+	turnSuffixStart = regexp.MustCompile(`\.(?:feature|wi|perf|exp)\.`)
 	envelopeKinds   = []string{"feature", "wi", "exp", "explorer"}
 )
 
@@ -292,6 +292,7 @@ func prefixes(token *chargeClaims) []string {
 // envelopeKeys name one envelope of the budget tree. Its JSON is flat in the
 // stored claim.
 type envelopeKeys struct {
+	Perf       bool   `json:",omitempty"` // the experiment is in the perf pool
 	Feature    string `json:",omitempty"`
 	WorkItem   string `json:",omitempty"`
 	Experiment string `json:",omitempty"`
@@ -301,6 +302,9 @@ type envelopeKeys struct {
 // path is the ledger path of the envelope, or the pool without a key.
 func (k envelopeKeys) path(tenant string) string {
 	path := envelopePath(tenant)
+	if k.Perf {
+		path += "/perf"
+	}
 	for i, id := range []string{k.Feature, k.WorkItem, k.Experiment, k.Explorer} {
 		if id != "" {
 			path += "/" + envelopeKinds[i] + "=" + id
@@ -317,6 +321,8 @@ func (k envelopeKeys) path(tenant string) string {
 //	.feature.HOME-F              the orchestrator of a feature
 //	.exp.HOME-N                  the orchestrator of an experiment
 //	.exp.HOME-N.explorer.eK      an explorer of an experiment
+//	.perf.exp.HOME-N             the same two in the perf pool
+//	.perf.exp.HOME-N.explorer.eK
 //
 // Older grants have no suffix and no envelope.
 func turnEnvelope(turnID string) (envelopeKeys, error) {
@@ -328,7 +334,7 @@ func turnEnvelope(turnID string) (envelopeKeys, error) {
 	if m == nil {
 		return envelopeKeys{}, denied
 	}
-	return envelopeKeys{Feature: m[1], WorkItem: m[2], Experiment: m[3], Explorer: m[4]}, nil
+	return envelopeKeys{Feature: m[1], WorkItem: m[2], Perf: m[3] != "", Experiment: m[4], Explorer: m[5]}, nil
 }
 
 // grantEnvelope returns the keys of the envelope that the grant adds to the

@@ -52,6 +52,7 @@ type experimentClient interface {
 	DescribeWorkflowExecution(ctx context.Context, workflowID, runID string) (*workflowservice.DescribeWorkflowExecutionResponse, error)
 	QueryWorkflow(ctx context.Context, workflowID, runID, queryType string, args ...any) (converter.EncodedValue, error)
 	SignalWorkflow(ctx context.Context, workflowID, runID, signalName string, arg any) error
+	UpdateWorkflow(ctx context.Context, options client.UpdateWorkflowOptions) (client.WorkflowUpdateHandle, error)
 }
 
 // experimentCLI holds what a test replaces.
@@ -63,22 +64,34 @@ type experimentCLI struct {
 }
 
 func runExperimentCommand(ctx context.Context, args []string) error {
-	cli := experimentCLI{stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, dial: func(cfg roles.Config) (experimentClient, func(), error) {
+	return liveCLI().run(ctx, args)
+}
+
+func liveCLI() experimentCLI {
+	return experimentCLI{stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, dial: func(cfg roles.Config) (experimentClient, func(), error) {
 		c, err := dialTemporal(cfg)
 		if err != nil {
 			return nil, nil, err
 		}
 		return c, c.Close, nil
 	}}
-	return cli.run(ctx, args)
 }
 
 func (cli experimentCLI) run(ctx context.Context, args []string) error {
+	return cli.dispatch(ctx, args, experimentCommand, experimentUsage, map[string]actionFlags{"start": cli.start, "status": cli.status, "stop": cli.stop})
+}
+
+// actionFlags adds the flags of an action, and returns the function that checks
+// them.
+type actionFlags func(fs *flag.FlagSet) func() (experimentAction, error)
+
+// dispatch parses one operator command and runs its action on Temporal.
+func (cli experimentCLI) dispatch(ctx context.Context, args []string, command, usage string, actions map[string]actionFlags) error {
 	if len(args) == 0 {
-		fmt.Fprint(cli.stderr, experimentUsage)
+		fmt.Fprint(cli.stderr, usage)
 		return errors.New("no command")
 	}
-	fs := flag.NewFlagSet("worker experiment "+args[0], flag.ContinueOnError)
+	fs := flag.NewFlagSet("worker "+command+" "+args[0], flag.ContinueOnError)
 	fs.SetOutput(cli.stderr)
 	// The connection flags have the names and the variables of the worker.
 	configPath := fs.String("config", envOr("FACTORY_V2_CONFIG", ""), "Path to worker YAML config file")
@@ -90,19 +103,13 @@ func (cli experimentCLI) run(ctx context.Context, args []string) error {
 	fs.StringVar(&o.temporalKey, "temporal-tls-key", envOr("FACTORY_V2_TEMPORAL_TLS_KEY", ""), "Temporal mTLS client key PEM")
 	fs.StringVar(&o.temporalCA, "temporal-tls-ca", envOr("FACTORY_V2_TEMPORAL_TLS_CA", ""), "Temporal TLS CA bundle PEM")
 
-	// prepare checks the arguments before the command connects to Temporal.
-	var prepare func() (experimentAction, error)
-	switch args[0] {
-	case "start":
-		prepare = cli.start(fs)
-	case "status":
-		prepare = cli.status(fs)
-	case "stop":
-		prepare = cli.stop(fs)
-	default:
-		fmt.Fprint(cli.stderr, experimentUsage)
+	flags, ok := actions[args[0]]
+	if !ok {
+		fmt.Fprint(cli.stderr, usage)
 		return fmt.Errorf("unknown command %q", args[0])
 	}
+	// prepare checks the arguments before the command connects to Temporal.
+	prepare := flags(fs)
 	if err := fs.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -129,7 +136,7 @@ func (cli experimentCLI) run(ctx context.Context, args []string) error {
 		return err
 	}
 	if cfg.Role.IsIntsec() {
-		return fmt.Errorf("the config is for %s, and an experiment runs in the namespace of %s", cfg.Role, roles.RoleAuthorRunner)
+		return fmt.Errorf("the config is for %s, and the command needs the namespace of %s", cfg.Role, roles.RoleAuthorRunner)
 	}
 	c, closeClient, err := cli.dial(cfg)
 	if err != nil {

@@ -34,6 +34,7 @@ func ExplorerID(workflowID, explorer string) string { return workflowID + "/expl
 
 // ExperimentTurnSuffix ends the turn ID of an actor of an experiment. broker-meter
 // reads the envelope of the turn from it. explorer is empty for the orchestrator.
+// An experiment of the perf pool has more before it: see ExperimentBudget.TurnSuffix.
 func ExperimentTurnSuffix(issueKey, explorer string) string {
 	if explorer == "" {
 		return ".exp." + issueKey

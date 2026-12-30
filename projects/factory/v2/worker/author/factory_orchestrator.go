@@ -30,6 +30,9 @@ const (
 
 	// PoolKey names the factory pool as the source of a transfer.
 	PoolKey = "factory-pool"
+	// PerfPoolKey names the perf pool. Units move only between the two pools, and
+	// the perf orchestrator gives them to its experiments.
+	PerfPoolKey = "perf-pool"
 
 	portfolioSchema = "portfolio_snapshot_v1"
 
@@ -111,8 +114,8 @@ type portfolioStartIntent struct {
 
 type portfolioTransferIntent struct {
 	Kind        string `json:"kind"`
-	FromKey     string `json:"from_key"` // PoolKey or a feature
-	ToKey       string `json:"to_key"`   // a feature
+	FromKey     string `json:"from_key"` // PoolKey, PerfPoolKey or a feature
+	ToKey       string `json:"to_key"`   // a feature, or one of the two pools
 	ChildKey    string `json:"child_key,omitempty"`
 	AmountUnits uint64 `json:"amount_units"`
 	Reason      string `json:"reason"`
@@ -142,13 +145,24 @@ func (in *portfolioStartIntent) validate() error {
 	return nil
 }
 
+// betweenPools reports a move between the factory pool and the perf pool.
+func betweenPools(from, to string) bool {
+	return (from == PoolKey && to == PerfPoolKey) || (from == PerfPoolKey && to == PoolKey)
+}
+
 func (in *portfolioTransferIntent) validate() error {
+	pools := betweenPools(in.FromKey, in.ToKey)
 	switch {
+	case pools && in.ChildKey != "":
+		return errors.New("a move between the two pools has no child")
+	case pools:
 	case in.FromKey != PoolKey && !homeIssue.MatchString(in.FromKey), !homeIssue.MatchString(in.ToKey),
 		in.ChildKey != "" && !homeIssue.MatchString(in.ChildKey):
-		return fmt.Errorf("needs a HOME key or %q as the source, and the HOME key of a feature as the target", PoolKey)
+		return fmt.Errorf("needs a HOME key or %q as the source, and the HOME key of a feature as the target, or a move between %q and %q", PoolKey, PoolKey, PerfPoolKey)
 	case in.FromKey == in.ToKey:
 		return errors.New("the source and the target are the same")
+	}
+	switch {
 	case in.AmountUnits == 0 || strings.TrimSpace(in.Reason) == "":
 		return errors.New("needs an amount and a reason")
 	}
@@ -233,7 +247,7 @@ func parseFactoryIntents(text string) (summary string, intents []any, err error)
 type FactoryIntentSummary struct {
 	Index       int      `json:"index"`
 	Kind        string   `json:"kind"`
-	IssueKey    string   `json:"issue_key"` // for a transfer, the feature that gets the units
+	IssueKey    string   `json:"issue_key"` // for a transfer, the feature or the pool that gets the units
 	FromKey     string   `json:"from_key,omitempty"`
 	ChildKey    string   `json:"child_key,omitempty"`
 	Areas       []string `json:"areas,omitempty"`
@@ -373,7 +387,14 @@ type PortfolioInput struct {
 	Watch       []string              `json:"watch,omitempty"` // issues with earlier runs
 	Escalations []PortfolioEscalation `json:"escalations,omitempty"`
 	Outcomes    OutcomeSummary        `json:"outcomes"`
+	PerfAsk     *PerfBudgetAsk        `json:"perf_ask,omitempty"`
 	Notes       string                `json:"notes,omitempty"`
+}
+
+// PerfBudgetAsk is an open ask of the perf orchestrator for units of the pool.
+type PerfBudgetAsk struct {
+	AmountUnits uint64 `json:"amount_units"`
+	Reason      string `json:"reason,omitempty"`
 }
 
 // PortfolioMetrics are the numbers of a snapshot in the workflow state and in
@@ -386,6 +407,7 @@ type PortfolioMetrics struct {
 	Held          int    `json:"held"`        // issues that a person or a label holds
 	PoolAvailable uint64 `json:"pool_available_units"`
 	PoolFunded    uint64 `json:"pool_funded_units"`
+	PerfAvailable uint64 `json:"perf_pool_available,omitempty"`
 	QuotaPercent  int    `json:"quota_percent"` // the highest window of the providers
 	Peers         int    `json:"peers"`
 	PeersLive     bool   `json:"peers_live"` // false: only the open runs show busy areas
@@ -429,6 +451,8 @@ type portfolio struct {
 	InProgress  []portfolioIssue         `json:"in_progress"`
 	Active      []PortfolioRun           `json:"active"`
 	Pool        BudgetBalance            `json:"pool"`
+	PerfPool    uint64                   `json:"perf_pool_available"`
+	PerfAsk     *PerfBudgetAsk           `json:"perf_ask,omitempty"`
 	Features    []portfolioEnvelope      `json:"features"`
 	Quota       map[string]QuotaPressure `json:"quota"`
 	Peers       []AreaPeer               `json:"peers"`
@@ -557,17 +581,53 @@ func (a *AuthorApplyActivities) openRuns(ctx context.Context, binding, project, 
 	return "", nil
 }
 
+// openPortfolio lists the runs that are open now. A run in known whose end the
+// workflow did not hear leaves the list, and a run that it did not start comes
+// into it.
+func (a *AuthorApplyActivities) openPortfolio(ctx context.Context, b *board, binding, project string, known []PortfolioRun) ([]PortfolioRun, error) {
+	watch := slices.Clone(known)
+	for _, rows := range [][]TrackerIssue{b.todo, b.started} {
+		for i := range rows {
+			seen := slices.ContainsFunc(watch, func(r PortfolioRun) bool { return r.IssueKey == rows[i].Identifier })
+			if rows[i].topLevel() && !seen && len(watch) < len(known)+2*maxPortfolioListed && b.project.hold(&rows[i]) == "" {
+				watch = append(watch, PortfolioRun{IssueKey: rows[i].Identifier, IssueID: rows[i].ID, Areas: b.project.areas(&rows[i])})
+			}
+		}
+	}
+	var open []PortfolioRun
+	for _, run := range watch {
+		if len(open) >= maxPortfolioActive {
+			break // the compact state has a limit, and no start happens above it
+		}
+		if issue := b.find(run.IssueKey); issue != nil {
+			run.IssueID, run.Areas = issue.ID, mergeAreas(run.Areas, b.project.areas(issue))
+		}
+		kind, err := a.openRuns(ctx, binding, project, run.IssueKey)
+		if err != nil {
+			return nil, err
+		}
+		if kind != "" {
+			run.Kind = kind
+			open = append(open, run)
+		}
+	}
+	return open, nil
+}
+
 func (a *AuthorApplyActivities) portfolio(ctx context.Context, in PortfolioInput) (*portfolio, error) {
 	b, err := a.board(ctx, in.Project)
 	if err != nil {
 		return nil, err
 	}
-	p := &portfolio{Schema: portfolioSchema, TakenAt: a.now().UTC(), Escalations: in.Escalations, Outcomes: in.Outcomes}
+	p := &portfolio{Schema: portfolioSchema, TakenAt: a.now().UTC(), Escalations: in.Escalations, Outcomes: in.Outcomes, PerfAsk: in.PerfAsk}
 	m := &p.state.Metrics
 	if p.Pool, err = a.poolBalance(ctx); err != nil {
 		return nil, fmt.Errorf("read the factory pool: %w", err)
 	}
-	m.PoolAvailable, m.PoolFunded = p.Pool.AvailableUnits, p.Pool.FundedUnits
+	if p.PerfPool, err = PerfPoolAvailable(ctx, a.Meter); err != nil {
+		return nil, fmt.Errorf("read the perf pool: %w", err)
+	}
+	m.PoolAvailable, m.PoolFunded, m.PerfAvailable = p.Pool.AvailableUnits, p.Pool.FundedUnits, p.PerfPool
 	if p.Quota, err = a.quota(ctx); err != nil {
 		return nil, fmt.Errorf("read the provider quota: %w", err)
 	}
@@ -577,32 +637,8 @@ func (a *AuthorApplyActivities) portfolio(ctx context.Context, in PortfolioInput
 		}
 	}
 
-	// The runs that are open now. A run whose end the workflow did not hear
-	// leaves the list, and a run that it did not start comes into it.
-	watch := slices.Clone(in.Active)
-	for _, rows := range [][]TrackerIssue{b.todo, b.started} {
-		for i := range rows {
-			known := slices.ContainsFunc(watch, func(r PortfolioRun) bool { return r.IssueKey == rows[i].Identifier })
-			if rows[i].topLevel() && !known && len(watch) < len(in.Active)+2*maxPortfolioListed && b.project.hold(&rows[i]) == "" {
-				watch = append(watch, PortfolioRun{IssueKey: rows[i].Identifier, IssueID: rows[i].ID, Areas: b.project.areas(&rows[i])})
-			}
-		}
-	}
-	for _, run := range watch {
-		if len(p.Active) >= maxPortfolioActive {
-			break // the compact state has a limit, and no start happens above it
-		}
-		if issue := b.find(run.IssueKey); issue != nil {
-			run.IssueID, run.Areas = issue.ID, mergeAreas(run.Areas, b.project.areas(issue))
-		}
-		kind, err := a.openRuns(ctx, in.Binding, in.Project, run.IssueKey)
-		if err != nil {
-			return nil, err
-		}
-		if kind != "" {
-			run.Kind = kind
-			p.Active = append(p.Active, run)
-		}
+	if p.Active, err = a.openPortfolio(ctx, b, in.Binding, in.Project, in.Active); err != nil {
+		return nil, err
 	}
 	p.state.Active = p.Active
 	isActive := func(key string) bool {
@@ -724,6 +760,7 @@ const factoryTask = "Decide what the factory starts next. You have no credential
 	"- Take the higher priority first. Name in `areas` 1 to 4 parts of the repository that the work changes, such as `projects/factory`. Do not start two issues whose areas overlap.\n" +
 	"- Size the budget of a feature from the cost per outcome below. The default is right when you have no better evidence.\n" +
 	"- A feature under Escalations waits for budget. Move units with `transfer_budget` from the pool, or from a feature that is less urgent or not started. When nothing can pay for it, ask with `request_human_choice`.\n" +
+	"- The perf pool pays for the experiments of the perf orchestrator, and only you fill it. Features and work items come first. Move units to `perf-pool` for its ask when the pool can spare them, and move them back when features need them.\n" +
 	"- Stop an open run whose work is now useless with `cancel_work_item`.\n" +
 	"- An empty list of intents is a valid answer."
 
@@ -734,7 +771,7 @@ const factoryGateRules = "- Plan for one approval for each outcome. Keep the gat
 const factoryIntentHelp = "- `{\"kind\": \"start_feature\", \"issue_key\": \"HOME-N\", \"areas\": [\"projects/x\"], \"amount_units\": 30000000, \"reason\": \"...\"}`\n" +
 	"- `{\"kind\": \"start_work_item\", \"issue_key\": \"HOME-N\", \"areas\": [\"projects/x\"], \"reason\": \"...\"}`\n" +
 	"- `{\"kind\": \"transfer_budget\", \"from_key\": \"factory-pool\", \"to_key\": \"HOME-N\", \"child_key\": \"HOME-M\", \"amount_units\": 10000000, \"reason\": \"...\"}`\n" +
-	"  `from_key` is `factory-pool` or a feature. Set `child_key` only when the escalation names a sub-issue. One million units are $1.\n" +
+	"  `from_key` is `factory-pool` or a feature. To move units between the two pools, use `factory-pool` and `perf-pool` as `from_key` and `to_key`. Set `child_key` only when the escalation names a sub-issue. One million units are $1.\n" +
 	"- `{\"kind\": \"cancel_work_item\", \"issue_key\": \"HOME-N\", \"mode\": \"hard_stop\", \"reason\": \"...\"}`\n" +
 	"  Only for an issue under Open Runs that no person owns. `hard_stop` ends the run and returns its unspent budget, and then only an operator can start the issue again. " +
 	"`abort_turn` ends only the current turn of the orchestrator of a feature.\n" +
@@ -863,6 +900,10 @@ func (a *AuthorApplyActivities) portfolioText(in PortfolioInput, p *portfolio) s
 		p.Pool.AvailableUnits, uint64(FeatureBudgetMicros), uint64(maxFeatureBudget), uint64(WorkItemBudgetMicros))
 	for _, f := range p.Features {
 		fmt.Fprintf(&b, "- %s: %d free, %d used, %d with its sub-issues\n", f.Key, f.Balance.AvailableUnits, f.Balance.UsedUnits, f.Balance.AllocatedUnits)
+	}
+	fmt.Fprintf(&b, "\nFree in the perf pool: %d units.\n", p.PerfPool)
+	if p.PerfAsk != nil {
+		fmt.Fprintf(&b, "The perf orchestrator asks for %d units:\n%s\n", p.PerfAsk.AmountUnits, quoted(p.PerfAsk.Reason))
 	}
 	b.WriteString("\n## Provider Quota\n\n")
 	for _, name := range []string{"claude", "codex"} {
@@ -1026,7 +1067,7 @@ func (a *AuthorApplyActivities) StartPortfolioIssue(ctx context.Context, in Star
 type TransferPortfolioBudgetInput struct {
 	Binding     string `json:"binding"`
 	Project     string `json:"project"`
-	FromKey     string `json:"from_key"` // PoolKey or a feature
+	FromKey     string `json:"from_key"` // PoolKey, PerfPoolKey or a feature
 	ToKey       string `json:"to_key"`
 	ChildKey    string `json:"child_key,omitempty"`
 	RequestKey  string `json:"request_key"` // the same for each attempt of one move
@@ -1037,7 +1078,7 @@ type TransferPortfolioBudgetInput struct {
 // TransferPortfolioBudget gives units of the pool or of another feature to an
 // open feature, or to one of its sub-issues. A source feature must be less
 // urgent than the target, or have no open run. The meter only moves units, so
-// the pool is the limit (VAL-3).
+// the pool is the limit (VAL-3). It also moves units between the two pools.
 func (a *AuthorApplyActivities) TransferPortfolioBudget(ctx context.Context, in TransferPortfolioBudgetInput) error {
 	if a.Meter == nil || a.Features == nil {
 		return errors.New("author-apply: no meter or no feature runner")
@@ -1048,6 +1089,9 @@ func (a *AuthorApplyActivities) TransferPortfolioBudget(ctx context.Context, in 
 	}
 	if in.RequestKey == "" {
 		return refuse(RefusedIntent, "a transfer needs a request key")
+	}
+	if betweenPools(in.FromKey, in.ToKey) {
+		return a.transferBetweenPools(ctx, in)
 	}
 	open, err := a.Features.FeatureRunning(ctx, in.Binding, in.Project, in.ToKey)
 	if err != nil {
@@ -1090,6 +1134,21 @@ func (a *AuthorApplyActivities) TransferPortfolioBudget(ctx context.Context, in 
 		}
 	}
 	_, err = a.Meter.Allocate(ctx, &meshv1.AllocateRequest{RequestId: id, ParentPath: factoryPool, ChildPath: feature, AmountUnits: in.AmountUnits, Reason: reason})
+	return budgetError(err)
+}
+
+func (a *AuthorApplyActivities) transferBetweenPools(ctx context.Context, in TransferPortfolioBudgetInput) error {
+	id := "portfolio-" + in.RequestKey
+	reason := CutText("Factory orchestrator for "+in.ToKey+": "+oneLine(cmp.Or(in.Reason, "more work")), 512)
+	var err error
+	if in.ToKey == PerfPoolKey {
+		_, err = a.Meter.Allocate(ctx, &meshv1.AllocateRequest{RequestId: id, ParentPath: factoryPool, ChildPath: PerfPool, AmountUnits: in.AmountUnits, Reason: reason})
+	} else {
+		_, err = a.Meter.Transfer(ctx, &meshv1.TransferRequest{RequestId: id, FromPath: PerfPool, ToPath: factoryPool, AmountUnits: in.AmountUnits, Reason: reason})
+	}
+	if grpcstatus.Code(err) == codes.NotFound {
+		return refuse(RefusedIntent, "the perf pool has no envelope")
+	}
 	return budgetError(err)
 }
 
