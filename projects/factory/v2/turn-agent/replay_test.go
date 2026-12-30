@@ -73,7 +73,13 @@ echo METRIC control_false_blocks=2
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"--mode gate2 --prompts ", "prompts at 80", "REPLAY_MODEL=" + replayModel, "ANTHROPIC_BASE_URL=http://broker.test/anthropic"} {
+	for _, want := range []string{
+		"--mode gate2 --prompts ",
+		"--bundle /var/lib/review-replay-oracle/replay-cases.bundle",
+		"prompts at 80",
+		"REPLAY_MODEL=" + replayModel,
+		"ANTHROPIC_BASE_URL=http://broker.test/anthropic",
+	} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("the runner did not see %q:\n%s", want, raw)
 		}
@@ -187,7 +193,10 @@ func TestReplaySandboxShowsOnlyTheWorkspace(t *testing.T) {
 	needsNamespaces(t)
 	dir := openDir(t)
 	workspace, root := filepath.Join(dir, "workspace"), filepath.Join(dir, "root")
-	for _, d := range []string{filepath.Join(workspace, "bin"), root} {
+	for _, d := range []string{
+		filepath.Join(workspace, "bin"), root,
+		filepath.Join(dir, "replay.git"), filepath.Join(dir, "later", "workspace"),
+	} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -202,7 +211,10 @@ func TestReplaySandboxShowsOnlyTheWorkspace(t *testing.T) {
 fail() { echo "failed: $1"; exit 9; }
 test "$(cat)" = "the prompt" || fail prompt
 test "$PWD" = /workspace -a -e /workspace/bin/claude || fail workspace
-for d in /var /work /home /run /src /.old ` + dir + `; do test ! -e "$d" || fail "$d"; done
+for d in /var /work /home /run /src /.old /opt/factory-eval/live-fixtures \
+         /workspace/.git /workspace/../replay.git /workspace/../later ` + dir + `; do
+    test ! -e "$d" || fail "$d"
+done
 touch /usr/x 2>/dev/null && fail "system directory"
 test "$HOME" = /tmp -a -d "$CLAUDE_CONFIG_DIR" -a "$IS_SANDBOX" = 1 || fail environment
 env | grep -q leak && fail "service token"
