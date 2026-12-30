@@ -1,6 +1,7 @@
 //! Measure the Rust part of the renderer, before any external command.
 //! The gate checks the SHA-256 of the length-prefixed outputs from verify.
 
+use serde_json::Value;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::io::{self, Write};
@@ -117,11 +118,72 @@ const CASES: &[(&str, &[u8])] = &[
     (TABLE, br#"{"columns":["No results"],"rows":[]}"#),
 ];
 
-fn run(rounds: usize) {
-    for _ in 0..rounds {
-        for &(route, body) in CASES {
-            black_box(renderer::prepare(black_box(route), black_box(body)));
+// Build unique request bodies before measurement starts so a whole-result cache
+// in chart.rs or table.rs misses across warmup and measured rounds, while
+// static theme reuse still counts as a win.
+fn vary_body(route: &str, body: &[u8], round: usize) -> Vec<u8> {
+    let mut doc: Value = serde_json::from_slice(body).expect("valid corpus JSON");
+    let tag = format!("r{round:04}");
+    match route {
+        CHART => {
+            if let Some(obj) = doc.as_object_mut() {
+                match obj.get_mut("title") {
+                    Some(Value::String(text)) => {
+                        text.push(' ');
+                        text.push_str(&tag);
+                    }
+                    Some(Value::Object(title)) => {
+                        if let Some(Value::String(text)) = title.get_mut("text") {
+                            text.push(' ');
+                            text.push_str(&tag);
+                        } else {
+                            title.insert("subtitle".into(), Value::String(tag.clone()));
+                        }
+                    }
+                    _ => {
+                        obj.insert("title".into(), Value::String(tag.clone()));
+                    }
+                }
+                obj.insert("description".into(), Value::String(tag));
+            }
         }
+        TABLE => {
+            if let Some(cols) = doc.get_mut("columns").and_then(Value::as_array_mut) {
+                if let Some(Value::String(last)) = cols.last_mut() {
+                    last.push(' ');
+                    last.push_str(&tag);
+                }
+            }
+            if let Some(first_row) = doc
+                .get_mut("rows")
+                .and_then(Value::as_array_mut)
+                .and_then(|rows| rows.first_mut())
+                .and_then(Value::as_array_mut)
+            {
+                if let Some(Value::String(first_cell)) = first_row.first_mut() {
+                    first_cell.push(' ');
+                    first_cell.push_str(&tag);
+                }
+            }
+        }
+        _ => unreachable!("unknown route"),
+    }
+    serde_json::to_vec(&doc).expect("serialize varied JSON")
+}
+
+fn build_rounds(start_round: usize, rounds: usize) -> Vec<(&'static str, Vec<u8>)> {
+    let mut out = Vec::with_capacity(rounds * CASES.len());
+    for round in start_round..start_round + rounds {
+        for &(route, body) in CASES {
+            out.push((route, vary_body(route, body, round)));
+        }
+    }
+    out
+}
+
+fn run(inputs: &[(&str, Vec<u8>)]) {
+    for (route, body) in inputs {
+        black_box(renderer::prepare(black_box(route), black_box(body)));
     }
 }
 
@@ -132,28 +194,41 @@ fn verify() {
         out.write_all(&(bytes.len() as u64).to_le_bytes()).unwrap();
         out.write_all(&bytes).unwrap();
     }
+    // Check that varied rounds produce distinct outputs.
+    for &(route, body) in CASES {
+        let a = renderer::prepare(route, &vary_body(route, body, 0));
+        let b = renderer::prepare(route, &vary_body(route, body, 1));
+        assert_ne!(a, b, "varied inputs must produce distinct outputs");
+    }
 }
 
 fn count() {
+    const WARMUP: usize = 2;
     const ROUNDS: usize = 32;
-    run(2);
+    let warmup = build_rounds(0, WARMUP);
+    let measured = build_rounds(WARMUP, ROUNDS);
+    run(&warmup);
     cachegrind(true);
-    run(ROUNDS);
+    run(&measured);
     cachegrind(false);
-    println!("count: {}", ROUNDS * CASES.len());
+    println!("count: {}", measured.len());
 }
 
 fn time() {
     const ROUNDS: usize = 8;
     const BATCHES: usize = 101;
     let requests = (ROUNDS * CASES.len()) as f64;
+    let warmup = build_rounds(0, ROUNDS);
+    let measured: Vec<_> = (0..BATCHES)
+        .map(|i| build_rounds((i + 1) * ROUNDS, ROUNDS))
+        .collect();
     let mut batches = [0.0; BATCHES];
-    run(ROUNDS);
+    run(&warmup);
     let counters = || [&ALLOCATIONS, &ALLOCATED].map(|c| c.load(Relaxed));
     let before = counters();
-    for batch in &mut batches {
+    for (batch, inputs) in batches.iter_mut().zip(&measured) {
         let start = Instant::now();
-        run(ROUNDS);
+        run(inputs);
         *batch = start.elapsed().as_nanos() as f64 / requests;
     }
     let after = counters();
