@@ -60,3 +60,40 @@ func TestEnvoyModuleContract(t *testing.T) {
 		t.Error("the patch can add a file")
 	}
 }
+
+func TestDiscordRenderContract(t *testing.T) {
+	const area = "projects/factory/discord/render/"
+	raw, err := os.ReadFile("../../../../../" + area + "experiment.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := ParseContract(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.IssueKey != "HOME-2827" || c.TargetArea+"/" != area {
+		t.Fatalf("issue %s, area %s", c.IssueKey, c.TargetArea)
+	}
+	want := []string{"render_est_cycles", "render_ns", "render_allocs"}
+	if got := c.BenchmarkGate.metricNames(); !slices.Equal(got, want) {
+		t.Errorf("metrics %v, want %v", got, want)
+	}
+	editable := []string{area + "src/chart.rs", area + "src/table.rs", area + "src/theme.rs"}
+	if !slices.Equal(c.EditablePaths, editable) {
+		t.Errorf("editable paths %v, want %v", c.EditablePaths, editable)
+	}
+	if err := ValidatePatchPaths(c, editable); err != nil {
+		t.Error(err)
+	}
+	for _, path := range []string{
+		area + "src/main.rs",
+		area + "evaluator/microbench.rs",
+		area + "goldens/bar.json",
+		area + "experiment.yaml",
+		"projects/shared/design-system/tokens/survey/vega-lite.json",
+	} {
+		if err := ValidatePatchPaths(c, []string{path}); err == nil || !strings.Contains(err.Error(), "(immutable)") {
+			t.Errorf("%s: err = %v", path, err)
+		}
+	}
+}

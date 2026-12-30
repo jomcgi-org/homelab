@@ -12,6 +12,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 exports_files([
     "Cargo.lock",
     "Cargo.toml",
+    "experiment.yaml",
 ])
 
 # The token source generates these files. src/theme.rs embeds them.
@@ -21,14 +22,49 @@ HOUSE_THEME = [
     "//projects/shared/design-system:tokens/survey/vega-lite.json",
 ]
 
+EDITABLE = [
+    "src/chart.rs",
+    "src/table.rs",
+    "src/theme.rs",
+]
+
+filegroup(
+    name = "editable",
+    srcs = EDITABLE,
+    visibility = ["//projects/factory/discord/render/evaluator:__pkg__"],
+)
+
+# Keep the paths that include_str! and include_bytes! use in the offline build.
+filegroup(
+    name = "oracle_sources",
+    srcs = ["src/main.rs"] + glob(["goldens/*.json"]) + HOUSE_THEME,
+    visibility = ["//projects/factory/discord/render/evaluator:__pkg__"],
+)
+
+filegroup(
+    name = "oracle_inputs",
+    srcs = [
+        "BUILD",
+        "Cargo.lock",
+        "Cargo.toml",
+        "README.md",
+        "apko.lock.json",
+        "apko.yaml",
+        "experiment.yaml",
+        "fidelity.py",
+        "fidelity_test.py",
+        "fonts.conf",
+        ":oracle_sources",
+    ] + glob(
+        ["goldens/*"],
+        exclude = ["goldens/*.json"],
+    ),
+    visibility = ["//projects/factory/discord/render/evaluator:__pkg__"],
+)
+
 rust_binary(
     name = "factory-discord-render",
-    srcs = [
-        "src/chart.rs",
-        "src/main.rs",
-        "src/table.rs",
-        "src/theme.rs",
-    ],
+    srcs = EDITABLE + ["src/main.rs"],
     compile_data = HOUSE_THEME,
     crate_name = "factory_discord_render",
     edition = "2021",
@@ -40,7 +76,9 @@ rust_binary(
 
 rust_test(
     name = "input_test",
+    testonly = False,  # The evaluator layer carries the list of tests.
     crate = ":factory-discord-render",
+    visibility = ["//projects/factory/discord/render/evaluator:__pkg__"],
 )
 
 tar(
