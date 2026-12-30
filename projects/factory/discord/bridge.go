@@ -240,8 +240,9 @@ type Bridge struct {
 	// HistoryReader answers the history tools of an OpenRouter turn
 	// (openrouter_tools.go), and Reminders keeps the reminders that such a turn
 	// sets (reminders.go). Without one, a turn does not get its tools.
-	HistoryReader HistoryReader
-	Reminders     ReminderStore
+	HistoryReader   HistoryReader
+	Reminders       ReminderStore
+	FeatureRequests *FeatureRequests
 	// Notes keeps the notes of servers and channels (note_tools.go); nil gives a
 	// turn no such tool.
 	Notes NoteStore

@@ -36,7 +36,7 @@ Every implementation and deployment must uphold `MESH-1` through `MESH-12`, `FAC
 
 | ID | Rule |
 | --- | --- |
-| `VAL-1` | **Feature-level human queue:** Only top-level `HOME` issues (`parentId == null`) in `Todo` authorize Factory Orchestrator pickup. `Backlog` stays human-curated. Sub-issues (`parentId != null`) belong to their parent `FeatureWorkflow` and never start independently. |
+| `VAL-1` | **Feature-level human queue:** Only top-level `HOME` issues (`parentId == null`) in `Todo` authorize Factory Orchestrator pickup. `Backlog` stays human-curated, except top-level `bosun-fr` feature requests from Discord which the orchestrator may triage into `Todo`, `needs-human`, or `Canceled` under non-gated area and daily-cap guardrails ([HOME-2825](https://factory-plan.jomcgi.dev/factory/issue/HOME-2825#comment-42090)). Sub-issues (`parentId != null`) belong to their parent `FeatureWorkflow` and never start independently. |
 | `VAL-2` | **Zero credentials in orchestrators:** `factory_orchestrator` and `orchestrator` actors hold no GitHub, tracker, push, or meter mutation credentials. Every external mutation passes through `author-apply` keyed intents. |
 | `VAL-3` | **Conserved hierarchical budgets:** `Allocate`, `Transfer`, and `Reclaim` execute in one serialized PostgreSQL transaction, keep total child allocations within parent available funds, write an audit record (`MESH-10`, `MESH-12`), and refuse to mint funds above the parent cap. |
 | `VAL-4` | **Dual-gate pacing:** `broker-meter` enforces hard microdollar envelopes per feature and work item. `factory-broker` exposes provider quota-window pressure as a soft throttle so non-urgent work yields before urgent fixes or review probes. |

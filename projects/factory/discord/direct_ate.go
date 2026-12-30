@@ -178,7 +178,7 @@ type DirectATERunner struct {
 	Pool DirectAtePool
 	// MCPServers names the cluster MCP servers that this runner's actors may
 	// call. wireServerAgents sets it from Pool.MCPServersFor, and the default
-	// runner has Pool.PlaceMCPServers. Only a place-bound one is in the command
+	// runner has Pool.PlaceMCPServers. Place-bound and operator servers are in the command
 	// of a turn (mcpConfig).
 	MCPServers []string
 	// PeerAllowed reports whether the turns of a Discord server may get an

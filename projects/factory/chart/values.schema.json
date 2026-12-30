@@ -52,7 +52,13 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "namespace": { "type": "string", "minLength": 1 }
+            "enabled": { "type": "boolean" },
+            "namespace": { "type": "string", "minLength": 1 },
+            "matchLabels": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": { "type": "string" }
+            }
           }
         },
         "otlp": {
@@ -237,6 +243,27 @@
         "serviceAccount": { "type": "string", "minLength": 1 }
       }
     },
+    "bosunRequests": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "namespace": { "type": "string", "minLength": 1 },
+        "serviceAccount": { "type": "string", "minLength": 1 },
+        "secret": { "type": "string", "minLength": 1 },
+        "label": { "const": "bosun-fr" }
+      }
+    },
+    "bosunOperator": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "namespace": { "type": "string", "minLength": 1 },
+        "serviceAccount": { "type": "string", "minLength": 1 },
+        "secret": { "type": "string", "minLength": 1 }
+      }
+    },
     "homelabGitToken": {
       "type": "object",
       "additionalProperties": false,
@@ -293,7 +320,9 @@
               "items": {
                 "type": "string",
                 "minLength": 1,
-                "not": { "enum": ["factory-intsec", "factory-r-homelab-evaluator"] }
+                "not": {
+                  "enum": ["factory-intsec", "factory-r-homelab-evaluator"]
+                }
               }
             }
           }

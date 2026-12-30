@@ -9,6 +9,14 @@ streams from factory-artifacts (/v1/turns/{turn_id}/stream).
 {{- $name := "discord-bridge" }}
 {{- $sa := $b.serviceAccountName | default "factory-discord-bridge" }}
 {{- $pools := dict }}
+{{- $op := $b.operatorTools }}
+{{- $fr := $b.requests }}
+{{- if and $op.enabled (not .Values.networkPolicy.cilium) }}
+{{- fail "bridge.operatorTools.enabled needs networkPolicy.cilium" }}
+{{- end }}
+{{- if and $fr.enabled (not $b.archive.enabled) }}
+{{- fail "bridge.requests.enabled needs bridge.archive.enabled" }}
+{{- end }}
 {{- $peers := $b.peers | default dict }}
 {{- $peerPools := $peers.pools | default list }}
 {{- $peerAtespaces := list }}
@@ -75,6 +83,9 @@ pool needs the MCP path, its token check and its network rules. */}}
 {{- end }}
 {{- end }}
 {{- /* A turn must not get the tools of a service that is off or refuses its pool. */}}
+{{- if and (has "bosun-operator" ($p.mcpServers | default list)) ($b.policy.operator | default dict).session (not $op.enabled) }}
+{{- fail "the operator session needs bridge.operatorTools.enabled for bosun-operator" }}
+{{- end }}
 {{- if has "bosun-artifacts" ($p.mcpServers | default list) }}
 {{- $pages := $.Values.pages | default dict }}
 {{- if not $pages.enabled }}
@@ -355,11 +366,51 @@ spec:
               value: {{ join "," $sm.allowedAtespaces | quote }}
             {{- end }}
             {{- end }}
-            {{- if $mcpPeers }}
+            {{- if $fr.enabled }}
+            - name: REQUESTS_ITSAPLAN_URL
+              value: {{ $fr.itsaplanUrl | quote }}
+            - name: REQUESTS_ITSAPLAN_KEY_FILE
+              value: /run/bosun-requests/apiKey
+            - name: REQUESTS_PROJECT
+              value: {{ $fr.project | quote }}
+            - name: REQUESTS_LABEL
+              value: {{ $fr.label | quote }}
+            {{- end }}
+            {{- if $op.enabled }}
+            - name: OPERATOR_MCP_AUDIENCE
+              value: bosun-operator-mcp
+            - name: OPERATOR_ITSAPLAN_KEY_FILE
+              value: /run/bosun-operator/apiKey
+            - name: TEMPORAL_CLIENT_CERT_FILE
+              value: /run/podidentity.podcert.ate.dev/credential-bundle.pem
+            - name: TEMPORAL_CA_FILE
+              value: /run/substrate-servicedns/trust-bundle.pem
+            - name: OPERATOR_ITSAPLAN_URL
+              value: {{ $op.itsaplanUrl | quote }}
+            - name: OPERATOR_PROJECT
+              value: {{ $op.project | quote }}
+            - name: OPERATOR_REPO_OWNER
+              value: {{ $op.repoOwner | quote }}
+            - name: OPERATOR_REPO_NAME
+              value: {{ $op.repoName | quote }}
+            - name: OPERATOR_REPO_REF
+              value: {{ $op.repoRef | quote }}
+            - name: TEMPORAL_ADDRESS
+              value: {{ $op.temporalAddress | quote }}
+            - name: TEMPORAL_NAMESPACE
+              value: {{ $op.temporalNamespace | quote }}
+            - name: TEMPORAL_SERVER_NAME
+              value: {{ $op.temporalServerName | quote }}
+            - name: FACTORY_ORCHESTRATOR_WORKFLOW_ID
+              value: {{ $op.factoryWorkflowId | quote }}
+            {{- end }}
+            {{- if or $mcpPeers $op.enabled }}
             - name: ACTOR_JWT_ISSUER
               value: {{ .Values.substrate.actorJwtIssuer | quote }}
             - name: ACTOR_JWT_CA_FILE
               value: /run/substrate-servicedns/trust-bundle.pem
+            {{- end }}
+            {{- if $mcpPeers }}
             - name: PEER_MCP_AUDIENCE
               value: bosun-peers
             - name: PEER_MCP_ATESPACES
@@ -423,6 +474,19 @@ spec:
             capabilities:
               drop: [ALL]
           volumeMounts:
+            {{- if $fr.enabled }}
+            - name: bosun-requests
+              mountPath: /run/bosun-requests
+              readOnly: true
+            {{- end }}
+            {{- if $op.enabled }}
+            - name: bosun-operator
+              mountPath: /run/bosun-operator
+              readOnly: true
+            - name: podidentity
+              mountPath: /run/podidentity.podcert.ate.dev
+              readOnly: true
+            {{- end }}
             - name: policy
               mountPath: /etc/discord-bridge
               readOnly: true
@@ -444,7 +508,7 @@ spec:
             - name: ate-ca
               mountPath: /var/run/secrets/ate-ca
               readOnly: true
-            {{- if $mcpPeers }}
+            {{- if or $mcpPeers $op.enabled }}
             - name: substrate-servicedns
               mountPath: /run/substrate-servicedns
               readOnly: true
@@ -470,6 +534,25 @@ spec:
               readOnly: true
             {{- end }}
       volumes:
+        {{- if $fr.enabled }}
+        - name: bosun-requests
+          secret:
+            secretName: {{ $fr.secretName | quote }}
+            items: [{key: apiKey, path: apiKey}]
+        {{- end }}
+        {{- if $op.enabled }}
+        - name: bosun-operator
+          secret:
+            secretName: {{ $op.secretName | quote }}
+            items: [{key: apiKey, path: apiKey}]
+        - name: podidentity
+          projected:
+            sources:
+              - podCertificate:
+                  signerName: podidentity.podcert.ate.dev/identity
+                  keyType: ECDSAP384
+                  credentialBundlePath: credential-bundle.pem
+        {{- end }}
         - name: policy
           configMap:
             name: {{ $name }}-policy
@@ -516,7 +599,7 @@ spec:
                       podcert.ate.dev/canarying: live
                   optional: true
                   path: trust-bundle.pem
-        {{- if $mcpPeers }}
+        {{- if or $mcpPeers $op.enabled }}
         # Substrate's service-DNS trust bundle, to verify the certificate of the
         # actor JWT issuer. Unlike ate-ca, it must exist when the bridge starts.
         - name: substrate-servicedns
@@ -580,7 +663,7 @@ spec:
     matchLabels:
       app.kubernetes.io/name: factory-discord-bridge
   {{- $hindsightViewEnabled := and (.Values.hindsightView | default dict).enabled (gt (len ($b.policy.guilds | default dict)) 0) }}
-  {{- if or (and $b.notify.enabled $b.notify.allowedCallers) $hindsightViewEnabled $mcpPeers }}
+  {{- if or (and $b.notify.enabled $b.notify.allowedCallers) $hindsightViewEnabled $mcpPeers $op.enabled }}
   ingress:
     {{- if and $b.notify.enabled $b.notify.allowedCallers }}
     - fromEndpoints:
@@ -612,8 +695,8 @@ spec:
               - method: GET
                 path: "^/places$"
     {{- end }}
-    {{- if $mcpPeers }}
-    # The peer tools. The egress gateway injects the actor JWT.
+    {{- if or $mcpPeers $op.enabled }}
+    # MCP tools. The egress gateway injects the actor JWT.
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
@@ -624,11 +707,41 @@ spec:
               protocol: TCP
           rules:
             http:
+              {{- if $mcpPeers }}
               - method: POST
                 path: "^/peers/mcp$"
+              {{- end }}
+              {{- if $op.enabled }}
+              - method: POST
+                path: "^/operator/mcp$"
+              {{- end }}
     {{- end }}
   {{- end }}
   egress:
+    {{- $trackerNamespaces := list }}
+    {{- if $fr.enabled }}{{- $trackerNamespaces = append $trackerNamespaces $fr.itsaplanNamespace }}{{- end }}
+    {{- if $op.enabled }}{{- $trackerNamespaces = append $trackerNamespaces $op.itsaplanNamespace }}{{- end }}
+    {{- range $trackerNamespaces | uniq }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ . }}
+            app.kubernetes.io/name: factory-itsaplan
+            app.kubernetes.io/component: api
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
+    {{- end }}
+    {{- if $op.enabled }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory
+            app.kubernetes.io/name: temporal-server
+      toPorts:
+        - ports:
+            - port: "7233"
+              protocol: TCP
+    {{- end }}
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.artifacts.namespace }}
@@ -645,7 +758,7 @@ spec:
         - ports:
             - port: "443"
               protocol: TCP
-    {{- if $mcpPeers }}
+    {{- if or $mcpPeers $op.enabled }}
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}

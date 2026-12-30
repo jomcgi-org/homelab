@@ -474,6 +474,8 @@ These agents exist in the tracker:
 | `intsec-sync` | Files findings of a scanner | No program now (HOME-2507) |
 | `factory-storyboard` | Reads HOME ([HOME-543](https://factory-plan.jomcgi.dev/factory/issue/HOME-543)) | The storyboard publisher |
 | `grimoire-feedback` | Files feedback | Grimoire, in its own namespace |
+| `bosun-requests` | Reads HOME and creates issues there with the label `bosun-fr`. It never edits. Off by default ([HOME-2825](https://factory-plan.jomcgi.dev/factory/issue/HOME-2825#comment-42090)) | The Discord bridge, for the feature request of any person |
+| `bosun-operator` | Reads, creates and edits HOME issues. Off by default (HOME-2825) | The Discord bridge, only for Joe's sessions |
 | `factory-tla` | Key disabled | TLA+ check history (HOME-2508) |
 | `homelab-planner` | Key disabled | Schedule history (HOME-2509) |
 | `homelab-codex-reader` | Key disabled while the tracker binding is off | Staged tracker reads (HOME-82) |

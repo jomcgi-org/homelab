@@ -1,0 +1,58 @@
+{{- /*
+The itsaplan keys of the Discord bridge (HOME-2825). The itsaplan bootstrap
+copies the key of each agent into its Secret, and the bridge mounts them. The
+chart declares each Secret empty, and Argo CD must ignore its data
+(deploy/application.yaml). The bootstrap may read and update these Secrets in
+the namespace of the bridge and nothing else there.
+*/ -}}
+{{- if .Values.itsaplan.enabled }}
+{{- range $agent, $b := dict "bosun-requests" .Values.bosunRequests "bosun-operator" .Values.bosunOperator }}
+{{- if $b.enabled }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $b.secret }}
+  namespace: {{ $b.namespace }}
+  labels:
+    {{- include "factory.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    {{- include "factory.keep" $ | nindent 4 }}
+type: Opaque
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $b.secret }}-bootstrap
+  namespace: {{ $b.namespace }}
+  labels:
+    {{- include "factory.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ $b.secret }}]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $b.secret }}-bootstrap
+  namespace: {{ $b.namespace }}
+  labels:
+    {{- include "factory.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $b.secret }}-bootstrap
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "factory.itsaplanName" $ }}-bootstrap
+    namespace: {{ $.Values.itsaplan.namespace }}
+{{- end }}
+{{- end }}
+{{- end }}

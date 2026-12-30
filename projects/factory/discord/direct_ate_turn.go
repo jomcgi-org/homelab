@@ -68,6 +68,11 @@ func (p DirectAtePool) assignment(prompt string, timeout time.Duration, servers 
 	steps, mcpFlags := "1", []string(nil)
 	if config, tools := mcpConfig(servers, clusterDomain, meshURL); config != "" {
 		steps = mcpTurnSteps
+		for _, s := range servers {
+			if s.operatorOnly {
+				steps = "12"
+			}
+		}
 		// Each of these options takes a list, so another option must follow it.
 		mcpFlags = []string{"--mcp-config", config, "--allowedTools", strings.Join(tools, ",")}
 		// Tool search hides MCP tools behind a tool that `--tools ""` removes.

@@ -1012,6 +1012,160 @@ def test_grimoire_agent_name_is_reserved() -> None:
         )
 
 
+_BOSUN = {
+    "bosun-requests": (
+        "Bosun feature requests",
+        ("read", "create"),
+        {"labels": ["bosun-fr"]},
+    ),
+    "bosun-operator": ("Bosun operator sessions", ("read", "create", "edit"), {}),
+}
+
+
+def _bosun_agent(username: str) -> dict[str, Any]:
+    return {
+        "username": username,
+        "name": _BOSUN[username][0],
+        "copyTo": {"namespace": "factory-discord", "name": f"{username}-itsaplan"},
+        **_BOSUN[username][2],
+    }
+
+
+@pytest.mark.parametrize("username", sorted(_BOSUN))
+def test_bosun_agent_gets_its_home_grant_and_its_key_copy(
+    bootstrap, monkeypatch, username
+):
+    # HOME-2825: one key for the requests of any person, and one for Joe.
+    api = ReviewerBootstrapAPI()
+    bootstrap.CONFIG["agents"] = [_bosun_agent(username)]
+    published, copies = [], []
+    monkeypatch.setattr(
+        bootstrap, "write_secret", lambda name, data: published.append((name, data))
+    )
+
+    def k8s(method, name, body=None, namespace="factory"):
+        if namespace == "factory-discord":
+            copies.append((method, name, copy.deepcopy(body)))
+            return {"metadata": {"name": name}}
+        return {"name": name}
+
+    monkeypatch.setattr(bootstrap, "k8s", k8s)
+    bootstrap.ensure_agents(api, 1, 3)
+    ((name, data),) = published
+    assert name.endswith(username)
+    assert data["projectKey"] == "HOME"
+    assert api.agent["projects"] == [{"id": 3}]
+    assert api.agent["triggerOnAssign"] is False
+    assert api.agent["triggerOnMention"] is False
+    role, actions, _ = _BOSUN[username]
+    assert api.role["name"] == role
+    assert api.member["roleId"] == api.role["id"]
+    assert _granted(api.role["permissions"]) == {("work_items", a) for a in actions}
+    label = ("POST", "/projects/1.HOME/labels", {"name": "bosun-fr"})
+    assert (label in api.writes) == (username == "bosun-requests")
+    key = base64.b64encode(data["apiKey"].encode()).decode()
+    secret = f"{username}-itsaplan"
+    assert copies == [
+        ("GET", secret, None),
+        ("PUT", secret, {"metadata": {"name": secret}, "data": {"apiKey": key}}),
+    ]
+
+
+@pytest.mark.parametrize("username", sorted(_BOSUN))
+def test_disabled_bosun_agent_drops_to_read(bootstrap, username):
+    api = ReviewerBootstrapAPI()
+    api.agents[username] = {"id": 9, "username": username}
+    bootstrap.CONFIG["agents"] = []
+    bootstrap.ensure_agents(api, 1, 3)
+    assert api.role["name"] == _BOSUN[username][0]
+    assert _granted(api.role["permissions"]) == {("work_items", "read")}
+
+
+@pytest.mark.parametrize(
+    "on", [(), ("bosun-requests",), ("bosun-operator",), tuple(_BOSUN)]
+)
+def test_bosun_agents_render_only_when_enabled(on: tuple[str, ...]) -> None:
+    values = {"bosun-requests": "bosunRequests", "bosun-operator": "bosunOperator"}
+    docs = _render([f"{values[u]}.enabled={str(u in on).lower()}" for u in values])
+    config = json.loads(
+        _one(docs, "ConfigMap", "factory-itsaplan-scripts")["data"]["config.json"]
+    )
+    agents = [a for a in config["agents"] if a["username"] in _BOSUN]
+    assert agents == [_bosun_agent(u) for u in on]
+    declared = {
+        d["metadata"]["name"]
+        for d in docs
+        if d["kind"] == "Secret" and d["metadata"].get("namespace") == _NS
+    }
+    bootstrap_role = _one(docs, "Role", "factory-itsaplan-bootstrap")["rules"][1]
+    for username in _BOSUN:
+        name = f"{username}-itsaplan"
+        found = {
+            d["kind"]: d
+            for d in docs
+            if d["metadata"].get("namespace") == "factory-discord"
+            and d["metadata"]["name"] in (name, f"{name}-bootstrap")
+        }
+        agent_secret = f"factory-itsaplan-agent-{username}"
+        assert (agent_secret in declared) == (username in on)
+        assert (agent_secret in bootstrap_role["resourceNames"]) == (username in on)
+        if username not in on:
+            assert not found
+            continue
+        assert set(found) == {"Secret", "Role", "RoleBinding"}
+        secret = found["Secret"]
+        assert "data" not in secret and "stringData" not in secret
+        assert _KEEP.items() <= secret["metadata"]["annotations"].items()
+        assert found["Role"]["rules"] == [
+            {
+                "apiGroups": [""],
+                "resources": ["secrets"],
+                "resourceNames": [name],
+                "verbs": ["get", "update"],
+            }
+        ]
+        assert found["RoleBinding"]["roleRef"]["name"] == f"{name}-bootstrap"
+        assert found["RoleBinding"]["subjects"] == [
+            {
+                "kind": "ServiceAccount",
+                "name": "factory-itsaplan-bootstrap",
+                "namespace": _NS,
+            }
+        ]
+    # One rule admits the pods of the bridge, also when it holds both keys.
+    policy = _one(docs, "CiliumNetworkPolicy", "factory-itsaplan-api")
+    peers = [
+        (e["matchLabels"], rule["toPorts"])
+        for rule in policy["spec"]["ingress"]
+        for e in rule["fromEndpoints"]
+        if e["matchLabels"].get("k8s:io.kubernetes.pod.namespace") == "factory-discord"
+    ]
+    bridge = {
+        "k8s:io.kubernetes.pod.namespace": "factory-discord",
+        "io.cilium.k8s.policy.serviceaccount": "factory-discord-bridge",
+    }
+    ports = [{"ports": [{"port": "3000", "protocol": "TCP"}]}]
+    assert peers == ([(bridge, ports)] if on else [])
+
+
+def test_chart_defaults_leave_bosun_off() -> None:
+    values = yaml.safe_load((_CHART_DIR / "values.yaml").read_text())
+    assert values["bosunRequests"]["enabled"] is False
+    assert values["bosunOperator"]["enabled"] is False
+    assert values["networkPolicy"]["bosunBridge"]["enabled"] is False
+
+
+@pytest.mark.parametrize("username", sorted(_BOSUN))
+def test_bosun_agent_names_are_reserved(username) -> None:
+    with pytest.raises(RuntimeError, match="reserved for the Discord bridge"):
+        _render(
+            [
+                f"itsaplan.bootstrap.agents[0].username={username}",
+                "itsaplan.bootstrap.agents[0].name=x",
+            ]
+        )
+
+
 @pytest.mark.parametrize("v2", ["true", "false"])
 def test_retired_keys_are_disabled_after_bootstrap(v2):
     docs = _render([f"v2.enabled={v2}"])
@@ -1222,16 +1376,32 @@ def test_application_ignores_every_generated_secret() -> None:
     deploy = yaml.safe_load(_DEPLOY_VALUES.read_text()) or {}
     if not (deploy.get("itsaplan") or {}).get("enabled"):
         pytest.skip("itsaplan is not enabled in the deploy values yet")
-    declared = {
-        d["metadata"]["name"] for d in _ours(_render()) if d["kind"] == "Secret"
+    # The Bosun agents are on here, so their entries exist before the deploy
+    # values enable them. A copyTo Secret is in the namespace of its reader.
+    docs = _render(["bosunRequests.enabled=true", "bosunOperator.enabled=true"])
+    config = json.loads(
+        _one(docs, "ConfigMap", "factory-itsaplan-scripts")["data"]["config.json"]
+    )
+    copies = {
+        (a["copyTo"]["namespace"], a["copyTo"]["name"])
+        for a in config["agents"]
+        if a.get("copyTo")
     }
+    declared = copies | {
+        (_NS, d["metadata"]["name"]) for d in _ours(docs) if d["kind"] == "Secret"
+    }
+    bosun = {
+        ("factory", "factory-itsaplan-agent-bosun-requests"),
+        ("factory", "factory-itsaplan-agent-bosun-operator"),
+        ("factory-discord", "bosun-requests-itsaplan"),
+        ("factory-discord", "bosun-operator-itsaplan"),
+    }
+    assert bosun <= declared
     app = yaml.safe_load(_APPLICATION.read_text())
     ignored = {
-        e["name"]
+        (e.get("namespace"), e["name"])
         for e in app["spec"].get("ignoreDifferences", [])
-        if e.get("kind") == "Secret"
-        and e.get("namespace") == _NS
-        and "/data" in e.get("jsonPointers", [])
+        if e.get("kind") == "Secret" and "/data" in e.get("jsonPointers", [])
     }
     assert declared <= ignored, f"not ignored: {sorted(declared - ignored)}"
 

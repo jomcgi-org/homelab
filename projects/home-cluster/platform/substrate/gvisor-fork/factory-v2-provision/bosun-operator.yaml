@@ -6,14 +6,14 @@
 # No forkConfig: standard Systrap actor on WorkerPool/bosun-operator.
 metadata:
   atespace: factory-discord-operator
-  name: bosun-operator-r3
+  name: bosun-operator-r4
 workerSelector:
   matchLabels:
     ate.dev/worker-pool-name: bosun-operator
     ate.dev/worker-pool-namespace: factory-discord-operator
 containers:
   - name: bosun-operator
-    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.28.22.50.53-fdf38516d@sha256:89ebaae47bdfd4dfd7191572b4c84dbf8f95ded954d681cb5602945abbf89caf # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
+    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:2026.12.29.21.27.17-f26e559be@sha256:7b0d0a53e3d77a111147fe95f18938fa4515c1ffab72f6fcf9236773bc2ae60d # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
     command:
       - /usr/local/bin/turn-agent
       - --mode=direct
@@ -23,11 +23,11 @@ containers:
       - name: TURN_AGENT_WORK
         value: /work
       - name: TURN_AGENT_CLI
-        value: codex
+        value: claude
       - name: FACTORY_ARTIFACTS_URL
         value: http://factory-artifacts.factory.svc.${CLUSTER_DOMAIN}:8080
-      - name: OPENAI_BASE_URL
-        value: http://factory-broker.factory.svc.${CLUSTER_DOMAIN}/v1
+      - name: ANTHROPIC_BASE_URL
+        value: http://factory-broker.factory.svc.${CLUSTER_DOMAIN}/anthropic
       - name: NODE_EXTRA_CA_CERTS
         value: /etc/substrate/ca/egress-mitm.crt
     volumeMounts:

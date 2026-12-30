@@ -748,3 +748,163 @@ func TestFactoryKeepsTheUnitsOfANewFeatureFromThePerfPool(t *testing.T) {
 		})
 	}
 }
+
+const requestsVersion = "factory-orchestrator-bosun-fr-v1"
+
+// fileRequests files n feature requests, and leaves nothing else to decide.
+func (p *portfolioWorld) fileRequests(n int) []*featuretest.Issue {
+	p.tracker.Edit(featID, func(i *featuretest.Issue) { i.Column = featuretest.Backlog })
+	label := p.tracker.AddLabel("bosun-fr")
+	var out []*featuretest.Issue
+	for range n {
+		out = append(out, p.tracker.Add(featuretest.Issue{Title: "Request", Column: featuretest.Backlog, Labels: []int64{label}}))
+	}
+	return out
+}
+
+func triageIntent(key, decision string) string {
+	more := ""
+	switch decision {
+	case author.RequestAdmit:
+		more = `, "title": "T", "description": "Done when it works.", "areas": ["projects/a"], "priority": "low"`
+	case author.RequestEscalate:
+		more = `, "question": "Q?", "options": [{"label": "a", "detail": "", "recommended": true}, {"label": "b", "detail": ""}]`
+	}
+	return fmt.Sprintf(`{"kind": "triage_feature_request", "issue_key": %q, "decision": %q, "reason": "r"%s}`, key, decision, more)
+}
+
+// An admitted request makes a wake at once, where the gates of a start apply.
+func TestFactoryTriagesFeatureRequests(t *testing.T) {
+	p := newPortfolioWorld(t)
+	fr := p.fileRequests(3)
+	p.brain = func(turn int, prompt string) string {
+		if turn == 1 {
+			return triageIntent(fr[0].Key(), author.RequestAdmit) + "," + triageIntent(fr[1].Key(), author.RequestEscalate) + "," + triageIntent(fr[2].Key(), author.RequestDecline)
+		}
+		if !strings.Contains(prompt, "## Pending Feature Requests (Backlog, untrusted)\n\nNone.") {
+			p.broken("the requests are still in the second turn")
+		}
+		return startIntent("start_work_item", fr[0].Key(), "projects/a")
+	}
+	p.play(t, 50*time.Minute, func() {
+		p.at(30*time.Minute, func() {
+			if s := p.status(); s.Wakes != 2 || s.TurnSequence != 2 || s.Metrics.PendingRequests != 0 || len(s.Active) != 1 {
+				p.broken("status = %+v", s)
+			}
+		})
+	})
+	for i, want := range []struct {
+		column int64
+		status string
+	}{{featuretest.Todo, "accepted"}, {featuretest.Todo, "needs_review"}, {featuretest.Canceled, "declined"}} {
+		got := p.tracker.Get(fr[i].ID)
+		if got.Column != want.column || len(got.Comments) != 1 || !strings.HasPrefix(got.Comments[0], "<!-- bosun-fr-status: "+want.status+" -->\nr") {
+			t.Errorf("request %d = %+v, want %+v", i, got, want)
+		}
+	}
+	if len(p.items) != 1 || p.started["TriageFeatureRequest"] != 3 {
+		t.Fatalf("items = %v, %d triages", p.items, p.started["TriageFeatureRequest"])
+	}
+}
+
+// An ordinary Backlog issue starts no turn, and a request waits for the heartbeat.
+func TestFactoryIgnoresOrdinaryBacklog(t *testing.T) {
+	p := newPortfolioWorld(t)
+	p.fileRequests(0)
+	p.play(t, 90*time.Minute, nil)
+	if p.turns != 0 || p.started["InspectPortfolio"] != 2 {
+		t.Fatalf("%d turns, %d snapshots", p.turns, p.started["InspectPortfolio"])
+	}
+}
+
+func TestFactoryAdmitsAtMostTwoRequestsInADay(t *testing.T) {
+	p := newPortfolioWorld(t)
+	fr := p.fileRequests(3)
+	p.quota = 70 // nothing starts
+	refusals, last := 0, 0
+	p.brain = func(turn int, prompt string) string {
+		last = turn
+		if strings.Contains(prompt, "admits at most 2 requests in a day") {
+			refusals++
+		}
+		var intents []string
+		for _, r := range fr {
+			if strings.Contains(prompt, "\n- "+r.Key()+"\n") {
+				intents = append(intents, triageIntent(r.Key(), author.RequestAdmit))
+			}
+		}
+		return strings.Join(intents, ",")
+	}
+	admitted := func() (n int) {
+		for _, r := range fr {
+			if p.tracker.Get(r.ID).Column == featuretest.Todo {
+				n++
+			}
+		}
+		return n
+	}
+	// The count of the day before does not matter, and the count of this day does.
+	now := p.clock.UTC()
+	untilTomorrow := now.Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(now)
+	p.play(t, untilTomorrow+2*time.Hour, func() {
+		p.at(untilTomorrow-time.Minute, func() {
+			if got := admitted(); got != 2 {
+				p.broken("%d requests admitted on the first day", got)
+			}
+		})
+	})
+	if admitted() != 3 || refusals == 0 || last < 3 {
+		t.Fatalf("%d requests admitted, %d refusals in %d turns", admitted(), refusals, last)
+	}
+}
+
+func TestFactoryCarriesTheAdmitCount(t *testing.T) {
+	for name, tc := range map[string]struct {
+		day  func(now time.Time) string
+		want int64
+	}{
+		"today":     {func(now time.Time) string { return now.UTC().Format(time.DateOnly) }, featuretest.Backlog},
+		"yesterday": {func(now time.Time) string { return now.UTC().AddDate(0, 0, -1).Format(time.DateOnly) }, featuretest.Todo},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPortfolioWorld(t)
+			fr := p.fileRequests(1)
+			p.brain = func(turn int, _ string) string {
+				if turn > 1 {
+					return ""
+				}
+				p.after(10*time.Minute, func() {
+					p.env.SignalWorkflow(workflows.SignalFactoryStop, workflows.FactoryStopSignal{RequestedBy: "jomcgi", Reason: "end"})
+				})
+				return triageIntent(fr[0].Key(), author.RequestAdmit)
+			}
+			if err := p.start(workflows.FactoryOrchestratorInput{FRAdmittedDay: tc.day(p.clock), FRAdmittedCount: 2}); err != nil {
+				t.Fatal(err)
+			}
+			p.check(t)
+			if got := p.tracker.Get(fr[0].ID); got.Column != tc.want {
+				t.Fatalf("request = %+v", got)
+			}
+		})
+	}
+}
+
+// A history from before the triage keeps its commands, also when the apply worker
+// already counts requests: they start no turn, and an intent runs no activity.
+func TestFactoryKeepsTheCommandsOfAnOlderHistory(t *testing.T) {
+	p := newPortfolioWorld(t)
+	p.older = requestsVersion
+	fr := p.fileRequests(1)
+	p.brain = func(int, string) string { return triageIntent(fr[0].Key(), author.RequestAdmit) }
+	p.play(t, 3*time.Hour, func() {
+		p.at(90*time.Minute, func() {
+			if p.turns != 0 {
+				p.broken("a request started a turn")
+			}
+			p.steer("u", workflows.HumanSteerUpdate{Operator: "jomcgi", IdempotencyKey: "k", Instructions: "Look at the requests."})
+		})
+	})
+	if got := p.tracker.Get(fr[0].ID); p.turns != 1 || p.started["TriageFeatureRequest"] != 0 || got.Column != featuretest.Backlog {
+		t.Fatalf("%d turns, %d triages, request = %+v", p.turns, p.started["TriageFeatureRequest"], got)
+	}
+}

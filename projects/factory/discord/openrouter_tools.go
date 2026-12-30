@@ -193,6 +193,7 @@ func (b *Bridge) turnTools(ctx context.Context) turnTools {
 		b.addStatsTools(&t, turn)
 		b.addReminderTools(&t, turn)
 		b.addNoteTools(ctx, &t, turn)
+		b.addRequestTools(ctx, &t, turn)
 	}
 	urls := newURLAllowlist(turn.urls)
 	if c := b.Config.OpenRouter; c != nil && c.WebSearch && b.WebSearch != nil {

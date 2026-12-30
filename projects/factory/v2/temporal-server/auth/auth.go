@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/server/common/api"
 	"go.temporal.io/server/common/authorization"
 	"google.golang.org/grpc/credentials"
@@ -34,9 +35,19 @@ const (
 	SPIFFEAuthorApply           = "spiffe://cluster.local/ns/factory/sa/author-apply"
 	SPIFFEReviewApply           = "spiffe://cluster.local/ns/factory/sa/review-apply"
 	SPIFFET3AteBridge           = "spiffe://cluster.local/ns/t3-ate/sa/t3-ate-bridge"
+	SPIFFEBosunBridge           = "spiffe://cluster.local/ns/factory-discord/sa/factory-discord-bridge"
 
 	SPIFFEIntsecRunner = "spiffe://cluster.local/ns/factory/sa/intsec-runner"
 	SPIFFEIntsecApply  = "spiffe://cluster.local/ns/factory/sa/intsec-apply"
+)
+
+// The only workflow and handlers that the Bosun bridge can use. They are the
+// names of worker/workflows (FactoryOrchestratorWorkflowID, QueryFactoryStatus
+// and UpdateFactorySteer).
+const (
+	bosunWorkflowID = "factory-orchestrator/homelab"
+	bosunQueryType  = "factory-orchestrator-status"
+	bosunUpdateName = "factory-orchestrator-human-steer"
 )
 
 // Policy defines the strict mapping from Temporal namespaces to allowed SPIFFE IDs.
@@ -60,6 +71,7 @@ func DefaultPolicy() Policy {
 				SPIFFEAuthorApply,
 				SPIFFEReviewApply,
 				SPIFFET3AteBridge,
+				SPIFFEBosunBridge,
 			},
 			NamespaceFactoryIntsec: {
 				SPIFFEIntsecRunner,
@@ -283,6 +295,10 @@ func (a *Authorizer) Authorize(ctx context.Context, caller *authorization.Claims
 	if err := ValidateSPIFFEID(caller.Subject); err != nil {
 		return authorization.Result{Decision: authorization.DecisionDeny, Reason: "invalid caller SPIFFE identity"}, nil
 	}
+	// This check only denies. An allowed call still needs the namespace binding below.
+	if caller.Subject == SPIFFEBosunBridge && !bosunBridgeCall(target) {
+		return authorization.Result{Decision: authorization.DecisionDeny, Reason: "the Bosun bridge can only read and steer the factory orchestrator"}, nil
+	}
 	if _, isAdmin := a.systemAdmins[caller.Subject]; isAdmin && caller.System >= authorization.RoleAdmin {
 		return authorization.Result{Decision: authorization.DecisionAllow}, nil
 	}
@@ -313,6 +329,31 @@ func (a *Authorizer) Authorize(ctx context.Context, caller *authorization.Claims
 		return authorization.Result{Decision: authorization.DecisionDeny, Reason: "cluster-scoped API requires admin identity"}, nil
 	default:
 		return authorization.Result{Decision: authorization.DecisionDeny, Reason: "unknown API scope"}, nil
+	}
+}
+
+// bosunBridgeCall reports whether target is one of the three calls of the Bosun
+// bridge: the status query of the factory orchestrator, its steer update, and
+// the poll for the result of that update. The getters accept nil messages, so a
+// request with a missing part does not match.
+func bosunBridgeCall(target *authorization.CallTarget) bool {
+	if target.Namespace != NamespaceFactory {
+		return false
+	}
+	switch target.APIName {
+	case workflowservice.WorkflowService_QueryWorkflow_FullMethodName:
+		req, ok := target.Request.(*workflowservice.QueryWorkflowRequest)
+		return ok && req.GetExecution().GetWorkflowId() == bosunWorkflowID &&
+			req.GetQuery().GetQueryType() == bosunQueryType
+	case workflowservice.WorkflowService_UpdateWorkflowExecution_FullMethodName:
+		req, ok := target.Request.(*workflowservice.UpdateWorkflowExecutionRequest)
+		return ok && req.GetWorkflowExecution().GetWorkflowId() == bosunWorkflowID &&
+			req.GetRequest().GetInput().GetName() == bosunUpdateName
+	case workflowservice.WorkflowService_PollWorkflowExecutionUpdate_FullMethodName:
+		req, ok := target.Request.(*workflowservice.PollWorkflowExecutionUpdateRequest)
+		return ok && req.GetUpdateRef().GetWorkflowExecution().GetWorkflowId() == bosunWorkflowID
+	default:
+		return false
 	}
 }
 

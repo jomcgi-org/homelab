@@ -206,6 +206,24 @@ def test_v2_temporal_server_resources_and_policies() -> None:
     assert egr["toPorts"] == [{"ports": [{"port": "5432", "protocol": "TCP"}]}]
 
 
+def test_v2_temporal_admits_the_bosun_bridge_only_when_enabled() -> None:
+    bridge = {
+        "k8s:io.kubernetes.pod.namespace": "factory-discord",
+        "app.kubernetes.io/name": "factory-discord-bridge",
+    }
+    peers = {}
+    for enabled in ("false", "true"):
+        docs = _render(
+            "v2.enabled=true", f"networkPolicy.bosunBridge.enabled={enabled}"
+        )
+        cnp = _one(docs, "CiliumNetworkPolicy", "temporal-server")
+        (ing,) = cnp["spec"]["ingress"]
+        assert ing["toPorts"] == [{"ports": [{"port": "7233", "protocol": "TCP"}]}]
+        peers[enabled] = [p["matchLabels"] for p in ing["fromEndpoints"]]
+    assert bridge not in peers["false"]
+    assert peers["true"] == [*peers["false"], bridge]
+
+
 def test_v2_artifacts_and_intsec_isolation() -> None:
     docs = _render(
         "v2.enabled=true",

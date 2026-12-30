@@ -198,16 +198,16 @@ func TestOperatorTurnsTakeOnlyJoesOwnLiveMessages(t *testing.T) {
 	}
 }
 
-// A new session gets Joe's earlier messages from its thread, oldest first,
+// A new session gets Joe's messages and Bosun's replies, oldest first,
 // and nothing else from that history.
-func TestARestoredSessionGetsOnlyJoesEarlierMessages(t *testing.T) {
+func TestARestoredSessionGetsJoeAndBosunOnly(t *testing.T) {
 	at := func(id, body string) HistoryMessage {
 		return historyEvent(t, `{"id":"`+id+`","channel_id":"400","timestamp":"2026-11-17T11:`+id+`:00Z",`+body+`}`)
 	}
 	// Newest first, as Discord returns them.
 	history := &threadHistory{msgs: []HistoryMessage{
 		at("09", `"author":{"id":"700"},"content":"<@100> second",`+replyPreview),
-		at("08", `"author":{"id":"100","bot":true},"components":[{"type":10,"content":"BOT-TEXT"}]`),
+		at("08", `"author":{"id":"100","bot":true},"components":[{"type":10,"content":"noted"}]`),
 		at("07", `"author":{"id":"800"},"content":"OTHER-AUTHOR"`),
 		at("06", `"author":{"id":"700"},"webhook_id":"9","content":"WEBHOOK-TEXT"`),
 		at("05", `"author":{"id":"700"},"content":"FORWARDED-TEXT",`+forward),
@@ -235,8 +235,8 @@ func TestARestoredSessionGetsOnlyJoesEarlierMessages(t *testing.T) {
 	if err := json.Unmarshal([]byte(p[strings.Index(p, "{"):]), &data); err != nil {
 		t.Fatal(err)
 	}
-	want := []OperatorLine{{"2026-11-17T11:02:00Z", "first"}, {"2026-11-17T11:09:00Z", "second"}}
-	if data.Message != "plan the move" || len(data.Earlier) != 2 || data.Earlier[0] != want[0] || data.Earlier[1] != want[1] {
+	want := []OperatorLine{{"joe", "2026-11-17T11:02:00Z", "first"}, {"bosun", "2026-11-17T11:08:00Z", "noted"}, {"joe", "2026-11-17T11:09:00Z", "second"}}
+	if data.Message != "plan the move" || !slices.Equal(data.Earlier, want) {
 		t.Errorf("prompt data = %+v", data)
 	}
 	if len(mem.recalls)+len(mem.retained) != 0 {

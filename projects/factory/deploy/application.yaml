@@ -108,6 +108,24 @@ spec:
       namespace: grimoire
       name: grimoire-feedback-itsaplan
       jsonPointers: [/data]
+    # The two keys of Bosun and the bootstrap's copies (HOME-2825). They match
+    # nothing until bosunRequests and bosunOperator are enabled.
+    - kind: Secret
+      namespace: factory
+      name: factory-itsaplan-agent-bosun-requests
+      jsonPointers: [/data]
+    - kind: Secret
+      namespace: factory
+      name: factory-itsaplan-agent-bosun-operator
+      jsonPointers: [/data]
+    - kind: Secret
+      namespace: factory-discord
+      name: bosun-requests-itsaplan
+      jsonPointers: [/data]
+    - kind: Secret
+      namespace: factory-discord
+      name: bosun-operator-itsaplan
+      jsonPointers: [/data]
   syncPolicy:
     automated:
       prune: true

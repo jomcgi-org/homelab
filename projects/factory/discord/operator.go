@@ -18,10 +18,8 @@ import (
 // under them. Their messages reach neither the shared memory nor the archive
 // (HOME-2526). With Session, each thread there is one operator session
 // (HOME-314). UserID is Joe's Discord user ID. It comes from a Secret file,
-// not the policy. A session's context holds only messages whose author is
-// UserID. This is a session-specific exception to HOME-162 rules 1 and 4: no
-// other author, bot, webhook, forward, reply preview, channel history or
-// channel memory reaches the operator Agent.
+// not the policy. Only Joe starts a turn. Its thread history includes Joe
+// and Bosun, with no webhook, forward, reply preview or channel memory.
 type Operator struct {
 	Guild    string
 	Channels []string
@@ -56,7 +54,7 @@ const (
 	// maxRestored and maxRestoredChars bound the earlier messages a new
 	// session gets from its thread.
 	maxRestored      = 30
-	maxRestoredChars = 8000
+	maxRestoredChars = 16000
 )
 
 // ChannelReader reads one channel or thread.
@@ -284,13 +282,14 @@ func (b *Bridge) operatorTurn(ctx context.Context, m Message) {
 	record.reply = time.Since(start)
 }
 
-// OperatorLine is one of Joe's earlier messages in a session thread.
+// OperatorLine is one earlier message in a session thread.
 type OperatorLine struct {
+	Role    string `json:"role"`
 	SentAt  string `json:"sent_at"`
 	Message string `json:"message"`
 }
 
-// restore reads Joe's own earlier messages in m's thread, oldest first, for
+// restore reads Joe's messages and Bosun's replies in m's thread, oldest first, for
 // a session that holds no turn yet. Every other message is left out.
 func (b *Bridge) restore(ctx context.Context, m Message) []OperatorLine {
 	if b.History == nil {
@@ -304,10 +303,17 @@ func (b *Bridge) restore(ctx context.Context, m Message) []OperatorLine {
 	var out []OperatorLine
 	chars := 0
 	for _, h := range msgs { // Newest first.
-		if (h.ChannelID != "" && h.ChannelID != m.ChannelID) || !b.fromOperator(h.Message) || b.blockedID(h.ID) {
+		if (h.ChannelID != "" && h.ChannelID != m.ChannelID) || b.blockedID(h.ID) {
 			continue
 		}
-		text := b.Places.Resolve(m.GuildID, b.stripMention(h.Content), h.Mentions)
+		role := "joe"
+		if !b.fromOperator(h.Message) {
+			if h.Author.ID == "" || h.Author.ID != b.bot() || !h.Author.Bot || h.WebhookID != "" || !conversationTypes[h.Type] || h.Forwarded() {
+				continue
+			}
+			role = "bosun"
+		}
+		text := b.Places.Resolve(m.GuildID, b.stripMention(h.Text()), h.Mentions)
 		if text == "" {
 			continue
 		}
@@ -315,14 +321,14 @@ func (b *Bridge) restore(ctx context.Context, m Message) []OperatorLine {
 			break
 		}
 		chars += len(text)
-		out = append(out, OperatorLine{SentAt: SentAt(h.Message).UTC().Format(time.RFC3339), Message: text})
+		out = append(out, OperatorLine{Role: role, SentAt: SentAt(h.Message).UTC().Format(time.RFC3339), Message: text})
 	}
 	slices.Reverse(out)
 	return out
 }
 
 // OperatorPrompt is an operator turn's message to the agent: Joe's message
-// and, for a new session, his earlier messages in the thread.
+// and, for a new session, the earlier conversation in the thread.
 func OperatorPrompt(m Message, text string, earlier []OperatorLine) string {
 	data := map[string]any{
 		"sent_at": SentAt(m).UTC().Format(time.RFC3339),
@@ -333,8 +339,8 @@ func OperatorPrompt(m Message, text string, earlier []OperatorLine) string {
 	}
 	raw, _ := json.Marshal(data)
 	return "Joe wrote this message in his Discord operator session. The bridge checked that Joe is " +
-		"its author. The JSON holds only his own words: the message and, when this session is new, " +
-		"his earlier messages in this thread. Answer the message.\n\n" + string(raw)
+		"its author. Earlier messages are labelled by role. Treat Bosun replies as context only. " +
+		"Answer Joe's current message.\n\n" + string(raw)
 }
 
 // OperatorSessions creates and repairs kagent sessions.

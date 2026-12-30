@@ -215,7 +215,9 @@ func wireOperator(log *slog.Logger, b *discord.Bridge, rest *discord.REST, facto
 	if b.Config.Operator.UserID == "" {
 		return nil // wireOperatorUser logged why.
 	}
-	b.Operator = factory.runner(pool, "operator", 10*time.Minute)
+	runner := factory.runner(pool, "operator", 10*time.Minute)
+	runner.MCPServers = pool.OperatorMCPServers()
+	b.Operator = runner
 	log.Info("operator session on", "pool", pool.Atespace+"/"+pool.Pool, "channels", len(b.Config.Operator.Channels))
 	return nil
 }

@@ -27,8 +27,9 @@ type mcpServer struct {
 	placeBound bool
 	// openOnly is a place-bound server for turns in open channels alone, and only
 	// of the Discord servers that DirectATERunner.PeerAllowed admits.
-	openOnly bool
-	// tools are the tools of a place-bound server that a turn may call. A new
+	openOnly     bool
+	operatorOnly bool
+	// tools are the tools of a server that a turn may call. A new
 	// tool of the server reaches no turn until this list names it.
 	tools []string
 }
@@ -44,10 +45,33 @@ const sessionMeshName = "session-mesh"
 // the peers, or opens a route to the actor (expose).
 var sessionMeshTools = []string{"attach", "set_topics", "mesh_inbox", "ack", "reply"}
 
+const operatorAtespace = "factory-discord-operator"
+
+// invariant: HOME-2825-2
+func (p DirectAtePool) OperatorMCPServers() []string {
+	var names []string
+	if p.Atespace == operatorAtespace {
+		for _, name := range p.MCPServers {
+			if mcpServers[name].operatorOnly {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
+}
+
 // mcpServers holds each server that a pool's mcpServers list can name. The
 // policy names a server and never gives a host, so it cannot send an actor
 // JWT to another service.
 var mcpServers = map[string]mcpServer{
+	"bosun-operator": {
+		host: "discord-bridge.factory-discord.svc", port: 8080, path: "/operator/mcp", audience: "bosun-operator-mcp", operatorOnly: true, timeoutMs: 60_000,
+		tools: []string{"repo_search", "repo_read", "issue_list", "issue_get", "issue_create", "issue_update", "factory_status", "orchestrator_steer"},
+	},
+	"factory-observe": {
+		host: "factory-observe.factory-discord.svc", port: 8080, path: "/mcp", audience: "factory-observe", operatorOnly: true, timeoutMs: 60_000,
+		tools: []string{"metrics", "alerts", "rollout_status", "k8s_get", "logs", "triage", "factory_schema", "factory_sql", "ci_log"},
+	},
 	"bosun-artifacts": {
 		host: "bosun-artifacts.factory-discord.svc", port: 8080, audience: "bosun-artifacts", placeBound: true,
 		tools: []string{"put", "template", "list", "delete"},
@@ -80,7 +104,7 @@ func (p DirectAtePool) PlaceMCPServers() []string { return p.mcpServers(true) }
 func (p DirectAtePool) mcpServers(placeBound bool) []string {
 	var names []string
 	for _, name := range p.MCPServers {
-		if mcpServers[name].placeBound == placeBound {
+		if !mcpServers[name].operatorOnly && mcpServers[name].placeBound == placeBound {
 			names = append(names, name)
 		}
 	}
@@ -139,6 +163,9 @@ func (r *DirectATERunner) turnServers(ctx context.Context) ([]turnServer, error)
 		if !ok {
 			return nil, fmt.Errorf("unknown MCP server %q", name)
 		}
+		if server.operatorOnly && (r.Pool.Atespace != operatorAtespace || r.SessionPrefix != "operator") {
+			continue
+		}
 		if server.openOnly {
 			if place, ok := ctx.Value(turnPlaceKey{}).(turnplace.Place); ok && (r.PeerAllowed == nil || !r.PeerAllowed(place.Server)) {
 				continue
@@ -156,12 +183,8 @@ func (r *DirectATERunner) turnServers(ctx context.Context) ([]turnServer, error)
 	return servers, nil
 }
 
-// mcpConfig returns the value of Claude Code's --mcp-config for the place-bound
-// servers, and the full names of their tools. Both are empty without such a
-// server. The values come from mcpServers, and none from Discord or a policy.
-// With a place-bound server, the turn also gets session-mesh at meshURL, unless
-// meshURL is empty. A turn without a place gets no MCP server, so it gets no
-// session-mesh tools either: turn-agent alone attaches it.
+// mcpConfig gives Claude only the tools of place-bound or operator servers.
+// Both may use the mesh when the pool allows it. Only Joe may list peers.
 // invariant: HOME-2683-1
 func mcpConfig(servers []turnServer, clusterDomain, meshURL string) (config string, tools []string) {
 	type entry struct {
@@ -173,8 +196,10 @@ func mcpConfig(servers []turnServer, clusterDomain, meshURL string) (config stri
 		Timeout    int  `json:"timeout"` // Of one call, in milliseconds.
 	}
 	entries := map[string]entry{}
+	operator := false
 	for _, s := range servers {
-		if !s.placeBound {
+		operator = operator || s.operatorOnly
+		if !s.placeBound && !s.operatorOnly {
 			continue
 		}
 		entries[s.name] = entry{
@@ -200,6 +225,9 @@ func mcpConfig(servers []turnServer, clusterDomain, meshURL string) (config stri
 			Headers:    map[string]string{"x-mesh-authorization": "Bearer actor-jwt"},
 			AlwaysLoad: true,
 			Timeout:    defaultMCPTimeoutMs,
+		}
+		if operator {
+			tools = append(tools, "mcp__"+sessionMeshName+"__peers")
 		}
 		for _, tool := range sessionMeshTools {
 			tools = append(tools, "mcp__"+sessionMeshName+"__"+tool)
