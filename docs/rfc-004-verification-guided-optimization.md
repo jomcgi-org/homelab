@@ -1,6 +1,6 @@
 # RFC 4: Verification-Guided Optimization Loops on Temporal and ate-mesh
 
-Status: Draft v1.1 (decisions locked in [HOME-2806](https://factory-plan.jomcgi.dev/factory/issue/HOME-2806#comment-40974))
+Status: Draft v1.2 (decisions locked in [HOME-2806](https://factory-plan.jomcgi.dev/factory/issue/HOME-2806#comment-40974) and [section 9](#9-decisions))
 Builds on: [RFC 1: Live Session Mesh](rfc-001-live-session-mesh.md), [RFC 2: Wakeable Self-Parking Agents](rfc-002-wakeable-agents.md), [RFC 3: Value Delivery Orchestration](rfc-003-value-delivery-orchestration.md), [Factory evolution](agents/evolution.md)
 
 ## 1. Problem and goals
@@ -389,3 +389,9 @@ Recorded on [HOME-2822](https://factory-plan.jomcgi.dev/factory/issue/HOME-2822#
 Recorded on [HOME-2831](https://factory-plan.jomcgi.dev/factory/issue/HOME-2831#comment-42121) on 2026-12-30:
 
 5. **Review replay in two slices:** Slice 1 is an offline deterministic oracle in `evaluator-v2`, without network or `factory-broker` credentials, which keeps `HOME-2806-7`. Slice 2 replays the same 20 pull requests with a live model.
+
+Recorded on 2026-12-30 for v1.2 follow-on slices:
+
+6. **Read-only trial history filesystem ([HOME-2847](https://factory-plan.jomcgi.dev/factory/issue/HOME-2847#comment-42320)):** Stage prior trial diffs, `outcome.json`, and sanitized failure traces under read-only `/work/history/trial-N/` in explorer turns (Meta-Harness pattern). Keep `broker_replay` oracle labels and rubric answers excluded to preserve `OPT-2`.
+7. **Bounded controller-owned Pareto archive ([HOME-2848](https://factory-plan.jomcgi.dev/factory/issue/HOME-2848#comment-42322)):** Replace single-SHA greedy ratcheting with a bounded Pareto frontier (`K=4`) over primary and guard metrics inside `ExperimentWorkflow` (`OPT-4`). Let `ExperimentOrchestrator` assign frontier parent SHAs to explorers while landing only the best guard-compliant commit (`OPT-6`).
+8. **Modular skills and hidden holdout split in `broker_replay` ([HOME-2849](https://factory-plan.jomcgi.dev/factory/issue/HOME-2849#comment-42324)):** Allow `broker_replay` contracts to evolve on-demand modular skills and deterministic pre-check scripts alongside Go prompt files (Harness2 pattern). Gate promotion on a hidden holdout split packaged only in `/var/lib/review-replay-oracle` (`HOME-2829-2`).

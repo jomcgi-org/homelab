@@ -213,6 +213,14 @@ download hosts that an actor cannot reach. `pr-checks` is the first run of the
 format stage, the lint stage and the Bazel tests for a coder's change
 (HOME-2512).
 
+**Why.** Joe approved packaging pinned offline format and lint tools into the
+v2 coder seeds
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2845#comment-42316))
+and running deterministic pre-bundle checks in `turn-agent`
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2846#comment-42318)).
+Local checks catch format and lint errors inside the offline sandbox before
+`pr-checks` runs, without widening actor egress.
+
 ### Read tools for agents
 
 `factory-observe` and `factory-run` are live and serve MCP tools. The deploy
@@ -914,6 +922,9 @@ and facts stay in `factory-db`.
 | Show each weakened TLA+ model check to Fable, the review and the Arbiter, without a block of the PR | [HOME-1459](https://factory-plan.jomcgi.dev/factory/issue/HOME-1459) | `designed`: only the v1 reviewer and `preflight/` have code for it, and nothing runs them |
 | Give Joe a notice of each Arbiter decision and a veto after the merge | [HOME-1467](https://factory-plan.jomcgi.dev/factory/issue/HOME-1467) | `designed`: `arbiter-notices/` is on `main` and not deployed |
 | Delete the dead code of v1, or build its missing rules in v2 | [HOME-2506](https://factory-plan.jomcgi.dev/factory/issue/HOME-2506) | Joe decides |
+| Package pinned offline lint and check tools in v2 coder seeds | [HOME-2845](https://factory-plan.jomcgi.dev/factory/issue/HOME-2845) | `designed`: queued in `Todo` |
+| Run deterministic pre-bundle lint checks in `turn-agent` | [HOME-2846](https://factory-plan.jomcgi.dev/factory/issue/HOME-2846) | `designed`: blocked by `HOME-2845` |
+| Evolve RFC 4 with trial history traces, Pareto archive, and holdout skill evals | [HOME-2847](https://factory-plan.jomcgi.dev/factory/issue/HOME-2847), [HOME-2848](https://factory-plan.jomcgi.dev/factory/issue/HOME-2848), [HOME-2849](https://factory-plan.jomcgi.dev/factory/issue/HOME-2849) | `designed`: queued in `Todo` |
 
 [Known gaps](v2-architecture.md#known-gaps) lists the open work on the
 workflows and passes.
