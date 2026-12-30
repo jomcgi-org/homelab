@@ -422,7 +422,7 @@ impl Filter {
                 let headers = decision.headers();
                 let decision = *decision;
                 let address = decision.address.map(|address| address.to_string());
-                let target = decision.identity.runtime_ref;
+                let target = decision.identity.runtime_ref.clone();
                 self.opened(envoy, stream, decision.csp, headers, address, Some(decision.host), target);
                 HeadersStatus::Continue
             }

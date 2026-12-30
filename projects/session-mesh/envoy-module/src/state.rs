@@ -25,6 +25,7 @@
 
 #[cfg(loom)]
 use loom::sync::{Mutex, MutexGuard, RwLock};
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 #[cfg(not(loom))]
 use std::sync::{Mutex, MutexGuard, RwLock};
@@ -325,7 +326,8 @@ impl Clock for SystemClock {
 }
 
 struct Stream {
-    identity: Identity,
+    /// The warm path shares it with its decision.
+    identity: Arc<Identity>,
     cancel: Cancel,
 }
 
@@ -351,6 +353,7 @@ struct State {
     last_id: u64,
     streams: HashMap<u64, Stream>,
     /// The start of each cut that Envoy did not complete yet, on the wall clock.
+    /// No id is here and in `streams`.
     cutting: HashMap<u64, u64>,
     by_route: HashMap<String, BTreeSet<u64>>,
     by_handle: HashMap<String, u64>,
@@ -412,20 +415,20 @@ impl State {
     }
 
     /// Puts a stream into the registry. `soon` is true if the watchdog must wake.
-    fn insert(&mut self, identity: Identity, cancel: Cancel, wall: u64) -> Result<(u64, bool), Refused> {
+    fn insert(&mut self, identity: Arc<Identity>, cancel: Cancel, wall: u64) -> Result<(u64, bool), Refused> {
         if identity.expires_at_ms <= wall {
             return Err(Refused::CredentialExpired);
         }
         if self.policy.as_ref().is_some_and(|policy| !policy.permits(&identity)) {
             return Err(Refused::Revoked);
         }
-        if self.by_handle.contains_key(&identity.charge_handle) {
+        let Entry::Vacant(handle) = self.by_handle.entry(identity.charge_handle.clone()) else {
             return Err(Refused::HandleInUse);
-        }
+        };
         self.last_id += 1;
         let id = self.last_id;
+        handle.insert(id);
         let expires = identity.expires_at_ms;
-        self.by_handle.insert(identity.charge_handle.clone(), id);
         self.by_route.entry(identity.route_id.clone()).or_default().insert(id);
         self.by_expiry.insert((expires, id));
         self.streams.insert(id, Stream { identity, cancel });
@@ -694,7 +697,8 @@ impl<C: Clock> Mesh<C> {
         let state = lock(&self.state);
         let id = *state.by_handle.get(handle)?;
         let who = &state.streams[&id].identity;
-        (state.live(self.clock.monotonic_ms()) && self.clock.wall_ms() < who.expires_at_ms).then(|| (id, who.clone()))
+        let live = state.live(self.clock.monotonic_ms()) && self.clock.wall_ms() < who.expires_at_ms;
+        live.then(|| (id, Identity::clone(who)))
     }
 
     /// Ends a lapsed lease and the streams of expired credentials.
@@ -793,7 +797,13 @@ impl<C: Clock> Mesh<C> {
 
     /// Registers the stream of a redeemed grant. The guard removes it, on every
     /// path, exactly once.
-    pub fn open(&self, ticket: &Ticket, identity: Identity, cancel: Cancel) -> Result<StreamGuard<'_, C>, Refused> {
+    pub fn open(
+        &self,
+        ticket: &Ticket,
+        identity: impl Into<Arc<Identity>>,
+        cancel: Cancel,
+    ) -> Result<StreamGuard<'_, C>, Refused> {
+        let identity = identity.into();
         let (id, soon) = {
             let mut state = lock(&self.state);
             let wall = self.clock.wall_ms();
@@ -817,7 +827,13 @@ impl<C: Clock> Mesh<C> {
 
     /// Registers a stream of the warm path. The caller must still hold the facts
     /// of its decision, and `epoch` is the lease from before the decision.
-    pub fn open_warm(&self, epoch: u64, identity: Identity, cancel: Cancel) -> Result<StreamGuard<'_, C>, Refused> {
+    pub fn open_warm(
+        &self,
+        epoch: u64,
+        identity: impl Into<Arc<Identity>>,
+        cancel: Cancel,
+    ) -> Result<StreamGuard<'_, C>, Refused> {
+        let identity = identity.into();
         let (id, soon) = {
             let mut state = lock(&self.state);
             if !state.live(self.clock.monotonic_ms()) || epoch != state.epoch {
@@ -857,7 +873,9 @@ impl<C: Clock> Drop for StreamGuard<'_, C> {
         let (stream, cut) = {
             let mut state = lock(&self.mesh.state);
             // A cut can have taken the stream already. Ids are never used again.
-            (state.take(self.id), state.cutting.remove(&self.id))
+            let stream = state.take(self.id);
+            let cut = if stream.is_none() { state.cutting.remove(&self.id) } else { None };
+            (stream, cut)
         };
         drop(stream);
         if let Some(since) = cut {

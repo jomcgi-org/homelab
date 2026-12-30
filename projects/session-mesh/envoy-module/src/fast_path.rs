@@ -266,7 +266,8 @@ pub enum CookieRewrite {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct FastDecision {
-    pub identity: Identity,
+    /// The registry of streams keeps it too, so a warm request makes its texts once.
+    pub identity: Arc<Identity>,
     pub user: String,
     pub groups: String,
     pub traceparent: String,
@@ -473,7 +474,7 @@ fn decide(request: &RequestMeta, snapshot: &Snapshot, now_ms: u64) -> Result<Fas
         address,
         csp: route.csp.clone(),
         trigger_swr_refresh,
-        identity: Identity {
+        identity: Arc::new(Identity {
             tenant_id: route.tenant_id.clone(),
             route_id: route.route_id.clone(),
             route_epoch: route.route_epoch,
@@ -486,7 +487,7 @@ fn decide(request: &RequestMeta, snapshot: &Snapshot, now_ms: u64) -> Result<Fas
             zone: principal.zone.clone(),
             expires_at_ms: principal.expires_at_ms,
             charge_handle: URL_SAFE_NO_PAD.encode(&request.nonce[..24]),
-        },
+        }),
     })
 }
 
