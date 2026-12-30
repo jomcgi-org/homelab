@@ -473,3 +473,47 @@ def test_retired_marker_may_go_and_must_not_stay(tmp_path, monkeypatch, keep_mar
         git("commit", "-qm", "retired", "--allow-empty")
         with pytest.raises(ValueError, match="marker for retired invariant"):
             check_markers(docs, "HEAD^")
+
+
+def test_retired_non_mechanism_marker_requires_file_deletion_and_matching_id(
+    tmp_path, monkeypatch
+):
+    from check_invariants import check_markers
+
+    monkeypatch.chdir(tmp_path)
+    git("init", "-q")
+    docs = {Path("INVARIANTS.yaml"): {"invariants": [ROW]}}
+    Path("INVARIANTS.yaml").write_text(yaml.safe_dump({"invariants": [ROW]}))
+    mechanism = Path(ROW["mechanism"][0])
+    mechanism.parent.mkdir(parents=True, exist_ok=True)
+    mechanism.write_text("# invariant: " + ROW["id"])
+    extra = Path("extra.yaml")
+    extra.write_text("# invariant: " + ROW["id"])
+    git("add", ".")
+    git("commit", "-qm", "base")
+
+    # Stripping the marker without deleting the file still fails.
+    extra.write_text("# still here\n")
+    git("add", "-A")
+    git("commit", "-qm", "strip")
+    with pytest.raises(ValueError, match="extra.yaml: dropped invariant marker"):
+        check_markers(docs, "HEAD^", retired_markers={(extra, ROW["id"])})
+
+    # Deleting the file succeeds only when both path and invariant ID match.
+    extra.unlink()
+    git("add", "-A")
+    git("commit", "-qm", "delete")
+    check_markers(docs, "HEAD~2", retired_markers={(extra, ROW["id"])})
+    with pytest.raises(ValueError, match="extra.yaml: dropped invariant marker"):
+        check_markers(docs, "HEAD~2", retired_markers={(extra, "OTHER-1")})
+
+    # A mechanism path cannot use retired_markers to bypass mechanism coverage.
+    mechanism.unlink()
+    git("add", "-A")
+    git("commit", "-qm", "delete mechanism")
+    with pytest.raises(ValueError, match="missing invariant marker"):
+        check_markers(
+            docs,
+            "HEAD~3",
+            retired_markers={(extra, ROW["id"]), (mechanism, ROW["id"])},
+        )

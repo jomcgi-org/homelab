@@ -47,8 +47,11 @@ All rules in this section are critical.
   same function.
 - **Feedback to the coder.** A coder prompt gets review text only from the
   reviewer App, or from a person whose GitHub review requests changes. The text
-  is quoted and bounded, with no `@` mention. Another failed check gives only
-  its name.
+  is quoted and bounded, with no `@` mention. A failed GitHub check outside the
+  reviewer App gives only its name. Pre-push `RunCandidateCI`
+  (`v2/worker/author/candidate_ci.go`) may pass up to 6 KiB of `pr-checks`
+  failure notes to the next coder turn. Those notes are quoted, carry no `@`
+  mention, and never reach the reviewer.
 - **Issue text.** The coder prompt carries the title and description of the
   issue as its task, because an actor has no itsaplan tools. Issue comments
   are quoted as untrusted data. The review prompt gets no itsaplan text.

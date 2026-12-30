@@ -26,7 +26,6 @@ resources:
   - memory-audit-v2-pool.yaml
   - storyboard-agent-v2-pool.yaml
   - coder-v2-systrap-pool.yaml
-  - reviewer-v2-pool.yaml
   - reviewer-v2-systrap-pool.yaml
   - orchestrator-v2-pool.yaml
   - evaluator-v2-pool.yaml
