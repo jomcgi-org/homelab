@@ -135,6 +135,25 @@ pub struct Caller {
     pub until_ms: u64,
 }
 
+/// A MAC that already has the blocks of its key. A request copies it, so it does
+/// not hash the key again.
+#[derive(Default)]
+struct Keyed(Option<(Hidden, Hmac<Sha256>)>);
+
+impl Keyed {
+    fn new(key: &Hidden) -> Self {
+        Keyed(Some((key.clone(), hmac(&key.0))))
+    }
+
+    /// A MAC with `key`, also if this one has another key.
+    fn start(&self, key: &Hidden) -> Hmac<Sha256> {
+        match &self.0 {
+            Some((own, mac)) if own == key => mac.clone(),
+            _ => hmac(&key.0),
+        }
+    }
+}
+
 pub type Jwks = HashMap<String, VerifyingKey>;
 
 /// Everything that the control plane told this module. It is empty without a
@@ -147,6 +166,9 @@ pub struct Snapshot {
     pub routes: HashMap<String, Route>,
     pub tombstones: Tombstones,
     pub callers: HashMap<[u8; 32], Caller>,
+    /// For the two keys of `config`. They end with the lease, as the keys do.
+    caller_mac: Keyed,
+    pseudonym_mac: Keyed,
 }
 
 impl Snapshot {
@@ -181,6 +203,8 @@ impl Snapshot {
         if self.config.as_ref().is_some_and(|old| old.caller_cache_key != config.caller_cache_key) {
             self.callers.clear();
         }
+        self.caller_mac = Keyed::new(&config.caller_cache_key);
+        self.pseudonym_mac = Keyed::new(&config.pseudonym_key);
         self.config = Some(config);
     }
 
@@ -418,8 +442,9 @@ fn decide(request: &RequestMeta, snapshot: &Snapshot, now_ms: u64) -> Result<Fas
     if !usable {
         return Err(FALLBACK);
     }
+    let mac = snapshot.pseudonym_mac.start(&config.pseudonym_key);
     Ok(FastDecision {
-        user: pseudonymous_user(&config.pseudonym_key.0, &route.binding_id, &principal.tenant_id, &principal.actor_id),
+        user: pseudonym(mac, &route.binding_id, &principal.tenant_id, &principal.actor_id),
         groups,
         traceparent: format!("00-{}-{}-01", hex(&request.nonce[24..40]), hex(&request.nonce[40..])),
         cookie: strip_mesh_cookies(&seen.cookie),
@@ -798,7 +823,8 @@ fn cached_caller(token: &str, config: &Config, snapshot: &Snapshot, now_ms: u64)
     if config.caller_cache_ttl_ms == 0 || config.caller_cache_key.0.is_empty() {
         return None;
     }
-    let digest: [u8; 32] = hmac(&config.caller_cache_key.0).chain_update(token).finalize().into_bytes().into();
+    let mac = snapshot.caller_mac.start(&config.caller_cache_key);
+    let digest: [u8; 32] = mac.chain_update(token).finalize().into_bytes().into();
     let caller = snapshot.callers.get(&digest)?;
     (now_ms < caller.until_ms && now_ms < caller.principal.expires_at_ms).then(|| caller.principal.clone())
 }
@@ -814,8 +840,7 @@ fn audience(route: &Route, principal: &Principal, groups: &[&str]) -> bool {
 
 /// `Headers.pseudonymous_user/4`. The MAC covers the external term format of
 /// `{binding_id, tenant_id, actor_id}`.
-fn pseudonymous_user(key: &[u8], binding_id: &str, tenant_id: &str, actor_id: &str) -> String {
-    let mut mac = hmac(key);
+fn pseudonym(mut mac: Hmac<Sha256>, binding_id: &str, tenant_id: &str, actor_id: &str) -> String {
     // Version 131, a tuple of 3, and then each binary with its size.
     mac.update(&[131, 104, 3]);
     for value in [binding_id, tenant_id, actor_id] {
@@ -827,8 +852,35 @@ fn pseudonymous_user(key: &[u8], binding_id: &str, tenant_id: &str, actor_id: &s
     format!("u_{}", &user[..22])
 }
 
+#[cfg(test)]
+fn pseudonymous_user(key: &[u8], binding_id: &str, tenant_id: &str, actor_id: &str) -> String {
+    pseudonym(hmac(key), binding_id, tenant_id, actor_id)
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod keyed_tests {
+    use super::*;
+
+    #[test]
+    fn a_kept_mac_is_the_mac_of_the_asked_key() {
+        // Empty, short, one block, and longer than a block.
+        let keys = [0, 1, 32, 64, 65, 200].map(|size| Hidden(vec![size as u8; size]));
+        let tag = |mac: Hmac<Sha256>, text: &str| mac.chain_update(text).finalize().into_bytes();
+        for key in &keys {
+            let kept = Keyed::new(key);
+            for asked in &keys {
+                // A request does not change the MAC that the next one copies.
+                for text in ["", "token", &"x".repeat(500)] {
+                    assert_eq!(tag(kept.start(asked), text), tag(hmac(&asked.0), text));
+                    assert_eq!(tag(Keyed::default().start(asked), text), tag(hmac(&asked.0), text));
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
