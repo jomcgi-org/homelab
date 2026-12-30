@@ -39,6 +39,8 @@ _V2_NAMES = {
     "factory-artifacts",
     "factory-artifacts-intsec",
     "factory-artifacts-tokenreview",
+    "factory-ci-attester",
+    "factory-ci-attester-tokenreview",
     *_V2_ROLES,
     *(f"{r}-config" for r in _V2_ROLES),
 }
@@ -382,8 +384,15 @@ def test_v2_artifacts_standard_has_no_otlp_egress_when_endpoint_empty() -> None:
     assert "otel-collector" not in yaml.safe_dump(std_cnp)
 
 
-def test_v2_artifacts_ci_attestations_have_no_caller_by_default() -> None:
+_ATTESTER = "system:serviceaccount:factory:factory-ci-attester"
+
+
+def test_v2_artifacts_ci_attestations_have_named_callers() -> None:
     """RFC 5 REV-1: nobody can write candidate_ci_v1 until values name the attester."""
+    defaults = yaml.safe_load((_CHART / "values.yaml").read_text())["v2"]
+    for key in ("ciAttesterSubjects", "ciReaderSubjects", "ciReaderAtespaces"):
+        assert defaults["artifacts"][key] == []
+    assert defaults["ciAttester"]["enabled"] is False
 
     def args(docs: list[dict[str, Any]], name: str) -> list[str]:
         pod = _one(docs, "Deployment", name)["spec"]["template"]["spec"]
@@ -391,21 +400,99 @@ def test_v2_artifacts_ci_attestations_have_no_caller_by_default() -> None:
         return [a for a in container["args"] if a.startswith("--ci-")]
 
     docs = _render("v2.enabled=true")
-    assert args(docs, "factory-artifacts") == []
-    assert args(docs, "factory-artifacts-intsec") == []
-
-    attester = "system:serviceaccount:ate-ci:attester"
-    reader = "system:serviceaccount:ate-ci:reader"
-    docs = _render(
-        "v2.enabled=true",
-        f"v2.artifacts.ciAttesterSubjects={{{attester}}}",
-        f"v2.artifacts.ciReaderSubjects={{{reader}}}",
-    )
     assert args(docs, "factory-artifacts") == [
-        f"--ci-attester-subjects={attester}",
-        f"--ci-reader-subjects={reader}",
+        f"--ci-attester-subjects={_ATTESTER}",
+        f"--ci-reader-subjects={_ATTESTER}",
+        "--ci-reader-atespaces=bazel-rbe",
     ]
     assert args(docs, "factory-artifacts-intsec") == []
+
+    docs = _render(
+        "v2.enabled=true",
+        "v2.ciAttester.enabled=false",
+        "v2.artifacts.ciAttesterSubjects=null",
+        "v2.artifacts.ciReaderSubjects=null",
+        "v2.artifacts.ciReaderAtespaces=null",
+    )
+    assert args(docs, "factory-artifacts") == []
+    assert not [d for d in docs if "factory-ci-attester" in yaml.safe_dump(d)]
+
+
+def test_v2_ci_attester_is_the_only_writer_and_keeps_its_tokens() -> None:
+    docs = _render("v2.enabled=true")
+    stateful = _one(docs, "StatefulSet", "factory-ci-attester")
+    # kube-access names the pod factory-ci-attester-0.
+    assert stateful["spec"]["replicas"] == 1
+    pod = stateful["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == "factory-ci-attester"
+    (container,) = pod["containers"]
+    args = dict(a.removeprefix("--").split("=", 1) for a in container["args"])
+    assert args == {
+        "listen": ":8080",
+        "session-listen": "127.0.0.1:8081",
+        "allowed-subjects": "system:serviceaccount:factory:author-apply",
+        "token-review-audience": "factory-ci-attester",
+        "repository": "jomcgi-org/homelab",
+        "remote-url": "http://attest-bazel-remote-ate-ci-runner.ate-system.svc:8080",
+        "artifacts-url": "http://factory-artifacts.factory.svc:8080",
+        "artifacts-token-file": "/var/run/artifacts/token",
+        "seed-image": "ghcr.io/jomcgi-org/homelab/bazel-seed:main",
+        "work-dir": "/work",
+    }
+    assert [p["containerPort"] for p in container["ports"]] == [8080]
+    tokens = [
+        source["serviceAccountToken"]["audience"]
+        for volume in pod["volumes"]
+        for source in volume.get("projected", {}).get("sources", [])
+    ]
+    assert tokens == ["factory-artifacts"]
+    assert "secret" not in yaml.safe_dump(pod["volumes"]).lower()
+
+    # No other pod runs as the attester, and no worker of PR code can call it.
+    users = [
+        d["metadata"]["name"]
+        for d in docs
+        if d["kind"] in ("Deployment", "StatefulSet", "DaemonSet")
+        and d["spec"]["template"]["spec"].get("serviceAccountName")
+        == "factory-ci-attester"
+    ]
+    assert users == ["factory-ci-attester"]
+    binding = _one(docs, "ClusterRoleBinding", "factory-ci-attester-tokenreview")
+    assert binding["roleRef"]["name"] == "factory-artifacts-tokenreview"
+
+    spec = _one(docs, "CiliumNetworkPolicy", "factory-ci-attester")["spec"]
+    (ingress,) = spec["ingress"]
+    (peer,) = ingress["fromEndpoints"]
+    assert peer["matchExpressions"][0]["values"] == ["author-apply"]
+    assert ingress["toPorts"] == [{"ports": [{"port": "8080", "protocol": "TCP"}]}]
+    names = {
+        name["matchName"] for rule in spec["egress"] for name in rule.get("toFQDNs", [])
+    }
+    assert names == {"github.com", "ghcr.io"}
+    assert {
+        endpoint["matchLabels"].get("app.kubernetes.io/instance")
+        or endpoint["matchLabels"].get("app.kubernetes.io/name")
+        for rule in spec["egress"]
+        for endpoint in rule.get("toEndpoints", [])
+    } == {"attest-bazel-remote", "factory-artifacts", None}
+    artifacts = _one(docs, "CiliumNetworkPolicy", "factory-artifacts")["spec"]
+    assert "factory-ci-attester" in yaml.safe_dump(artifacts["ingress"])
+    intsec = _one(docs, "CiliumNetworkPolicy", "factory-artifacts-intsec")
+    assert "factory-ci-attester" not in yaml.safe_dump(intsec)
+
+
+@pytest.mark.parametrize(
+    ("override", "error"),
+    [
+        ("v2.artifacts.ciAttesterSubjects=null", "requires system:serviceaccount"),
+        ("v2.artifacts.ciReaderSubjects=null", "requires system:serviceaccount"),
+        ("v2.artifacts.ciReaderAtespaces={factory-intsec}", "ciReaderAtespaces"),
+        ("v2.ciAttester.callerRoles={author-runner}", "callerRoles"),
+    ],
+)
+def test_v2_ci_attester_refuses_unsafe_values(override: str, error: str) -> None:
+    with pytest.raises(Exception, match=error):
+        _render("v2.enabled=true", override)
 
 
 def test_v2_artifacts_intsec_schema_rejects_otlp_endpoint() -> None:
@@ -880,12 +967,16 @@ def test_v2_digest_pinning() -> None:
     d_temporal = "sha256:" + "1" * 64
     d_artifacts = "sha256:" + "2" * 64
     d_worker = "sha256:" + "3" * 64
+    d_attester = "sha256:" + "4" * 64
     docs = _render(
         "v2.enabled=true",
         f"v2.temporal.image.digest={d_temporal}",
         f"v2.artifacts.image.digest={d_artifacts}",
         f"v2.worker.image.digest={d_worker}",
+        f"v2.ciAttester.image.digest={d_attester}",
     )
+    attester = _one(docs, "StatefulSet", "factory-ci-attester")["spec"]["template"]
+    assert attester["spec"]["containers"][0]["image"].endswith(f"@{d_attester}")
     temporal = _one(docs, "Deployment", "temporal-server")["spec"]["template"]["spec"]
     assert temporal["initContainers"][0]["image"].endswith(f"@{d_temporal}")
     assert temporal["containers"][0]["image"].endswith(f"@{d_temporal}")
@@ -1037,12 +1128,12 @@ def test_v2_review_apply_shadow_config_and_egress() -> None:
         "config.yaml"
     ]
     assert yaml.safe_load(off_res_cfg)["reviewResidentEnabled"] is False
-    # RFC 5 slice 3a: off here and in deploy/values.yaml until the attester runs.
+    # RFC 5 slice 3b: on in deploy/values.yaml, together with the attester.
     assert chart_defaults["v2"]["review"]["candidateCIEnabled"] is False
-    assert cfg["reviewCandidateCIEnabled"] is False
-    on = _render("v2.enabled=true", "v2.review.candidateCIEnabled=true")
-    on_cfg = _one(on, "ConfigMap", "review-apply-config")["data"]["config.yaml"]
-    assert yaml.safe_load(on_cfg)["reviewCandidateCIEnabled"] is True
+    assert cfg["reviewCandidateCIEnabled"] is True
+    off = _render("v2.enabled=true", "v2.review.candidateCIEnabled=false")
+    off_cfg = _one(off, "ConfigMap", "review-apply-config")["data"]["config.yaml"]
+    assert yaml.safe_load(off_cfg)["reviewCandidateCIEnabled"] is False
     assert cfg["reviewCheckName"] == "factory review"
     assert cfg["reviewerTemplate"] == "reviewer-v2-systrap-claude-r4"
     assert cfg["reviewerAtespace"] == "factory-r-homelab-review"

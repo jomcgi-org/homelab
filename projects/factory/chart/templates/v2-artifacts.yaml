@@ -193,6 +193,9 @@ spec:
             {{- with $a.ciReaderSubjects }}
             - {{ printf "--ci-reader-subjects=%s" (join "," .) | quote }}
             {{- end }}
+            {{- with $a.ciReaderAtespaces }}
+            - {{ printf "--ci-reader-atespaces=%s" (join "," .) | quote }}
+            {{- end }}
           env:
             - name: ARTIFACTS_DATABASE_URL
               valueFrom:
@@ -243,8 +246,8 @@ spec:
                   path: trust-bundle.pem
 {{- if .Values.networkPolicy.cilium }}
 ---
-# In: Substrate atenet-egress, non-INTSEC v2 workers, t3-ate-bridge, and
-# factory-discord-bridge on port 8080. Prometheus scrapes 9090 via
+# In: Substrate atenet-egress, non-INTSEC v2 workers, t3-ate-bridge,
+# factory-discord-bridge and factory-ci-attester on port 8080. Prometheus scrapes 9090 via
 # CiliumClusterwideNetworkPolicy prometheus-scrape-factory-artifacts.
 # Out: factory-db (5432), garage (3900), ate-idp-server (8443), kube-apiserver
 # (6443 for TokenReview), and otel-collector ONLY when otlpEndpoint is set.
@@ -284,6 +287,11 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.networkPolicy.bosunBridge.namespace }}
             app.kubernetes.io/name: factory-discord-bridge
+        {{- if .Values.v2.ciAttester.enabled }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app.kubernetes.io/name: factory-ci-attester
+        {{- end }}
       toPorts:
         - ports:
             - port: {{ $a.port | quote }}

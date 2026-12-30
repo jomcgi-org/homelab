@@ -12,6 +12,7 @@ ci regen        # generators only, and only when inputs changed
 ci ratchet      # commit titles, chart versions, source patterns, invariant markers, content scan
 ci test         # affected tests through NativeLink, ATE or BuildBuddy
 ci test -- //...  # explicit full-suite escape hatch
+ci attest       # full pr-checks for the clean HEAD, recorded before the push
 
 helm template <rel> projects/<svc>/chart/ -f projects/<svc>/deploy/values.yaml
 ```
@@ -35,6 +36,14 @@ helm template <rel> projects/<svc>/chart/ -f projects/<svc>/deploy/values.yaml
   or `ATE_REMOTE_TOKEN` as `--token`, visible in local process arguments.
   Set `CI_ATE_REMOTE_SESSION` to name the session or `CI_ATE_REMOTE_REFRESH=1`
   to replace its sandbox with a fork of the latest snapshot.
+- `ci attest` asks `factory-ci-attester` to run the full `pr-checks` profile for
+  the commit at HEAD (RFC 5), and prints the attestation ID. The worktree must be
+  clean. The `pr-checks` job of the PR then finds the record and skips the checks,
+  and the v2 review can start without them. Push the same commit: an amend or a
+  rebase needs a new run. The attester refuses a commit that changes a file in
+  `bazel/tools/ci/ci_profile_files.txt`. It runs one commit at a time, and `busy`
+  means try again later. Only the node session can open its port forward to
+  `factory/factory-ci-attester-0`.
 - Use `ci`, not bare `bazel` or `bazelisk`: a Mac has no matching remote
   executors. `bb remote` is allowed, but a direct call gets neither the runner
   image of PR CI nor the generated BUILD files: for tests, use

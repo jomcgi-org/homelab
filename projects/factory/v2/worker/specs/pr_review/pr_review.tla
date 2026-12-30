@@ -26,7 +26,7 @@ ReviewBugs == {
     "stages_newer_input", "hold_rereviews", "misses_review", "forgets_turn",
     "forgets_model", "opens_gate", "late_hold", "blames_author", "stale_head",
     "sticky_close", "undrained_end", "polls_ci_only", "leaks_slot", "misses_group",
-    "late_group", "skips_ci"}
+    "late_group", "skips_ci", "trusts_record"}
 
 ASSUME Bug \in {"none"} \cup ReviewBugs
 ASSUME MaxTries \in Nat \ {0} /\ MaxLate \in Nat \ {0}
@@ -36,6 +36,8 @@ VARIABLES
     pr,        \* "open", "draft" or "closed"
     hold,      \* the PR needs an approval of a person on this head
     green,     \* the required checks passed on this head
+    attested,  \* factory-artifacts has a candidate_ci_v1 record of this head: the
+               \* CI attester ran pr-checks for it before the push (RFC 5)
     check,     \* the factory review check on this head
                \* "old", "old_pass": it is about an earlier input
     group,     \* the PR's merge group: "waits" for its check, "passes" or "fails"
@@ -64,7 +66,7 @@ VARIABLES
     cut,       \* a stale webhook cancelled the turn of the present head
     unearned   \* the verdicts that the run published without a cause
 
-ghVars == <<pr, hold, green, check, group>>
+ghVars == <<pr, hold, green, attested, check, group>>
 wakeVars == <<wire, tick>>
 storeVars == <<saved, slot>>
 runVars == <<pc, known, dirty, behind, queued, on, result, tries>>
@@ -82,7 +84,7 @@ Passing == {"pass", "old_pass"}
 
 TypeOK ==
     /\ pr \in {"open", "draft", "closed"}
-    /\ hold \in BOOLEAN /\ green \in BOOLEAN
+    /\ hold \in BOOLEAN /\ green \in BOOLEAN /\ attested \in BOOLEAN
     /\ check \in {"none", "old", "changes", "gate", "ci", "no_report"} \cup Passing
     /\ group \in {"none", "waits", "passes", "fails"}
     /\ wire \subseteq Webhooks /\ tick \in BOOLEAN
@@ -97,7 +99,8 @@ TypeOK ==
     /\ unearned \subseteq {"pass", "changes"}
 
 Init ==
-    /\ pr = "open" /\ hold \in BOOLEAN /\ green = FALSE /\ check = "none" /\ group = "none"
+    /\ pr = "open" /\ hold \in BOOLEAN /\ green = FALSE /\ attested \in BOOLEAN
+    /\ check = "none" /\ group = "none"
     /\ wire = {"head"} /\ tick = FALSE
     /\ saved = "none" /\ slot = FALSE
     /\ pc = "none" /\ known = FALSE /\ dirty = FALSE /\ behind = FALSE /\ queued = FALSE
@@ -129,9 +132,10 @@ NewInput ==
 \* group's request can still come late.
 LeavesQueue(w) == IF group = "none" THEN w ELSE (w \ {"group"}) \cup {"old_group"}
 
+\* A record is about one commit, so the next head has its own record or none.
 Push ==
     /\ pr # "closed"
-    /\ green' = FALSE /\ hold' \in BOOLEAN /\ check' = "none"
+    /\ green' = FALSE /\ attested' \in BOOLEAN /\ hold' \in BOOLEAN /\ check' = "none"
     /\ group' = "none" /\ queued' = FALSE
     /\ known' = FALSE /\ NewInput /\ Changed
     /\ Webhook("head", LeavesQueue(IF "head" \notin wire THEN wire
@@ -147,14 +151,14 @@ Edit ==
     /\ pr # "closed"
     /\ check' = Aged(check)
     /\ NewInput /\ Changed /\ Webhook("event", wire, unheard)
-    /\ UNCHANGED <<pr, hold, green, group, slot, pc, known, dirty, queued, again, cut, unearned>>
+    /\ UNCHANGED <<pr, hold, green, attested, group, slot, pc, known, dirty, queued, again, cut, unearned>>
 
 \* A person approves the head, or withdraws the approval, or a label holds it.
 Holds ==
     /\ pr # "closed"
     /\ hold' = ~hold
     /\ Changed /\ Webhook("event", wire, unheard)
-    /\ UNCHANGED <<pr, green, check, group, storeVars, pc, known, dirty, queued, on, result, tries,
+    /\ UNCHANGED <<pr, green, attested, check, group, storeVars, pc, known, dirty, queued, on, result, tries,
                    truth, again, cut, unearned>>
 
 \* A person makes the PR a draft or ready, closes it, or opens it again.
@@ -164,14 +168,14 @@ Moves ==
     /\ Changed
     /\ Webhook(IF pr' = "closed" THEN "close" ELSE IF pr = "closed" THEN "head" ELSE "event",
                LeavesQueue(wire), unheard \ {"group"})
-    /\ UNCHANGED <<hold, green, check, storeVars, pc, known, dirty, on, result, tries,
+    /\ UNCHANGED <<hold, green, attested, check, storeVars, pc, known, dirty, on, result, tries,
                    truth, again, cut, unearned>>
 
 \* The end of the checks is no change of the PR, so the reconcile pass does not
-\* show it.
+\* show it. The run does not look for a record after that.
 ChecksPass ==
     /\ pr # "closed" /\ ~green
-    /\ green' = TRUE
+    /\ green' = TRUE /\ attested' = FALSE
     /\ Webhook("event", wire, unheard)
     /\ UNCHANGED <<pr, hold, check, group, tick, storeVars, runVars, truth, again, cut, unearned>>
 
@@ -181,13 +185,13 @@ ChecksPass ==
 GroupStarts ==
     /\ pr = "open" /\ check \in Passing /\ group = "none"
     /\ group' = "waits" /\ tick' = FALSE /\ Webhook("group", wire, unheard)
-    /\ UNCHANGED <<pr, hold, green, check, storeVars, runVars, truth, again, cut, unearned>>
+    /\ UNCHANGED <<pr, hold, green, attested, check, storeVars, runVars, truth, again, cut, unearned>>
 
 GroupEnds ==
     /\ group # "none"
     /\ group' = "none" /\ queued' = FALSE /\ wire' = LeavesQueue(wire)
     /\ unheard' = unheard \ {"group"}
-    /\ UNCHANGED <<pr, hold, green, check, tick, storeVars, pc, known, dirty, behind, on, result, tries,
+    /\ UNCHANGED <<pr, hold, green, attested, check, tick, storeVars, pc, known, dirty, behind, on, result, tries,
                    truth, again, cut, unearned>>
 
 \* The reconcile pass reads each open PR and its merge group every 10 minutes.
@@ -293,7 +297,7 @@ Listen ==
                         ELSE \/ ClosesGate(queued') /\ unheard' = missed
                              \/ FailsToClose(queued') /\ unheard' = missed \cup {"pr"}
                    /\ UNCHANGED <<pc, known, dirty, behind, on, result, slot, cut>>
-    /\ UNCHANGED <<pr, hold, green, saved, tries, truth, again, unearned>>
+    /\ UNCHANGED <<pr, hold, green, attested, saved, tries, truth, again, unearned>>
 
 \* After MaxTries turns without a report the check says so. The provider can be
 \* down, so the run tries once more after each long wait.
@@ -324,14 +328,17 @@ NeedsTurn ==
            /\ UNCHANGED slot
       ELSE pc' = "slot" /\ slot' = TRUE /\ result' = "none"
 
-\* A head that did not pass CI gets no turn, and no check of it passes. A check
-\* that passes must first say if the PR needs a person now.
+\* A head that did not pass CI and has no record gets no turn, and no check of it
+\* passes. The lookup of a record can fail, and the record can expire: then the
+\* run waits for CI. A check that passes must first say if the PR needs a person
+\* now.
 NoReview ==
-    CASE ~green /\ Bug # "skips_ci" ->
-           pc' = "loop" /\ result' = "awaits" /\ UNCHANGED slot
-      [] (green \/ Bug = "skips_ci") /\ RunPasses(queued) /\ Bug # "late_hold" ->
-           pc' = "gate" /\ UNCHANGED <<result, slot>>
-      [] OTHER -> NeedsTurn
+    \/ /\ ~green /\ Bug # "skips_ci"
+       /\ pc' = "loop" /\ result' = "awaits" /\ UNCHANGED slot
+    \/ /\ green \/ attested \/ Bug = "skips_ci"
+       /\ IF RunPasses(queued) /\ Bug # "late_hold"
+            THEN pc' = "gate" /\ UNCHANGED <<result, slot>>
+            ELSE NeedsTurn
 
 \* PrepareReview reads the PR and looks for a stored review of its input.
 PrepareDone ==
@@ -381,12 +388,12 @@ GateDone ==
     /\ IF pr = "closed" \/ ~known
          THEN Again /\ UNCHANGED <<check, group, slot>>
          ELSE ClosesGate(queued) /\ NeedsTurn /\ UNCHANGED <<dirty, on>>
-    /\ UNCHANGED <<pr, hold, green, wakeVars, saved, known, behind, queued, tries, ghosts>>
+    /\ UNCHANGED <<pr, hold, green, attested, wakeVars, saved, known, behind, queued, tries, ghosts>>
 
 GateFault ==
     /\ pc = "gate"
     /\ FailsToClose(queued) /\ GivesUp
-    /\ UNCHANGED <<pr, hold, green, wakeVars, storeVars, tries, ghosts>>
+    /\ UNCHANGED <<pr, hold, green, attested, wakeVars, storeVars, tries, ghosts>>
 
 \* The turn has its slot and its actor. StageReviewInputs reads the PR again
 \* and writes the prompt, and the model starts.
@@ -423,6 +430,8 @@ Verdict(r, held, passed) ==
 
 \* VerifyAndPublishReview reads the PR again. It stores the review of a turn,
 \* and then publishes it. factory-artifacts can refuse the review.
+\* A record starts a turn only. The publish reads the required checks of GitHub.
+Passed == green \/ (attested /\ Bug = "trusts_record")
 Superseded == pr = "closed" \/ ~known \/ (on = "old" /\ Bug # "drops_input")
 Accepted == result \in Reviews /\ on # "old"
 
@@ -451,11 +460,11 @@ PublishDone ==
               /\ UNCHANGED <<check, group, unearned, saved, truth, unheard, known, behind>>
          [] OTHER ->
               /\ Stores
-              /\ Writes(Verdict(result, hold, green))
+              /\ Writes(Verdict(result, hold, Passed))
               /\ pc' = "loop" /\ Keeps
               /\ behind' = FALSE /\ unheard' = unheard \ {"pr"}
               /\ UNCHANGED <<dirty, known, tries>>
-    /\ UNCHANGED <<pr, hold, green, wakeVars, slot, queued, again, cut>>
+    /\ UNCHANGED <<pr, hold, green, attested, wakeVars, slot, queued, again, cut>>
 
 \* A read fails, or the activity fails before or after it stored the review.
 PublishFault ==
@@ -472,7 +481,7 @@ PublishFault ==
          [] OTHER ->
               /\ GivesUp \/ UNCHANGED <<pc, known, dirty, behind, queued, on, result>>
               /\ UNCHANGED <<check, group, unearned>>
-    /\ UNCHANGED <<pr, hold, green, wakeVars, slot, tries, unheard, again, cut>>
+    /\ UNCHANGED <<pr, hold, green, attested, wakeVars, slot, tries, unheard, again, cut>>
 
 -----------------------------------------------------------------------------
 
@@ -499,9 +508,12 @@ Spec ==
 -----------------------------------------------------------------------------
 (* Properties.                                                             *)
 
-\* The check says what the review, the holds and CI say now.
+\* The check says what the review, the holds and CI say now. A head with a record
+\* can wait for CI after a lookup that failed. Its check can then be of an earlier
+\* input, or name the turns without a report, and it does not pass.
 Shows ==
-    CASE truth = "none" /\ ~green -> check = "none"
+    CASE truth = "none" /\ ~green /\ ~attested -> check = "none"
+      [] truth = "none" /\ attested -> check \notin Passing
       [] truth = "none" /\ green -> check = "no_report" /\ tries = MaxTries
       [] OTHER -> check = Verdict(truth, hold, green)
 
@@ -531,8 +543,9 @@ ChangesHaveDefect == "changes" \notin unearned
 \* The factory pays for one review of an input.
 ReviewedOnce == ~again
 
-\* No turn starts for a head that did not pass CI.
-ChecksFirst == pc \in {"slot", "model"} /\ on = "present" => green
+\* No turn starts for a head that did not pass CI, on GitHub or in the run of the
+\* CI attester.
+ChecksFirst == pc \in {"slot", "model"} /\ on = "present" => green \/ attested
 
 \* The factory stops to pay for turns that give no report.
 TurnsBounded == tries <= MaxTries

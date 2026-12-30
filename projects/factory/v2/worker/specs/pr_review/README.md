@@ -27,7 +27,7 @@ updates the model and the replay traces in the same PR.
           │                                ▲          │      │
           │                                └── none ──┘      │
           ├─ no report from 3 turns in a row ────────────────┘
-          └─ a required check did not pass ─▶ wait
+          └─ a required check did not pass, and no CI record ─▶ wait
 ```
 
 An input is what the model reads: the head, the title, the description, the
@@ -43,6 +43,11 @@ factory pays for one review of an input, and each publish reads the PR again:
 | a required check did not pass | fails: waits for CI |
 | none of these | passes, and so does the merge group |
 
+A `candidate_ci_v1` record says that the CI attester ran `pr-checks` for this
+exact commit before the push (RFC 5). It lets the turn start before GitHub has
+the result. The publish does not read it: a pass still needs the required checks
+of GitHub.
+
 The merge queue does not wait for a new turn, which can take hours. So the run
 reads the holds before a turn, and again at each signal during it. When a person
 must approve now, a check that passes fails at once (`gate`).
@@ -55,6 +60,9 @@ must approve now, a check that passes fails at once (`gate`).
 - **Environment.** People push, edit, comment, approve, hold, close and open the
   PR. CI ends, and the merge queue starts and ends a group. Each can come before
   each step of the run.
+- **Record.** A head has a CI record or none (`attested`). Each lookup can fail,
+  which also covers a record that comes late or expires. Then the run waits for
+  the checks.
 - **Webhook.** It can come late, or get lost. A pass reads each open PR and its
   merge group every 10 minutes. It wakes the run when `updated_at` is newer than
   the last read, when the run waits for CI on an open PR, or when the group has
@@ -68,11 +76,11 @@ must approve now, a check that passes fails at once (`gate`).
 | Property | Plain English |
 |---|---|
 | `IdleIsCurrent` | A run that waits or ended heard of each change, or its check is right. |
-| `PassIsEarned` | A pass goes to a head with a clean review, green checks and no hold. |
+| `PassIsEarned` | A pass goes to a head with a clean review, green checks on GitHub and no hold. |
 | `HoldShows` | While a turn runs, a PR that needs a person has no check that passes. |
 | `ChangesHaveDefect` | The check asks the author for changes only for a finding. |
 | `ReviewedOnce` | No turn starts for an input that has a review. |
-| `ChecksFirst` | No turn starts for a head that did not pass the required checks. |
+| `ChecksFirst` | No turn starts for a head without a pass of the required checks on GitHub or a CI record. |
 | `TurnsBounded` | After 3 turns without a report the next turn is a rare retry. |
 | `TurnKept` | A late webhook does not cancel the turn of the PR's head. |
 | `SlotFreed` | A turn that ended has no row in the review admission. |
@@ -107,7 +115,8 @@ this model fixed the others.
 | `misses_review` | An outage of factory-artifacts looks like no stored review | `ReviewedOnce` |
 | `forgets_turn` | An outage at the publish loses a turn that ended | `ReviewedOnce` |
 | `unbounded_turns` | Each turn without a report starts the next one | `TurnsBounded` |
-| `skips_ci` | A turn starts before the required checks pass | `ChecksFirst` |
+| `skips_ci` | A turn starts before the required checks pass, and without a CI record | `ChecksFirst` |
+| `trusts_record` | A CI record counts as the required checks at the publish | `PassIsEarned` |
 | `stale_head` | A late webhook moves the run back to an old head | `TurnKept` |
 | `leaks_slot` | A release that fails leaves the slot to a dead turn | `SlotFreed` |
 
@@ -124,6 +133,7 @@ failed invariant.
 | A4 | `updated_at` moves with each change except the end of a check. Two changes in one second look like one. |
 | A5 | GitHub shows the commit of a merge group before the last attempt of a publish. After it the run writes a log line, and the group waits for the next pass (`groupIsGone`). |
 | A6 | GitHub ends the merge group of a PR at each push, so a group never has an older head than its PR. |
+| A7 | A CI record is true: only the CI attester can write one, and the lookup compares the commit, tree, merge base and profile ([candidate_ci.go](../../review/candidate_ci.go)). |
 
 ## Not modelled
 
@@ -167,6 +177,6 @@ failed invariant.
 
 | Config | Bounds | Distinct states | Time |
 |---|---|---|---|
-| `pr_review.cfg` | 2 turns, 2 webhooks on the way | 524,156 (depth 43) | 22 s |
-| `pr_review_live.cfg` | 1 turn, 1 webhook on the way | 101,191 (depth 42) | 48 s |
+| `pr_review.cfg` | 2 turns, 2 webhooks on the way | 851,354 (depth 42) | 23 s |
+| `pr_review_live.cfg` | 1 turn, 1 webhook on the way | 167,599 (depth 41) | 42 s |
 | Witness and broken protocols | 1 or 2 of each | TLC stops at the violation | 1 s to 2 s each |

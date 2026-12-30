@@ -23,6 +23,10 @@ v2:
     image:
       tag: test
       digest: sha256:000000000000000000000000000000000000000000000000000000000000000a
+  ciAttester:
+    image:
+      tag: test
+      digest: sha256:0000000000000000000000000000000000000000000000000000000000000010
   seeds:
     claudeImage:
       tag: test

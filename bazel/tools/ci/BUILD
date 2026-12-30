@@ -42,6 +42,23 @@ py_test(
     ],
 )
 
+py_library(
+    name = "attest",
+    srcs = ["attest.py"],
+    imports = ["."],
+)
+
+py_test(
+    name = "attest_test",
+    srcs = ["attest_test.py"],
+    data = ["ci"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        ":attest",
+        "@pip//pytest",
+    ],
+)
+
 py_test(
     name = "complete_validation_test",
     srcs = ["complete_validation_test.py"],

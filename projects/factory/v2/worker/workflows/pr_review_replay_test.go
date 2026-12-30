@@ -90,6 +90,15 @@ func arrives(w *reviewWorld) { w.arrives(0) }
 
 func labels(on bool) func(*reviewWorld) { return func(w *reviewWorld) { w.labels(on) } }
 
+// waitsFor says what the check and the number of turns must be now.
+func waitsFor(verdict string, turns int) func(*reviewWorld) {
+	return func(w *reviewWorld) {
+		if got := w.shows(); got != verdict || w.models != turns {
+			w.broken("the check says %q after %d turns, want %q after %d", got, w.models, verdict, turns)
+		}
+	}
+}
+
 func pushesHead(w *reviewWorld) { w.pushes("") }
 
 // The invariant files that a head can weaken.
@@ -360,6 +369,31 @@ func TestPRReviewReplay(t *testing.T) {
 		{name: "skips_ci/a head fails CI, and the next one passes", late: true, want: approved, turns: 1, steps: reviewSteps{
 			"rest 1": pushesHead,
 			"rest 2": inTurn(), // a reconcile pass reads the checks again
+		}},
+
+		{name: "trusts_record/the turn of an attested head ends before the checks", late: true, want: approved, turns: 1, setup: (*reviewWorld).attests, steps: reviewSteps{
+			"rest 1": waitsFor(review.VerdictWaitingCI, 1),
+		}},
+		{name: "trusts_record/a person holds an attested head", late: true, want: gated, turns: 1, setup: func(w *reviewWorld) {
+			w.attests()
+			w.label = true
+		}},
+		{name: "trusts_record/the webhook of the checks gets lost", late: true, want: approved, turns: 1, setup: (*reviewWorld).attests, steps: reviewSteps{
+			"rest 1": lost((*reviewWorld).passes),
+		}},
+		{name: "skips_ci/the lookup of the record fails", late: true, want: approved, turns: 1, setup: func(w *reviewWorld) {
+			w.attests()
+			failsCalls("PrepareReview", "artifacts.ci", 1, 1)(w)
+		}, steps: reviewSteps{
+			"rest 1": waitsFor("nothing", 0),
+		}},
+		{name: "skips_ci/the head after an attested one has no record", late: true, want: approved, turns: 2, setup: (*reviewWorld).attests, steps: reviewSteps{
+			"rest 1": func(w *reviewWorld) {
+				w.records = false
+				w.pushes("")
+				w.records = true
+			},
+			"rest 2": waitsFor("nothing", 1),
 		}},
 
 		{name: "later head/the reviewer says that the finding of the last head is fixed", want: approved, turns: 2, model: gives("defects"), steps: reviewSteps{
@@ -651,11 +685,17 @@ func playReviewSeed(t *testing.T, seed int64) *reviewWorld {
 		w.warns(time.Duration(seed%50) * 5 * time.Minute)
 		w.spare = seed%2 == 0
 	}
+	if seed%5 == 2 {
+		w.attests()
+	}
 	if oneIn(2) {
 		w.passesAtOnce()
 	}
 	budget, changes, faults, outages := 10+rng.Intn(60), rng.Intn(9), rng.Intn(6), rng.Intn(3)
 	weak := pick(reviewCalls...)
+	if w.records && seed%3 == 0 {
+		weak = "artifacts.ci"
+	}
 	spent := func() bool { return w.starts > budget }
 
 	bad := rng.Intn(6)

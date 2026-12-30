@@ -152,12 +152,14 @@ exports_files(
     visibility = ["//projects/home-cluster/platform/substrate/gvisor-fork/engine-pro:__pkg__"],
 )
 
-# CI and both human gate tests read the required PR workflow.
+# CI, both human gate tests and the CI attester's test read the required PR
+# workflow.
 exports_files(
     [".github/workflows/pr-checks.yml"],
     visibility = [
         "//bazel/tools/ci:__pkg__",
         "//projects/factory/reviewer/review:__pkg__",
+        "//projects/factory/v2/ci-attester/attester:__pkg__",
         "//projects/factory/v2/worker/roles:__pkg__",
     ],
 )

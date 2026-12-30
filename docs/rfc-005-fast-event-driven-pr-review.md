@@ -77,6 +77,8 @@ Each layer owns one clear responsibility:
 
 ## 4. Trusted CI attestation (`candidate_ci_v1`)
 
+As built, the control server of `REV-1` is `factory-ci-attester` in this repository. It selects the profile, holds the write token and drives a stock `ate-ci-runner` session server, which holds none. [Factory v2 architecture](../projects/factory/v2-architecture.md#candidate_ci_v1) describes it.
+
 `candidate_ci_v1` mirrors [`candidate_review_v1`](../projects/factory/v2-architecture.md#prreviewworkflow-and-candidate_review_v1) for CI verification.
 
 ### Schema and key

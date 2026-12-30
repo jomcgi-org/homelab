@@ -64,6 +64,7 @@ helm_chart(
         "itsaplan.webImage": "//projects/factory/itsaplan-web:image.info",
         "observe.image": "//projects/factory/connector/image:image.info",
         "v2.artifacts.image": "//projects/factory/v2/artifacts/image:image.info",
+        "v2.ciAttester.image": "//projects/factory/v2/ci-attester/image:image.info",
         "v2.seeds.claudeImage": "//projects/factory/v2/seeds/claude:image.info",
         "v2.seeds.codexImage": "//projects/factory/v2/seeds/codex:image.info",
         "v2.seeds.evaluatorImage": "//projects/factory/v2/seeds/evaluator:image.info",

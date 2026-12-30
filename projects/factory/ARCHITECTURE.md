@@ -46,7 +46,7 @@ These components run in the cluster:
 
 | Component | Role | Code | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- |
-| v2 | Temporal server, six workers, `factory-artifacts` and the actor seeds ([list](v2-architecture.md#topology-and-trust-boundaries)) | `v2/` | Issue and PR text, actor output | Named in that list. An actor holds none |
+| v2 | Temporal server, six workers, `factory-artifacts`, `factory-ci-attester` and the actor seeds ([list](v2-architecture.md#topology-and-trust-boundaries)) | `v2/` | Issue and PR text, actor output | Named in that list. An actor holds none |
 | itsaplan | Owns the issues, delegations and run receipts. Community 1.13.0 | `chart/templates/itsaplan.yaml`, `chart/files/itsaplan/` | Issues and comments | Database, S3 and OIDC Secrets |
 | itsaplan-web | Serves the tracker's web app with the factory patch | `itsaplan-web/` | Issue and run responses | None. The browser holds the session cookie |
 | broker | `factory-broker` relays model calls and mints author App tokens. `factory-review-broker` mints reviewer App tokens and writes PR comments | `broker/` | Model requests of actors | Codex grant, Claude token, author App key and a ledger login in the first. Reviewer App key in the second |
@@ -567,7 +567,7 @@ service proves who it is with one of these identities:
 
 | Identity | Made by | Accepted by |
 | --- | --- | --- |
-| Projected ServiceAccount token, one audience for each service | Kubernetes | `factory-artifacts`, both brokers and `ate-api-server` |
+| Projected ServiceAccount token, one audience for each service | Kubernetes | `factory-artifacts`, `factory-ci-attester`, both brokers and `ate-api-server` |
 | Pod certificate with a SPIFFE ID | `podidentity.podcert.ate.dev` | `temporal-server`, the push guard and `atenet-router` |
 | Actor JWT with a lifetime of 900 seconds | Agent Substrate. The egress gateway puts it in place of the placeholder `Authorization` header | `factory-artifacts`, `factory-broker`, `factory-observe` and `factory-run` |
 | Token of the author App `jomcgi-factory` (5757158) | `factory-broker` | GitHub: branches, PRs and queue entries |

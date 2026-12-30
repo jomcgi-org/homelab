@@ -25,6 +25,8 @@ flowchart LR
   APP -- "keyed upserts" --> ITSA[itsaplan]
   APP -- "requests author App tokens" --> BRK
   APP -- "requests reviewer tokens, sends comments" --> RBRK[factory-review-broker]
+  ATT[factory-ci-attester] -- "CI record after a pass" --> ART
+  ATT -- "fixed pr-checks run, no token" --> CIS["bazel-rbe sandbox<br/>(untrusted, no credential)"]
 ```
 
 Code paths are relative to `projects/factory/`.
@@ -36,6 +38,7 @@ Code paths are relative to `projects/factory/`.
 | `factory-github-receiver` | Checks and stores each webhook delivery, then signals `PRReviewWorkflow` and an open `WorkItemWorkflow` | `connector/cmd/github-receiver/` | GitHub webhook bodies | Webhook HMAC secret, `factory-webhook-db` login and pod certificate. Only the migration init container gets the `factory_migrator` login |
 | `factory-artifacts` | Stores grants, turn files, review admission and trusted CI records, and relays actor traces | `v2/artifacts/` | Uploads of each actor outside `factory-intsec` | Keys of bucket `factory-bundles`, login `factory_v2_artifacts`, Kubernetes API token for `TokenReview`; the owner login only in the migration init container |
 | `factory-artifacts-intsec` | The same program for `factory-intsec`, without migrations or a trace relay | `v2/artifacts/` | Uploads of `factory-intsec` actors | Keys of bucket `factory-intsec-bundles`, login `factory_v2_intsec`, Kubernetes API token for `TokenReview` |
+| `factory-ci-attester` | Runs the full `pr-checks` profile for a commit before its push, and records a pass as `candidate_ci_v1` | `v2/ci-attester/` | Git bundles, output and exit code of the sandbox | Tokens for `factory-artifacts` and for `TokenReview` |
 | `author-runner` | Runs work items, scheduled passes and the orphan sweep | `v2/worker/` | Turn status | Pod certificate, tokens for `api.ate-system.svc` and `factory-artifacts` |
 | `reviewer-runner` | Runs `PRReviewWorkflow` | `v2/worker/` | Turn status | The same as `author-runner` |
 | `intsec-runner` | Runs the INTSEC passes | `v2/worker/` | Turn status | Pod certificate, tokens for `api.ate-system.svc` and `factory-artifacts-intsec` |
@@ -336,18 +339,25 @@ stateDiagram-v2
 
 #### `candidate_ci_v1`
 
-This record says that the trusted CI runner passed the full `pr-checks` profile for one commit ([RFC 5](../../docs/rfc-005-fast-event-driven-pr-review.md) section 4). Nothing writes or uses it yet: see [the gaps](#known-gaps).
+This record says that the trusted CI runner passed the full `pr-checks` profile for one commit ([RFC 5](../../docs/rfc-005-fast-event-driven-pr-review.md) section 4).
 
 ```mermaid
 flowchart LR
-  attester["CI attester"] -->|POST| store["factory-artifacts"]
+  session["ci attest, node session"] -->|commit and bundle| attester["factory-ci-attester"]
+  attester -->|fixed command| sandbox["New bazel-rbe sandbox"]
+  sandbox -->|exit code| attester
+  attester -->|POST after exit code 0| store["factory-artifacts"]
   store -->|GET| prepare["PrepareReview"] --> turn["Review turn starts"]
   store -->|GET| pr["pr-checks of a PR head"] --> done["Accepts the pass after the content scan"]
   github["pr-checks on GitHub"] --> verdict["factory review"]
 ```
 
 - **Key:** repository, merge base, head, tree and profile digest. A record lives for 24 hours at most. A second image for the same key gets HTTP 409.
-- **Writer (`REV-1`):** only a ServiceAccount in `v2.artifacts.ciAttesterSubjects`. The list is empty by default, so each write gets HTTP 403. An actor token always gets HTTP 403, for reads too. `factory-artifacts-intsec` does not have these routes, and its database role cannot read the table.
+- **Writer (`REV-1`):** only a ServiceAccount in `v2.artifacts.ciAttesterSubjects`. The live list has `factory-ci-attester` only. An actor token always gets HTTP 403 on this route, for reads too. `factory-artifacts-intsec` does not have these routes, and its database role cannot read the table.
+- **Attester:** `POST /internal/v1/attest` takes the names of a commit and a Git bundle, and never a command. The attester keeps its own copy of `main`. It checks that the bundle gives exactly this head and tree on this merge base, and runs none of the candidate's code itself. It reads the command from `pr-checks.yml` of the merge base. A commit that changes a file of the profile gets HTTP 422, so it always runs the full checks on GitHub.
+- **Sandbox of an attested run:** a new session of the release `attest-bazel-remote` for each run, which only the attester can reach. It holds no token of the attester. The candidate's own tests run there, as they do in a PR runner, so a record is as true as a check of the PR. The merge group runs each check again.
+- **Callers:** a ServiceAccount in `v2.ciAttester.callerRoles` with a token for `factory-ci-attester`, or [`ci attest`](../../docs/agents/reference.md#commands) from the node session. Its loopback listener has no token check, because the RBAC of the port forward is the authentication. An actor token gets HTTP 403. `author-apply` is allowed and does not call it yet.
+- **Reader for `pr-checks`:** `GET /v1/ci-attestations` takes actor tokens of `v2.artifacts.ciReaderAtespaces` (`bazel-rbe`), for reads only. The runner sends a placeholder, and the egress gateway puts the actor JWT in its place.
 - **Profile digest:** the hash of the files in [`ci_profile_files.txt`](../../bazel/tools/ci/ci_profile_files.txt). `pr-checks` reads them from the PR head, and `PrepareReview` from the merge base.
 - **No verdict (`REV-2`):** a record never makes `factory review` green, because `VerifyAndPublishReview` reads the required checks from GitHub. A failed lookup is a miss, and the turn then waits.
 - **Merge queue:** `pr-checks` accepts a record for a PR head only. A merge group always runs each check.
@@ -493,7 +503,7 @@ Delete a row when its work is live.
 | Deferred starts | Nothing starts an issue with the label `deferred` on its start date | HOME-2518 |
 | Factory and perf orchestrator | No client lists the areas of mesh peers, so only the open runs show busy areas | HOME-2797 |
 | Resident orchestrators | The code keeps an orchestrator parked between turns and `orchestrator-v2-r5` runs the seed with request markers, but no live park, suspend and wake cycle was verified yet | HOME-2784 |
-| Trusted CI records | `v2.review.candidateCIEnabled` and `CANDIDATE_CI_ENABLED` in `pr-checks.yml` are off, and `v2.artifacts.ciAttesterSubjects` is empty. The `ate-ci-runner` control server must first write the records | [RFC 5](../../docs/rfc-005-fast-event-driven-pr-review.md) section 8, Slice 3 |
+| Trusted CI records | `author-apply` does not ask `factory-ci-attester` for a record yet, so only a node session makes one | [RFC 5](../../docs/rfc-005-fast-event-driven-pr-review.md) section 8, Slice 4 |
 | Perf orchestrator | Nothing started it yet. `broker-meter` must have the perf pool first | HOME-2822 |
 | Experiment evaluator | Explorer seeds have no Rust compiler, so an explorer cannot build or measure its patch | [RFC 4](../../docs/rfc-004-verification-guided-optimization.md) section 7, Slice 4c |
 | Agent passes | Ten passes have no effect, so no daily summary or drift finding reaches the tracker or Discord | HOME-2509 |

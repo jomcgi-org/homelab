@@ -4,6 +4,7 @@ load("//bazel/tla:lint.bzl", "tla_spec_tests")
 _ANCHORED_SRCS = [
     "//projects/factory/v2/worker:live_wiring.go",
     "//projects/factory/v2/worker/review:activities.go",
+    "//projects/factory/v2/worker/review:candidate_ci.go",
     "//projects/factory/v2/worker/review:clients.go",
     "//projects/factory/v2/worker/review:verify.go",
     "//projects/factory/v2/worker/workflows:pr_review.go",
@@ -64,6 +65,7 @@ tla_spec_tests(
             ("forgets_turn", "ReviewedOnce"),
             ("unbounded_turns", "TurnsBounded"),
             ("skips_ci", "ChecksFirst"),
+            ("trusts_record", "PassIsEarned"),
             ("stale_head", "TurnKept"),
             ("leaks_slot", "SlotFreed"),
         ]

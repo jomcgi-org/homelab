@@ -569,7 +569,6 @@ def run_start_of_checks(jobs, tmp_path, server, *, event, scan=0, digest=0, **en
     head, tree = subprocess.check_output(
         ["git", "rev-parse", "HEAD", "HEAD^{tree}"], cwd=repo, text=True
     ).split()
-    (tmp_path / "token").write_text("reader\n")
     summary = tmp_path / "summary"
     summary.touch()
     result = subprocess.run(
@@ -581,7 +580,6 @@ def run_start_of_checks(jobs, tmp_path, server, *, event, scan=0, digest=0, **en
             "GITHUB_REPOSITORY": "o/r",
             "GITHUB_STEP_SUMMARY": str(summary),
             "FACTORY_ARTIFACTS_URL": f"http://127.0.0.1:{server.server_port}/",
-            "FACTORY_ARTIFACTS_TOKEN_FILE": str(tmp_path / "token"),
             "merge_base": "a" * 40,
             "head_sha": head,
             "CANDIDATE_CI_ENABLED": step["env"]["CANDIDATE_CI_ENABLED"],
@@ -595,6 +593,7 @@ def run_start_of_checks(jobs, tmp_path, server, *, event, scan=0, digest=0, **en
 
 
 ON = {"CANDIDATE_CI_ENABLED": "true"}
+OFF = {"CANDIDATE_CI_ENABLED": "false"}
 
 
 @pytest.mark.parametrize("event", ["pull_request", "merge_group", "workflow_dispatch"])
@@ -619,7 +618,7 @@ def test_the_content_scan_is_before_each_way_out(jobs):
 
 def test_an_attested_pr_head_ends_the_checks(jobs, tmp_path, artifacts):
     result, summary, (head, tree) = run_start_of_checks(
-        jobs, tmp_path, artifacts, event="pull_request", **ON
+        jobs, tmp_path, artifacts, event="pull_request"
     )
     assert result.returncode == 0, result.stderr
     assert "scanned" in result.stdout
@@ -632,13 +631,14 @@ def test_an_attested_pr_head_ends_the_checks(jobs, tmp_path, artifacts):
         "tree_sha": tree,
         "profile_digest": PROFILE,
     }
-    assert artifacts.calls == [("/internal/v1/ci-attestations", key, "Bearer reader")]
+    # The egress gateway replaces the value of a header, but it adds no header.
+    assert artifacts.calls == [("/v1/ci-attestations", key, "Bearer actor-jwt")]
 
 
 @pytest.mark.parametrize(
     ("event", "env"),
-    [("pull_request", {}), ("merge_group", ON), ("workflow_dispatch", ON)],
-    ids=["off by default", "merge queue", "dispatch"],
+    [("pull_request", OFF), ("merge_group", ON), ("workflow_dispatch", ON)],
+    ids=["attested run", "merge queue", "dispatch"],
 )
 def test_no_lookup_when_all_the_checks_must_run(jobs, tmp_path, artifacts, event, env):
     result, summary, _ = run_start_of_checks(
@@ -663,7 +663,6 @@ def test_no_lookup_when_all_the_checks_must_run(jobs, tmp_path, artifacts, event
         ({"change": {"attestation_id": "`id`"}}, {}),
         ({}, {"FACTORY_ARTIFACTS_URL": ""}),
         ({}, {"FACTORY_ARTIFACTS_URL": "http://127.0.0.1:1"}),
-        ({}, {"FACTORY_ARTIFACTS_TOKEN_FILE": "/no/token"}),
         ({}, {"digest": 1}),
     ],
 )

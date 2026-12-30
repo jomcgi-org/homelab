@@ -62,6 +62,12 @@ for denied in "create pods/storyboard-usage-ingest-1 --subresource=portforward" 
 	# shellcheck disable=SC2086 # Each fixture word is a separate kubectl argument.
 	kubectl auth can-i "${node_session[@]}" -n factory $denied --quiet && exit 1
 done
+# The CI attester takes `ci attest` from the node session only.
+for verb in get create; do
+	kubectl auth can-i "${node_session[@]}" -n factory "$verb" pods/factory-ci-attester-0 --subresource=portforward --quiet
+	kubectl auth can-i "${remote_session[@]}" -n factory "$verb" pods/factory-ci-attester-0 --subresource=portforward --quiet && exit 1
+	kubectl auth can-i "${node_session[@]}" -n factory "$verb" pods/factory-ci-attester-0 --subresource=exec --quiet && exit 1
+done
 # Node sessions reach NativeLink through the read-only forwarder only.
 for verb in get create; do
 	kubectl auth can-i "${node_session[@]}" -n nativelink "$verb" pods/nativelink-session-forward-0 --subresource=portforward --quiet

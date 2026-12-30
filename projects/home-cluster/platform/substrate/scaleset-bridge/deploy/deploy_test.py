@@ -9,10 +9,26 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 _HERE = Path(__file__).resolve().parent
 _DEPLOY = "projects/home-cluster/platform/substrate/scaleset-bridge/deploy"
+
+_ARTIFACTS_URL = "http://factory-artifacts.factory.svc:8080"
+_ARTIFACTS_RULE = {
+    "hostnames": ["factory-artifacts.factory.svc"],
+    "ports": [8080],
+    "effects": {
+        "replaceHeaders": [
+            {
+                "header": "Authorization",
+                "prefix": "Bearer ",
+                "actorJwt": {"audiences": ["factory-artifacts"]},
+            }
+        ]
+    },
+}
 
 
 def _one(docs: list[dict], kind: str, name: str) -> dict:
@@ -54,6 +70,7 @@ def test_application_pins_public_ate_ci_runner_oci_chart() -> None:
     assert paths == [f"{_DEPLOY}/onepassword"]
     assert _values("kustomization.yaml")["resources"] == [
         "application.yaml",
+        "attest-remote-application.yaml",
         "factory-remote-application.yaml",
     ]
 
@@ -82,6 +99,7 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert values["runners"]["warmWorkers"] == 4
     assert values["runners"]["extraEnv"] == {
         "NATIVELINK_ENDPOINT": "grpc://nativelink.nativelink.svc:50051",
+        "FACTORY_ARTIFACTS_URL": _ARTIFACTS_URL,
     }
 
     assert values["substrate"]["atespace"] == "bazel-rbe"
@@ -129,7 +147,9 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert values["tagRefresh"]["maxChainDepth"] == 500
     assert values["tagRefresh"]["maxBaseAge"] == "192h"
     # tagRefresh is an ordinary NativeLink client: the workers write the cache.
-    assert values["tagRefresh"]["extraEnv"] == values["runners"]["extraEnv"]
+    assert values["tagRefresh"]["extraEnv"] == {
+        "NATIVELINK_ENDPOINT": values["runners"]["extraEnv"]["NATIVELINK_ENDPOINT"]
+    }
     # The chart gives it the egress of a PR runner (egress.inherit), and no more.
     assert "egress" not in values["tagRefresh"]
     assert "rbe" not in values["tagRefresh"]
@@ -195,7 +215,7 @@ def test_sessions_share_the_release_without_its_github_secret() -> None:
     assert "github-actions" in values["egress"]["presets"]
     # Untrusted actors never reach the writable Action Cache (:50052, :50062).
     ports = {p for rule in values["egress"]["httpRules"] for p in rule["ports"]}
-    assert ports == {50051, 8981, 5000, 3000}
+    assert ports == {50051, 8981, 5000, 3000, 8080}
 
     # A controller deletes the actors with its prefix that it does not know, so
     # no prefix may start with another one.
@@ -204,12 +224,14 @@ def test_sessions_share_the_release_without_its_github_secret() -> None:
         remote["remote"]["actorPrefix"],
         values["tagRefresh"]["maintActorPrefix"],
         _values("factory-remote-values.yaml")["substrate"]["actorPrefix"],
+        _values("attest-remote-values.yaml")["substrate"]["actorPrefix"],
     ]
     assert prefixes == [
         "gh-bazel-",
         "sess-bazel-",
         "bazel-tag-refresh-",
         "factory-bazel-",
+        "attest-bazel-",
     ]
 
 
@@ -220,54 +242,73 @@ def test_refresh_trigger_runs_outside_the_scaleset_controller() -> None:
     assert _values("values.yaml")["trigger"] == {"enabled": True, "standalone": True}
 
 
-def test_factory_remote_application_matches_the_scaleset_release() -> None:
-    scaleset, factory = (
-        _values(name)
-        for name in ("application.yaml", "factory-remote-application.yaml")
+def test_a_runner_reads_attestations_with_the_jwt_of_the_gateway() -> None:
+    values = _values("values.yaml")
+    *caches, artifacts = values["egress"]["httpRules"]
+    assert artifacts == _ARTIFACTS_RULE
+    # No other rule gives a sandbox an identity, and no value here holds a token.
+    assert not any("effects" in rule for rule in caches)
+    assert "httpsRules" not in values["egress"]
+    # factory-artifacts must give the atespace of the runners the read route.
+    assert values["substrate"]["atespace"] == "bazel-rbe"
+
+
+@pytest.mark.parametrize("name", ["factory", "attest"])
+def test_remote_applications_match_the_scaleset_release(name: str) -> None:
+    scaleset, remote = (
+        _values(file)
+        for file in ("application.yaml", f"{name}-remote-application.yaml")
     )
     # The same Application and chart version, because both releases work on the
     # same tags and atespace. It differs in its names and its values file, and
     # has no 1Password item.
-    scaleset["metadata"]["name"] = "factory-bazel-remote"
+    scaleset["metadata"]["name"] = f"{name}-bazel-remote"
     chart, values, _onepassword = scaleset["spec"]["sources"]
     chart["helm"] |= {
-        "releaseName": "factory-bazel-remote",
-        "valueFiles": [f"$values/{_DEPLOY}/factory-remote-values.yaml"],
+        "releaseName": f"{name}-bazel-remote",
+        "valueFiles": [f"$values/{_DEPLOY}/{name}-remote-values.yaml"],
     }
     scaleset["spec"]["sources"] = [chart, values]
-    assert factory == scaleset
+    assert remote == scaleset
 
 
 def test_all_releases_name_the_pinned_chart_version_in_their_values() -> None:
     for app, values in (
         ("application.yaml", "values.yaml"),
         ("factory-remote-application.yaml", "factory-remote-values.yaml"),
+        ("attest-remote-application.yaml", "attest-remote-values.yaml"),
     ):
         version = _values(app)["spec"]["sources"][0]["targetRevision"]
         assert f"charts/ate-ci-runner:{version}" in (_HERE / values).read_text()
 
 
-def test_factory_remote_values_give_a_session_the_reach_of_a_pr_runner() -> None:
-    scaleset, factory = _values("values.yaml"), _values("factory-remote-values.yaml")
+@pytest.mark.parametrize(("name", "sessions"), [("factory", 3), ("attest", 1)])
+def test_remote_values_give_a_session_the_reach_of_a_pr_runner(
+    name: str, sessions: int
+) -> None:
+    scaleset, factory = _values("values.yaml"), _values(f"{name}-remote-values.yaml")
 
     # The identity of the scaleset release, without its GitHub App Secret.
     assert factory["serviceAccount"] == {
         "create": False,
         "name": scaleset["serviceAccount"]["name"],
     }
+    # Only a PR runner has a use for the attestations.
+    scaleset["egress"]["httpRules"].remove(_ARTIFACTS_RULE)
+    del scaleset["runners"]["extraEnv"]["FACTORY_ARTIFACTS_URL"]
     assert factory["egress"] == scaleset["egress"]
     del scaleset["substrate"]["actorPrefix"], factory["substrate"]["actorPrefix"]
     assert factory["substrate"] == scaleset["substrate"]
     assert factory["workerPool"] == scaleset["workerPool"]
     # A session has the size and the limits of a session of the session host.
-    assert factory["runners"].pop("max") == 3
+    assert factory["runners"].pop("max") == sessions
     assert factory["runners"].items() <= scaleset["runners"].items()
 
     # The scaleset release owns the templates, the tags and the pool.
     for component in ("hpa", "seedRefresh", "tagRefresh"):
         assert factory[component] == {"enabled": False}
 
-    # remoteIngress has its own test below.
+    # remoteIngress has its own tests below.
     del factory["networkPolicy"]["remoteIngress"], scaleset["networkPolicy"]["cilium"]
     assert factory["networkPolicy"] == scaleset["networkPolicy"]
 
@@ -320,6 +361,35 @@ def test_factory_remote_server_gives_each_actor_its_own_session() -> None:
         "podSelector": {"matchLabels": {"app": "atenet-egress"}},
     }
     # No second way in.
+    assert "extraIngress" not in values["networkPolicy"]
+    assert "cilium" not in values["networkPolicy"]
+
+
+def test_attest_remote_server_has_one_client() -> None:
+    values = _values("attest-remote-values.yaml")
+    # The equality also refuses auth, existingSecret and a loopback host.
+    assert values["provider"] == {
+        "type": "remote",
+        "remote": {
+            "port": 8080,
+            "allowUnauthenticated": True,
+            "idleSuspend": "3m",
+            "sessionTTL": "60m",
+            "staleSuspendedTTL": "1m",
+            "maxSuspended": 0,
+            "invalidateOnNewTag": "always",
+            "maxBodyMB": 128,
+        },
+    }
+    # The policy is the access control. An empty selector would admit more pods.
+    assert values["networkPolicy"]["remoteIngress"] == {
+        "namespaceSelector": {
+            "matchLabels": {"kubernetes.io/metadata.name": "factory"}
+        },
+        "podSelector": {
+            "matchLabels": {"app.kubernetes.io/name": "factory-ci-attester"}
+        },
+    }
     assert "extraIngress" not in values["networkPolicy"]
     assert "cilium" not in values["networkPolicy"]
 

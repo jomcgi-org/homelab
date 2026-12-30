@@ -419,6 +419,8 @@ v2:
     ciAttesterSubjects: []
     # More subjects that can read candidate_ci_v1. Each internal caller can.
     ciReaderSubjects: []
+    # The atespaces whose actors can read it, at GET /v1/ci-attestations.
+    ciReaderAtespaces: []
     ownedPools:
       - poolNamespace: substrate-pilot-systrap
         pool: pilot-systrap
@@ -429,6 +431,43 @@ v2:
         memory: 128Mi
       limits:
         memory: 512Mi
+  # Runs the full pr-checks profile for a commit that is not on GitHub yet, and
+  # writes candidate_ci_v1 for a pass (projects/factory/v2/ci-attester). Its subject
+  # system:serviceaccount:factory:factory-ci-attester must be in
+  # artifacts.ciAttesterSubjects and artifacts.ciReaderSubjects.
+  ciAttester:
+    enabled: false
+    # Overwritten at build time by helm_chart(images = ...).
+    image:
+      repository: ghcr.io/jomcgi/homelab/projects/factory/v2/ci-attester
+      tag: latest
+      digest: ""
+      pullPolicy: IfNotPresent
+    port: 8080
+    # On the loopback address, for kubectl port-forward from the session host.
+    sessionPort: 8081
+    # The v2 workers that can ask for a run. Never a worker that runs PR code.
+    callerRoles: [author-apply]
+    repository: jomcgi-org/homelab
+    # The image of the sandboxes. A record names its digest.
+    seedImage: ghcr.io/jomcgi-org/homelab/bazel-seed:main
+    # The session server that admits only the attester (projects/home-cluster/
+    # platform/substrate/scaleset-bridge/deploy/attest-remote-values.yaml).
+    remote:
+      serviceName: attest-bazel-remote-ate-ci-runner
+      namespace: ate-system
+      port: 8080
+      matchLabels:
+        app.kubernetes.io/name: ate-ci-runner
+        app.kubernetes.io/instance: attest-bazel-remote
+        app.kubernetes.io/component: controller
+    priorityClassName: factory-control
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 1Gi
   artifactsIntsec:
     enabled: true
     replicas: 1

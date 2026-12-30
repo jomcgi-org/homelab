@@ -1,12 +1,9 @@
 package server
 
 import (
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/auth"
@@ -20,40 +17,21 @@ const (
 	maxCIClockSkew      = 5 * time.Minute
 )
 
-// refuseActors answers 403 to an actor JWT, whatever the allowlists say (REV-1).
-// Substrate adds such a token to each call from a sandbox. The claims are not
-// verified: they can only refuse a call.
-func (s *Server) refuseActors(next http.Handler) http.Handler {
+// requireCIReaderActor admits the actors of the listed atespaces. It guards one
+// read: a CI runner has no ServiceAccount token, and no grant.
+func (s *Server) requireCIReaderActor(atespaces []string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// The gateway can use either header, so each value counts.
-		tokens := slices.Clone(r.Header.Values("X-Api-Key"))
-		for _, value := range r.Header.Values("Authorization") {
-			_, token, _ := strings.Cut(value, " ")
-			tokens = append(tokens, token)
+		id, ok := s.verifyActor(w, r)
+		if !ok {
+			return
 		}
-		if slices.ContainsFunc(tokens, namesActor) {
-			s.logger.Warn("actor JWT refused", "path", r.URL.Path)
-			writeJSONError(w, http.StatusForbidden, "forbidden")
+		if !slices.Contains(atespaces, id.Atespace) {
+			s.metrics.ActorRejections.WithLabelValues(s.mode, "atespace_forbidden").Inc()
+			writeJSONError(w, http.StatusForbidden, "atespace_forbidden")
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-func namesActor(token string) bool {
-	parts := strings.Split(strings.TrimSpace(token), ".")
-	if len(parts) != 3 {
-		return false
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return false
-	}
-	var claims struct {
-		Subject string          `json:"sub"`
-		Actor   json.RawMessage `json:"actor.ate.dev"`
-	}
-	return json.Unmarshal(raw, &claims) == nil && (claims.Actor != nil || strings.HasPrefix(claims.Subject, "actor/"))
 }
 
 type putCIAttestationRequest struct {

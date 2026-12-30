@@ -8,7 +8,7 @@ Render-time checks for values the schema cannot express.
 {{- fail "configure the Claude relay through broker.claude, not broker.config.claude" }}
 {{- end }}
 {{- with .Values.broker.operatorServiceAccount }}
-{{- if or (has . (list "default" (include "factory.brokerName" $) "temporal-server" "factory-artifacts" "factory-artifacts-intsec" "author-runner" "reviewer-runner" "intsec-runner" "author-apply" "review-apply" "intsec-apply")) (hasPrefix "factory-itsaplan" .) }}
+{{- if or (has . (list "default" (include "factory.brokerName" $) "temporal-server" "factory-artifacts" "factory-artifacts-intsec" "factory-ci-attester" "author-runner" "reviewer-runner" "intsec-runner" "author-apply" "review-apply" "intsec-apply")) (hasPrefix "factory-itsaplan" .) }}
 {{- fail (printf "broker.operatorServiceAccount %s is a ServiceAccount the chart's Pods use; name a separate one" .) }}
 {{- end }}
 {{- end }}

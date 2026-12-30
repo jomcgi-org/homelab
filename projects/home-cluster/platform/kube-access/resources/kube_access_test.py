@@ -289,6 +289,7 @@ def test_every_subject_is_an_access_group_or_the_node_session():
         for subject in d["subjects"]:
             if subject == NODE_SESSION and d["roleRef"]["name"] in {
                 "factory-sessions",
+                "factory-node1-ci-attester",
                 "factory-node1-storyboard-ingest",
             }:
                 continue
@@ -439,6 +440,7 @@ def test_node_session_role_bindings():
         bindings.append((binding["metadata"]["namespace"], ref["name"]))
     assert sorted(bindings) == [
         ("ate-system", "factory-sessions"),
+        ("factory", "factory-node1-ci-attester"),
         ("factory", "factory-node1-storyboard-ingest"),
         ("factory", "factory-sessions"),
         ("jomcgi-site-dev", "factory-sessions"),
@@ -656,6 +658,41 @@ def test_storyboard_ingest_port_forward(
     subject, verb, resource, name, namespace, allowed
 ):
     assert _allows(subject, verb, resource, name, namespace) == allowed
+
+
+# The CI attester takes `ci attest` from the node session's port-forward alone:
+# that grant is the authentication of its loopback listener.
+def test_ci_attester_role():
+    name = "factory-node1-ci-attester"
+    (role,) = [d for d in by_kind("Role") if d["metadata"]["name"] == name]
+    assert role["metadata"]["namespace"] == "factory"
+    assert role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["pods/portforward"],
+            "resourceNames": ["factory-ci-attester-0"],
+            "verbs": ["get", "create"],
+        }
+    ]
+    (binding,) = [d for d in by_kind("RoleBinding") if d["roleRef"]["name"] == name]
+    assert binding["metadata"]["namespace"] == "factory"
+    assert binding["subjects"] == [NODE_SESSION]
+
+
+@pytest.mark.parametrize("verb", ["get", "create"])
+@pytest.mark.parametrize(
+    "subject,resource,name,allowed",
+    [
+        (NODE_SESSION["name"], "pods/portforward", "factory-ci-attester-0", True),
+        (NODE_SESSION["name"], "pods/portforward", "factory-ci-attester-1", False),
+        (NODE_SESSION["name"], "pods/portforward", "factory-artifacts-0", False),
+        (NODE_SESSION["name"], "pods/exec", "factory-ci-attester-0", False),
+        (NODE_SESSION["name"], "serviceaccounts/token", "factory-ci-attester", False),
+        (SESSIONS, "pods/portforward", "factory-ci-attester-0", False),
+    ],
+)
+def test_ci_attester_port_forward(verb, subject, resource, name, allowed):
+    assert _allows(subject, verb, resource, name, "factory") == allowed
 
 
 # The Bazel refresh manual trigger's named port-forward is the node session's

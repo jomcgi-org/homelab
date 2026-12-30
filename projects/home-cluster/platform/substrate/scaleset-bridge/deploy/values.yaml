@@ -40,6 +40,8 @@ runners:
   # Qualified with substrate.clusterDomain for gVisor sandboxes that lack K8s DNS search domains.
   extraEnv:
     NATIVELINK_ENDPOINT: grpc://nativelink.nativelink.svc:50051
+    # Step 1c of pr-checks.yml reads candidate_ci_v1 here (RFC 5).
+    FACTORY_ARTIFACTS_URL: http://factory-artifacts.factory.svc:8080
 
 # Loopback-only endpoint in the pod bazel-scaleset-ate-ci-runner-trigger-0 that
 # runs the seedRefresh and tagRefresh CronJobs on demand. Its own ServiceAccount
@@ -63,7 +65,8 @@ substrate:
   # Qualify short .svc hostnames for gVisor sandboxes that lack K8s DNS search domains.
   clusterDomain: cluster.local
 
-# Egress of PR runners, sessions and tagRefresh: strictly read-only NativeLink AC (:50051).
+# Egress of PR runners, sessions and tagRefresh: strictly read-only NativeLink AC
+# (:50051), and the read of candidate_ci_v1.
 egress:
   presets:
     - github-actions
@@ -109,6 +112,20 @@ egress:
         - athens.nativelink.svc
       ports:
         - 3000
+    # The gateway sets the actor JWT, so no sandbox holds a credential. With the
+    # atespace bazel-rbe, factory-artifacts gives this JWT one route:
+    # GET /v1/ci-attestations. It refuses each write with a 403 (REV-1).
+    - hostnames:
+        - factory-artifacts.factory.svc
+      ports:
+        - 8080
+      effects:
+        replaceHeaders:
+          - header: Authorization
+            prefix: "Bearer "
+            actorJwt:
+              audiences:
+                - factory-artifacts
 
 workerPool:
   # WorkerPool/bazel-rbe and its HPA stay in gvisor-fork/bazel-rbe-pool.yaml
