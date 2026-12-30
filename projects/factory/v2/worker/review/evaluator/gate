@@ -29,13 +29,37 @@ export GOCACHE="$work/cache" GOPATH="$work/gopath" GOTELEMETRY=off
 go=$oracle/go/bin/go
 
 # The judge runs in one process with the candidate. The files that a candidate can
-# change only make text and hashes, so none of them needs these packages.
-for name in prompt basis feedback rules goal_prompt; do
-	if grep -nE '^[[:space:]]*(import[[:space:]]+)?([A-Za-z_.][A-Za-z0-9_]*[[:space:]]+)?"(C|embed|flag|log|net|net/.*|os|os/.*|plugin|reflect|runtime|runtime/.*|syscall|testing|testing/.*|unsafe)"|//go:linkname|^func init\(' "$area/$name.go"; then
-		echo "gate: $name.go reaches outside of the review" >&2
-		exit 1
-	fi
-done
+# change only make text and hashes, so allow only pure computation imports and no
+# init hooks or linkname directives.
+python3 - "$area" <<'PY'
+import re, sys
+from pathlib import Path
+
+allowed = {
+    "bytes", "cmp", "context", "crypto/sha256", "encoding/hex", "encoding/json",
+    "errors", "fmt", "hash", "maps", "math", "path", "regexp", "slices", "sort",
+    "strconv", "strings", "sync", "unicode", "unicode/utf8", "unicode/utf16",
+}
+area = Path(sys.argv[1])
+for name in ("prompt", "basis", "feedback", "rules", "goal_prompt"):
+    src = (area / f"{name}.go").read_text(encoding="utf-8")
+    if re.search(r"//go:linkname\b", src):
+        print(f"gate: {name}.go reaches outside of the review: //go:linkname", file=sys.stderr)
+        sys.exit(1)
+    # Strip comments before scanning top-level imports and init().
+    no_comments = re.sub(r"/\*.*?\*/|//[^\n]*", " ", src, flags=re.S)
+    if re.search(r"(?m)^\s*func\s+init\s*\(", no_comments):
+        print(f"gate: {name}.go reaches outside of the review: func init()", file=sys.stderr)
+        sys.exit(1)
+    header = re.split(r"(?m)^\s*(?:func|type|var|const)\b", no_comments, maxsplit=1)[0]
+    for block in re.finditer(r"\bimport\s*(?:\(([^)]*)\)|([^\n;]+))", header):
+        body = block.group(1) if block.group(1) is not None else block.group(2)
+        for m in re.finditer(r'"([^"]+)"|`([^`]+)`', body):
+            pkg = m.group(1) or m.group(2)
+            if pkg not in allowed:
+                print(f"gate: {name}.go reaches outside of the review: import {pkg!r}", file=sys.stderr)
+                sys.exit(1)
+PY
 
 # The compiler reads the export data (.x) of a dependency, and the linker its code (.a).
 archives() { # <directory> <extension>

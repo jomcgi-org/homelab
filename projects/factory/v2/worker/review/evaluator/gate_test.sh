@@ -73,6 +73,9 @@ restore basis.go
 patch feedback.go 's/^\t"fmt"$/&\n\t"os"/'
 fails bench "reaches outside of the review"
 restore feedback.go
+patch feedback.go 's/^\t"fmt"$/&\n\t"io\/ioutil"/'
+fails bench "reaches outside of the review"
+restore feedback.go
 "$gate" replay >/dev/null
 
 refuses() { # each gate refuses a tree or an image with another judge
