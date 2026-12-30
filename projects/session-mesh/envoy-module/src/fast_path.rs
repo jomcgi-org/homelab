@@ -26,7 +26,7 @@ use sha2::Sha256;
 use std::cell::RefCell;
 use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, HashSet};
-use std::hash::BuildHasher;
+use std::hash::{BuildHasher, Hasher};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -769,32 +769,60 @@ struct RuntimeBinding {
     runtime_ref: String,
 }
 
+/// The random key of the tags of one memory. It never leaves its thread.
+#[derive(Default)]
+struct TagKey(RandomState);
+
+impl TagKey {
+    /// 128 bits of SipHash with the secret key, in one pass: the hash of `prefix`
+    /// and `token`, and the hash of these and one more byte. Another token has the
+    /// tag of a known one with a chance of about 2^-128. A client cannot search for
+    /// such a token, because it sees no tag.
+    fn tag(&self, prefix: &[u8], token: &str) -> [u64; 2] {
+        let mut hasher = self.0.build_hasher();
+        hasher.write(prefix);
+        hasher.write(token.as_bytes());
+        let first = hasher.finish();
+        // No text has this byte.
+        hasher.write_u8(0xff);
+        [first, hasher.finish()]
+    }
+}
+
+/// The good signatures that a thread saw.
+#[derive(Default)]
+struct Verified {
+    key: TagKey,
+    /// The tag of each verifying key, which has 32 bytes, and its token.
+    tags: HashSet<[u64; 2]>,
+}
+
 thread_local! {
-    /// The digest of each key and token with a good signature.
-    static VERIFIED: RefCell<HashSet<[u8; 32]>> = RefCell::default();
+    static VERIFIED: RefCell<Verified> = RefCell::default();
 }
 
 /// Checks the signature of a token, once for each thread and key. A browser sends
 /// the same cookie with each request, and Ed25519 is most of the cost of one.
 ///
-/// The digest covers the key and the full token, so a change of one of them needs
+/// The tag covers the key and the full token, so a change of one of them needs
 /// a new check. The caller finds the key and reads the claims for each request,
 /// so a removed key and an expired token fail as before. Only a good signature
 /// takes a place, and the memory has no token.
 fn verify_signature(key: &VerifyingKey, token: &str, signed: &str, signature: &str) -> Option<()> {
-    use sha2::Digest;
-
-    let digest: [u8; 32] = Sha256::new_with_prefix(key.as_bytes()).chain_update(token).finalize().into();
-    if VERIFIED.with_borrow(|verified| verified.contains(&digest)) {
+    let (tag, known) = VERIFIED.with_borrow(|verified| {
+        let tag = verified.key.tag(key.as_bytes(), token);
+        (tag, verified.tags.contains(&tag))
+    });
+    if known {
         return Some(());
     }
     let signature = Signature::from_slice(&URL_SAFE_NO_PAD.decode(signature).ok()?).ok()?;
     key.verify_strict(signed.as_bytes(), &signature).ok()?;
     VERIFIED.with_borrow_mut(|verified| {
-        if verified.len() >= MAX_VERIFIED {
-            verified.clear();
+        if verified.tags.len() >= MAX_VERIFIED {
+            verified.tags.clear();
         }
-        verified.insert(digest);
+        verified.tags.insert(tag);
     });
     Some(())
 }
@@ -845,20 +873,19 @@ fn cached_caller(token: &str, config: &Config, snapshot: &Snapshot, now_ms: u64)
     if config.caller_cache_ttl_ms == 0 || config.caller_cache_key.0.is_empty() {
         return None;
     }
-    let caller = known_caller(&snapshot.caller_mac, &config.caller_cache_key, &snapshot.callers, token)?;
-    (now_ms < caller.until_ms && now_ms < caller.principal.expires_at_ms).then(|| caller.principal.clone())
+    known_caller(&snapshot.caller_mac, &config.caller_cache_key, &snapshot.callers, token, now_ms)
+        .map(|caller| caller.principal.clone())
 }
 
 type Callers = HashMap<[u8; 32], Caller>;
 
 /// The digests that a thread computed with one MAC of a snapshot, for tokens that
-/// had a caller.
+/// had a live caller.
 #[derive(Default)]
 struct Tokens {
     /// The number of the MAC. The key itself ends with the lease.
     mac: Option<u64>,
-    /// The random key of `tag`. It never leaves the thread.
-    key: RandomState,
+    key: TagKey,
     /// By the tag of the token, so the memory has no token.
     digests: HashMap<[u64; 2], [u8; 32]>,
 }
@@ -867,33 +894,28 @@ thread_local! {
     static TOKENS: RefCell<Tokens> = RefCell::default();
 }
 
-impl Tokens {
-    /// 128 bits of SipHash with a secret random key. Another token has the tag of a
-    /// known one with a chance of about 2^-128. A client cannot search for such a
-    /// token: it sees no tag, and only tokens that the control plane verified
-    /// have a place here.
-    fn tag(&self, token: &str) -> [u64; 2] {
-        [0u64, 1].map(|half| self.key.hash_one((half, token)))
-    }
+/// The caller of a digest, until its time in the cache or its credential ends.
+fn live_caller<'a>(callers: &'a Callers, digest: &[u8; 32], now_ms: u64) -> Option<&'a Caller> {
+    callers.get(digest).filter(|caller| now_ms < caller.until_ms && now_ms < caller.principal.expires_at_ms)
 }
 
 /// The caller of a token. A thread computes the digest of a known token once for
 /// each MAC of a snapshot. `callers` still decides each request, so a caller that
-/// is gone or that expired fails as before.
-fn known_caller<'a>(mac: &Keyed, key: &Hidden, callers: &'a Callers, token: &str) -> Option<&'a Caller> {
+/// is gone or that expired fails as before, and its token takes no place.
+fn known_caller<'a>(mac: &Keyed, key: &Hidden, callers: &'a Callers, token: &str, now_ms: u64) -> Option<&'a Caller> {
     let digest = || -> [u8; 32] { mac.start(key).chain_update(token).finalize().into_bytes().into() };
-    let Some(id) = mac.id(key) else { return callers.get(&digest()) };
+    let Some(id) = mac.id(key) else { return live_caller(callers, &digest(), now_ms) };
     TOKENS.with_borrow_mut(|known| {
         if known.mac != Some(id) {
             known.digests.clear();
             known.mac = Some(id);
         }
-        let tag = known.tag(token);
+        let tag = known.key.tag(&[], token);
         if let Some(digest) = known.digests.get(&tag) {
-            return callers.get(digest);
+            return live_caller(callers, digest, now_ms);
         }
         let digest = digest();
-        let caller = callers.get(&digest)?;
+        let caller = live_caller(callers, &digest, now_ms)?;
         if known.digests.len() >= MAX_TOKENS {
             known.digests.clear();
         }
@@ -1108,11 +1130,11 @@ mod known_token_tests {
                 let all = callers(key, &tokens);
                 for _ in 0..2 {
                     for token in tokens {
-                        let caller = known_caller(&mac, key, &all, token).expect(token);
+                        let caller = known_caller(&mac, key, &all, token, 0).expect(token);
                         assert_eq!(caller.principal.actor_id, token);
                     }
                     for token in ["", "A", "ba", "a.b", "a.b.cc"] {
-                        assert!(known_caller(&mac, key, &all, token).is_none(), "{token}");
+                        assert!(known_caller(&mac, key, &all, token, 0).is_none(), "{token}");
                     }
                     // Only the tokens with a caller take a place.
                     assert_eq!(remembered(), tokens.len());
@@ -1120,8 +1142,8 @@ mod known_token_tests {
                 // A MAC of another key gives the caller of the asked key.
                 for other in &keys {
                     let all = callers(other, &["a"]);
-                    assert!(known_caller(&mac, other, &all, "a").is_some());
-                    assert!(known_caller(&mac, other, &all, "b").is_none());
+                    assert!(known_caller(&mac, other, &all, "a", 0).is_some());
+                    assert!(known_caller(&mac, other, &all, "b", 0).is_none());
                 }
             }
         }
@@ -1132,11 +1154,39 @@ mod known_token_tests {
         let key = Hidden(b"key".to_vec());
         let mac = Keyed::new(&key);
         let all = callers(&key, &["a", "b"]);
-        assert!(known_caller(&mac, &key, &all, "a").is_some());
+        assert!(known_caller(&mac, &key, &all, "a", 0).is_some());
         let fewer = callers(&key, &["b"]);
-        assert!(known_caller(&mac, &key, &fewer, "a").is_none());
-        assert!(known_caller(&mac, &key, &Callers::new(), "a").is_none());
-        assert!(known_caller(&mac, &key, &all, "a").is_some());
+        assert!(known_caller(&mac, &key, &fewer, "a", 0).is_none());
+        assert!(known_caller(&mac, &key, &Callers::new(), "a", 0).is_none());
+        assert!(known_caller(&mac, &key, &all, "a", 0).is_some());
+    }
+
+    #[test]
+    fn an_expired_caller_takes_no_place() {
+        let key = Hidden(b"key".to_vec());
+        let mac = Keyed::new(&key);
+        let all = callers(&key, &["a"]);
+        let at = |now_ms| known_caller(&mac, &key, &all, "a", now_ms).is_some();
+        // The first request of this MAC clears the memory.
+        assert!(!at(1) && remembered() == 0);
+        assert!(at(0) && remembered() == 1);
+        assert!(!at(1), "a known token does not outlive its caller");
+    }
+
+    #[test]
+    fn a_tag_covers_each_byte_and_the_key() {
+        let key = TagKey::default();
+        let long = "x".repeat(500);
+        let mut tags = HashSet::new();
+        for prefix in [&[1u8; 32], &[2; 32]] {
+            for token in ["", "a", "b", "ab", "abcdefgh", "abcdefg", &long, &long[1..]] {
+                let tag = key.tag(prefix, token);
+                assert_eq!(tag, key.tag(prefix, token));
+                assert_ne!(tag, TagKey::default().tag(prefix, token));
+                assert_ne!(tag[0], tag[1]);
+                assert!(tags.insert(tag), "{prefix:?} {token}");
+            }
+        }
     }
 
     #[test]
@@ -1146,11 +1196,11 @@ mod known_token_tests {
         let tokens: Vec<String> = (0..=MAX_TOKENS).map(|n| n.to_string()).collect();
         let all = callers(&key, &tokens.iter().map(String::as_str).collect::<Vec<_>>());
         for token in &tokens {
-            assert!(known_caller(&mac, &key, &all, token).is_some());
+            assert!(known_caller(&mac, &key, &all, token, 0).is_some());
             assert!(remembered() <= MAX_TOKENS);
         }
         assert_eq!(remembered(), 1);
-        assert_eq!(known_caller(&mac, &key, &all, "0").map(|caller| caller.principal.actor_id.as_str()), Some("0"));
+        assert_eq!(known_caller(&mac, &key, &all, "0", 0).map(|caller| caller.principal.actor_id.as_str()), Some("0"));
     }
 }
 
