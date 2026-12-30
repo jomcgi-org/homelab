@@ -1040,7 +1040,7 @@ func TestRemoteExecEgressPolicyAllowlist(t *testing.T) {
 }
 
 // OPT-1: an evaluator actor gets a token for factory-artifacts only, even when a
-// configuration error puts its atespace on the session-mesh list.
+// configuration error puts its atespace on the session-mesh and factory-run lists.
 func TestEvaluatorEgressHoldsOnlyArtifacts(t *testing.T) {
 	ateSrv := &fakeATE{}
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
@@ -1071,6 +1071,7 @@ func TestEvaluatorEgressHoldsOnlyArtifacts(t *testing.T) {
 		ATEClient: ateapi.NewControlClient(conn), ArtifactsURL: artSrv.URL,
 		ArtifactsActorHost: "artifacts.example.test", BrokerActorHost: "broker.example.test",
 		SessionMeshActorHost: "mesh.example.test", SessionMeshAtespaces: []string{activities.EvaluatorAtespace},
+		FactoryRunActorHost: "run.example.test", FactoryRunAtespaces: []string{activities.EvaluatorAtespace},
 	}
 	if _, err := acts.ReserveGrant(t.Context(), activities.ReserveGrantInput{
 		TurnID: "turn-1", Atespace: activities.EvaluatorAtespace, Role: "evaluator", Assignment: &activities.TurnAssignment{CLI: "command"},
@@ -1086,6 +1087,102 @@ func TestEvaluatorEgressHoldsOnlyArtifacts(t *testing.T) {
 	rules := ateSrv.egressPolicies[0].GetEgressPolicy().GetRules()
 	if len(rules) != 1 || !slices.Equal(rules[0].GetHttp().GetHostnames(), []string{"artifacts.example.test"}) {
 		t.Fatalf("rules = %v", rules)
+	}
+}
+
+// The assignment and the egress policy agree: an actor gets the URL and the token
+// of factory-run together, or neither.
+// invariant: HOME-2512-1
+func TestFactoryRunRouteFailsClosed(t *testing.T) {
+	ateSrv := &fakeATE{}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	grpcSrv := grpc.NewServer()
+	ateapi.RegisterControlServer(grpcSrv, ateSrv)
+	go func() { _ = grpcSrv.Serve(lis) }()
+	defer grpcSrv.Stop()
+	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var env map[string]string
+	artSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var grant activities.ReserveGrantInput
+		if err := json.NewDecoder(r.Body).Decode(&grant); err != nil || grant.Assignment == nil {
+			t.Errorf("grant = %+v, err = %v", grant, err)
+		} else {
+			env = grant.Assignment.Env
+		}
+		_, _ = io.WriteString(w, `{"turn_id":"turn-1"}`)
+	}))
+	defer artSrv.Close()
+
+	const (
+		coder    = "factory-r-homelab"
+		reviewer = "factory-r-homelab-review"
+		host     = "factory-run.factory.svc.example.test"
+		runURL   = "http://factory-run.factory.svc.example.test:8080/mcp"
+	)
+	for _, tc := range []struct {
+		name, atespace, host, audience string
+		allowed                        []string
+		preset                         string
+		wantURL, wantAudience          string
+		wantHosts                      []string
+	}{
+		{name: "coder", atespace: coder, host: host, allowed: []string{coder}, wantURL: runURL, wantAudience: "factory-run", wantHosts: []string{host, "factory-run.factory.svc"}},
+		{name: "own audience and a plain host", atespace: coder, host: "run.example.test", audience: "other", allowed: []string{coder}, wantURL: "http://run.example.test:8080/mcp", wantAudience: "other", wantHosts: []string{"run.example.test"}},
+		{name: "a set URL stays", atespace: coder, host: host, allowed: []string{coder}, preset: "http://preset.example/mcp", wantURL: "http://preset.example/mcp", wantAudience: "factory-run", wantHosts: []string{host, "factory-run.factory.svc"}},
+		{name: "no host", atespace: coder, host: " ", allowed: []string{coder}},
+		{name: "empty list", atespace: coder, host: host},
+		{name: "reviewer not on the list", atespace: reviewer, host: host, allowed: []string{coder}},
+		{name: "planner not on the list", atespace: "factory-r-homelab-planner", host: host, allowed: []string{coder}},
+		{name: "evaluator on the list", atespace: activities.EvaluatorAtespace, host: host, allowed: []string{activities.EvaluatorAtespace}},
+		{name: "intsec on the list", atespace: "factory-intsec", host: host, allowed: []string{"factory-intsec"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			acts := &activities.RunnerActivities{
+				ATEClient: ateapi.NewControlClient(conn), ArtifactsURL: artSrv.URL, ArtifactsActorHost: "artifacts.example.test",
+				FactoryRunActorHost: tc.host, FactoryRunAudience: tc.audience, FactoryRunAtespaces: tc.allowed,
+				AllowIntsecSessionMesh: true,
+			}
+			in := activities.TurnAssignment{CLI: "claude"}
+			if tc.preset != "" {
+				in.Env = map[string]string{"FACTORY_RUN_URL": tc.preset}
+			}
+			if _, err := acts.ReserveGrant(t.Context(), activities.ReserveGrantInput{TurnID: "turn-1", Atespace: tc.atespace, Assignment: &in}); err != nil {
+				t.Fatal(err)
+			}
+			if got := env["FACTORY_RUN_URL"]; got != tc.wantURL {
+				t.Errorf("FACTORY_RUN_URL = %q, want %q", got, tc.wantURL)
+			}
+			seen := len(ateSrv.egressPolicies)
+			if err := acts.CreateActorEgressPolicy(t.Context(), activities.CreateActorEgressPolicyInput{Atespace: tc.atespace, ActorName: "a"}); err != nil {
+				t.Fatal(err)
+			}
+			rules := ateSrv.egressPolicies[seen].GetEgressPolicy().GetRules()
+			if tc.wantHosts == nil {
+				if len(rules) != 1 {
+					t.Fatalf("rules = %v, want only factory-artifacts", rules)
+				}
+				return
+			}
+			if len(rules) != 2 {
+				t.Fatalf("rules = %v, want factory-artifacts and factory-run", rules)
+			}
+			rule := rules[1].GetHttp()
+			if !slices.Equal(rule.GetHostnames(), tc.wantHosts) || !slices.Equal(rule.GetPorts().GetNumbers(), []int32{8080}) {
+				t.Errorf("rule = %v, want hosts %v and port 8080", rule, tc.wantHosts)
+			}
+			hdrs := rule.GetEffects().GetReplaceHeaders()
+			if len(hdrs) != 1 || hdrs[0].GetHeader() != "Authorization" || hdrs[0].GetPrefix() != "Bearer " ||
+				!slices.Equal(hdrs[0].GetActorJwt().GetAudiences(), []string{tc.wantAudience}) || hdrs[0].GetActorJwt().GetExpirationSeconds() != 900 {
+				t.Errorf("replace_headers = %v", hdrs)
+			}
+		})
 	}
 }
 

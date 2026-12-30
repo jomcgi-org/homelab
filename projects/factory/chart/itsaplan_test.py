@@ -94,6 +94,8 @@ def _render(overrides: list[str] | None = None) -> list[dict[str, Any]]:
         "broker.claude.enabled=false",
         "--set",
         "factoryRun.enabled=false",
+        "--set",
+        "v2.factoryRun.enabled=false",
     ]
     for override in overrides or []:
         argv += ["--set", override]

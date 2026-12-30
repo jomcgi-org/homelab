@@ -223,8 +223,12 @@ func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
 	if err != nil {
 		return err
 	}
-	if (meshURL != "" || assignment.T3MCPURL != "") && strings.EqualFold(strings.TrimSpace(assignment.CLI), "claude") {
-		mcpPath, err := WriteClaudeMCPConfig(ephCfg.ConfigDir, meshURL, assignment.T3MCPURL)
+	factoryRunURL, err := resolveFactoryRunURL(assignment)
+	if err != nil {
+		return err
+	}
+	if (meshURL != "" || factoryRunURL != "" || assignment.T3MCPURL != "") && strings.EqualFold(strings.TrimSpace(assignment.CLI), "claude") {
+		mcpPath, err := WriteClaudeMCPConfig(ephCfg.ConfigDir, meshURL, factoryRunURL, assignment.T3MCPURL)
 		if err != nil {
 			return fmt.Errorf("write claude mcp config: %w", err)
 		}

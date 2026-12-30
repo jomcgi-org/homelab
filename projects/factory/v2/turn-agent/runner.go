@@ -98,22 +98,30 @@ func cliUsesStdinPrompt(a *Assignment) bool {
 	}
 }
 
-// resolveSessionMeshURL reads SESSION_MESH_URL from the turn assignment or
-// process environment and validates it as an http(s) URL with a non-empty host.
 func resolveSessionMeshURL(a *Assignment) (string, error) {
+	return resolveServiceURL(a, "SESSION_MESH_URL")
+}
+
+func resolveFactoryRunURL(a *Assignment) (string, error) {
+	return resolveServiceURL(a, "FACTORY_RUN_URL")
+}
+
+// resolveServiceURL reads a variable from the turn assignment or process
+// environment and validates it as an http(s) URL with a non-empty host.
+func resolveServiceURL(a *Assignment, name string) (string, error) {
 	raw := ""
 	if a != nil {
-		raw = strings.TrimSpace(a.Env["SESSION_MESH_URL"])
+		raw = strings.TrimSpace(a.Env[name])
 	}
 	if raw == "" {
-		raw = strings.TrimSpace(os.Getenv("SESSION_MESH_URL"))
+		raw = strings.TrimSpace(os.Getenv(name))
 	}
 	if raw == "" {
 		return "", nil
 	}
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(u.Hostname()) == "" {
-		return "", fmt.Errorf("invalid SESSION_MESH_URL %q: expected http(s) URL with host", raw)
+		return "", fmt.Errorf("invalid %s %q: expected http(s) URL with host", name, raw)
 	}
 	return raw, nil
 }
@@ -211,6 +219,17 @@ func BuildCLICommand(a *Assignment) (string, []string, error) {
 				args,
 				"-c", fmt.Sprintf("mcp_servers.session_mesh.url=%q", meshURL),
 				"-c", fmt.Sprintf("mcp_servers.session_mesh.http_headers.x-mesh-authorization=%q", actorJWTPlaceholder),
+			)
+		}
+		factoryRunURL, err := resolveFactoryRunURL(a)
+		if err != nil {
+			return "", nil, err
+		}
+		if factoryRunURL != "" {
+			args = append(
+				args,
+				"-c", fmt.Sprintf("mcp_servers.factory_run.url=%q", factoryRunURL),
+				"-c", fmt.Sprintf("mcp_servers.factory_run.http_headers.Authorization=%q", factoryRunPlaceholder),
 			)
 		}
 		if t3URL := strings.TrimSpace(a.T3MCPURL); t3URL != "" {

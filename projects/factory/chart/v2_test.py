@@ -381,7 +381,9 @@ def test_v2_artifacts_intsec_schema_rejects_otlp_endpoint() -> None:
 
 
 def test_v2_workers_distinct_identities_and_trust_boundaries() -> None:
-    docs = _render("v2.enabled=true", "factoryRun.enabled=false")
+    docs = _render(
+        "v2.enabled=true", "factoryRun.enabled=false", "v2.factoryRun.enabled=false"
+    )
 
     # Namespace factory gets ate.dev/api-access=true even with factoryRun disabled
     factory_ns = _one(docs, "Namespace", "factory")
@@ -769,6 +771,7 @@ def test_v2_no_full_cluster_domain_suffix_in_any_v2_manifest() -> None:
                     "brokerActorHost",
                     "sessionMeshActorHost",
                     "remoteExecActorHost",
+                    "factoryRunActorHost",
                 }
             }
             assert _FORBIDDEN_CLUSTER_SUFFIX not in yaml.safe_dump(scrubbed), (
@@ -1166,7 +1169,7 @@ def test_v2_review_apply_model_verifier_sidecar() -> None:
 
 
 def test_v2_review_broker_renders_only_when_v2_enabled() -> None:
-    common_off = ("factoryRun.enabled=false",)
+    common_off = ("factoryRun.enabled=false", "v2.factoryRun.enabled=false")
 
     on_docs = _render("v2.enabled=true", *common_off)
     assert _one(on_docs, "Namespace", "factory-review-broker")

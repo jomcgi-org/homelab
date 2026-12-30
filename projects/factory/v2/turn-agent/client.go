@@ -33,6 +33,10 @@ const startWindow = 5 * time.Minute
 // minted Actor JWT (turn-agent holds zero real credentials).
 const actorJWTPlaceholder = "Bearer actor-jwt"
 
+// factoryRunPlaceholder is the Authorization header that the model CLI sends to
+// factory-run. atenet-egress replaces it with an actor JWT for that audience.
+const factoryRunPlaceholder = "Bearer placeholder"
+
 // ArtifactsClient communicates outbound with factory-artifacts (or
 // factory-artifacts-intsec) through atenet-egress. It holds zero credentials:
 // the egress gateway injects the Actor JWT automatically.
