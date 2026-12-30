@@ -16,7 +16,7 @@
 
 ```mermaid
 flowchart TD
-  C["Allowlisted ServiceAccount"] -->|"Bearer token, script"| A{"TokenReview and allowlist"}
+  C["Allowlisted ServiceAccount"] -->|"Bearer token, script, optional files"| A{"TokenReview and allowlist"}
   A -->|"refused"| R1["401 or 403"]
   A -->|"admitted"| S{"Free slot?"}
   S -->|"no"| R2["429, Retry-After: 5"]
@@ -27,7 +27,9 @@ flowchart TD
   R --> O["Answer"] --> D
 ```
 
-- **Request:** `{"script": "..."}`, at most 32 KiB of script in a body of at most 64 KiB. Another field is an error.
+- A **request** such as `{"script":"..."}` can hold up to 32 KiB of script in a 64 KiB body. An optional `files` array raises the body limit to 1 MiB. Unknown fields fail the request.
+- Each **file** needs `name`, `media_type` and `bytes`. Up to four text files supply `text` (32 KiB each, 64 KiB total). For a prefix, set `truncated` and count only the bytes sent. Up to four images supply `width` and `height` when known. Images can include `base64` for up to 64 KiB of raw data each. Metadata covers images up to 3.75 MB each and 5 MB total.
+- When the request includes `files`, QuickJS exposes the frozen array **`ATTACHMENTS`**. Each entry is frozen and uses `mediaType` for `media_type`. For example, `print(JSON.parse(ATTACHMENTS[0].text).length)` counts entries in an attached JSON array. Logs and traces record only the file count and total bytes for attachments. A script error with attachments returns a fixed message because it can quote a file.
 - **Answer (200):** `{"run_id", "output", "truncated"}` with at most 16 KiB of output, or `{"run_id", "error"}` when the script failed or reached `--eval-timeout` (20 seconds).
 - **Other answers:** 400, 401, 403, 405, 429, 502 and 503 have `{"error"}` with a fixed text.
 - **Egress:** The child has an egress policy without rules, so `extract` and `decide` fail too. If the policy already exists or its creation fails, the child never starts.

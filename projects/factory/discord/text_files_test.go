@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"reflect"
 	"slices"
@@ -71,7 +72,8 @@ func TestFetchTextFilesTakesOnlyText(t *testing.T) {
 			switch {
 			case len(files) == 1 && len(missed) == 0:
 				got = "read"
-				if files[0] != (TurnTextFile{Filename: c.a.Filename, Content: c.body}) {
+				mediaType, _, _ := mime.ParseMediaType(c.a.ContentType)
+				if files[0] != (TurnTextFile{Filename: c.a.Filename, MediaType: mediaType, Content: c.body}) {
 					t.Errorf("file = %+v", files[0])
 				}
 			case len(files) == 0 && len(missed) == 1:

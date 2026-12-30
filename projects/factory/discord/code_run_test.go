@@ -1,9 +1,13 @@
 package discord
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +17,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/jomcgi/homelab/projects/factory/run/evalapi"
 )
 
 // evalClient is a client of a fake factory-run, and the file with its token.
@@ -39,7 +45,7 @@ func TestACodeRunSendsOnlyTheScriptAndTheTokenOfNow(t *testing.T) {
 		if err := os.WriteFile(file, []byte(token+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		out, err := client.RunCode(t.Context(), `print(1 < 2 && "é")`)
+		out, err := client.RunCode(t.Context(), `print(1 < 2 && "é")`, nil)
 		if err != nil || out != (CodeRunResult{Output: "42\n", Truncated: true}) {
 			t.Fatalf("%+v, %v", out, err)
 		}
@@ -84,7 +90,7 @@ func TestAFailedCodeRunShowsNoTokenAndNoAddress(t *testing.T) {
 		if c.change != nil {
 			c.change(client)
 		}
-		out, err := client.RunCode(t.Context(), "print(1)")
+		out, err := client.RunCode(t.Context(), "print(1)", nil)
 		if err == nil || err.Error() != c.want || out != (CodeRunResult{}) {
 			t.Errorf("%s: %+v, %v, want %s", name, out, err, c.want)
 		}
@@ -98,7 +104,7 @@ func TestACodeRunFollowsNoRedirect(t *testing.T) {
 	defer other.Close()
 	for _, status := range []int{301, 302, 303, 307, 308} {
 		client, _ := evalClient(t, func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other.URL, status) })
-		_, err := client.RunCode(t.Context(), "print(1)")
+		_, err := client.RunCode(t.Context(), "print(1)", nil)
 		if err == nil || reached || strings.Contains(err.Error(), "http://") {
 			t.Errorf("%d: reached %t, %v", status, reached, err)
 		}
@@ -112,7 +118,7 @@ type fakeRunner struct {
 	run     func(script string) (CodeRunResult, error)
 }
 
-func (f *fakeRunner) RunCode(ctx context.Context, script string) (CodeRunResult, error) {
+func (f *fakeRunner) RunCode(ctx context.Context, script string, files []evalapi.File) (CodeRunResult, error) {
 	f.scripts = append(f.scripts, script)
 	if end, ok := ctx.Deadline(); ok {
 		f.left = time.Until(end)
@@ -141,7 +147,7 @@ func TestATurnRunsAtMostThreeScripts(t *testing.T) {
 		t.Fatalf("tools %q", toolNames(sent[0]))
 	}
 	codeRunTool := sent[0].Tools[len(sent[0].Tools)-1].Function
-	if !strings.Contains(codeRunTool.Description, "QuickJS") || !strings.Contains(codeRunTool.Description, "no Node.js or Web APIs") {
+	if !strings.Contains(codeRunTool.Description, "ATTACHMENTS") || !strings.Contains(codeRunTool.Description, "QuickJS") || !strings.Contains(codeRunTool.Description, "no Node.js or Web APIs") {
 		t.Errorf("code_run description missing QuickJS boundary: %q", codeRunTool.Description)
 	}
 	if !strings.Contains(string(codeRunTool.Parameters), "uncaught error drops prior output") {
@@ -174,6 +180,7 @@ func TestAWrongScriptIsNotSentAndDoesNotCount(t *testing.T) {
 		"blank":         {scriptArgs(" \n\t"), "script is empty."},
 		"no script":     {`{}`, "script is empty."},
 		"too long":      {scriptArgs(strings.Repeat("é", 8193)), "script is over 16384 bytes."},
+		"files":         {`{"script":"1","files":[]}`, "Invalid arguments"},
 		"unknown field": {`{"script":"1","endpoints":[]}`, "Invalid arguments"},
 		"no string":     {`{"script":1}`, "Invalid arguments"},
 	} {
@@ -257,5 +264,92 @@ func TestThePolicyCannotSetCodeRun(t *testing.T) {
 	var c OpenRouterConfig
 	if err := json.Unmarshal([]byte(`{"model":"m","systemPrompt":"s","CodeRun":{},"codeRun":{}}`), &c); err != nil || c.CodeRun != nil {
 		t.Errorf("%+v, %v", c.CodeRun, err)
+	}
+}
+
+// invariant: HOME-2799-5
+func TestCodeRunSendsOnlyThisTurnsFetchedFiles(t *testing.T) {
+	f := newTools(t)
+	cdn, m := attachmentTurn(t)
+	m.GuildID, m.ChannelID = placeGuildA, openA
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 7, 3))); err != nil {
+		t.Fatal(err)
+	}
+	small := make([]byte, evalapi.MaxImageBytes)
+	copy(small, buf.Bytes())
+	large := append(bytes.Clone(small), 1)
+	cdn.files["media.discordapp.net/attachments/1/2/cat.jpg"] = cdnFile{contentType: "image/png", body: small}
+	cdn.files["media.discordapp.net/attachments/1/2/dog.jpg"] = cdnFile{contentType: "image/png", body: large}
+	f.b.Images = &ImageFetcher{HTTP: cdn.client(t)}
+	type request struct {
+		Script string         `json:"script"`
+		Files  []evalapi.File `json:"files"`
+	}
+	var requests []request
+	client, _ := evalClient(t, func(w http.ResponseWriter, r *http.Request) {
+		var req request
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil {
+			t.Error(err)
+		}
+		requests = append(requests, req)
+		_, _ = io.WriteString(w, `{"output":"done"}`)
+	})
+	f.b.Config.OpenRouter.CodeRun = client
+	const script = "print(ATTACHMENTS.length)"
+	call := callsTools("", [2]string{"code_run", scriptArgs(script)})
+	f.b.Agent, _ = scriptedOpenRouter(t, f.b, call, says("done"))
+	f.b.Turn(t.Context(), m)
+	f.turn(t, openA, call, says("done"))
+	if len(cdn.seen) != 4 || len(requests) != 2 || requests[0].Script != script || len(requests[0].Files) != 4 || requests[1].Files != nil {
+		t.Fatalf("%d downloads, %d eval calls, wrong script or files", len(cdn.seen), len(requests))
+	}
+	files := requests[0].Files
+	for i, name := range []string{"own", "other"} {
+		file := files[i]
+		if file.Name != name+".txt" || file.MediaType != "text/plain" || file.Text == nil || *file.Text != name+" secret words" || file.Bytes != len(*file.Text) || file.Truncated {
+			t.Errorf("wrong text file %d", i)
+		}
+	}
+	for i, name := range []string{"cat.jpg", "dog.jpg"} {
+		file := files[i+2]
+		if file.Name != name || file.MediaType != "image/png" || file.Width != 7 || file.Height != 3 || file.Bytes != len(small)+i || file.Text != nil {
+			t.Errorf("wrong image metadata %d", i)
+		}
+	}
+	if files[2].Base64 != base64.StdEncoding.EncodeToString(small) || files[3].Base64 != "" {
+		t.Fatal("expected bytes only for the small image")
+	}
+	for _, private := range []string{"own.txt", "secret words", "cat.jpg", files[2].Base64[:20]} {
+		if strings.Contains(f.log.String(), private) {
+			t.Errorf("log contains %q", private)
+		}
+	}
+}
+
+func TestCodeRunKeepsTruncationAndUnknownImageSizes(t *testing.T) {
+	files := codeRunFiles([]TurnTextFile{
+		{Filename: "data.csv", MediaType: "text/csv", Content: "é", Truncated: true},
+		{Filename: "empty.json", MediaType: "application/json"},
+	}, []TurnImage{{Filename: "partial.png", MediaType: "image/png", Data: []byte("PNG")}})
+	if files[0].MediaType != "text/csv" || !files[0].Truncated || files[0].Bytes != 2 ||
+		files[1].Text == nil || *files[1].Text != "" || files[1].MediaType != "application/json" ||
+		files[2].Width != 0 || files[2].Height != 0 || files[2].Base64 != "UE5H" {
+		t.Errorf("unexpected files: %+v", files)
+	}
+}
+
+func TestCodeRunWebPDimensions(t *testing.T) {
+	for _, header := range []string{
+		"VP8X\x0a\x00\x00\x00\x00\x00\x00\x00\x06\x00\x00\x02\x00\x00",
+		"VP8L\x0a\x00\x00\x00\x2f\x06\x80\x00\x00\x00\x00\x00\x00\x00",
+		"VP8 \x0a\x00\x00\x00\x00\x00\x00\x9d\x01\x2a\x07\x00\x03\x00",
+	} {
+		w, h := codeImageSize([]byte("RIFF\x16\x00\x00\x00WEBP" + header))
+		if w != 7 || h != 3 {
+			t.Errorf("%q size %dx%d", header[:4], w, h)
+		}
 	}
 }
