@@ -47,13 +47,13 @@ _CLAUDE_KVM_SEED_IMAGE = (
 )
 _CODEX_REVIEWER_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:"
-    "2026.12.29.08.55.33-75592fc0f"
-    "@sha256:398d32f66fd58219756b91f5d79ecf9b99ce0d8275d642eb41e54edad5dface8"
+    "2026.12.30.12.34.17-a3cef96ff"
+    "@sha256:f900bdbf8d3ef88849d77bfed4d34abfb87bdd2954afee8c3828074fc285924f"
 )
 _CLAUDE_REVIEWER_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:"
-    "2026.12.29.08.55.33-75592fc0f"
-    "@sha256:f5a6d2764d82433e3390ad82c831774365783acc7dc32b2b6fc9bae4a9ff2b00"
+    "2026.12.30.12.34.17-a3cef96ff"
+    "@sha256:f5e6ed9e1fdc7266f25dc31413915b1f7a4c5aef68747201219b98c4893f93a0"
 )
 _CODEX_RESIDENT_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:"
@@ -84,7 +84,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-38"
+_PROVISION_JOB = "factory-v2-fork-provision-39"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -272,14 +272,14 @@ def _pool(filename: str, pool_name: str) -> dict:
         (
             "reviewer-v2-systrap",
             "factory-r-homelab-review",
-            "reviewer-v2-systrap-r3",
+            "reviewer-v2-systrap-r4",
             "reviewer-v2-systrap",
             _CODEX_REVIEWER_SEED_IMAGE,
         ),
         (
             "reviewer-v2-systrap-claude",
             "factory-r-homelab-review",
-            "reviewer-v2-systrap-claude-r3",
+            "reviewer-v2-systrap-claude-r4",
             "reviewer-v2-systrap",
             _CLAUDE_REVIEWER_SEED_IMAGE,
         ),
