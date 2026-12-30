@@ -2,5 +2,5 @@ apiVersion: v2
 name: session-mesh-broker-meter
 description: Homelab Factory v2 spend metering bridge for session-mesh
 type: application
-version: 0.270.1
+version: 0.296.2
 appVersion: "0.1.0"
