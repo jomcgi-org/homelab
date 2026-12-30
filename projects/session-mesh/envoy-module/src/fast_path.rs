@@ -24,11 +24,11 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::engine::{DecodePaddingMode, Engine, GeneralPurpose, GeneralPurposeConfig};
 use ed25519_dalek::{Signature, VerifyingKey};
 use hmac::{Hmac, KeyInit, Mac};
-use serde::Deserialize;
+use serde::de::{DeserializeSeed, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use sha2::Sha256;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::hash::{BuildHasher, DefaultHasher, Hasher, RandomState};
 use std::net::SocketAddr;
 use std::ops::Deref;
 use std::rc::Rc;
@@ -587,9 +587,9 @@ fn mesh_issuer_auth(values: &[&str], issuer: &str) -> Option<bool> {
             continue;
         }
         let Ok(json) = LENIENT.decode(payload) else { continue };
-        match serde_json::from_slice::<serde_json::Value>(&json) {
-            Ok(claims) if claims.get("iss").and_then(|iss| iss.as_str()) == Some(issuer) => return Some(true),
-            Ok(_) => {}
+        match names_issuer(&json, issuer) {
+            Ok(true) => return Some(true),
+            Ok(false) => {}
             // Text that is no JSON at all is an opaque token. The readers differ
             // only on odd JSON, such as a very deep one.
             Err(_) if json.first().is_some_and(|b| b" \t\r\n{".contains(b)) => return None,
@@ -597,6 +597,84 @@ fn mesh_issuer_auth(values: &[&str], issuer: &str) -> Option<bool> {
         }
     }
     Some(false)
+}
+
+/// Whether the JSON is an object with this issuer in `iss`.
+fn names_issuer(json: &[u8], issuer: &str) -> serde_json::Result<bool> {
+    let mut json = serde_json::Deserializer::from_slice(json);
+    let named = Look::Claims(issuer).deserialize(&mut json)?;
+    json.end()?;
+    Ok(named)
+}
+
+/// Looks for one text in a JSON. It takes the same steps as the reader of a
+/// `serde_json::Value`, so it refuses the same texts, but it keeps no value.
+#[derive(Clone, Copy)]
+enum Look<'a> {
+    /// An object with this text in its last `iss`.
+    Claims(&'a str),
+    /// This text.
+    Text(&'a str),
+    /// Any value. It is never a hit.
+    Any,
+}
+
+impl<'de> DeserializeSeed<'de> for Look<'_> {
+    type Value = bool;
+
+    fn deserialize<D: Deserializer<'de>>(self, value: D) -> Result<bool, D::Error> {
+        value.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Look<'_> {
+    type Value = bool;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("any JSON value")
+    }
+
+    fn visit_unit<E>(self) -> Result<bool, E> {
+        Ok(false)
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<bool, E> {
+        Ok(false)
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<bool, E> {
+        Ok(false)
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<bool, E> {
+        Ok(false)
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<bool, E> {
+        Ok(false)
+    }
+
+    fn visit_str<E>(self, text: &str) -> Result<bool, E> {
+        Ok(matches!(self, Look::Text(wanted) if wanted == text))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<bool, A::Error> {
+        while items.next_element_seed(Look::Any)?.is_some() {}
+        Ok(false)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut fields: A) -> Result<bool, A::Error> {
+        let mut named = false;
+        while let Some(is_issuer) = fields.next_key_seed(Look::Text("iss"))? {
+            match self {
+                Look::Claims(issuer) if is_issuer => named = fields.next_value_seed(Look::Text(issuer))?,
+                _ => {
+                    fields.next_value_seed(Look::Any)?;
+                }
+            }
+        }
+        Ok(named)
+    }
 }
 
 /// `~r/\ABearer[ \t]+([^\s,]+)\z/i`
@@ -809,28 +887,76 @@ struct RuntimeBinding {
     runtime_ref: String,
 }
 
-/// Two SipHash states, each after 16 secret random bytes of this thread. No tag
-/// leaves the thread, so a sender cannot look for a token with the tag of another
-/// one and can only guess 128 bits.
-struct Tags([DefaultHasher; 2]);
+/// A polynomial hash with a secret random key of this thread, modulo the prime
+/// 2^127 - 1:
+///
+/// ```text
+/// tag = word_1 * key^(n+1) + ... + word_n * key^2 + length * key
+/// ```
+///
+/// Each word has 15 bytes, and zeros fill the last one. The length makes the words
+/// of two tokens different, so the difference of two tags is a polynomial that is
+/// not zero. It has at most n+1 roots. The key is one of 2^124 numbers, so another
+/// token gets the tag of a known one with a chance of at most (n+1) / 2^124. That
+/// is below 2^-118 for a token of 600 bytes.
+///
+/// This holds only while a sender learns nothing about the key. No key and no tag
+/// leaves the thread, and the maps hash a tag again with keys of their own.
+struct Tags {
+    low: u64,
+    /// Below 2^60, so no sum in `step` is too large.
+    high: u64,
+}
+
+const PRIME: u128 = (1 << 127) - 1;
+/// The bytes of a word. Each word is below 2^120.
+const WORD: usize = 15;
 
 impl Tags {
     /// None without random bytes.
     fn new() -> Option<Self> {
-        let secrets: [[u8; 16]; 2] = [random()?, random()?];
-        Some(Tags(secrets.map(|secret| {
-            let mut hasher = RandomState::new().build_hasher();
-            hasher.write(&secret);
-            hasher
-        })))
+        Some(Self::with_key(u128::from_le_bytes(random()?)))
+    }
+
+    fn with_key(key: u128) -> Self {
+        Tags { low: key as u64, high: (key >> 64) as u64 & ((1 << 60) - 1) }
+    }
+
+    /// `(sum + word) * key`, not fully reduced. The result is below
+    /// 2^127 + 2^125, and so must `sum` be.
+    #[inline(always)]
+    fn step(&self, sum: u128, word: u128) -> u128 {
+        let wide = |a: u64, b: u64| u128::from(a) * u128::from(b);
+        let sum = sum + word;
+        let (low, high) = (sum as u64, (sum >> 64) as u64);
+        // The product is over * 2^128 + rest, and `over` is below 2^124.
+        let middle = wide(high, self.low) + wide(low, self.high);
+        let (rest, carry) = wide(low, self.low).overflowing_add(middle << 64);
+        let over = wide(high, self.high) + (middle >> 64) + u128::from(carry);
+        // 2^127 is 1 here, so the bits from there on count again from 0.
+        (rest & PRIME) + ((over << 1) | (rest >> 127))
     }
 
     fn tag(&self, token: &str) -> [u64; 2] {
-        self.0.each_ref().map(|keyed| {
-            let mut hasher = keyed.clone();
-            hasher.write(token.as_bytes());
-            hasher.finish()
-        })
+        let mut words = token.as_bytes().chunks_exact(WORD);
+        let mut sum = 0;
+        for word in &mut words {
+            // Two reads of 8 bytes. Both have the byte at 7.
+            let part = |at: usize| u64::from_le_bytes(word[at..at + 8].try_into().expect("8 bytes"));
+            sum = self.step(sum, (u128::from(part(7) >> 8) << 64) | u128::from(part(0)));
+        }
+        // It can be empty. The length also gives the number of the words.
+        let rest = words.remainder();
+        let mut last = [0; 16];
+        last[..rest.len()].copy_from_slice(rest);
+        sum = self.step(sum, u128::from_le_bytes(last));
+        sum = self.step(sum, token.len() as u128);
+        // Equal sums must give equal tags, so reduce fully.
+        sum = (sum & PRIME) + (sum >> 127);
+        if sum >= PRIME {
+            sum -= PRIME;
+        }
+        [sum as u64, (sum >> 64) as u64]
     }
 }
 
@@ -1323,6 +1449,153 @@ mod repeated_cookie_tests {
             assert!(verify_cookie(&good, &Jwks::new(), "mesh", 99_999).is_none(), "a removed key");
             COOKIES.with_borrow(|cookies| assert_eq!(cookies.known.len(), 1, "only the good cookie"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tag_tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    const KEYS: [u128; 6] = [0, 1, 2, u64::MAX as u128, (1 << 124) - 1, 0x0fed_cba9_8765_4321_0123_4567_89ab_cdef];
+
+    /// `a * b` modulo the prime, one bit at a time.
+    fn product(a: u128, mut b: u128) -> u128 {
+        let (mut a, mut sum) = (a % PRIME, 0u128);
+        while b > 0 {
+            if b & 1 == 1 {
+                sum = (sum + a) % PRIME;
+            }
+            a = (a * 2) % PRIME;
+            b >>= 1;
+        }
+        sum
+    }
+
+    fn reference(key: u128, token: &str) -> [u64; 2] {
+        let mut words: Vec<u128> = (0..=token.len() / WORD)
+            .map(|n| token.bytes().skip(n * WORD).take(WORD).enumerate().map(|(place, b)| u128::from(b) << (8 * place)).sum())
+            .collect();
+        words.push(token.len() as u128);
+        let sum = words.into_iter().fold(0u128, |sum, word| product((sum + word) % PRIME, key));
+        [sum as u64, (sum >> 64) as u64]
+    }
+
+    #[test]
+    fn a_step_is_a_product_modulo_the_prime() {
+        let limit = (1u128 << 127) + (1u128 << 125) - 1;
+        let sums = [0, 1, u64::MAX as u128, 1 << 64, PRIME - 1, PRIME, PRIME + 1, limit];
+        let words = [0, 1, u64::MAX as u128, (1 << 120) - 1];
+        for key in KEYS {
+            let tags = Tags::with_key(key);
+            for sum in sums {
+                for word in words {
+                    let next = tags.step(sum, word);
+                    assert!(next <= limit, "{key:x} {sum:x} {word:x}");
+                    assert_eq!(next % PRIME, product((sum + word) % PRIME, key), "{key:x} {sum:x} {word:x}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_tag_matches_a_plain_reference() {
+        for key in KEYS {
+            let tags = Tags::with_key(key);
+            for size in (0..=62).chain([599, 600, 601]) {
+                let mixed: String = (0..size).map(|n| char::from((n * 37 % 128) as u8)).collect();
+                for token in [mixed, "\0".repeat(size), "\x7f".repeat(size)] {
+                    assert_eq!(tags.tag(&token), reference(key, &token), "{key:x} {token:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn each_change_of_a_token_changes_its_tag() {
+        let tags = Tags::new().expect("random bytes");
+        let mut tokens = HashSet::new();
+        for size in 0..=4 * WORD + 1 {
+            let plain = "a".repeat(size);
+            for place in 0..size {
+                for other in ["b", "\0", "\x7f"] {
+                    tokens.insert(format!("{}{other}{}", &plain[..place], &plain[place + 1..]));
+                }
+            }
+            // Zeros at the end look like the filled bytes of the last word.
+            for zeros in 0..=2 * WORD + 1 {
+                tokens.insert(format!("{plain}{}", "\0".repeat(zeros)));
+                tokens.insert(format!("{}{plain}", "\0".repeat(zeros)));
+            }
+        }
+        let found: HashSet<[u64; 2]> = tokens.iter().map(|token| tags.tag(token)).collect();
+        assert!(tokens.len() > 5_000, "{}", tokens.len());
+        assert_eq!(found.len(), tokens.len());
+        let other = Tags::new().expect("random bytes");
+        assert_ne!(tags.tag("token"), other.tag("token"), "each hash has its own key");
+    }
+}
+
+#[cfg(test)]
+mod issuer_tests {
+    use super::*;
+
+    #[test]
+    fn the_issuer_is_the_one_that_a_json_value_has() {
+        let deep = |depth: usize| format!(r#"{{"iss":"mesh","a":{}{}}}"#, "[".repeat(depth), "]".repeat(depth));
+        let mut texts: Vec<Vec<u8>> = [
+            r#"{"iss":"mesh"}"#,
+            r#" { "a" : [1, {"iss":"x"}], "iss" : "mesh" } "#,
+            r#"{"\u0069ss":"m\u0065sh"}"#,
+            r#"{"iss":"mesh","iss":"other"}"#,
+            r#"{"iss":"other","iss":"mesh"}"#,
+            r#"{"iss":"mesh","iss":1}"#,
+            r#"{"iss":["mesh"]}"#,
+            r#"{"iss":{"iss":"mesh"}}"#,
+            r#"{"a":{"iss":"mesh"}}"#,
+            r#"[{"iss":"mesh"}]"#,
+            r#"["iss","mesh"]"#,
+            r#""mesh""#,
+            r#"{"ISS":"mesh"}"#,
+            r#"{"iss":"mesh "}"#,
+            r#"{"iss":""}"#,
+            r#"{"iss":null,"a":true,"b":false,"c":-1,"d":1.5,"e":18446744073709551616,"f":-0}"#,
+            r#"{"iss":"mesh","a":1e308}"#,
+            r#"{"iss":"mesh","a":1e999}"#,
+            r#"{"iss":"mesh","a":01}"#,
+            r#"{"iss":"mesh","a":"\ud800"}"#,
+            r#"{"iss":"mesh","a":"\ud83d\ude00"}"#,
+            r#"{"iss":"mesh","a":"\x"}"#,
+            "{\"iss\":\"mesh\",\"a\":\"\n\"}",
+            r#"{"iss":"mesh"} x"#,
+            r#"{"iss":"mesh"}{}"#,
+            r#"{"iss":"mesh",}"#,
+            r#"{"iss":"mesh""#,
+            r#"{"iss"}"#,
+            r#"{1:"mesh"}"#,
+            r#"{"iss":"mesh","a":[1,]}"#,
+            "{}",
+            "[]",
+            "null",
+            "1",
+            "",
+            " ",
+            "mesh",
+        ]
+        .into_iter()
+        .map(|text| text.as_bytes().to_vec())
+        .collect();
+        texts.push(b"{\"iss\":\"mesh\",\"a\":\"\xff\"}".to_vec());
+        texts.push(b"{\"iss\":\"mesh\",\"\xff\":1}".to_vec());
+        texts.extend([1, 120, 125, 126, 127, 128, 129, 200].map(|depth| deep(depth).into_bytes()));
+        let mut counts = [0; 3];
+        for text in &texts {
+            let value = serde_json::from_slice::<serde_json::Value>(text).ok();
+            let want = value.map(|value| value.get("iss").and_then(|iss| iss.as_str()) == Some("mesh"));
+            assert_eq!(names_issuer(text, "mesh").ok(), want, "{}", String::from_utf8_lossy(text));
+            counts[want.map_or(2, usize::from)] += 1;
+        }
+        assert!(counts.iter().all(|count| *count > 5), "{counts:?}");
     }
 }
 
