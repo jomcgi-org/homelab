@@ -448,7 +448,8 @@ func scriptedOpenRouter(t *testing.T, tools *Bridge, responses ...string) (*Open
 
 func openPlaceA() turnplace.Place { return turnplace.Place{Server: placeGuildA, Channel: openA} }
 
-// peerTurn runs a turn of an open channel in server A that has only the peer tools.
+// peerTurn runs a turn of an open channel in server A that has only the pack of the
+// peer tools.
 func peerTurn(t *testing.T, a *OpenRouterAgent) (string, *turnRecord, error) {
 	t.Helper()
 	record := &turnRecord{}
@@ -466,7 +467,7 @@ func peerTurn(t *testing.T, a *OpenRouterAgent) (string, *turnRecord, error) {
 // invariant: HOME-2799-2
 func TestAnOpenRouterTurnAsksALinkedServer(t *testing.T) {
 	f := newPeers(t, "")
-	asker, asked := scriptedOpenRouter(t, f.b,
+	asker, asked := scriptedOpenRouter(t, f.b, loads("peers"),
 		callsTools(`"content":null,"reasoning_details":`+testReasoning+`,`, [2]string{"peers_list", ""}),
 		callsTools(`"content":"","reasoning_details":null,`, [2]string{"peer_ask", toolArgs(placeGuildB, "question", "Where is the heron?")}),
 		says("They saw it at the lake."))
@@ -485,8 +486,8 @@ func TestAnOpenRouterTurnAsksALinkedServer(t *testing.T) {
 	}
 	f.b.Turn(t.Context(), m)
 
-	if len(*asked) != 3 || len(*answered) != 1 {
-		t.Fatalf("%d calls of the asker and %d of the answerer, want 3 and 1", len(*asked), len(*answered))
+	if len(*asked) != 4 || len(*answered) != 1 {
+		t.Fatalf("%d calls of the asker and %d of the answerer, want 4 and 1", len(*asked), len(*answered))
 	}
 	for i, r := range *asked {
 		var names []string
@@ -496,33 +497,37 @@ func TestAnOpenRouterTurnAsksALinkedServer(t *testing.T) {
 				t.Errorf("tool %+v", tool)
 			}
 		}
-		if !slices.Equal(names, []string{"memory_recall", "peers_list", "peer_ask", "peer_post"}) || r.Provider.DataCollection != "deny" {
+		want := []string{"memory_recall", "tools_enable", "peers_list", "peer_ask", "peer_post"}
+		if i == 0 {
+			want = want[:2] // The model has not loaded the pack yet.
+		}
+		if !slices.Equal(names, want) || r.Provider.DataCollection != "deny" {
 			t.Errorf("call %d: tools %q, data collection %q", i, names, r.Provider.DataCollection)
 		}
 	}
 	if r := (*answered)[0]; r.hasTools || r.Provider.DataCollection != "deny" {
 		t.Errorf("the turn that answers: tools %t, data collection %q", r.hasTools, r.Provider.DataCollection)
 	}
-	last := (*asked)[2]
+	last := (*asked)[3]
 	var roles []string
 	for _, msg := range last.Messages {
 		roles = append(roles, msg.Role)
 	}
-	if !slices.Equal(roles, []string{"system", "user", "assistant", "tool", "assistant", "tool"}) {
+	if !slices.Equal(roles, []string{"system", "user", "assistant", "tool", "assistant", "tool", "assistant", "tool"}) {
 		t.Fatalf("roles %q", roles)
 	}
-	first, second := last.Messages[2], last.Messages[4]
+	first, second := last.Messages[4], last.Messages[6]
 	if string(first.Content) != "null" || string(first.ReasoningDetails) != testReasoning || len(first.ToolCalls) != 1 ||
-		first.ToolCalls[0].ID != "c0" || first.ToolCalls[0].Type != "function" || first.ToolCalls[0].Function.Arguments != "{}" {
+		first.ToolCalls[0].Type != "function" || first.ToolCalls[0].Function.Arguments != "{}" {
 		t.Errorf("first tool call goes back as %+v", first)
 	}
 	if string(second.Content) != `""` || second.ReasoningDetails != nil {
 		t.Errorf("second tool call goes back as %+v", second)
 	}
-	if last.Messages[3].ToolCallID != "c0" || !strings.Contains(last.result(t, 3), `"guild_id":"`+placeGuildB+`"`) {
-		t.Errorf("peers_list gave %+v", last.Messages[3])
+	if id := last.Messages[5].ToolCallID; id == "" || id != first.ToolCalls[0].ID || !strings.Contains(last.result(t, 5), `"guild_id":"`+placeGuildB+`"`) {
+		t.Errorf("peers_list gave %+v", last.Messages[5])
 	}
-	if got := last.result(t, 5); !strings.Contains(got, `"answer":"At the lake."`) || !strings.Contains(got, `"untrusted":true`) {
+	if got := last.result(t, 7); !strings.Contains(got, `"answer":"At the lake."`) || !strings.Contains(got, `"untrusted":true`) {
 		t.Errorf("peer_ask gave %s", got)
 	}
 	if len(f.posts.bodies) == 0 || !strings.Contains(f.posts.bodies[len(f.posts.bodies)-1], "They saw it at the lake.") {
@@ -553,7 +558,7 @@ func TestAnOpenRouterTurnAsksALinkedServer(t *testing.T) {
 	}
 	if want := (archive.TurnUsage{
 		At: f.b.now(), UserID: "u1", GuildID: placeGuildA, ChannelID: openA, MessageID: "1", Kind: "turn", Model: deployedModel.Model,
-		InputTokens: 500, OutputTokens: 40, CostMicros: 40,
+		InputTokens: 600, OutputTokens: 50, CostMicros: 50,
 	}); rows[1] != want {
 		t.Errorf("the turn cost %+v, want %+v", rows[1], want)
 	}
@@ -565,7 +570,7 @@ func TestAnOpenRouterTurnAsksALinkedServer(t *testing.T) {
 			line = strings.TrimSpace(l)
 		}
 	}
-	if !strings.HasSuffix(line, " input_tokens=500 output_tokens=40 cache_read_tokens=100 cost_micros=40") || strings.Count(line, "input_tokens") != 1 {
+	if !strings.HasSuffix(line, " input_tokens=600 output_tokens=50 cache_read_tokens=150 cost_micros=50") || strings.Count(line, "input_tokens") != 1 {
 		t.Errorf("log line %q", line)
 	}
 	if out := f.log.String(); strings.Contains(out, "heron") || strings.Contains(out, "lake") {
@@ -594,7 +599,12 @@ func TestOnlyAnOpenOpenRouterTurnOfALinkedServerGetsTools(t *testing.T) {
 		"no tools":               {nil, place(openPlaceA()), false},
 	} {
 		// A tool call that the turn may not make runs nothing.
-		a, sent := scriptedOpenRouter(t, c.peers, callsTools(`"content":"text",`, [2]string{"peer_post", toolArgs(placeGuildB, "message", "hi")}), says("done"))
+		post := callsTools(`"content":"text",`, [2]string{"peer_post", toolArgs(placeGuildB, "message", "hi")})
+		responses := []string{post, says("done")}
+		if c.tools {
+			responses = []string{loads("peers"), post, says("done")}
+		}
+		a, sent := scriptedOpenRouter(t, c.peers, responses...)
 		var left time.Duration
 		a.HTTP = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 			if end, ok := r.Context().Deadline(); ok && left == 0 {
@@ -604,11 +614,11 @@ func TestOnlyAnOpenOpenRouterTurnOfALinkedServerGetsTools(t *testing.T) {
 		})}
 		posts := len(f.posts.paths)
 		answer, err := a.Turn(c.in(t.Context()), "99", "hi")
-		want, calls, timeout := "text", 1, 2*time.Minute
+		want, calls, sentPosts, timeout := "text", 1, 0, 2*time.Minute
 		if c.tools {
-			want, calls, timeout = "done", 2, 3*time.Minute
+			want, calls, sentPosts, timeout = "done", 3, 1, 3*time.Minute
 		}
-		if err != nil || answer != want || len(*sent) != calls || (*sent)[0].hasTools != c.tools || len(f.posts.paths)-posts != calls-1 {
+		if err != nil || answer != want || len(*sent) != calls || (*sent)[0].hasTools != c.tools || len(f.posts.paths)-posts != sentPosts {
 			t.Errorf("%s: %q, %v after %d calls, tools %t, %d posts", name, answer, err, len(*sent), (*sent)[0].hasTools, len(f.posts.paths)-posts)
 		}
 		if left > timeout || left < timeout-30*time.Second {
@@ -623,21 +633,21 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 
 func TestTheLastCallOfAToolTurnForbidsTools(t *testing.T) {
 	f := newPeers(t, "")
-	a, sent := scriptedOpenRouter(t, f.b, callsTools(`"content":"This is what I have.",`, [2]string{"peers_list", "{}"}))
+	a, sent := scriptedOpenRouter(t, f.b, loads("peers"), callsTools(`"content":"This is what I have.",`, [2]string{"peers_list", "{}"}))
 	answer, record, err := peerTurn(t, a)
-	if err != nil || answer != "This is what I have." || len(*sent) != 6 {
+	if err != nil || answer != "This is what I have." || len(*sent) != 7 {
 		t.Fatalf("%q, %v after %d calls", answer, err, len(*sent))
 	}
 	for i, r := range *sent {
 		wantChoice := ""
-		if i == 5 {
+		if i == 6 { // Six, and one for the pack.
 			wantChoice = "none"
 		}
 		if !r.hasTools || r.ToolChoice != wantChoice || r.Provider.DataCollection != "deny" {
 			t.Errorf("call %d: tools %t, tool_choice %q, data collection %q", i+1, r.hasTools, r.ToolChoice, r.Provider.DataCollection)
 		}
 	}
-	if record.costMicros != 60 || record.inputTokens != 600 {
+	if record.costMicros != 70 || record.inputTokens != 700 {
 		t.Errorf("record %+v", record)
 	}
 }
@@ -645,19 +655,19 @@ func TestTheLastCallOfAToolTurnForbidsTools(t *testing.T) {
 func TestOneMessageRunsAtMostFourTools(t *testing.T) {
 	f := newPeers(t, "")
 	post := [2]string{"peer_post", toolArgs(placeGuildB, "message", "hi")}
-	a, sent := scriptedOpenRouter(t, f.b, callsTools("", post, post, post, post, post, post), says("done"))
+	a, sent := scriptedOpenRouter(t, f.b, loads("peers"), callsTools("", post, post, post, post, post, post), says("done"))
 	if answer, _, err := peerTurn(t, a); err != nil || answer != "done" {
 		t.Fatalf("%q, %v", answer, err)
 	}
 	if len(f.posts.paths) != 4 {
 		t.Errorf("%d posts, want 4", len(f.posts.paths))
 	}
-	r := (*sent)[1]
-	if len(r.Messages) != 9 || len(r.Messages[2].ToolCalls) != 6 {
+	r := (*sent)[2]
+	if len(r.Messages) != 11 || len(r.Messages[4].ToolCalls) != 6 {
 		t.Fatalf("messages %+v", r.Messages)
 	}
 	for i := range 6 {
-		if got := r.result(t, 3+i); strings.Contains(got, `"error":"Not run`) != (i >= 4) || r.Messages[3+i].ToolCallID != fmt.Sprintf("c%d", i) {
+		if got := r.result(t, 5+i); strings.Contains(got, `"error":"Not run`) != (i >= 4) || r.Messages[5+i].ToolCallID != r.Messages[4].ToolCalls[i].ID {
 			t.Errorf("result %d: %s", i, got)
 		}
 	}
@@ -675,16 +685,16 @@ func TestAWrongToolCallGivesTheModelAnError(t *testing.T) {
 		"unlinked server": {"peer_ask", toolArgs("heron", "question", "hi"), toolArgs("heron", "question", "hi"), "not linked", "not_linked"},
 	} {
 		f := newPeers(t, "")
-		a, sent := scriptedOpenRouter(t, f.b, callsTools("", [2]string{c.tool, c.args}), says("done"))
+		a, sent := scriptedOpenRouter(t, f.b, loads("peers"), callsTools("", [2]string{c.tool, c.args}), says("done"))
 		if answer, _, err := peerTurn(t, a); err != nil || answer != "done" {
 			t.Errorf("%s: %q, %v", name, answer, err)
 			continue
 		}
 		var got map[string]string
-		if err := json.Unmarshal([]byte((*sent)[1].result(t, 3)), &got); err != nil || !strings.Contains(got["error"], c.want) {
+		if err := json.Unmarshal([]byte((*sent)[2].result(t, 5)), &got); err != nil || !strings.Contains(got["error"], c.want) {
 			t.Errorf("%s: %v, %v", name, got, err)
 		}
-		if back := (*sent)[1].Messages[2].ToolCalls[0].Function.Arguments; back != c.sentBack {
+		if back := (*sent)[2].Messages[4].ToolCalls[0].Function.Arguments; back != c.sentBack {
 			t.Errorf("%s: arguments go back as %s", name, back)
 		}
 		if out := f.log.String(); strings.Contains(out, "heron") || !strings.Contains(out, "reason="+c.reason) || !strings.Contains(out, "guild="+placeGuildA) {
@@ -703,7 +713,7 @@ func TestARefusalEndsAToolTurn(t *testing.T) {
 		"refusal":        callsTools(`"content":"`+leaked+`","refusal":"`+leaked+`",`, post),
 		"content filter": filtered,
 	} {
-		for step, responses := range map[int][]string{1: {bad}, 2: {callsTools(`"content":"partial",`, [2]string{"peers_list", "{}"}), bad}} {
+		for step, responses := range map[int][]string{1: {bad}, 2: {loads("peers"), bad}} {
 			f := newPeers(t, "")
 			a, sent := scriptedOpenRouter(t, f.b, responses...)
 			answer, record, err := peerTurn(t, a)
@@ -720,7 +730,7 @@ func TestARefusalEndsAToolTurn(t *testing.T) {
 // A call without usage in a tool turn adds its highest cost to the known ones.
 func TestAToolTurnSumsKnownAndEstimatedCosts(t *testing.T) {
 	f := newPeers(t, "")
-	a, _ := scriptedOpenRouter(t, f.b, callsTools("", [2]string{"peers_list", "{}"}), `{"choices":[{"message":{"content":"done"}}]}`)
+	a, _ := scriptedOpenRouter(t, f.b, loads("peers"), `{"choices":[{"message":{"content":"done"}}]}`)
 	_, record, err := peerTurn(t, a)
 	if err != nil {
 		t.Fatal(err)
@@ -737,41 +747,41 @@ func TestAToolTurnSumsKnownAndEstimatedCosts(t *testing.T) {
 func TestDuplicateToolCallIDDoesNotRunTwice(t *testing.T) {
 	f := newPeers(t, "")
 	postArgs, _ := json.Marshal(toolArgs(placeGuildB, "message", "hello"))
-	// Call 0 and Call 1 share id "dup"; Call 2 has empty id while Call 3 claims "call_1_2".
+	// Call 0 and Call 1 share id "dup"; Call 2 has empty id while Call 3 claims "call_2_2".
 	dupResp := fmt.Sprintf(`{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[
 		{"id":"dup","type":"function","function":{"name":"peer_post","arguments":%s}},
 		{"id":"dup","type":"function","function":{"name":"peer_post","arguments":%s}},
 		{"id":"","type":"function","function":{"name":"peers_list","arguments":"{}"}},
-		{"id":"call_1_2","type":"function","function":{"name":"peers_list","arguments":"{}"}}
+		{"id":"call_2_2","type":"function","function":{"name":"peers_list","arguments":"{}"}}
 	]}}],"usage":{"prompt_tokens":100,"completion_tokens":10,"cost":0.00001}}`, postArgs, postArgs)
-	a, sent := scriptedOpenRouter(t, f.b, dupResp, says("done"))
+	a, sent := scriptedOpenRouter(t, f.b, loads("peers"), dupResp, says("done"))
 	if answer, _, err := peerTurn(t, a); err != nil || answer != "done" {
 		t.Fatalf("%q, %v", answer, err)
 	}
 	if len(f.posts.paths) != 1 {
 		t.Fatalf("%d posts, want 1 (duplicate call must not run)", len(f.posts.paths))
 	}
-	r := (*sent)[1]
-	if len(r.Messages) != 7 || len(r.Messages[2].ToolCalls) != 4 {
+	r := (*sent)[2]
+	if len(r.Messages) != 9 || len(r.Messages[4].ToolCalls) != 4 {
 		t.Fatalf("messages %+v", r.Messages)
 	}
 	ids := map[string]bool{}
-	for i, tc := range r.Messages[2].ToolCalls {
+	for i, tc := range r.Messages[4].ToolCalls {
 		if tc.ID == "" || ids[tc.ID] {
 			t.Errorf("tool call %d has empty or colliding id %q", i, tc.ID)
 		}
 		ids[tc.ID] = true
-		if r.Messages[3+i].ToolCallID != tc.ID {
-			t.Errorf("result %d id %q != call id %q", i, r.Messages[3+i].ToolCallID, tc.ID)
+		if r.Messages[5+i].ToolCallID != tc.ID {
+			t.Errorf("result %d id %q != call id %q", i, r.Messages[5+i].ToolCallID, tc.ID)
 		}
 	}
-	if got := r.result(t, 4); !strings.Contains(got, `"error":"Duplicate tool call id`) {
+	if got := r.result(t, 6); !strings.Contains(got, `"error":"Duplicate tool call id`) {
 		t.Errorf("duplicate call result = %s", got)
 	}
-	if got := r.result(t, 5); !strings.Contains(got, `"guild_id":"`+placeGuildB+`"`) {
+	if got := r.result(t, 7); !strings.Contains(got, `"guild_id":"`+placeGuildB+`"`) {
 		t.Errorf("empty-id call result = %s", got)
 	}
-	if got := r.result(t, 6); !strings.Contains(got, `"guild_id":"`+placeGuildB+`"`) {
+	if got := r.result(t, 8); !strings.Contains(got, `"guild_id":"`+placeGuildB+`"`) {
 		t.Errorf("colliding-id call result = %s", got)
 	}
 }
@@ -784,7 +794,7 @@ func TestExpiredTurnStopsDispatchingTools(t *testing.T) {
 		cancel()
 		return "", context.Canceled
 	}}
-	a, sent := scriptedOpenRouter(t, f.b,
+	a, sent := scriptedOpenRouter(t, f.b, loads("peers"),
 		callsTools("",
 			[2]string{"peer_ask", toolArgs(placeGuildB, "question", "hi")},
 			[2]string{"peer_post", toolArgs(placeGuildB, "message", "should not run")},
@@ -795,7 +805,7 @@ func TestExpiredTurnStopsDispatchingTools(t *testing.T) {
 	if _, err := a.Turn(turnCtx, "99", "hi"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
-	if len(*sent) != 1 || len(f.posts.paths) != 0 {
+	if len(*sent) != 2 || len(f.posts.paths) != 0 {
 		t.Fatalf("%d calls, %d posts", len(*sent), len(f.posts.paths))
 	}
 	// PeerPostLimit must remain untouched because the second tool was never dispatched.

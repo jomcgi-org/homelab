@@ -236,11 +236,11 @@ func TestOnlyTheTurnsOfTheBridgeGetTheRenderCheck(t *testing.T) {
 	f, r := newRenderCheck(t)
 	answerer, answered := scriptedOpenRouter(t, nil, callsTools(`"content":"At the lake.",`, [2]string{"render_check", renderArgs("mermaid", "x")}))
 	f.b.PeerAgent = answerer
-	sent := f.turn(t, openA, callsTools("", [2]string{"peer_ask", toolArgs(placeGuildB, "question", "Where is the heron?")}), says("done"))
+	sent := f.turn(t, openA, loads("peers"), callsTools("", [2]string{"peer_ask", toolArgs(placeGuildB, "question", "Where is the heron?")}), says("done"))
 	if !strings.Contains(toolNames(sent[0]), "render_check") {
 		t.Errorf("a turn has %q", toolNames(sent[0]))
 	}
-	if got := sent[1].result(t, 3); !strings.Contains(got, "At the lake.") || len(*answered) != 1 || (*answered)[0].hasTools || len(r.kinds) != 0 {
+	if got := sent[2].result(t, 5); !strings.Contains(got, "At the lake.") || len(*answered) != 1 || (*answered)[0].hasTools || len(r.kinds) != 0 {
 		t.Errorf("answer %s after %d calls, %d renders", got, len(*answered), len(r.kinds))
 	}
 }

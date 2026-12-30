@@ -162,10 +162,14 @@ func TestOnlyAKnownPlaceGetsTheNoteTools(t *testing.T) {
 			c.change(f)
 		}
 		sent := f.turn(t, c.channel, says("done"))
-		if names := toolNames(sent[0]); strings.Contains(names, noteNames) != c.want || hasNoteTool(names) != c.want {
+		if names := sent[0].allTools(t); strings.Contains(names, noteNames) != c.want || hasNoteTool(names) != c.want {
 			t.Errorf("%s: tools %q, want notes %t", name, names, c.want)
 		}
-		for _, tool := range sent[0].Tools {
+		sent = f.turn(t, c.channel, loads("notes"), says("done"))
+		if names := toolNames(sent[len(sent)-1]); strings.Contains(names, noteNames) != c.want || hasNoteTool(names) != c.want {
+			t.Errorf("%s: tools %q after loading, want notes %t", name, names, c.want)
+		}
+		for _, tool := range sent[len(sent)-1].Tools {
 			schema := string(tool.Function.Parameters)
 			if strings.HasPrefix(tool.Function.Name, "note_") && (!json.Valid(tool.Function.Parameters) || !strings.Contains(schema, `"additionalProperties":false`)) {
 				t.Errorf("%s: schema %s", tool.Function.Name, schema)
@@ -513,15 +517,15 @@ func TestAChangedPlaceEndsTheNotesOfTheTurn(t *testing.T) {
 	for tool, args := range calls {
 		f := newNotes(t)
 		f.notes.after = func() { f.setAccess(closedA, true) }
-		sent := f.turn(t, closedA,
+		sent := f.turn(t, closedA, loads("notes"),
 			callsTools("", [2]string{"note_set", appArgs("name", "plan", "body", "private text")}), callsTools("", [2]string{tool, args}), says("done"))
-		if len(sent) != 3 {
+		if len(sent) != 4 {
 			t.Fatalf("%s: %d calls of the model", tool, len(sent))
 		}
-		if got := sent[1].result(t, 3); !strings.Contains(got, `"scope":"channel"`) {
+		if got := sent[2].result(t, 5); !strings.Contains(got, `"scope":"channel"`) {
 			t.Errorf("%s: the first call gave %s", tool, got)
 		}
-		if got := sent[2].result(t, 5); got != `{"error":"`+errNotePlace.text+`"}` {
+		if got := sent[3].result(t, 7); got != `{"error":"`+errNotePlace.text+`"}` {
 			t.Errorf("%s after the channel opened: %s", tool, got)
 		}
 		if f.notes.calls != 1 || len(f.notes.rows) != 1 || f.notes.rows[0].Body != "private text" {
@@ -591,8 +595,8 @@ func TestAnOpenedChannelGetsNoAnswerWithAPrivateNote(t *testing.T) {
 			f.notes.after = func() { c.after(f) }
 		}
 		// The action is part of the answer too.
-		sent := f.turn(t, closedA, callsTools("", c.call), says(answer+`\n`+"```react"+`\n{\"emoji\":[\"👍\"]}\n`+"```"))
-		if len(sent) != 2 || f.notes.calls != 1 {
+		sent := f.turn(t, closedA, loads("notes"), callsTools("", c.call), says(answer+`\n`+"```react"+`\n{\"emoji\":[\"👍\"]}\n`+"```"))
+		if len(sent) != 3 || f.notes.calls != 1 {
 			t.Fatalf("%s: %d calls of the model, %d of the store", name, len(sent), f.notes.calls)
 		}
 		posted, kept, out := strings.Join(f.posts.bodies, "\n"), strings.Join(memory.retained, "\n"), f.log.String()
@@ -664,9 +668,9 @@ func TestAPeerTurnGetsNoNoteTools(t *testing.T) {
 	f := newNotes(t)
 	answerer, answered := scriptedOpenRouter(t, nil, callsTools(`"content":"At the lake.",`, [2]string{"note_list", "{}"}))
 	f.b.PeerAgent = answerer
-	sent := f.turn(t, openA, callsTools("", [2]string{"peer_ask", toolArgs(placeGuildB, "question", "Where is the heron?")}), says("done"))
-	if got := sent[1].result(t, 3); !hasNoteTool(toolNames(sent[0])) || !strings.Contains(got, `"answer":"At the lake."`) {
-		t.Errorf("tools %q, peer_ask gave %s", toolNames(sent[0]), got)
+	sent := f.turn(t, openA, loads("peers"), callsTools("", [2]string{"peer_ask", toolArgs(placeGuildB, "question", "Where is the heron?")}), says("done"))
+	if got := sent[2].result(t, 5); !hasNoteTool(sent[0].allTools(t)) || !strings.Contains(got, `"answer":"At the lake."`) {
+		t.Errorf("tools %q, peer_ask gave %s", sent[0].allTools(t), got)
 	}
 	if len(*answered) != 1 || (*answered)[0].hasTools || f.notes.calls != 0 {
 		t.Errorf("%d calls, tools %t, %d calls of the store", len(*answered), (*answered)[0].hasTools, f.notes.calls)

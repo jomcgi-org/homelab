@@ -256,10 +256,14 @@ func TestOnlyAKnownPlaceOfAnOptedInServerGetsTheAppTools(t *testing.T) {
 			c.change(f)
 		}
 		sent := f.turn(t, c.channel, says("done"))
-		if got := strings.HasSuffix(toolNames(sent[0]), appNames); got != c.want || strings.Contains(toolNames(sent[0]), "app_") != c.want {
-			t.Errorf("%s: tools %q, want apps %t", name, toolNames(sent[0]), c.want)
+		if names := sent[0].allTools(t); strings.Contains(names, appNames) != c.want || strings.Contains(names, "app_") != c.want {
+			t.Errorf("%s: tools %q, want apps %t", name, names, c.want)
 		}
-		for _, tool := range sent[0].Tools {
+		sent = f.turn(t, c.channel, loads("apps"), says("done"))
+		if names := toolNames(sent[len(sent)-1]); strings.HasSuffix(names, appNames) != c.want || strings.Contains(names, "app_") != c.want {
+			t.Errorf("%s: tools %q after loading, want apps %t", name, names, c.want)
+		}
+		for _, tool := range sent[len(sent)-1].Tools {
 			if !json.Valid(tool.Function.Parameters) {
 				t.Errorf("%s: schema %s", tool.Function.Name, tool.Function.Parameters)
 			}

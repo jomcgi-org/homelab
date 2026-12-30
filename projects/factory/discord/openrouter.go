@@ -31,9 +31,11 @@ import (
 // The bridge gives each turn its tools (Bridge.turnTools, openrouter_tools.go):
 // memory, message history, reminders, web search, web_fetch, pdf_read, render_check,
 // image_generate, research, code_run, the peer tools and the tools of live apps.
+// The model starts with a few of them and loads the others with tools_enable
+// (tool_packs.go).
 // Without a tool, the model gets text and returns text in one call.
 //
-//	call with tools -> tool calls -> turnTools.call -> results -> next call
+//	call with tools -> tool calls -> turnTools.call -> results -> unlock -> next call
 //	                -> text: the answer
 //	last call, tool_choice: none -> text: the answer
 
@@ -46,8 +48,9 @@ const (
 	// openRouterToolTimeout bounds a whole turn with tools, all its calls and
 	// tools included.
 	openRouterToolTimeout = 3 * time.Minute
-	// maxOpenRouterToolSteps bounds the model calls of a turn with tools. The
-	// last one sets tool_choice "none", so it gives an answer.
+	// maxOpenRouterToolSteps bounds the model calls of a turn with tools, without
+	// those that load a pack (maxToolPackSteps). The last one sets tool_choice
+	// "none", so it gives an answer.
 	maxOpenRouterToolSteps = 6
 	// maxOpenRouterToolCallsPerStep bounds the tools that run for one message.
 	maxOpenRouterToolCallsPerStep = 4
@@ -330,7 +333,7 @@ func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, e
 	ctx = withTurnImages(ctx, nil)
 	var tools turnTools
 	if a.Tools != nil {
-		tools = a.Tools.turnTools(ctx)
+		tools = a.Tools.turnTools(ctx).staged()
 	}
 	ctx = withToolTurn(ctx, toolTurn{})
 	// The tools have the collector of this turn, and no call inside them gets it.
@@ -366,13 +369,15 @@ func (a *OpenRouterAgent) start(ctx context.Context) (record *turnRecord, key st
 }
 
 // converse sends prompt after the system prompt of c, runs the tools that the
-// model calls, and returns its answer.
+// model calls, and returns its answer. A message that loads a pack gets a step
+// back, so it takes none from the work.
 func (a *OpenRouterAgent) converse(ctx context.Context, c OpenRouterConfig, prompt string, tools turnTools, images ...TurnImage) (string, error) {
 	record, key, err := a.start(ctx)
 	if err != nil {
 		return "", err
 	}
 	hasTools, steps := len(tools.list) > 0, cmp.Or(tools.steps, maxOpenRouterToolSteps)
+	maxSteps := steps + maxToolPackSteps
 	request := c.request(prompt, images...)
 	for _, t := range tools.list {
 		request.Tools = append(request.Tools, t.spec)
@@ -398,6 +403,11 @@ func (a *OpenRouterAgent) converse(ctx context.Context, c OpenRouterConfig, prom
 			return "", err
 		}
 		request.Messages = append(request.Messages, msgs...)
+		specs, pack := tools.unlock()
+		request.Tools = append(request.Tools, specs...)
+		if pack {
+			steps = min(steps+1, maxSteps)
+		}
 	}
 }
 

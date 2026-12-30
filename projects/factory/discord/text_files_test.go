@@ -267,15 +267,15 @@ func TestAnOpenRouterTurnGetsItsAttachments(t *testing.T) {
 	f.b.Memory = mem
 	var log bytes.Buffer
 	f.b.Log = slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	asker, asked := scriptedOpenRouter(t, f.b,
+	asker, asked := scriptedOpenRouter(t, f.b, loads("peers"),
 		callsTools("", [2]string{"peer_ask", toolArgs(placeGuildB, "question", "Where is the heron?")}), says("done"))
 	answerer, answered := scriptedOpenRouter(t, nil, says("At the lake."))
 	f.b.Agent, f.b.PeerAgent = asker, answerer
 	m.GuildID, m.ChannelID = placeGuildA, openA
 	f.b.Turn(t.Context(), m)
 
-	if len(*asked) != 2 || len(*answered) != 1 {
-		t.Fatalf("%d calls of the asker and %d of the answerer, want 2 and 1", len(*asked), len(*answered))
+	if len(*asked) != 3 || len(*answered) != 1 {
+		t.Fatalf("%d calls of the asker and %d of the answerer, want 3 and 1", len(*asked), len(*answered))
 	}
 	for i, r := range *asked {
 		parts := promptParts(t, r)

@@ -290,19 +290,22 @@ func jsonEqual(a, b json.RawMessage) bool {
 
 // invariant: HOME-2799-4
 func TestThePolicyTurnsOnWebSearch(t *testing.T) {
-	const web, research = " web_search", " research_start"
-	base := "memory_recall" + historyNames + reminderNames
+	const (
+		off  = coreNames + pastNames + reminderNames
+		on   = "memory_recall history_search web_search tools_enable" + pastNames + reminderNames
+		runs = " research_start"
+	)
 	for name, c := range map[string]struct {
 		channel string
 		change  func(f *toolFixture)
 		want    string
 	}{
-		"open":            {openA, nil, base + web + research + peerNames},
-		"private":         {closedA, nil, base + web + research},
+		"open":            {openA, nil, on + runs + peerNames},
+		"private":         {closedA, nil, on + runs},
 		"no channel ID":   {"", nil, "web_search"},
-		"off":             {closedA, func(f *toolFixture) { f.b.Config.OpenRouter.WebSearch = false }, base},
-		"no search agent": {closedA, func(f *toolFixture) { f.b.WebSearch = nil }, base},
-		"no researcher":   {closedA, func(f *toolFixture) { f.b.Researcher = nil }, base + web},
+		"off":             {closedA, func(f *toolFixture) { f.b.Config.OpenRouter.WebSearch = false }, off},
+		"no search agent": {closedA, func(f *toolFixture) { f.b.WebSearch = nil }, off},
+		"no researcher":   {closedA, func(f *toolFixture) { f.b.Researcher = nil }, on},
 	} {
 		f := newTools(t)
 		f.b.Config.OpenRouter.WebSearch, f.b.WebSearch, f.b.Researcher = true, &fakeWeb{}, &fakeResearcher{}
@@ -310,8 +313,8 @@ func TestThePolicyTurnsOnWebSearch(t *testing.T) {
 			c.change(f)
 		}
 		sent := f.turn(t, c.channel, says("done"))
-		if len(sent) != 1 || toolNames(sent[0]) != c.want {
-			t.Errorf("%s: tools %q, want %q", name, toolNames(sent[0]), c.want)
+		if got := sent[0].allTools(t); len(sent) != 1 || got != c.want {
+			t.Errorf("%s: tools %q, want %q", name, got, c.want)
 		}
 		for _, tool := range sent[0].Tools {
 			if tool.Function.Description == "" || !json.Valid(tool.Function.Parameters) {
