@@ -212,7 +212,7 @@ func TestEvalRunsAChildWithoutParentEgressOrEndpoints(t *testing.T) {
 	if f.control.resumes[0] != child || f.control.deletes[0] != child || f.router.targets[0] != "code-runner/"+child {
 		t.Errorf("resumed %q, deleted %q, routed %q", f.control.resumes, f.control.deletes, f.router.targets)
 	}
-	if p := f.router.payload[0]; p.Script != script || p.Endpoints == nil || len(p.Endpoints) != 0 {
+	if p := f.router.payload[0]; !strings.HasSuffix(p.Script, ";\n"+script) || p.Endpoints == nil || len(p.Endpoints) != 0 {
 		t.Errorf("payload %+v", p)
 	}
 	if wire, _ := json.Marshal(f.router.payload[0]); !strings.Contains(string(wire), `"endpoints":[]`) {
