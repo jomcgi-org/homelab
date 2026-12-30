@@ -29,8 +29,8 @@ Every disabled wedge or extension starts zero OTP workers and adds no runtime pa
 | **Extension** | **Spend metering** (`extensions.meter`) | Replay-safe `Reserve`/`Settle` caps, HTTP `admit`/`settle`, stream `x-mesh-charge-handle`, `charge_token` JWTs | `MeterService` adapter + per-broker outbox PVC |
 | **Extension** | **Rust Envoy module** (`envoySidecar.dynamicModule`) | In-process warm auth decisions and stream cuts inside Envoy (`libmesh_envoy.so`) | Ingress wedge |
 | **Extension** | **Durable stores** (`mailboxStore`, `routeStore`) | PostgreSQL persistence for session inboxes/asks, readable word routes, and named aliases across replicas | PostgreSQL (or single-replica PVC for `routeStore`) |
-| **Extension** | **Coordination add-ons** (`servicePool`, `rateLease`) | Pooled specialist `service_call` MCP tool; cluster-wide renewable rate quotas | Coordination wedge / Core |
-| **Extension** | **Ingress add-ons** (`appRoutes`, `namedRoutes`) | Programmatic service-launched apps (`POST /routes/apps`) and admin-bound aliases | Ingress wedge + durable `routeStore` |
+| **Extension** | **Specialist pools** (`extensions.servicePool`) | Pooled specialist `service_call` MCP tool behind tenant policy | Coordination wedge |
+| **Extension** | **Ingress add-ons** (`appRoutes`, `namedRoutes`, `rateLease`) | Programmatic service-launched apps (`POST /routes/apps`), admin-bound aliases, and cluster-wide ingress wake/request rate quotas | Ingress wedge (durable `routeStore` for aliases/app routes) |
 | **Extension** | **Frontends** (`extensions.acp`, `extensions.room`) | Single-replica ACP user threads and multiplayer room fan-out (local ETS state) | Single replica |
 
 ### Common deployment profiles
@@ -55,9 +55,9 @@ Connect running coding agents across trust tiers over stateless Remote MCP (`POS
 Expose a sandbox web preview, dev server, terminal, or API without opening a VPN or putting untrusted workloads on a shared origin.
 
 - **Per-sandbox origin isolation:** Each route binds to its own single-label hostname (`<shard>-<id>.<sandbox-domain>`, readable words like `a-brave-otter.<sandbox-domain>`, or an admin-controlled alias). Host-locked `__Host-` session cookies prevent code inside one sandbox from reading cookies belonging to sibling sandboxes or the control plane.
-- **Auth before wake:** Idle sandboxes stay parked until an authorized user opens the link. Clicking a URL runs OIDC with PKCE, optionally shows a wake interstitial (`interstitialEnabled`, on by default in the chart), and wakes the sandbox on demand. Cross-site links and background fetches cannot trigger wakes.
+- **Auth before wake:** Idle sandboxes stay parked until an authorized user opens the link. Clicking a URL runs OIDC with PKCE, displays the `WakeGate` wake page, and wakes the sandbox on demand. Cross-site links and background fetches cannot trigger wakes. Separately, `interstitialEnabled` (on by default in the chart) shows an untrusted-content consent page even for already-awake sandboxes.
 - **Bounded stream revocation:** Revoking access or changing policy terminates open WebSocket, SSE, and gRPC streams within `cluster.revocationBoundMs` (default `30s`) without suspending or killing the sandbox. With the optional Rust Envoy module (`delayed_close_timeout: 0.1s`), measured cut medians are `100.4`–`101.2 ms` on HTTP/1.1 (`116.5 ms` worst case) and `0.3`–`0.6 ms` on gRPC (`7.5 ms` worst case).
-- **Credential scrubbing:** The gateway strips mesh auth headers, mesh cookies, forwarding headers, and upstream `Set-Cookie` `Domain` attributes before traffic crosses the sandbox boundary, leaving the application's own auth and cookies intact.
+- **Credential scrubbing:** The gateway strips mesh auth headers, mesh cookies, and forwarding headers before traffic reaches the sandbox. On responses, it drops any upstream `Set-Cookie` header carrying a `Domain` attribute or a reserved mesh name; host-only application cookies and app `Authorization` headers pass through intact.
 - **Programmatic app routes:** Trusted services (such as a chat bot) can launch sandboxes in managed zones and assign explicit group audiences through `POST /routes/apps`.
 
 ### Replay-safe spend attribution (`extensions.meter`)

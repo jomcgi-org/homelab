@@ -98,7 +98,7 @@ sequenceDiagram
 2. Have the relay verify the calling sandbox's runtime identity and set `actor_uid` to that verified UID.
 3. Call `POST /.mesh/meter/admit` passing `charge_handle` in place of `subjects`.
 
-The control plane derives the billing subjects directly from the live stream: tenant, atespace and actor (parsed from `runtime_ref` formatted as `atespace/actor`), user, and actor UID. User IDs containing characters outside the claim alphabet are hashed with the prefix `h_`.
+The control plane derives the billing subjects directly from the live stream: tenant, atespace and actor (parsed from `runtime_ref` formatted as `atespace/actor`), user, and actor UID. `Mesh.Meter.Service.user_id/1` hashes every user ID to `h_` plus 32 characters so literal user IDs never reach the ledger.
 
 | Status | Meaning |
 | --- | --- |
