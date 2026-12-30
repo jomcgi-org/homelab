@@ -14,6 +14,7 @@ filegroup(
     name = "factory_render_inputs",
     srcs = [
         "application.yaml",
+        "factory-remote-application.yaml",
         "kustomization.yaml",
         "remote-application.yaml",
     ],
@@ -25,6 +26,8 @@ py_test(
     srcs = ["deploy_test.py"],
     data = [
         "application.yaml",
+        "factory-remote-application.yaml",
+        "factory-remote-values.yaml",
         "kustomization.yaml",
         "onepassword/Chart.yaml",
         "onepassword/templates/onepassword.yaml",

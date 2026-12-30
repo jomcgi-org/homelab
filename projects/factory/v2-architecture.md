@@ -138,7 +138,7 @@ sequenceDiagram
 ```
 
 1. **Name before create:** the runner derives `actor_name` from the turn ID and the generation, and reserves it before `CreateActor`. After a crash, the retry finds the actor by its name.
-2. **Egress policy over gRPC:** `CreateActorEgressPolicy` opens two hosts, `factory-artifacts` on port 8080 and `factory-broker` on ports 80 and 8080. The gateway adds an actor JWT with a lifetime of 900 seconds for each audience. The runner needs no Kubernetes API access.
+2. **Egress policy over gRPC:** `CreateActorEgressPolicy` opens two hosts, `factory-artifacts` on port 8080 and `factory-broker` on ports 80 and 8080. For the atespaces in `v2.sessionMesh` and `v2.remoteExec` it also opens `session-mesh` on port 4000 and the Bazel session server `factory-bazel-remote` on port 8080 ([sessions](../home-cluster/platform/substrate/scaleset-bridge/ARCHITECTURE.md#sessions-of-factory-actors)). The gateway adds an actor JWT with a lifetime of 900 seconds for each audience. The runner needs no Kubernetes API access.
 3. **Actor UID required (`FACT-5`):** `factory-artifacts` and the broker reject an actor JWT without an actor UID. `factory-artifacts` compares the atespace, UID and name with the active grant.
 4. **Seed boot rules (KVM pools):** a seed boots offline and holds no credential. Before the checkpoint it checks its open files: descriptors 0 to 3 and those of the Go runtime, and no TCP or UDP socket. It then waits on `/proc/gvisor/checkpoint`. The child serves `/healthz` on port 80 after the restore.
 5. **Live streams:** in an interactive turn, `turn-agent` sends text, thought, tool and usage events to `POST /v1/events`. `t3-ate-bridge` and `discord-bridge` read them from `GET /v1/turns/{turn_id}/stream`.

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jomcgi/homelab/projects/factory/reviewer/config/gatetest"
@@ -400,5 +401,43 @@ func TestSessionMeshConfigValidation(t *testing.T) {
 	badSpace.SessionMeshAtespaces = []string{"factory-r-homelab", "factory-intsec"}
 	if err := badSpace.NormalizeAndValidate(); err == nil {
 		t.Fatal("expected error when sessionMeshAtespaces includes factory-intsec")
+	}
+}
+
+func TestRemoteExecConfigValidation(t *testing.T) {
+	config := func(change func(*roles.Config)) *roles.Config {
+		cfg := &roles.Config{
+			Role:                roles.RoleAuthorRunner,
+			TemporalAddress:     "127.0.0.1:7233",
+			RemoteExecActorHost: "factory-bazel-remote-ate-ci-runner.ate-system.svc.example.test",
+			RemoteExecPort:      8080,
+			RemoteExecAudience:  "factory-bazel-remote",
+			RemoteExecAtespaces: []string{" factory-r-homelab ", "factory-r-homelab-factory-orchestrator"},
+		}
+		if change != nil {
+			change(cfg)
+		}
+		return cfg
+	}
+	valid := config(nil)
+	if err := valid.NormalizeAndValidate(); err != nil {
+		t.Fatalf("valid remoteExec config rejected: %v", err)
+	}
+	if !slices.Equal(valid.RemoteExecAtespaces, []string{"factory-r-homelab", "factory-r-homelab-factory-orchestrator"}) {
+		t.Fatalf("RemoteExecAtespaces = %v", valid.RemoteExecAtespaces)
+	}
+	for name, change := range map[string]func(*roles.Config){
+		"no host":        func(c *roles.Config) { c.RemoteExecActorHost = "" },
+		"no audience":    func(c *roles.Config) { c.RemoteExecAudience = " " },
+		"port":           func(c *roles.Config) { c.RemoteExecPort = 65536 },
+		"empty atespace":  func(c *roles.Config) { c.RemoteExecAtespaces = []string{" "} },
+		"intsec space":    func(c *roles.Config) { c.RemoteExecAtespaces = []string{" factory-intsec "} },
+		"evaluator space": func(c *roles.Config) { c.RemoteExecAtespaces = []string{" factory-r-homelab-evaluator "} },
+		"intsec-runner":   func(c *roles.Config) { c.Role = roles.RoleIntsecRunner },
+		"intsec-apply":   func(c *roles.Config) { c.Role = roles.RoleIntsecApply },
+	} {
+		if err := config(change).NormalizeAndValidate(); err == nil || !strings.Contains(err.Error(), "remoteExec") {
+			t.Errorf("%s: err = %v, want a remoteExec error", name, err)
+		}
 	}
 }

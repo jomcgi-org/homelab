@@ -16,6 +16,7 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $ai := .Values.v2.artifactsIntsec }}
 {{- $ate := .Values.v2.ate }}
 {{- $sm := .Values.v2.sessionMesh | default dict }}
+{{- $re := .Values.v2.remoteExec | default dict }}
 {{- $rev := .Values.v2.review }}
 {{- $aut := .Values.v2.author }}
 {{- $sched := .Values.v2.schedules }}
@@ -72,6 +73,14 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- else if and $sm.enabled $sm.intsecEnabled $spec.isIntsec }}
 {{- $_ := set $workerCfg "sessionMeshActorHost" (printf "%s.%s.svc.%s" ($sm.serviceName | default "session-mesh-session-mesh") ($sm.namespace | default "session-mesh") $.Values.clusterDomain) }}
 {{- $_ := set $workerCfg "sessionMeshAtespaces" (list "factory-intsec") }}
+{{- end }}
+{{- if and $re.enabled (not $spec.isIntsec) }}
+{{- $_ := set $workerCfg "remoteExecActorHost" (printf "%s.%s.svc.%s" $re.serviceName $re.namespace $.Values.clusterDomain) }}
+{{- $_ := set $workerCfg "remoteExecPort" (int $re.port) }}
+{{- $_ := set $workerCfg "remoteExecAudience" $re.audience }}
+{{- if $re.allowedAtespaces }}
+{{- $_ := set $workerCfg "remoteExecAtespaces" $re.allowedAtespaces }}
+{{- end }}
 {{- end }}
 {{- $_ := set $workerCfg "ateEndpoint" $ate.endpoint }}
 {{- $_ := set $workerCfg "ateServerName" $ate.serverName }}

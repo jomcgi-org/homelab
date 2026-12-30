@@ -219,7 +219,11 @@ def test_reaper_uses_only_the_scaleset_identity_and_runner_prefix() -> None:
 
 def test_remote_application_matches_the_scaleset_release() -> None:
     kustomization = _values("kustomization.yaml")
-    assert kustomization["resources"] == ["application.yaml", "remote-application.yaml"]
+    assert kustomization["resources"] == [
+        "application.yaml",
+        "factory-remote-application.yaml",
+        "remote-application.yaml",
+    ]
 
     scaleset, remote = (
         _values(name) for name in ("application.yaml", "remote-application.yaml")
@@ -316,6 +320,124 @@ def test_remote_server_admits_the_session_forwarder_only() -> None:
             },
         },
     }
+
+
+def test_factory_remote_application_matches_the_remote_release() -> None:
+    remote, factory = (
+        _values(name)
+        for name in ("remote-application.yaml", "factory-remote-application.yaml")
+    )
+    deploy = "projects/home-cluster/platform/substrate/scaleset-bridge/deploy"
+    # The same Application, except for its names, its values file and the session
+    # forwarder: no pod of an operator session may reach this release.
+    remote["metadata"]["name"] = "factory-bazel-remote"
+    chart, values, _forward = remote["spec"]["sources"]
+    chart["helm"] |= {
+        "releaseName": "factory-bazel-remote",
+        "valueFiles": [f"$values/{deploy}/factory-remote-values.yaml"],
+    }
+    remote["spec"]["sources"] = [chart, values]
+    assert factory == remote
+
+
+def test_all_releases_name_the_pinned_chart_version_in_their_values() -> None:
+    for app, values in (
+        ("application.yaml", "values.yaml"),
+        ("remote-application.yaml", "remote-values.yaml"),
+        ("factory-remote-application.yaml", "factory-remote-values.yaml"),
+    ):
+        version = _values(app)["spec"]["sources"][0]["targetRevision"]
+        assert f"charts/ate-ci-runner:{version}" in (_HERE / values).read_text()
+
+
+def test_factory_remote_values_differ_from_the_remote_release_only_in_access() -> None:
+    remote, factory = (
+        _values("remote-values.yaml"),
+        _values("factory-remote-values.yaml"),
+    )
+    scaleset = _values("values.yaml")
+
+    # A controller deletes the actors with its prefix that it does not know, so
+    # no prefix may start with another one.
+    prefixes = [
+        scaleset["substrate"]["actorPrefix"],
+        scaleset["tagRefresh"]["maintActorPrefix"],
+        remote["substrate"].pop("actorPrefix"),
+        factory["substrate"].pop("actorPrefix"),
+    ]
+    assert prefixes[-1] == "factory-bazel-"
+    for i, prefix in enumerate(prefixes):
+        others = prefixes[:i] + prefixes[i + 1 :]
+        assert not any(other.startswith(prefix) for other in others), prefix
+
+    # provider and remoteIngress have their own test below.
+    for values in (remote, factory):
+        del values["provider"]
+        del values["networkPolicy"]["remoteIngress"]
+    assert factory == remote
+
+    # The read-only Action Cache only, never the writable port 50052.
+    nativelink = [
+        rule
+        for rule in factory["egress"]["httpRules"]
+        if "nativelink.nativelink.svc" in rule["hostnames"]
+    ]
+    assert nativelink == [
+        {"hostnames": ["nativelink.nativelink.svc"], "ports": [50051]}
+    ]
+    assert factory["workerPool"]["protectBusyPods"] is True
+
+
+def test_factory_remote_server_gives_each_actor_its_own_session() -> None:
+    values = _values("factory-remote-values.yaml")
+    allowed = [
+        "factory-r-homelab",
+        "factory-r-homelab-review",
+        "factory-r-homelab-orchestrator",
+    ]
+    admins = ["factory-r-homelab-factory-orchestrator"]
+    # The equality also refuses allowedUsers, adminUsers and existingSecret.
+    assert values["provider"] == {
+        "type": "remote",
+        "remote": {
+            "port": 8080,
+            "allowUnauthenticated": False,
+            "idleSuspend": "3m",
+            "sessionTTL": "30m",
+            "staleSuspendedTTL": "10m",
+            "maxSuspended": 4,
+            "maxActivePerUser": 1,
+            "maxSuspendedPerUser": 1,
+            "invalidateOnNewTag": "always",
+            "maxBodyMB": 128,
+            "auth": {
+                "oidc": {
+                    "issuer": "https://idp.ate-system.svc",
+                    "audience": "factory-bazel-remote",
+                    "useSubstrateCA": True,
+                    # actor/<atespace>/<actorName>
+                    "userClaim": "sub",
+                    # Absent in a worker-for-actor token.
+                    "groupsClaim": "/actor.ate.dev/atespace",
+                },
+                "allowedGroups": allowed,
+                "adminGroups": admins,
+            },
+        },
+    }
+    for atespace in allowed + admins:
+        assert atespace != "factory-intsec"
+        assert "evaluator" not in atespace
+
+    assert values["networkPolicy"]["remoteIngress"] == {
+        "namespaceSelector": {
+            "matchLabels": {"kubernetes.io/metadata.name": "ate-system"}
+        },
+        "podSelector": {"matchLabels": {"app": "atenet-egress"}},
+    }
+    # No second way in.
+    assert "extraIngress" not in values["networkPolicy"]
+    assert "cilium" not in values["networkPolicy"]
 
 
 def test_onepassword_item_is_admitted_for_ate_system() -> None:

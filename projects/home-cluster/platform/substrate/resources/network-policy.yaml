@@ -458,6 +458,19 @@ spec:
         - ports:
             - port: "50051"
               protocol: TCP
+    # factory-bazel-remote's session server for factory turns, with the actor JWT
+    # the gateway injects (audience factory-bazel-remote). Never bazel-remote: that
+    # release accepts requests without credentials (scaleset-bridge).
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app.kubernetes.io/name: ate-ci-runner
+            app.kubernetes.io/instance: factory-bazel-remote
+            app.kubernetes.io/component: controller
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
     # Bazel Remote Asset pull-through cache (bb-remote-asset, :8981 gRPC),
     # Zot OCI pull-through mirror (oci-mirror, :5000 HTTP), and Athens Go
     # module pull-through proxy (:3000 HTTP) backed by Garage S3 (HOME-2497).

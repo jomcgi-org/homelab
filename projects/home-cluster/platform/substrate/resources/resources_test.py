@@ -1784,6 +1784,46 @@ def test_atenet_egress_reaches_only_the_http_port_of_session_mesh() -> None:
     ]
 
 
+def test_atenet_egress_reaches_only_the_factory_bazel_session_server() -> None:
+    # factory-bazel-remote checks the actor JWT. bazel-remote accepts requests
+    # without credentials, so no rule may select its pods. The labels of a rule
+    # without the instance would match both releases.
+    egress = _one(_docs(), "CiliumNetworkPolicy", "atenet-egress")["spec"]["egress"]
+
+    def rules_for(release: str) -> list[dict]:
+        pod = {
+            "k8s:io.kubernetes.pod.namespace": "ate-system",
+            "app.kubernetes.io/name": "ate-ci-runner",
+            "app.kubernetes.io/instance": release,
+            "app.kubernetes.io/component": "controller",
+        }
+        # A rule without a namespace selects the namespace of the policy.
+        return [
+            rule
+            for rule in egress
+            for peer in rule.get("toEndpoints", [])
+            if peer.get("matchLabels", {}).items() <= pod.items()
+        ]
+
+    assert rules_for("bazel-remote") == []
+    assert rules_for("bazel-scaleset") == []
+    assert rules_for("factory-bazel-remote") == [
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "ate-system",
+                        "app.kubernetes.io/name": "ate-ci-runner",
+                        "app.kubernetes.io/instance": "factory-bazel-remote",
+                        "app.kubernetes.io/component": "controller",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+        }
+    ]
+
+
 def test_atenet_egress_reaches_only_the_actor_port_of_roam_broker() -> None:
     # Only the listener that checks the actor JWT is open. Roam's own listener
     # (8080) trusts its network policy, and 9090 has the probes.

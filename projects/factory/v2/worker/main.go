@@ -68,6 +68,10 @@ func main() {
 		brokerActorHostFlag        = flag.String("broker-actor-host", envOr("FACTORY_V2_BROKER_ACTOR_HOST", ""), "Actor-facing FQDN for factory-broker egress policy")
 		sessionMeshActorHostFlag   = flag.String("session-mesh-actor-host", envOr("FACTORY_V2_SESSION_MESH_ACTOR_HOST", ""), "Actor-facing FQDN for session-mesh egress policy")
 		sessionMeshAtespacesFlag   = flag.String("session-mesh-atespaces", envOr("FACTORY_V2_SESSION_MESH_ATESPACES", ""), "Comma-separated atespaces allowed to access session-mesh")
+		remoteExecActorHostFlag    = flag.String("remote-exec-actor-host", envOr("FACTORY_V2_REMOTE_EXEC_ACTOR_HOST", ""), "Actor-facing FQDN for factory-bazel-remote egress policy")
+		remoteExecPortFlag         = flag.Int("remote-exec-port", 0, "Port of factory-bazel-remote for the egress policy (default 8080)")
+		remoteExecAudienceFlag     = flag.String("remote-exec-audience", envOr("FACTORY_V2_REMOTE_EXEC_AUDIENCE", ""), "Actor JWT audience for factory-bazel-remote egress policy")
+		remoteExecAtespacesFlag    = flag.String("remote-exec-atespaces", envOr("FACTORY_V2_REMOTE_EXEC_ATESPACES", ""), "Comma-separated atespaces allowed to access factory-bazel-remote")
 		ateEndpointFlag            = flag.String("ate-endpoint", envOr("FACTORY_V2_ATE_ENDPOINT", ""), "Agent Substrate ate-api-server gRPC endpoint")
 		ateServerNameFlag          = flag.String("ate-server-name", envOr("FACTORY_V2_ATE_SERVER_NAME", ""), "Agent Substrate TLS server name")
 		ateCAFlag                  = flag.String("ate-ca-file", envOr("FACTORY_V2_ATE_CA_FILE", ""), "Agent Substrate ClusterTrustBundle PEM path")
@@ -129,6 +133,10 @@ func main() {
 		brokerActorHost:        *brokerActorHostFlag,
 		sessionMeshActorHost:   *sessionMeshActorHostFlag,
 		sessionMeshAtespaces:   *sessionMeshAtespacesFlag,
+		remoteExecActorHost:    *remoteExecActorHostFlag,
+		remoteExecPort:         *remoteExecPortFlag,
+		remoteExecAudience:     *remoteExecAudienceFlag,
+		remoteExecAtespaces:    *remoteExecAtespacesFlag,
 		ateEndpoint:            *ateEndpointFlag,
 		ateServerName:          *ateServerNameFlag,
 		ateCA:                  *ateCAFlag,
@@ -317,6 +325,10 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 		SessionMeshActorHost:   cfg.SessionMeshActorHost,
 		SessionMeshAtespaces:   cfg.SessionMeshAtespaces,
 		AllowIntsecSessionMesh: cfg.Role == roles.RoleIntsecRunner,
+		RemoteExecActorHost:    cfg.RemoteExecActorHost,
+		RemoteExecPort:         cfg.RemoteExecPort,
+		RemoteExecAudience:     cfg.RemoteExecAudience,
+		RemoteExecAtespaces:    cfg.RemoteExecAtespaces,
 	}
 
 	switch cfg.Role {
@@ -914,6 +926,10 @@ type overrideValues struct {
 	brokerActorHost        string
 	sessionMeshActorHost   string
 	sessionMeshAtespaces   string
+	remoteExecActorHost    string
+	remoteExecPort         int
+	remoteExecAudience     string
+	remoteExecAtespaces    string
 	ateEndpoint            string
 	ateServerName          string
 	ateCA                  string
@@ -999,13 +1015,19 @@ func applyOverrides(cfg *roles.Config, o overrideValues) {
 		cfg.SessionMeshActorHost = o.sessionMeshActorHost
 	}
 	if o.sessionMeshAtespaces != "" {
-		var spaces []string
-		for _, part := range strings.Split(o.sessionMeshAtespaces, ",") {
-			if trimmed := strings.TrimSpace(part); trimmed != "" {
-				spaces = append(spaces, trimmed)
-			}
-		}
-		cfg.SessionMeshAtespaces = spaces
+		cfg.SessionMeshAtespaces = splitList(o.sessionMeshAtespaces)
+	}
+	if o.remoteExecActorHost != "" {
+		cfg.RemoteExecActorHost = o.remoteExecActorHost
+	}
+	if o.remoteExecPort != 0 {
+		cfg.RemoteExecPort = o.remoteExecPort
+	}
+	if o.remoteExecAudience != "" {
+		cfg.RemoteExecAudience = o.remoteExecAudience
+	}
+	if o.remoteExecAtespaces != "" {
+		cfg.RemoteExecAtespaces = splitList(o.remoteExecAtespaces)
 	}
 	if o.ateEndpoint != "" {
 		cfg.ATEEndpoint = o.ateEndpoint
@@ -1106,6 +1128,17 @@ func applyOverrides(cfg *roles.Config, o overrideValues) {
 	if o.homeFixItsaplanKeyFile != "" {
 		cfg.HomeFixItsaplanKeyFile = o.homeFixItsaplanKeyFile
 	}
+}
+
+// splitList returns the non-empty items of a comma-separated list.
+func splitList(raw string) []string {
+	var items []string
+	for _, part := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			items = append(items, trimmed)
+		}
+	}
+	return items
 }
 
 func envOr(key, fallback string) string {
