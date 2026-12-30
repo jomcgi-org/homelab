@@ -27,7 +27,7 @@ func (f *fakeArtifacts) ListGrants(_ context.Context, atespace, actorName string
 	for ref, turn := range f.turns {
 		space, name, _ := strings.Cut(ref, "/")
 		if space == atespace && (name == actorName || actorName == "" && !turn.ended()) {
-			out = append(out, GrantRef{TurnID: turn.Grant.TurnID, ActorName: name, State: turn.Grant.State})
+			out = append(out, GrantRef{TurnID: turn.Grant.TurnID, WorkflowID: turn.Grant.WorkflowID, ActorName: name, State: turn.Grant.State})
 		}
 	}
 	return out, f.readErr

@@ -607,6 +607,7 @@ def test_cilium_allows_only_internal_peers():
             ("prometheus", name, "prometheus"): {("4000", "TCP")},
             ("roam-broker", name, "roam-broker"): {("4000", "TCP")},
             factory: {("4000", "TCP")},
+            ("t3-ate", name, "t3-ate-bridge"): {("4000", "TCP")},
             ("factory-discord", name, "factory-discord-bridge"): {
                 ("4000", "TCP"),
                 ("8080", "TCP"),

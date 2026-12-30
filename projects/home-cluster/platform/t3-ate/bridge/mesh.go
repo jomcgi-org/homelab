@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -8,9 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -89,6 +92,7 @@ func (m *MeshClient) call(ctx context.Context, name string, args map[string]any)
 	}
 	req.Header.Set("X-Mesh-Authorization", "Bearer "+strings.TrimSpace(string(token)))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
 	resp, err := m.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -97,6 +101,9 @@ func (m *MeshClient) call(ctx context.Context, name string, args map[string]any)
 		return empty, ErrUnavailable
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return empty, ErrUnavailable
+	}
 	var rpc struct {
 		Error  json.RawMessage
 		Result struct {
@@ -104,10 +111,67 @@ func (m *MeshClient) call(ctx context.Context, name string, args map[string]any)
 			StructuredContent *meshResult
 		}
 	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&rpc) != nil || rpc.Error != nil || rpc.Result.IsError || rpc.Result.StructuredContent == nil {
+	limited := io.LimitReader(resp.Body, 4<<20)
+	var body []byte
+	if kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); kind == "text/event-stream" {
+		body, err = readSSEAnswer(limited)
+	} else {
+		body, err = io.ReadAll(limited)
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return empty, ctx.Err()
+		}
+		return empty, ErrUnavailable
+	}
+	if json.Unmarshal(body, &rpc) != nil || rpc.Error != nil || rpc.Result.IsError || rpc.Result.StructuredContent == nil {
 		return empty, ErrUnavailable
 	}
 	return *rpc.Result.StructuredContent, nil
+}
+
+// readSSEAnswer reads an event stream incrementally and returns the first
+// complete JSON-RPC response for request ID 1 without waiting for EOF.
+// Unterminated events at EOF or the reader limit are ignored.
+func readSSEAnswer(r io.Reader) ([]byte, error) {
+	br := bufio.NewReader(r)
+	var lines []string
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				// An unterminated trailing event (including a truncated one at
+				// the byte cap) is incomplete and must not be accepted.
+				return nil, nil
+			}
+			return nil, err
+		}
+		line = strings.TrimRight(line, "\r\n")
+		if line == "" {
+			if len(lines) > 0 {
+				data := []byte(strings.Join(lines, "\n"))
+				lines = lines[:0]
+				if isRPCAnswer(data) {
+					return data, nil
+				}
+			}
+			continue
+		}
+		if data, ok := strings.CutPrefix(line, "data:"); ok {
+			lines = append(lines, strings.TrimPrefix(data, " "))
+		}
+	}
+}
+
+func isRPCAnswer(data []byte) bool {
+	var answer struct {
+		ID            json.RawMessage `json:"id"`
+		Result, Error json.RawMessage
+	}
+	if json.Unmarshal(data, &answer) != nil || (answer.Result == nil && answer.Error == nil) {
+		return false
+	}
+	return strings.TrimSpace(string(answer.ID)) == "1"
 }
 
 func (m *MeshClient) DiscoverPeers(ctx context.Context) (map[string]meshPeer, error) {
@@ -129,10 +193,50 @@ func (m *MeshClient) DiscoverPeers(ctx context.Context) (map[string]meshPeer, er
 	return peers, nil
 }
 
+var (
+	featureWorkflow = regexp.MustCompile(`^feature/[^/]+/[^/]+/(HOME-[0-9]+)$`)
+	// A metered turn names its envelope at the end of its ID. broker-meter
+	// parses the same suffix.
+	featureEnvelope = regexp.MustCompile(`\.feature\.(HOME-[0-9]+)(?:\.wi\.HOME-[0-9]+)?$`)
+	// The turn of a feature orchestrator without a budget: feature-<project>-<key>-<run>-t<n>.
+	featureTurn = regexp.MustCompile(`^feature-[A-Z][A-Z0-9]*-(HOME-[0-9]+)-[a-z0-9]*-t[0-9]+$`)
+)
+
+// turnFeature reads the feature of an actor from its workflow or its turn. It is
+// empty for the factory orchestrator, which owns no feature.
+func turnFeature(a *protocol.ActorSummary) string {
+	if factoryOrchestrator(a) {
+		return ""
+	}
+	for _, m := range [][]string{
+		featureWorkflow.FindStringSubmatch(a.WorkflowID),
+		featureEnvelope.FindStringSubmatch(a.TurnID),
+		featureTurn.FindStringSubmatch(a.TurnID),
+	} {
+		if m != nil && protocol.ValidFeatureKey(m[1]) {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+func factoryOrchestrator(a *protocol.ActorSummary) bool {
+	const role = "factory_orchestrator"
+	return a.Atespace == protocol.FactoryOrchestratorSpace || a.Role == role || a.Zone == role
+}
+
 func (s *Service) enrichActors(ctx context.Context, actors []protocol.ActorSummary) {
 	var peers map[string]meshPeer
 	if s.Mesh != nil {
 		peers, _ = s.Mesh.DiscoverPeers(ctx)
+	}
+	titles := make(map[string]string)
+	for _, peer := range peers {
+		for _, topic := range peer.Topics {
+			if old := titles[topic.Key]; topic.Kind == "feature" && topic.Title != "" && (old == "" || topic.Title < old) {
+				titles[topic.Key] = topic.Title
+			}
+		}
 	}
 	for i := range actors {
 		a := &actors[i]
@@ -146,11 +250,19 @@ func (s *Service) enrichActors(ctx context.Context, actors []protocol.ActorSumma
 			a.FeatureKnown = true
 			a.Zone = peer.Zone
 			for _, topic := range peer.Topics {
-				if topic.Kind == "feature" && protocol.ValidFeatureKey(topic.Key) {
+				if !factoryOrchestrator(a) && topic.Kind == "feature" && protocol.ValidFeatureKey(topic.Key) {
 					a.FeatureKey, a.FeatureTitle = topic.Key, topic.Title
 					break
 				}
 			}
+		}
+		// A parked actor can have no topic.
+		if a.FeatureKey == "" {
+			a.FeatureKey = turnFeature(a)
+		}
+		// The actors of a feature share one folder, so they need one canonical title.
+		if title := titles[a.FeatureKey]; title != "" {
+			a.FeatureTitle = title
 		}
 		if a.Role == "" {
 			a.Role = a.Zone

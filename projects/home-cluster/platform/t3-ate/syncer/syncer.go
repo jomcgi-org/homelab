@@ -192,7 +192,7 @@ func (s *Syncer) SyncOnce(ctx context.Context) (SyncStats, error) {
 
 		s.delay(call) // T3 can answer and load no history. The next try waits then.
 		if !known {
-			s.remember(cand.SessionID, cand.ActorState, &stats)
+			s.remember(cand.SessionID, threadState(cand.Actor, cand.ActorState), &stats)
 		}
 		if res.Imported && initialMsgCount > 0 {
 			s.mu.Lock()
@@ -209,7 +209,7 @@ func (s *Syncer) SyncOnce(ctx context.Context) (SyncStats, error) {
 				continue // This pass reconciled the thread already.
 			}
 			if hasMgr && cand.IsActor {
-				s.applyState(ctx, mgr, th, cand.SessionID, cand.ActorState, false, &stats)
+				s.applyState(ctx, mgr, th, cand.SessionID, threadState(cand.Actor, cand.ActorState), false, &stats)
 			}
 			if hasGrouper && cand.Group != nil {
 				if err := grouper.SetThreadGroup(ctx, res.ThreadID, cand.Group); err != nil {
@@ -418,8 +418,11 @@ func (s *Syncer) reconcileExistingThreads(
 		}
 
 		// The record comes first, because the title stands in for a lost record.
-		stateChanged := hasPrev && section(prev.State) != section(desiredState)
-		s.applyState(ctx, mgr, th, session, desiredState, stateChanged, stats)
+		applied := threadState(actor, desiredState)
+		stateChanged := hasPrev && section(prev.State) != section(applied)
+		// An orchestrator that parks keeps its section, but its turn has ended.
+		parked := applied == stateOrchestratorParked && prev.State != applied
+		s.applyState(ctx, mgr, th, session, applied, stateChanged, stats)
 
 		if s.cfg.SyncTitles && isManaged && th.Title != desiredTitle {
 			if s.check(stats, "rename "+th.ID, mgr.RenameThread(ctx, th.ID, desiredTitle)) {
@@ -441,8 +444,21 @@ func (s *Syncer) reconcileExistingThreads(
 			}
 		}
 
-		if s.cfg.LiveHistorySync && exists && th.LatestRunID == nil && (acp.IsActiveActorState(desiredState) || stateChanged) {
-			s.refreshLiveThreadHistory(ctx, th, atespace, actorName, actor, stats)
+		if s.cfg.LiveHistorySync && exists && th.LatestRunID == nil {
+			if parked {
+				s.lastHistory[th.ID] = actor
+			}
+			switch {
+			case acp.IsActiveActorState(desiredState) || stateChanged || parked:
+				if s.refreshLiveThreadHistory(ctx, th, atespace, actorName, actor, stats) {
+					delete(s.lastHistory, th.ID)
+				}
+			default:
+				if _, ok := s.lastHistory[th.ID]; ok && !s.postponed("live-sync "+th.ID) &&
+					s.refreshLiveThreadHistory(ctx, th, atespace, actorName, actor, stats) {
+					delete(s.lastHistory, th.ID)
+				}
+			}
 		}
 		// Factory v2 commits a transcript when the turn ends and deletes the actor
 		// soon after, so the thread gets it from an actor that is gone.
@@ -459,13 +475,26 @@ func (s *Syncer) reconcileExistingThreads(
 	return incomplete, nil
 }
 
+// stateOrchestratorParked is the state that the record keeps for a parked
+// orchestrator. A record of an older version has SUSPENDED, which settled the
+// thread, so the next pass moves that thread back to Active once.
+const stateOrchestratorParked = "ORCHESTRATOR_PARKED"
+
+// threadState is the actor state that decides the section of the thread.
+func threadState(actor protocol.ActorSummary, state string) string {
+	if state == "SUSPENDED" && persistentOrchestrator(actor) {
+		return stateOrchestratorParked
+	}
+	return state
+}
+
 // section names the part of T3's sidebar that an actor state asks for. A
 // thread moves only when its actor enters another section, so the user's own
 // Settle or Unsettle holds until then. A crash needs the user, so it is a
 // section of its own. Other states, such as REVERTING, decide nothing.
 func section(state string) string {
 	switch {
-	case acp.IsActiveActorState(state):
+	case acp.IsActiveActorState(state), state == stateOrchestratorParked:
 		return "active"
 	case state == "CRASHED":
 		return "crashed"
@@ -519,7 +548,7 @@ func (s *Syncer) refreshLiveThreadHistory(
 	}
 	hist, err := s.readHistory(ctx, actor)
 	if err != nil || hist == nil {
-		if actor.State == acp.ActorStateDeleted {
+		if actor.State == acp.ActorStateDeleted || threadState(actor, actor.State) == stateOrchestratorParked {
 			s.delay(call)
 		}
 		return false
@@ -830,8 +859,8 @@ func (s *Syncer) collectCandidates(view *bridgeView) []syncCandidate {
 			state = "UNKNOWN"
 		}
 		switch {
-		case acp.IsActiveActorState(state):
-			// Always sync live/running actors.
+		case acp.IsActiveActorState(state), threadState(a, state) == stateOrchestratorParked:
+			// Always sync live/running actors and parked orchestrators.
 		case state == "CRASHED":
 			if !s.cfg.IncludeCrashed {
 				continue

@@ -23,7 +23,7 @@ func TestOperatorMesh(t *testing.T) {
 				Arguments map[string]any
 			}
 		}
-		if r.Header.Get("X-Mesh-Authorization") != "Bearer operator" || json.NewDecoder(r.Body).Decode(&call) != nil || call.Method != "tools/call" {
+		if r.Header.Get("X-Mesh-Authorization") != "Bearer operator" || r.Header.Get("Accept") != "application/json, text/event-stream" || json.NewDecoder(r.Body).Decode(&call) != nil || call.Method != "tools/call" {
 			t.Error("bad mesh request")
 			w.WriteHeader(400)
 			return
@@ -173,5 +173,158 @@ func TestMeshHTTPRotatesTokenAndRefusesRedirects(t *testing.T) {
 	}
 	if calls.Load() != 2 {
 		t.Errorf("got %d calls", calls.Load())
+	}
+}
+
+func TestMeshDecodesJSONAndEventStreams(t *testing.T) {
+	const (
+		answer = `{"jsonrpc":"2.0","id":1,"result":{"structuredContent":{"ask_id":"a"}}}`
+		notice = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\n"
+		events = "text/event-stream; charset=utf-8"
+	)
+	for name, tc := range map[string]struct {
+		kind, body string
+		ok         bool
+	}{
+		"json":              {"application/json; charset=utf-8", answer, true},
+		"no content type":   {"", answer, true},
+		"event":             {events, "event: message\ndata: " + answer + "\n\n", true},
+		"after a notice":    {events, ": ping\n\n" + notice + "id: 2\ndata:" + answer + "\n\n", true},
+		"split over lines":      {events, "data: {\"id\":1,\"result\":\r\ndata: {\"structuredContent\":{\"ask_id\":\"a\"}}}\r\n\r\n", true},
+		"wrong id skipped":      {events, "data: {\"id\":2,\"result\":{\"structuredContent\":{\"ask_id\":\"wrong\"}}}\n\ndata: " + answer + "\n\n", true},
+		"only wrong id":         {events, "data: {\"id\":2,\"result\":{\"structuredContent\":{\"ask_id\":\"wrong\"}}}\n\n", false},
+		"unterminated event":    {events, "data: " + answer, false},
+		"event with error":      {events, "data: {\"id\":1,\"error\":{\"code\":-32600}}\n\n", false},
+		"tool error":            {events, "data: {\"id\":1,\"result\":{\"isError\":true,\"structuredContent\":{}}}\n\n", false},
+		"no answer":         {events, notice, false},
+		"not a JSON answer": {"text/html", "<html>", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.Header.Get("Accept"); got != "application/json, text/event-stream" {
+					t.Errorf("Accept = %q", got)
+				}
+				if tc.kind != "" {
+					w.Header().Set("Content-Type", tc.kind)
+				}
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			token := t.TempDir() + "/token"
+			if err := os.WriteFile(token, []byte("operator"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			client, err := NewMeshClient(server.URL, token, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := client.call(t.Context(), "ask", nil)
+			if tc.ok && (err != nil || got.AskID != "a") || !tc.ok && err != ErrUnavailable {
+				t.Errorf("got %+v, %v", got, err)
+			}
+		})
+	}
+	t.Run("streaming sse returns before eof", func(t *testing.T) {
+		release := make(chan struct{})
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", events)
+			_, _ = w.Write([]byte("event: message\ndata: " + answer + "\n\n"))
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+		}))
+		defer func() {
+			close(release)
+			server.Close()
+		}()
+		token := t.TempDir() + "/token"
+		if err := os.WriteFile(token, []byte("operator"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		client, err := NewMeshClient(server.URL, token, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := client.call(t.Context(), "ask", nil)
+		if err != nil || got.AskID != "a" {
+			t.Errorf("got %+v, %v", got, err)
+		}
+	})
+}
+
+// The list and the detail of an actor name its feature also without the mesh.
+func TestFeatureOfAnActorWithoutATopic(t *testing.T) {
+	const coders, reviewers = "factory-r-homelab", "factory-r-homelab-review"
+	for _, tc := range []struct{ space, workflow, turn, want string }{
+		{protocol.OrchestratorSpace, "feature/homelab/HOME/HOME-2511", "t", "HOME-2511"},
+		{protocol.OrchestratorSpace, "", "feature-HOME-HOME-2511-01a2c28b-t5.feature.HOME-2511", "HOME-2511"},
+		{protocol.OrchestratorSpace, "", "feature-HOME-HOME-2511-01a2c28b-t5", "HOME-2511"},
+		{coders, "wi/homelab/HOME/HOME-12", "wi-HOME-HOME-12-01a2c28b-t1.feature.HOME-2511.wi.HOME-12", "HOME-2511"},
+		{reviewers, "", "prepush-HOME-HOME-12-01a2c28b-t1-r1.feature.HOME-2511.wi.HOME-12", "HOME-2511"},
+		{coders, "wi/homelab/HOME/HOME-12", "wi-HOME-HOME-12-01a2c28b-t1.wi.HOME-12", ""},
+		{coders, "", "exp-HOME-2828-381f48be24b2-e1-t2.perf.exp.HOME-2828.explorer.e1", ""},
+		{reviewers, "", "pr-review-jomcgi-org-homelab-11294-1a8e7b2e-r5", ""},
+		{protocol.OrchestratorSpace, "perf-orchestrator/homelab/HOME", "perf-HOME-01a2c6d4-t1", ""},
+		{protocol.FactoryOrchestratorSpace, "factory-orchestrator/homelab", "factory-HOME-01a2c0c5-t33", ""},
+		{protocol.FactoryOrchestratorSpace, "feature/homelab/HOME/HOME-2511", "t.feature.HOME-2511", ""},
+		{protocol.OrchestratorSpace, "feature/homelab/HOME/HOME-" + strings.Repeat("1", 52), "t", ""},
+		{coders, "", "wi-HOME-HOME-12-t1.feature.OTHER-1", ""},
+	} {
+		t.Run(tc.space+" "+tc.workflow+" "+tc.turn, func(t *testing.T) {
+			ref := tc.space + "/turn-1-g1"
+			turn := &TurnStatus{}
+			turn.Grant.TurnID, turn.Grant.WorkflowID, turn.Grant.State = tc.turn, tc.workflow, "active"
+			svc := turnService(t, &fakeArtifacts{turns: map[string]*TurnStatus{ref: turn}}, &fakeAte{actors: map[string][]protocol.ActorInfo{
+				tc.space: {{Atespace: tc.space, Name: "turn-1-g1", State: "SUSPENDED"}},
+			}})
+			actors := []protocol.ActorSummary{{ActorInfo: protocol.ActorInfo{Atespace: tc.space, Name: "turn-1-g1", State: "SUSPENDED"}}}
+			svc.addTurns(t.Context(), tc.space, actors)
+			svc.enrichActors(t.Context(), actors)
+			if a := actors[0]; a.FeatureKey != tc.want || a.TurnID != tc.turn || a.WorkflowID != tc.workflow {
+				t.Errorf("listed actor = %+v, want the feature %q", a, tc.want)
+			}
+			detail := protocol.ActorSummary{ActorInfo: protocol.ActorInfo{Atespace: tc.space, Name: "turn-1-g1"}}
+			if addTurn(&detail, turn); detail.FeatureKey != tc.want {
+				t.Errorf("feature of the detail = %q, want %q", detail.FeatureKey, tc.want)
+			}
+		})
+	}
+}
+
+func TestMeshTopicBeatsTheTurn(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"result":{"structuredContent":{"peers":[
+			{"actor_id":"topic","zone":"coder","topics":[{"kind":"feature","key":"HOME-7","title":"Zebra"}]},
+			{"actor_id":"other","zone":"orchestrator","topics":[{"kind":"feature","key":"HOME-7","title":"Alpha"}]},
+			{"actor_id":"none","zone":"coder","topics":[]},
+			{"actor_id":"root","zone":"factory_orchestrator","topics":[{"kind":"feature","key":"HOME-7"}]}]}}}`))
+	}))
+	defer server.Close()
+	token := t.TempDir() + "/token"
+	if err := os.WriteFile(token, []byte("operator"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewMeshClient(server.URL, token, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := func(space, uid, turn string) protocol.ActorSummary {
+		return protocol.ActorSummary{ActorInfo: protocol.ActorInfo{Atespace: space, Name: "turn-" + uid, UID: uid}, TurnID: turn}
+	}
+	actors := []protocol.ActorSummary{
+		row("factory-r-homelab", "topic", "t.feature.HOME-8.wi.HOME-9"),
+		row(protocol.OrchestratorSpace, "other", "t.feature.HOME-7"),
+		row("factory-r-homelab", "none", "t.feature.HOME-7.wi.HOME-9"),
+		row(protocol.FactoryOrchestratorSpace, "root", "factory-HOME-1-t1"),
+	}
+	(&Service{Mesh: client}).enrichActors(t.Context(), actors)
+	for i, want := range []string{"HOME-7 Alpha", "HOME-7 Alpha", "HOME-7 Alpha", " "} {
+		if got := actors[i].FeatureKey + " " + actors[i].FeatureTitle; got != want {
+			t.Errorf("%s: feature %q, want %q", actors[i].UID, got, want)
+		}
 	}
 }

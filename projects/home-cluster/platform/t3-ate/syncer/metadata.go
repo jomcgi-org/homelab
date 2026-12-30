@@ -147,6 +147,8 @@ var (
 	reReviewPR       = regexp.MustCompile(`(?i)Review\s+pull\s+request\s+#(\d+)\s+in\s+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)`)
 	reGitHubPRURL    = regexp.MustCompile(`https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)`)
 	reFactoryRevName = regexp.MustCompile(`^factory-review/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(\d+)$`)
+	reFeaturePrompt    = regexp.MustCompile(`^# Feature Orchestrator: ([A-Z][A-Z0-9]+-\d+)[ \t]*(?:\r?\n\s*Title:[ \t]*([^\r\n]+))?`)
+	reExperimentPrompt = regexp.MustCompile(`^# Experiment orchestrator: ([A-Z][A-Z0-9]+-\d+)\b`)
 	reAnyHomeIssue   = regexp.MustCompile(`\b(HOME-\d+)\b`)
 	reJSONChannel    = regexp.MustCompile(`"channel"\s*:\s*"([^"\\]+)"`)
 	reJSONMessage    = regexp.MustCompile(`"(?:message|content)"\s*:\s*"([^"\\]{1,200})`)
@@ -160,20 +162,24 @@ const (
 // ExtractSessionMetadata derives a concise sidebar label plus linked issue/PR
 // metadata from a Substrate actor summary and its kagent conversation history.
 func ExtractSessionMetadata(actor protocol.ActorSummary, msgs []protocol.HistoryMessage) SessionMetadata {
+	firstUser := ""
+	for _, msg := range msgs {
+		if strings.EqualFold(strings.TrimSpace(msg.Role), "user") && strings.TrimSpace(msg.Text) != "" {
+			firstUser = msg.Text
+			break
+		}
+	}
+	if meta, ok := orchestratorMetadata(actor, strings.TrimSpace(firstUser)); ok {
+		meta.Label = truncateTitleRunes(cleanTitleText(meta.Label), 72)
+		return meta
+	}
+
 	var meta SessionMetadata
 
 	// 1. Check structured session name first (e.g. factory-review/jomcgi-org/homelab/9798).
 	if m := reFactoryRevName.FindStringSubmatch(strings.TrimSpace(actor.SessionName)); len(m) == 3 {
 		if num, err := strconv.Atoi(m[2]); err == nil && num > 0 {
 			setPR(&meta, "github.com", m[1], num)
-		}
-	}
-
-	firstUser := ""
-	for _, msg := range msgs {
-		if strings.EqualFold(strings.TrimSpace(msg.Role), "user") && strings.TrimSpace(msg.Text) != "" {
-			firstUser = msg.Text
-			break
 		}
 	}
 
@@ -298,6 +304,44 @@ func ExtractSessionMetadata(actor protocol.ActorSummary, msgs []protocol.History
 
 	meta.Label = truncateTitleRunes(cleanTitleText(meta.Label), 72)
 	return meta
+}
+
+// orchestratorMetadata names an orchestrator by its prompt, or by its actor
+// while the prompt is not readable. The prompt lists many issues and pull
+// requests, and only the feature of a feature orchestrator is its own.
+func orchestratorMetadata(actor protocol.ActorSummary, prompt string) (meta SessionMetadata, ok bool) {
+	feature := reFeaturePrompt.FindStringSubmatch(prompt)
+	experiment := reExperimentPrompt.FindStringSubmatch(prompt)
+	switch {
+	case factoryRoot(actor), strings.HasPrefix(prompt, "# Factory Orchestrator"):
+		meta.Label = "Factory Orchestrator"
+	case strings.HasPrefix(prompt, "# Perf Orchestrator"), perfOrchestrator(actor):
+		meta.Label = "Perf Orchestrator"
+	case experiment != nil:
+		setExperiment(&meta, experiment[1])
+	case expOrchestratorKey(actor) != "":
+		setExperiment(&meta, expOrchestratorKey(actor))
+	case feature != nil:
+		setFeature(&meta, feature[1], feature[2])
+	case actor.Atespace == protocol.OrchestratorSpace && protocol.ValidFeatureKey(actor.FeatureKey):
+		setFeature(&meta, actor.FeatureKey, actor.FeatureTitle)
+	default:
+		return meta, false
+	}
+	return meta, true
+}
+
+func setExperiment(meta *SessionMetadata, key string) {
+	setIssue(meta, key, "")
+	meta.Label = "Experiment Orchestrator · " + key
+}
+
+func setFeature(meta *SessionMetadata, key, title string) {
+	setIssue(meta, key, title)
+	meta.Label = "Feature Orchestrator · " + key
+	if meta.IssueTitle != "" {
+		meta.Label = "Orchestrator · " + key + " - " + meta.IssueTitle
+	}
 }
 
 func setPR(meta *SessionMetadata, host, repo string, number int) {
@@ -471,6 +515,40 @@ func factoryRoot(a protocol.ActorSummary) bool {
 	return a.Atespace == protocol.FactoryOrchestratorSpace || a.Role == "factory_orchestrator" || a.Zone == "factory_orchestrator"
 }
 
+var (
+	reExpWorkflow = regexp.MustCompile(`^exp/[^/]+/[^/]+/([A-Z][A-Z0-9]+-\d+)\b`)
+	reExpTurn     = regexp.MustCompile(`^exp-([A-Z][A-Z0-9]+-\d+)-`)
+)
+
+func expOrchestratorKey(a protocol.ActorSummary) string {
+	if a.Atespace != protocol.OrchestratorSpace {
+		return ""
+	}
+	for _, m := range [][]string{
+		reExpWorkflow.FindStringSubmatch(a.WorkflowID),
+		reExpTurn.FindStringSubmatch(a.TurnID),
+	} {
+		if m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+// perfOrchestrator tells the perf orchestrator from the feature orchestrators in
+// the same atespace.
+func perfOrchestrator(a protocol.ActorSummary) bool {
+	return a.Role == "perf_orchestrator" || a.Atespace == protocol.OrchestratorSpace &&
+		(strings.HasPrefix(a.WorkflowID, "perf-orchestrator/") || strings.HasPrefix(a.TurnID, "perf-"))
+}
+
+// persistentOrchestrator reports whether the actor parks between its turns and
+// wakes for a mesh message, so SUSPENDED does not mean that its work is over.
+func persistentOrchestrator(a protocol.ActorSummary) bool {
+	return factoryRoot(a) || perfOrchestrator(a) ||
+		a.Atespace == protocol.OrchestratorSpace || a.Role == "orchestrator" || a.Zone == "orchestrator"
+}
+
 func (s *Syncer) actorGroup(a protocol.ActorSummary) *ThreadGroup {
 	if !s.cfg.DisableFeatureGrouping {
 		if factoryRoot(a) {
@@ -498,6 +576,10 @@ func (s *Syncer) changeGroup(actor protocol.ActorSummary, current, desired *Thre
 		if strings.HasPrefix(current.ID, "feature-") && actor.FeatureKey == "" {
 			return actor.FeatureKnown && (desired == nil || *desired != *current)
 		}
+	}
+	// Without the mesh, the turn still names the feature but not its title.
+	if desired != nil && current != nil && desired.ID == current.ID && actor.FeatureTitle == "" && strings.HasPrefix(current.ID, "feature-") {
+		return false
 	}
 	return desired != nil && (current == nil || *desired != *current)
 }

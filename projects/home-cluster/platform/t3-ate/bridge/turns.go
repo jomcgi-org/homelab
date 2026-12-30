@@ -139,7 +139,7 @@ func (s *Service) addTurns(ctx context.Context, atespace string, actors []protoc
 	}
 	for _, g := range grants {
 		if a := missing[g.ActorName]; a != nil {
-			a.TurnID, a.TurnState = g.TurnID, g.State
+			a.TurnID, a.TurnState, a.WorkflowID = g.TurnID, g.State, g.WorkflowID
 		}
 	}
 }
@@ -147,6 +147,9 @@ func (s *Service) addTurns(ctx context.Context, atespace string, actors []protoc
 func addTurn(sum *protocol.ActorSummary, turn *TurnStatus) {
 	sum.TurnID, sum.TurnState = turn.Grant.TurnID, turn.Grant.State
 	sum.WorkflowID, sum.Role = turn.Grant.WorkflowID, turn.Grant.Role
+	if sum.FeatureKey == "" && protocol.MeshActor(sum.Atespace, sum.Name) {
+		sum.FeatureKey = turnFeature(sum)
+	}
 }
 
 // deletedActor describes an actor that Agent Substrate no longer has, from its
