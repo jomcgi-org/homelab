@@ -56,6 +56,13 @@ type HistorySticker struct {
 	Name string `json:"name"`
 }
 
+// turnPage keeps the first page with the refusal markers used to check quotes.
+// A follow-up can use its images even when the prompt lines stop at Bosun.
+type turnPage struct {
+	messages []HistoryMessage
+	refused  map[string]bool
+}
+
 // sinceLastTurn reads the channel's messages from Bosun's last message there
 // to m, oldest first. It reads one page (100 messages) before m, so a
 // restarted bridge or a retained ingest buffer loses nothing: the boundary
@@ -67,11 +74,11 @@ type HistorySticker struct {
 // do not end the lines: it keeps the newest maxSeedLines, Bosun's own as
 // "Bosun (you)" lines, so the session gets the channel's recent thread. It
 // stops at Bosun's newest ReplyBlocked message or gloves-off offer.
-func (b *Bridge) sinceLastTurn(ctx context.Context, m Message, seed, includeContext bool) (lines []ChannelLine, ok bool, hideReference bool) {
+func (b *Bridge) sinceLastTurn(ctx context.Context, m Message, seed, includeContext bool) (lines []ChannelLine, ok bool, page turnPage) {
 	msgs, err := b.History.MessagesBefore(ctx, m.ChannelID, m.ID)
 	if err != nil {
 		b.Log.WarnContext(ctx, "channel history unavailable", "channel", m.ChannelID, "error", err)
-		return nil, false, m.Referenced != nil
+		return nil, false, turnPage{}
 	}
 	b.mu.Lock()
 	bot := b.botID
@@ -82,6 +89,7 @@ func (b *Bridge) sinceLastTurn(ctx context.Context, m Message, seed, includeCont
 	// Unsafe mode turns (HOME-938) are not this agent's: drop each unsafe
 	// reply and the message it answers. A reply is newer than its message.
 	unsafe := map[string]bool{}
+	page = turnPage{messages: msgs, refused: unsafe}
 	for _, h := range msgs {
 		if h.ChannelID != "" && h.ChannelID != m.ChannelID {
 			continue
@@ -94,10 +102,10 @@ func (b *Bridge) sinceLastTurn(ctx context.Context, m Message, seed, includeCont
 		}
 	}
 	if !includeContext {
-		// This lookup verifies only the embedded quote on a normal reply.
+		// Verify the reply without adding any channel lines.
 		id := m.Referenced.ID
 		b.resolveOlderQuotes(ctx, m.ChannelID, bot, msgs, map[string]bool{id: true}, unsafe)
-		return nil, true, unsafe[id]
+		return nil, true, page
 	}
 	for _, h := range msgs { // Newest first.
 		if h.ChannelID != "" && h.ChannelID != m.ChannelID {
@@ -181,7 +189,7 @@ func (b *Bridge) sinceLastTurn(ctx context.Context, m Message, seed, includeCont
 	for n := range lines {
 		lines[n].ID = "m" + strconv.Itoa(n+1)
 	}
-	return lines, true, m.Referenced != nil && unsafe[m.Referenced.ID]
+	return lines, true, page
 }
 
 // resolveOlderQuotes walks backwards until every reference is covered.
@@ -266,7 +274,14 @@ func (b *Bridge) quotable(r *Referenced, refused map[string]bool) bool {
 		return false
 	}
 	bot := b.bot()
-	return bot == "" || r.Author.ID != bot || !IsUnsafeReply(r.Text())
+	if bot == "" || r.Author.ID != bot {
+		return true
+	}
+	// Appended file names must not hide a refusal or a gloves-off footer.
+	preview := *r
+	preview.Attachments = nil
+	text := preview.Text()
+	return text != ReplyBlocked && !IsUnsafeReply(text)
 }
 
 // blockedReplyRef returns the message that h, Bosun's plain ReplyBlocked,

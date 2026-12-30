@@ -726,11 +726,11 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	// intent and consent to store every message. It never holds a
 	// gloves-off turn: a gloves-off session keeps its own turns.
 	var since []ChannelLine
+	var page turnPage
 	ok := false
 	if b.History != nil && (ingesting || (!gloves && m.Referenced != nil)) {
-		var hideReference bool
-		since, ok, hideReference = b.sinceLastTurn(ctx, m, fresh, ingesting)
-		if hideReference && !gloves {
+		since, ok, page = b.sinceLastTurn(ctx, m, fresh, ingesting)
+		if !gloves && !ok {
 			m.Referenced = nil
 		}
 	}
@@ -740,12 +740,8 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 			since = append(since, ChannelLine{Text: line})
 		}
 	}
-	if r := m.Referenced; r != nil && !gloves && b.blockedID(r.ID) {
-		m.Referenced = nil // A reply to a blocked message quotes none of it.
-	}
-	if r := m.Referenced; r != nil && !gloves && ((r.Author.ID == b.bot() && IsUnsafeReply(r.Text())) || b.UnsafeMessage(r.ID)) {
-		// A gloves-off reply, or Joe's own gloves-off message, never
-		// reaches the normal agent: not its text, not its images.
+	if r := m.Referenced; r != nil && !gloves && !b.quotable(r, page.refused) {
+		// Check the preview before using it as an image source or following it.
 		m.Referenced = nil
 	}
 	// A server agent and an OpenRouter turn see the message's images and the
@@ -754,6 +750,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	// gloves-off model gets text only: abliteration.ai answers 400 to an image
 	// (docs.abliteration.ai, "Images").
 	var images []TurnImage
+	var carried bool
 	var textFiles []TurnTextFile
 	var pdfs []turnPDF
 	var missed, missedText, missedPDFs []string
@@ -769,7 +766,14 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 			// Share one aggregate deadline across all attachment downloads so slow
 			// CDN responses never stall a turn for minutes.
 			fetchCtx, cancelFetch := context.WithTimeout(ctx, attachmentFetchTimeout)
-			images, missed = b.Images.Fetch(fetchCtx, as)
+			// Only images can come from an earlier message. Text files and
+			// PDFs still belong to the tag and its direct reply preview.
+			imageSource := as
+			if !hasImageAttachment(as) {
+				imageSource = b.followupImages(m, page)
+				carried = len(imageSource) > 0
+			}
+			images, missed = b.Images.Fetch(fetchCtx, imageSource)
 			if !server {
 				textFiles, missedText = b.Images.FetchTextFiles(fetchCtx, as)
 				// invariant: HOME-2799-7
@@ -821,7 +825,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	if b.fromOperator(m) {
 		prompt = JoeNote + "\n\n" + prompt // Trusted bridge instruction.
 	}
-	prompt = withImages(prompt, images, missed)
+	prompt = withImages(prompt, images, missed, carried)
 	// Text files stay in the prompt and code_run, out of recall, memory and the archive.
 	prompt = withTextFiles(prompt, textFiles, missedText)
 	prompt = withPDFFiles(prompt, pdfs, missedPDFs)

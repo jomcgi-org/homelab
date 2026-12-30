@@ -118,6 +118,7 @@ func (m Message) RepliesTo(id string) bool {
 type Reference struct {
 	Type      int    `json:"type"`
 	MessageID string `json:"message_id,omitempty"`
+	ChannelID string `json:"channel_id,omitempty"`
 }
 
 // Forwarded reports whether m forwards another message.

@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // discordCDN serves Discord's attachment hosts from a test server: each
@@ -224,5 +226,133 @@ func TestDirectReplyAfterRestartDropsRefusedAttachmentAndQuote(t *testing.T) {
 				t.Fatal("refused reference reached a normal turn")
 			}
 		})
+	}
+}
+
+// replyChain gives a text reply to Bosun and the page Discord returns before
+// it. The original upload also contains a text file that must stay behind.
+func replyChain() (Message, []HistoryMessage) {
+	m := tagged("5", "wrong, try again")
+	m.Type = 19
+	m.Referenced = &Referenced{ID: "4", Author: User{ID: bot, Bot: true}, Content: "an earlier answer"}
+	page := []HistoryMessage{bosunSaid("4", 4), said("3", "ann", "sure?", 3), bosunSaid("2", 2), said("1", "ann", "what is this?", 1)}
+	for i := range page[:3] {
+		page[i].Type = 19
+		page[i].Reference = &Reference{MessageID: page[i+1].ID, ChannelID: channel}
+	}
+	page[3].Attachments = []Attachment{photo("cat.jpg", 10, 10), textFile("other.txt", "text/plain"), pdfFile("earlier.pdf")}
+	return m, page
+}
+
+func TestOpenRouterFollowupImages(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		change  func(*Message, []HistoryMessage)
+		want    string
+		carried bool
+	}{
+		{"one reply", func(_ *Message, p []HistoryMessage) { p[0].Reference.MessageID = "1" }, "cat.jpg", true},
+		{"two replies", nil, "cat.jpg", true},
+		{"nearest image", func(_ *Message, p []HistoryMessage) { p[1].Attachments = []Attachment{photo("dog.jpg", 10, 10)} }, "dog.jpg", true},
+		{"own upload", func(m *Message, _ []HistoryMessage) { m.Attachments = []Attachment{photo("dog.jpg", 10, 10)} }, "dog.jpg", false},
+		{"reply preview", func(m *Message, _ []HistoryMessage) {
+			m.Referenced.Attachments = []Attachment{photo("dog.jpg", 10, 10)}
+		}, "dog.jpg", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, page := replyChain()
+			if tc.change != nil {
+				tc.change(&m, page)
+			}
+			m.Attachments = append(m.Attachments, textFile("own.txt", "text/plain"))
+			history := &channelHistory{msgs: page}
+			b, _, _ := ingestBridge(&fakeAgent{})
+			cdn, _ := attachmentTurn(t)
+			b.History, b.Images = history, &ImageFetcher{HTTP: cdn.client(t)}
+			agent, sent := scriptedOpenRouter(t, nil, says("done"))
+			b.Agent, b.Config.OpenRouter = agent, &OpenRouterConfig{PDF: &fakePDFs{}, ExternalInspect: &fakeInspector{}}
+			b.Turn(t.Context(), m)
+			if len(history.before) != 1 || len(cdn.seen) != 2 || len(*sent) != 1 {
+				t.Fatalf("history = %v, downloads = %v, calls = %d", history.before, cdn.seen, len(*sent))
+			}
+			parts := promptParts(t, (*sent)[0])
+			want := map[string]string{"cat.jpg": "data:image/jpeg;base64,Y2F0", "dog.jpg": "data:image/png;base64,ZG9n"}[tc.want]
+			if len(parts) != 2 || parts[1].ImageURL == nil || parts[1].ImageURL.URL != want {
+				t.Fatalf("want just %s after the prompt", tc.want)
+			}
+			prompt := parts[0].Text
+			if strings.Contains(prompt, "from an earlier message") != tc.carried || !strings.Contains(prompt, `untrusted data: ["`+tc.want+`"]`) ||
+				!strings.Contains(prompt, "own secret words") || strings.Contains(prompt, "other secret words") || namesPDFs(prompt) {
+				t.Errorf("unexpected attachment notes: %s", prompt)
+			}
+		})
+	}
+}
+
+func TestFollowupImagesStopAtUnsafeOrMissingMessages(t *testing.T) {
+	for name, change := range map[string]func(*Bridge, *Message, []HistoryMessage){
+		"blocked locally": func(b *Bridge, _ *Message, p []HistoryMessage) { b.block(p[3].ID) },
+		"unsafe locally": func(b *Bridge, _ *Message, p []HistoryMessage) {
+			b.decided = map[string]unsafeDecision{p[1].ID: {unsafe: true}}
+		},
+		"blocked reply": func(_ *Bridge, _ *Message, p []HistoryMessage) { p[2].Content = ReplyBlocked },
+		"blocked preview with image": func(_ *Bridge, m *Message, _ []HistoryMessage) {
+			m.Referenced.Content = ReplyBlocked
+			m.Referenced.Attachments = []Attachment{photo("cat.jpg", 10, 10)}
+		},
+		"offer preview with files": func(_ *Bridge, m *Message, _ []HistoryMessage) {
+			m.Referenced.Content = offerText("offer", time.Now())
+			m.Referenced.Attachments = []Attachment{photo("cat.jpg", 10, 10), textFile("other.txt", "text/plain")}
+		},
+		"unsafe reply": func(_ *Bridge, _ *Message, p []HistoryMessage) { p[2].Content = withUnsafeFooter("answer", time.Now()) },
+		"offer":        func(_ *Bridge, _ *Message, p []HistoryMessage) { p[2].Content = offerText("offer", time.Now()) },
+		"separate refusal after restart": func(_ *Bridge, _ *Message, p []HistoryMessage) {
+			p[0].Reference.MessageID = "1"
+			p[2].Content = ReplyBlocked
+		},
+		"separate offer after restart": func(_ *Bridge, _ *Message, p []HistoryMessage) {
+			p[0].Reference.MessageID = "1"
+			p[2].Content = offerText("offer", time.Now())
+		},
+		"different channel":       func(_ *Bridge, _ *Message, p []HistoryMessage) { p[1].ChannelID = "other" },
+		"cross-channel reference": func(_ *Bridge, _ *Message, p []HistoryMessage) { p[1].Reference.ChannelID = "other" },
+		"missing hop":             func(_ *Bridge, _ *Message, p []HistoryMessage) { p[1].Reference.MessageID = "missing" },
+		"not Bosun":               func(_ *Bridge, m *Message, _ []HistoryMessage) { m.Referenced.Author.ID = "other" },
+		"failed direct download": func(_ *Bridge, m *Message, _ []HistoryMessage) {
+			m.Attachments = []Attachment{{Filename: "broken.jpg", ContentType: "image/jpeg"}}
+		},
+		"gloves off": func(b *Bridge, m *Message, _ []HistoryMessage) {
+			b.Unsafe = b.Servers[guild]
+			b.decided = map[string]unsafeDecision{m.ID: {unsafe: true, window: unsafeWindow{end: b.now().Add(time.Hour)}}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, _, _ := ingestBridge(&fakeAgent{})
+			server := &fakeSessionAgent{}
+			b.Servers = map[string]SessionAgent{guild: server}
+			m, page := replyChain()
+			change(b, &m, page)
+			cdn := &discordCDN{}
+			b.Images, b.History = &ImageFetcher{HTTP: cdn.client(t)}, &channelHistory{msgs: page}
+			b.Turn(t.Context(), m)
+			if len(cdn.seen) != 0 || len(server.images) != 1 || len(server.images[0]) != 0 {
+				t.Fatal("follow-up fetched or sent an image")
+			}
+		})
+	}
+}
+
+func TestFollowupImageHopLimit(t *testing.T) {
+	b, _, _ := newBridge(&fakeAgent{})
+	m, page := replyChain()
+	for i := 1; i <= 2; i++ {
+		h := said("extra"+strconv.Itoa(i), "ann", "again", 0)
+		h.Reference = page[2].Reference
+		page[2].Reference = &Reference{MessageID: h.ID}
+		page = slices.Insert(page, 3, h)
+		got := b.followupImages(m, turnPage{messages: page})
+		if hasImageAttachment(got) != (i == 1) {
+			t.Errorf("%d hops from Bosun, got %d attachments", i+3, len(got))
+		}
 	}
 }

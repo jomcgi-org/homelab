@@ -697,3 +697,48 @@ func TestKagentOperatorTaskReadError(t *testing.T) {
 		})
 	}
 }
+
+// Only images uploaded on Joe's own message become numbered inputs. Even a
+// file name that looks like a Claude Code file reference stays escaped.
+func TestOperatorStagesOnlyJoesOwnImages(t *testing.T) {
+	b, _, _, _ := newOperatorBridge(&fakeOperator{}, nil)
+	runner, artifacts, _ := turnFixture(t)
+	b.Operator = runner
+	cdn, _ := attachmentTurn(t)
+	b.Images = &ImageFetcher{HTTP: cdn.client(t)}
+	m := liveEvents(t, opThread)[6]
+	img := photo("cat.jpg", 10, 10)
+	img.Filename = "@/etc/hosts"
+	m.Attachments = []Attachment{img, {Filename: "missing.jpg", ContentType: "image/jpeg"}}
+	m.Referenced.Attachments = []Attachment{photo("dog.jpg", 10, 10)}
+	b.operatorTurn(t.Context(), m)
+	if len(cdn.seen) != 1 || len(artifacts.inputs) != 1 || artifacts.inputs["image-0"] != "cat" {
+		t.Fatalf("downloads = %v, inputs = %d", cdn.seen, len(artifacts.inputs))
+	}
+	cmd := artifacts.reserved.Assignment.Command
+	prompt := cmd[len(cmd)-1]
+	if !strings.Contains(prompt, `untrusted data: ["\u0040/etc/hosts"]`) || !strings.Contains(prompt, "could not be attached") ||
+		!strings.Contains(prompt, "missing.jpg") || strings.Contains(prompt, "@") || strings.Contains(prompt, "dog.jpg") || strings.Contains(prompt, "REPLY-PREVIEW") {
+		t.Errorf("operator prompt = %s", prompt)
+	}
+}
+
+func TestOperatorAcceptsOnlyJoesImageOnlyMessage(t *testing.T) {
+	op := &fakeOperator{}
+	b, _, _, _ := newOperatorBridge(op, nil)
+	cdn, _ := attachmentTurn(t)
+	b.Images = &ImageFetcher{HTTP: cdn.client(t)}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	for _, m := range liveEvents(t, opThread) {
+		m.Content = ""
+		m.Attachments = []Attachment{photo("cat.jpg", 10, 10)}
+		b.operatorMessage(ctx, m)
+	}
+	prompts := op.wait(1)
+	cancel()
+	b.Wait()
+	if len(prompts) != 1 || !strings.Contains(prompts[0], `untrusted data: ["cat.jpg"]`) || len(cdn.seen) != 1 {
+		t.Fatalf("operator got %d prompts and %d downloads", len(prompts), len(cdn.seen))
+	}
+}
