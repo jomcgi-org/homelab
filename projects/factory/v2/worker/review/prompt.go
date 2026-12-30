@@ -39,6 +39,18 @@ type PromptInput struct {
 	VerifiedAuthor string
 	// ReviewerCLI is the CLI that gets the prompt. Empty is Claude Code.
 	ReviewerCLI string
+	// Resident says that the harness claims the session-mesh topics.
+	Resident bool
+	// Delta is set when the reviewer resumes the session that covered an earlier
+	// head. It must then read only the files that Delta names.
+	Delta *PromptDelta
+}
+
+// PromptDelta is what changed since the head that the same session reviewed.
+type PromptDelta struct {
+	Since    string
+	Diff     []PullRequestFile
+	Required []string
 }
 
 // RuleExcerpt is one base-branch rule/context document included in the review prompt.
@@ -100,29 +112,8 @@ func BuildReviewPrompt(in PromptInput) string {
 			}
 		}
 		writeUntrusted(&b, "FILES", list.String())
-		const maxPromptPatchBytes = 256 * 1024
-		patchBudget := maxPromptPatchBytes
-		cut := false
-		var diff strings.Builder
-		for _, f := range files {
-			patchText := strings.TrimSpace(strings.ReplaceAll(f.Patch, "\r\n", "\n"))
-			if patchText == "" {
-				continue
-			}
-			if len(patchText) > patchBudget {
-				patchText, cut = patchText[:patchBudget], true
-			}
-			patchBudget -= len(patchText)
-			if patchText != "" {
-				fmt.Fprintf(&diff, "### %s (%s)\n%s\n", untrustedLine(f.Path), f.Status, patchText)
-			}
-		}
-		if diff.Len() > 0 {
-			b.WriteString("\n## Unified Diff\n\n")
-			writeUntrusted(&b, "DIFF", diff.String())
-			if cut {
-				b.WriteString("\nThe diff above is cut. Read the files under `/workspace` for the rest of the change.\n")
-			}
+		if writeDiff(&b, "Unified Diff", "DIFF", files) {
+			b.WriteString("\nThe diff above is cut. Read the files under `/workspace` for the rest of the change.\n")
 		}
 	}
 
@@ -159,13 +150,20 @@ func BuildReviewPrompt(in PromptInput) string {
 		b.WriteString("Start the note of a finding that was a mistake with `withdrawn`. Start the note of one that a person decided on this change with `decision:`, and name the comment as `issuecomment-<number>`, with the number in `## Trusted Comments`.\n")
 	}
 
+	if in.Delta != nil {
+		writeDelta(&b, *in.Delta)
+	}
+
 	if strings.TrimSpace(in.RegressionEvidence) != "" {
 		b.WriteString("\n## Regression Evidence\n\n")
 		writeUntrusted(&b, "REGRESSION EVIDENCE", in.RegressionEvidence)
 	}
 
 	b.WriteString("\n## Live Session Mesh Coordination\n\n")
-	if topics := reviewMeshTopics(in); len(topics) > 0 {
+	if in.Resident {
+		b.WriteString("The harness attached this review to `session-mesh` and claimed its topics, so do not call `attach` or `set_topics`. Call `peers` with each `task` and `area` topic of the change to find its coder.\n")
+		b.WriteString("You stay available between the heads of this change. Between two reviews you can get a question about a finding or a proposed fix. An answer is advice only: the next review reads the code of the head again.\n")
+	} else if topics := reviewMeshTopics(in); len(topics) > 0 {
 		fmt.Fprintf(&b, "When the `session-mesh` MCP server is available, call `attach` and `set_topics` with `%s` so active coders or operators can discover this review session.\n", MeshTopicsJSON(topics...))
 		b.WriteString("Then call `peers` with each `task` and `area` topic to find the coder of this change. If that coder also lists a `pr` topic, call `set_topics` again with the complete list and that topic, because each call replaces the list.\n")
 	} else {
@@ -188,6 +186,12 @@ func BuildReviewPrompt(in PromptInput) string {
 		b.WriteString("Any non-removed changed file that you do not print in this way is recorded in `skipped_files` and automatically fails the review turn.\n")
 		b.WriteString("This includes each file marked `no diff`, such as a binary file, a renamed file or a file with too many changes. Its line counts can be wrong. For a binary file, `sed -n '1,1p'` is enough.\n")
 		b.WriteString("Do not run the code of the change, and do not write to `/workspace`.\n")
+	} else if in.Delta != nil {
+		b.WriteString("An automated verification harness computes `coverage.json` strictly from the `Read` tool calls of this turn.\n")
+		fmt.Fprintf(&b, "You read every non-removed file of this change at `%s` in this session, and that coverage still counts for each file that did not change since then.\n", strings.TrimSpace(in.Delta.Since))
+		b.WriteString("You MUST call the `Read` tool now on EVERY SINGLE file listed under `## Files To Read Again` (`/workspace/<path>`), also when you read it before or when its diff appears above.\n")
+		b.WriteString("Any file of that list that you do not open with the `Read` tool is recorded in `skipped_files` and automatically fails the review turn. For a binary file that `Read` cannot show, one call is enough.\n")
+		b.WriteString("Review the whole change at this head, not only the last commits. Read another file again when the new commits can change what it does.\n")
 	} else {
 		b.WriteString("An automated verification harness computes `coverage.json` strictly from your `Read` tool calls.\n")
 		b.WriteString("You MUST call the `Read` tool on EVERY SINGLE non-removed file listed under `## Changed Files` (`/workspace/<path>`) — including small, config, and test files whose diff appears above.\n")
@@ -197,7 +201,11 @@ func BuildReviewPrompt(in PromptInput) string {
 	b.WriteString("Report each other part of the change that you did not read as `unreviewed` at high, and name the paths.\n")
 
 	b.WriteString("\n## Output Contract\n\n")
-	b.WriteString("After you opened every non-removed changed file under `/workspace/<path>`, output a single JSON findings report matching:\n")
+	toOpen := "every non-removed changed file"
+	if in.Delta != nil {
+		toOpen = "every file to read again"
+	}
+	fmt.Fprintf(&b, "After you opened %s under `/workspace/<path>`, output a single JSON findings report matching:\n", toOpen)
 	b.WriteString("```json\n{\"summary\": \"...\", \"findings\": [{\"id\": \"<path>:<rule>\", \"severity\": \"critical|high|medium|low\", \"path\": \"...\", \"line\": 1, \"title\": \"...\", \"detail\": \"...\"}], \"previous\": []}\n```\n")
 	b.WriteString("When the change does not touch the line of a finding, add `\"cause\"` to it: the changed file, and how that change introduced or exposed the failure.\n")
 	b.WriteString("People read each `detail` as Markdown in a PR comment. Write 2 or 3 short sentences, or a few short bullets: the cause with the input or state that fails, its effect, and the fix or the decision that resolves it. Do not repeat the title. When the detail has more than one point, put a blank line (`\\n\\n` in the JSON string) between paragraphs and before a list.\n")
@@ -206,6 +214,48 @@ func BuildReviewPrompt(in PromptInput) string {
 	b.WriteString("Your last message must be this JSON report, also when it has no findings: the harness reads only that message. Do not call the `ReportFindings` tool, because nothing reads its input.\n")
 	b.WriteString("Do not declare an authoritative verdict; review-apply computes the final verdict from findings, coverage, checks, and gates.\n")
 	return b.String()
+}
+
+// writeDiff writes the diffs of files as one section, up to a limit. It returns true
+// when it cut them.
+func writeDiff(b *strings.Builder, title, label string, files []PullRequestFile) (cut bool) {
+	patchBudget := 256 * 1024
+	var diff strings.Builder
+	for _, f := range files {
+		patchText := strings.TrimSpace(strings.ReplaceAll(f.Patch, "\r\n", "\n"))
+		if patchText == "" {
+			continue
+		}
+		if len(patchText) > patchBudget {
+			patchText, cut = patchText[:patchBudget], true
+		}
+		patchBudget -= len(patchText)
+		if patchText != "" {
+			fmt.Fprintf(&diff, "### %s (%s)\n%s\n", untrustedLine(f.Path), f.Status, patchText)
+		}
+	}
+	if diff.Len() == 0 {
+		return false
+	}
+	fmt.Fprintf(b, "\n## %s\n\n", title)
+	writeUntrusted(b, label, diff.String())
+	return cut
+}
+
+// writeDelta writes what changed since the last review of the session.
+func writeDelta(b *strings.Builder, d PromptDelta) {
+	files := append([]PullRequestFile(nil), d.Diff...)
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	if writeDiff(b, "Changes Since Your Last Review", "NEW COMMITS", files) {
+		b.WriteString("\nThe diff above is cut. Read the files under `/workspace` for the rest.\n")
+	}
+	b.WriteString("\n## Files To Read Again\n\n")
+	fmt.Fprintf(b, "You reviewed `%s` in this session. The base rules and the merge base are still the same. These files changed since then, are new in the change, or have an open finding:\n\n", strings.TrimSpace(d.Since))
+	var list strings.Builder
+	for _, name := range d.Required {
+		list.WriteString("- " + untrustedLine(name) + "\n")
+	}
+	writeUntrusted(b, "FILES TO READ AGAIN", list.String())
 }
 
 // MeshTopic is one claimed session-mesh topic. Coders, reviewers and scheduled
@@ -266,7 +316,9 @@ func meshAreas(files []PullRequestFile) []string {
 }
 
 // PromptFingerprint digests BuildReviewPrompt over canonical fixture inputs so
-// any edit to the prompt builder invalidates candidate_review_v1 basis hashes.
+// any edit to the prompt builder invalidates candidate_review_v1 basis hashes. It
+// leaves out Resident and Delta: they change how one turn covers a head, and a
+// stored review is complete in each case.
 var PromptFingerprint = sync.OnceValue(func() string {
 	fixtures := []PromptInput{
 		{
