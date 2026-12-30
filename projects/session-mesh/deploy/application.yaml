@@ -12,15 +12,18 @@ metadata:
 spec:
   project: default
   sources:
-    - repoURL: ghcr.io/jomcgi/homelab/charts
-      chart: session-mesh
-      targetRevision: 0.310.0
+    - repoURL: ghcr.io/jomcgi-org/charts
+      chart: ate-mesh
+      targetRevision: 0.1.0
       helm:
         releaseName: session-mesh
         valuesObject:
           # Stage 3 live activation: 3-replica MCP coordination control plane over
           # mTLS distribution + ate-bridge runtime adapter + broker-meter Postgres
           # metering + Envoy ingress wedge (Authentik OIDC via mesh-auth.jomcgi.dev).
+          # Keep original StatefulSet name and selector labels across the chart rename.
+          nameOverride: "session-mesh"
+          fullnameOverride: "session-mesh-session-mesh"
           replicaCount: 3
           imagePullSecrets:
             - name: ghcr-imagepull-secret
