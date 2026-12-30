@@ -1,8 +1,10 @@
 replicaCount: 1
+# The substrate adapter of jomcgi-org/ate-mesh. The digest decides; the tag names
+# the release.
 image:
-  repository: ghcr.io/jomcgi/homelab/projects/session-mesh/homelab/ate-bridge
-  tag: ""
-  digest: ""
+  repository: ghcr.io/jomcgi-org/ate-mesh-substrate-adapter
+  tag: "v0.3.1"
+  digest: "sha256:370bc73f290bd69e9f44bf311e82a6ffccd308d71c4b6f951161eab17b056e0f"
   pullPolicy: IfNotPresent
 imagePullSecrets:
   - name: ghcr-imagepull-secret
@@ -14,6 +16,22 @@ service:
 metrics:
   enabled: true
   port: 9090
+  # The gauge that scales the WorkerPools. The adapter has another default name.
+  wakeDemandMetric: "factory_worker_pool_demand"
+# The meter that receives the compute usage of the sandboxes.
+meter:
+  enabled: true
+  endpoint: "broker-meter.session-mesh.svc:50052"
+  tokenAudience: "session-mesh-meter"
+  tokenExpirationSeconds: 3600
+# HTTPS listener for the samples of the cgroup collectors. It needs the meter.
+computeIngest:
+  enabled: true
+  port: 8443
+  tokenAudience: "session-mesh-compute-ingest"
+  # Callers as "namespace/serviceaccount".
+  callers:
+    - "ate-system/session-mesh-cgroup-collector"
 tls:
   serverSecretName: ate-bridge-tls
 tenantId: homelab
@@ -28,6 +46,8 @@ ate:
   routerMode: "header"
   jwtIssuer: "https://idp.ate-system.svc"
   jwtAudience: "session-mesh"
+  # Send ate-preview-allowed: true, which the ATE API of this cluster needs.
+  previewAllowed: true
 zoneMap:
   factory-r-homelab: coder
   factory-r-homelab-review: reviewer

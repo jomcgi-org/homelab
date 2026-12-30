@@ -10,6 +10,7 @@ import yaml
 DEPLOY = Path(__file__).parent
 NAMESPACE = "session-mesh"
 POD_NAMESPACE = "k8s:io.kubernetes.pod.namespace"
+COLLECTOR = "session-mesh-cgroup-collector"
 
 
 def _load_script(name):
@@ -46,6 +47,7 @@ def test_stage_3_live_applications_and_values():
     chart_src, resources_src, onepassword_src = spec["sources"]
     assert chart_src["repoURL"] == "ghcr.io/jomcgi-org/charts"
     assert chart_src["chart"] == "ate-mesh"
+    assert chart_src["targetRevision"] == "0.3.1"
     assert resources_src == {
         "repoURL": "https://github.com/jomcgi-org/homelab.git",
         "targetRevision": "HEAD",
@@ -232,7 +234,26 @@ def test_stage_3_live_applications_and_values():
     assert meter_app["spec"]["source"]["chart"] == "session-mesh-broker-meter"
     assert meter_app["spec"]["source"]["helm"]["valuesObject"] == {
         "accountOnlyAtespaces": ["live-apps"],
-        "tokenReview": {"brokerCallers": ["factory/factory-broker"]},
+        "metrics": {
+            "infraPoolClasses": [
+                "bosun-apps",
+                "coder-v2",
+                "coder-v2-systrap",
+                "evaluator-v2",
+                "intsec-v2",
+                "live-apps",
+                "orchestrator-v2",
+                "planner-v2",
+                "replay-evaluator-v2",
+                "reviewer-v2-systrap",
+                "t3-operator",
+            ]
+        },
+        "tokenReview": {
+            "brokerCallers": ["factory/factory-broker"],
+            # This role may only emit infra usage.
+            "infraCallers": ["session-mesh/ate-bridge"],
+        },
     }
     assert meter_app["spec"]["destination"]["namespace"] == NAMESPACE
     assert "managedNamespaceMetadata" not in meter_app["spec"]["syncPolicy"]
@@ -553,6 +574,7 @@ def test_cilium_allows_only_internal_peers():
     mesh = (NAMESPACE, name, NAMESPACE)
     ate = (NAMESPACE, name, "ate-bridge")
     meter = (NAMESPACE, name, "broker-meter")
+    collector = ("ate-system", name, COLLECTOR)
     edge = (
         "edge",
         "gateway.envoyproxy.io/owning-gateway-name",
@@ -615,10 +637,12 @@ def test_cilium_allows_only_internal_peers():
         },
         "ate-bridge": {
             mesh: {("50051", "TCP")},
+            collector: {("8443", "TCP")},
             ("prometheus", name, "prometheus"): {("9090", "TCP")},
         },
         "broker-meter": {
             mesh: {("50052", "TCP")},
+            ate: {("50052", "TCP")},
             factory: {("50052", "TCP")},
             ("prometheus", name, "prometheus"): {("9090", "TCP")},
         },
@@ -635,6 +659,7 @@ def test_cilium_allows_only_internal_peers():
         "ate-bridge": {
             ("ate-system", "app", "ate-api-server"): {("443", "TCP")},
             ("ate-system", "app", "ate-idp-server"): {("8443", "TCP")},
+            meter: {("50052", "TCP")},
             ("entity", "kube-apiserver"): {("6443", "TCP")},
         },
         "broker-meter": {
@@ -642,6 +667,144 @@ def test_cilium_allows_only_internal_peers():
             ("factory-db", "cnpg.io/cluster", "factory-db"): {("5432", "TCP")},
             ("entity", "kube-apiserver"): {("6443", "TCP")},
         },
+    }
+
+
+def test_cgroup_collector_is_read_only_and_default_deny():
+    resources = yaml.safe_load((DEPLOY / "resources/kustomization.yaml").read_text())
+    assert "cgroup-collector.yaml" in resources["resources"]
+    assert "namespace" not in resources
+    docs = list(
+        yaml.safe_load_all((DEPLOY / "resources/cgroup-collector.yaml").read_text())
+    )
+    # No Role, no binding and no Service.
+    assert [doc["kind"] for doc in docs] == [
+        "ServiceAccount",
+        "DaemonSet",
+        "CiliumNetworkPolicy",
+    ]
+    for doc in docs:
+        assert doc["metadata"]["name"] == COLLECTOR
+        assert doc["metadata"]["namespace"] == "ate-system"
+    account, daemon_set, policy = docs
+    for doc in (account, policy):
+        wave = doc["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]
+        assert wave == "-1"
+    # Runs after session-mesh-bridge-trust-sync (wave 1) creates the ClusterTrustBundle.
+    assert daemon_set["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == "2"
+    assert account["automountServiceAccountToken"] is False
+    for path in (DEPLOY / "resources").glob("*.yaml"):
+        for doc in yaml.safe_load_all(path.read_text()):
+            for subject in doc.get("subjects", []):
+                assert subject["name"] != COLLECTOR, path.name
+
+    labels = {"app.kubernetes.io/name": COLLECTOR}
+    assert daemon_set["metadata"]["labels"] == labels
+    assert daemon_set["spec"]["selector"] == {"matchLabels": labels}
+    template = daemon_set["spec"]["template"]
+    assert template["metadata"] == {"labels": labels}
+    pod = template["spec"].copy()
+    (container,) = pod.pop("containers")
+    # The full specification, so no host namespace or init container can appear.
+    assert pod == {
+        "nodeSelector": {"factory.jomcgi.dev/agents": "true"},
+        "tolerations": [{"operator": "Exists"}],
+        "serviceAccountName": COLLECTOR,
+        "automountServiceAccountToken": False,
+        "enableServiceLinks": False,
+        "imagePullSecrets": [{"name": "ghcr-imagepull-secret"}],
+        "securityContext": {
+            "runAsNonRoot": True,
+            "runAsUser": 65532,
+            "runAsGroup": 65532,
+            "seccompProfile": {"type": "RuntimeDefault"},
+        },
+        "volumes": [
+            {
+                "name": "cgroup",
+                "hostPath": {"path": "/sys/fs/cgroup", "type": "Directory"},
+            },
+            {
+                "name": "ingest",
+                "projected": {
+                    "defaultMode": 0o440,
+                    "sources": [
+                        {
+                            "serviceAccountToken": {
+                                "audience": "session-mesh-compute-ingest",
+                                "expirationSeconds": 3600,
+                                "path": "token",
+                            }
+                        },
+                        {
+                            "clusterTrustBundle": {
+                                "name": "session-mesh-bridge-ca",
+                                "path": "ca.crt",
+                            }
+                        },
+                    ],
+                },
+            },
+        ],
+    }
+    assert container == {
+        "name": "cgroup-collector",
+        "image": (
+            "ghcr.io/jomcgi-org/ate-mesh-substrate-adapter:v0.3.1"
+            "@sha256:370bc73f290bd69e9f44bf311e82a6ffccd308d71c4b6f951161eab17b056e0f"
+        ),
+        "imagePullPolicy": "IfNotPresent",
+        "args": [
+            "--mode=cgroup-collector",
+            "--cgroup-root=/host/cgroup",
+            "--collect-interval=15s",
+            "--ingest-url=https://ate-bridge.session-mesh.svc:8443/v1/compute-samples",
+            "--ingest-tls-ca=/var/run/secrets/ingest/ca.crt",
+            "--ingest-token-file=/var/run/secrets/ingest/token",
+        ],
+        "env": [
+            {
+                "name": "NODE_NAME",
+                "valueFrom": {"fieldRef": {"fieldPath": "spec.nodeName"}},
+            }
+        ],
+        "securityContext": {
+            "allowPrivilegeEscalation": False,
+            "readOnlyRootFilesystem": True,
+            "capabilities": {"drop": ["ALL"]},
+        },
+        "resources": {
+            "requests": {"cpu": "10m", "memory": "24Mi"},
+            "limits": {"cpu": "200m", "memory": "96Mi"},
+        },
+        "volumeMounts": [
+            {"name": "cgroup", "mountPath": "/host/cgroup", "readOnly": True},
+            {
+                "name": "ingest",
+                "mountPath": "/var/run/secrets/ingest",
+                "readOnly": True,
+            },
+        ],
+    }
+
+    assert policy["apiVersion"] == "cilium.io/v2"
+    assert policy["spec"] == {
+        "endpointSelector": {"matchLabels": labels},
+        "enableDefaultDeny": {"ingress": True, "egress": True},
+        "ingress": [],
+        "egress": [
+            {
+                "toEndpoints": [
+                    {
+                        "matchLabels": {
+                            POD_NAMESPACE: NAMESPACE,
+                            "app.kubernetes.io/name": "ate-bridge",
+                        }
+                    }
+                ],
+                "toPorts": [{"ports": [{"port": "8443", "protocol": "TCP"}]}],
+            }
+        ],
     }
 
 

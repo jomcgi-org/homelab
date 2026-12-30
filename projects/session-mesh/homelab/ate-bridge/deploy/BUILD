@@ -27,6 +27,5 @@ argocd_app(
     ],
     values_files = [
         "//projects/session-mesh/homelab/ate-bridge/chart:values.yaml",
-        "//projects/session-mesh/homelab/ate-bridge/chart:image_values",
     ],  # keep
 )

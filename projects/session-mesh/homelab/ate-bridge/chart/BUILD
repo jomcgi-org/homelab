@@ -5,16 +5,9 @@ load("//bazel/helm:defs.bzl", "helm_chart")
 
 helm_chart(
     name = "chart",
-    images = {"image": "//projects/session-mesh/homelab/ate-bridge/image:image.info"},
     lint = False,  # keep
     publish = True,
     visibility = ["//visibility:public"],
-)
-
-filegroup(
-    name = "image_values",
-    srcs = [":chart.images_values"],
-    visibility = ["//projects/session-mesh/homelab/ate-bridge/deploy:__pkg__"],
 )
 
 sh_test(
