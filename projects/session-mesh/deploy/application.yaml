@@ -14,7 +14,7 @@ spec:
   sources:
     - repoURL: ghcr.io/jomcgi-org/charts
       chart: ate-mesh
-      targetRevision: 0.1.0
+      targetRevision: 0.1.1
       helm:
         releaseName: session-mesh
         valuesObject:
