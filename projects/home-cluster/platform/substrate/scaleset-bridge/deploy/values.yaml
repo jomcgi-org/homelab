@@ -1,6 +1,6 @@
 # invariant: PLAT-1
 # invariant: PLAT-11
-# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.11.0.
+# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.12.0.
 # The published chart pins the signed multi-arch image by digest.
 
 serviceAccount:
@@ -23,7 +23,7 @@ runners:
   cpu: "4"
   memory: 10Gi
   # Keep 2 pre-unpacked warm standby PR runners and 4 warm worker pods so 2
-  # PR jobs start immediately while 2 ready workers stay free for bazel-remote,
+  # PR jobs start immediately while 2 ready workers stay free for remote sessions,
   # tagRefresh, or ~2s burst PR restores. Burst to 7 runners on demand (4 on the
   # 46 GiB worker, 3 on the 30 GiB worker).
   max: 7
@@ -41,6 +41,13 @@ runners:
   extraEnv:
     NATIVELINK_ENDPOINT: grpc://nativelink.nativelink.svc:50051
 
+# Loopback-only endpoint in the pod bazel-scaleset-ate-ci-runner-trigger-0 that
+# runs the seedRefresh and tagRefresh CronJobs on demand. Its own ServiceAccount
+# keeps `batch/jobs: create` away from the scaleset controller.
+trigger:
+  enabled: true
+  standalone: true
+
 substrate:
   ateApiEndpoint: api.ate-system.svc:443
   ateApiServerName: api.ate-system.svc
@@ -56,7 +63,7 @@ substrate:
   # Qualify short .svc hostnames for gVisor sandboxes that lack K8s DNS search domains.
   clusterDomain: cluster.local
 
-# PR runner egress: strictly read-only NativeLink AC (:50051).
+# Egress of PR runners, sessions and tagRefresh: strictly read-only NativeLink AC (:50051).
 egress:
   presets:
     - github-actions
@@ -122,9 +129,7 @@ seedRefresh:
   enabled: true
   schedule: "*/15 * * * *"
   serviceAccountName: ate-client
-  registryHost: ghcr.io
-  imageRepo: jomcgi-org/homelab/bazel-seed
-  imageTag: main
+  image: ghcr.io/jomcgi-org/homelab/bazel-seed:main
   goldenTemplatePrefix: bazel-rbe-gs-
   registryPullSecret: ghcr-imagepull-secret
   containerCommand:
@@ -176,70 +181,28 @@ tagRefresh:
   git:
     url: https://github.com/jomcgi-org/homelab.git
     ref: main
-  egress:
-    presets:
-      - github-actions
-      - bazel-bcr
-      - oci-registries
-      - go-proxy
-      - pypi
-      - npm
-      - alpine
-      - rust
-    allowedHosts:
-      - download.pytorch.org
-      - download-r2.pytorch.org
-      - get.helm.sh
-      - nodejs.org
-      - packages.wolfi.dev
-      - builds.hex.pm
-      - repo.hex.pm
-      - ftpmirror.gnu.org
-      - release.ariga.io
-      - registry.build
-      - cache.agilebits.com
-      - huggingface.co
-      - "*.hf.co"
-      - "*.xethub.hf.co"
-      - "*.cdn.hf.co"
-      - "*.aws.cdn.hf.co"
-      - docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com
-    httpRules:
-      - hostnames:
-          - nativelink.nativelink.svc
-        ports:
-          - 50051
-      - hostnames:
-          - bb-remote-asset.nativelink.svc
-        ports:
-          - 8981
-      - hostnames:
-          - oci-mirror.nativelink.svc
-        ports:
-          - 5000
-      - hostnames:
-          - athens.nativelink.svc
-        ports:
-          - 3000
   extraEnv:
     NATIVELINK_ENDPOINT: grpc://nativelink.nativelink.svc:50051
   # Eagerly prune superseded tags from Substrate and S3 right after the new tag
   # passes /healthz (pruneTags still skips any tag referenced by active actors).
   keepTags: 1
-  # Safety nets only. A rebase starts from an empty /bazel-out and takes 15 to 35
-  # minutes, so CronJob bazel-weekly-rebase (trigger/) does it off-peak on
-  # Sunday, and bazel-warm.sh prunes the snapshot between rebases. 500
-  # refreshes are 3.5 days of a commit every 10 minutes. With keepTags: 1 the
-  # chain age is only the age of its newest tag, so maxBaseAge rarely applies.
+  # A rebase starts from an empty /bazel-out and takes 15 to 35 minutes, so the
+  # first refresh after Sunday 03:00 UTC does it off-peak, and bazel-warm.sh
+  # prunes the snapshot between rebases.
+  rebaseSchedule: "0 3 * * 0"
+  rebaseTimezone: "UTC"
+  # Safety nets only. 500 refreshes are 3.5 days of a commit every 10 minutes.
+  # maxBaseAge counts from the first tag of the chain, so 192h leaves the weekly
+  # rebase to rebaseSchedule.
   maxChainDepth: 500
-  maxBaseAge: "168h"
+  maxBaseAge: "192h"
   warmTimeout: "45m"
   suspendTimeout: "15m"
   tagWait: "5m"
   scheduleTimeout: "15m"
   activeDeadlineSeconds: 4500
-  # Native cold-queue gate (ate-ci-runner 0.9.0): sums the active actors of the
-  # bazel-rbe atespace (PR runners and bazel-remote sessions, without the
+  # Native cold-queue gate (ate-ci-runner): sums the active actors of the
+  # bazel-rbe atespace (PR runners and remote sessions, without the
   # maintenance actors) with releases of other atespaces on the pool via
   # Prometheus, allowing a refresh at <= 5 active actors (leaving >= 2 of 7
   # slots free), or forcing a refresh once the newest ready tag exceeds 15m or
@@ -248,8 +211,7 @@ tagRefresh:
   coldQueue:
     enabled: true
     maxIdleRunners: 5
-    # bazel-remote (remote-values.yaml) shares this atespace. Prometheus covers
-    # other atespaces only.
+    # Remote sessions share this atespace. Prometheus covers other atespaces only.
     countAllActors: true
     maxTagAge: "15m"
   # Fail closed without starting any maintenance actor unless every node
@@ -261,7 +223,7 @@ tagRefresh:
   # <= 85% sustained 5m root I/O stall (io headroom >= 0.15 on dedicated
   # non-etcd CI workers, avoiding catch-22 deadlocks during cold-Bazel I/O
   # bursts while still halting on severe thrashing). Capacity is coordinated by
-  # ate-ci-runner 0.9.0 actively evicting an idle standby runner when a
+  # ate-ci-runner actively evicting an idle standby runner when a
   # maintenance or verify actor needs a slot.
   preflight:
     prometheusUrl: http://prometheus.prometheus.svc:9090

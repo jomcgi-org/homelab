@@ -851,7 +851,7 @@ the token and its expiry to kubectl. The account reuses the
 [sessions.yaml](platform/kube-access/resources/sessions.yaml), the tracker
 relay, `pods/portforward` on `jomcgi-site-dev/site-preview-0` (HOME-877),
 `nativelink/nativelink-session-forward-0` (read-only NativeLink) and
-`ate-system/bazel-remote-session-forward-0` (warm Bazel sessions),
+`ate-system/bazel-scaleset-ate-ci-runner-remote-0` (warm Bazel sessions),
 the named tracker Secret and read-only Prometheus queries. A kind from a
 later install or upgrade stays denied until the role names it. The
 helper uses the root-only k3s kubeconfig with a fixed TokenRequest and

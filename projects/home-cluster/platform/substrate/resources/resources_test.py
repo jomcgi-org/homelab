@@ -1785,17 +1785,17 @@ def test_atenet_egress_reaches_only_the_http_port_of_session_mesh() -> None:
 
 
 def test_atenet_egress_reaches_only_the_factory_bazel_session_server() -> None:
-    # factory-bazel-remote checks the actor JWT. bazel-remote accepts requests
-    # without credentials, so no rule may select its pods. The labels of a rule
-    # without the instance would match both releases.
+    # factory-bazel-remote checks the actor JWT. The remote pod of bazel-scaleset
+    # accepts requests without credentials, so no rule may select it. The labels
+    # of a rule without the instance would match both releases.
     egress = _one(_docs(), "CiliumNetworkPolicy", "atenet-egress")["spec"]["egress"]
 
-    def rules_for(release: str) -> list[dict]:
+    def rules_for(release: str, component: str = "controller") -> list[dict]:
         pod = {
             "k8s:io.kubernetes.pod.namespace": "ate-system",
             "app.kubernetes.io/name": "ate-ci-runner",
             "app.kubernetes.io/instance": release,
-            "app.kubernetes.io/component": "controller",
+            "app.kubernetes.io/component": component,
         }
         # A rule without a namespace selects the namespace of the policy.
         return [
@@ -1805,7 +1805,7 @@ def test_atenet_egress_reaches_only_the_factory_bazel_session_server() -> None:
             if peer.get("matchLabels", {}).items() <= pod.items()
         ]
 
-    assert rules_for("bazel-remote") == []
+    assert rules_for("bazel-scaleset", "remote") == []
     assert rules_for("bazel-scaleset") == []
     assert rules_for("factory-bazel-remote") == [
         {

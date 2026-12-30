@@ -55,7 +55,6 @@ py_test(
         "//projects/home-cluster/platform/substrate/egress-scan/chart",
         "//projects/home-cluster/platform/substrate/gvisor-fork:kustomize_inputs",
         "//projects/home-cluster/platform/substrate/resources:audit_manifests",
-        "//projects/home-cluster/platform/substrate/scaleset-bridge/reaper/chart",
         "//projects/home-cluster/platform/t3-ate/chart",
         "//projects/home-cluster/platform/t3/resources:audit_manifests",
         "//projects/live-app/chart",

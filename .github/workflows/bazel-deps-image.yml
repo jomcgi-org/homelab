@@ -8,7 +8,7 @@
 #
 # A new digest rolls the golden template, and the next tag refresh is a cold
 # rebase. So a push happens only when the marker of a repository changes, and
-# the weekly run ends before CronJob bazel-weekly-rebase (Sunday 03:00 UTC).
+# the weekly run ends before tagRefresh.rebaseSchedule (Sunday 03:00 UTC).
 name: Bazel deps image
 
 on:

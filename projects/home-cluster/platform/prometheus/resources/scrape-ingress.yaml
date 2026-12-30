@@ -215,7 +215,10 @@ spec:
     matchLabels:
       k8s:io.kubernetes.pod.namespace: ate-system
       app.kubernetes.io/name: ate-ci-runner
-      app.kubernetes.io/component: controller
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: [controller, remote]
   ingress:
     - fromEndpoints:
         - matchLabels:

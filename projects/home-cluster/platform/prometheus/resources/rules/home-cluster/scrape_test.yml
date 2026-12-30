@@ -78,8 +78,6 @@ tests:
         values: "1x40"
       - series: 'up{job="atelet"}'
         values: "1x40"
-      - series: 'up{job="bazel-runner-reaper"}'
-        values: "1x40"
       - series: 'up{job="edge-proxy"}'
         values: "1x40"
       - series: 'up{job="factory-broker"}'

@@ -242,7 +242,8 @@ scrape_configs:
 
   # ate-ci-runner emits runner metrics and ate_ci_runner_worker_pool_{demand,spare}
   # for WorkerPool/bazel-rbe autoscaling on port 9090 (relabeled to the shared
-  # factory_worker_pool_* series served by prometheus-adapter).
+  # factory_worker_pool_* series served by prometheus-adapter). The remote session
+  # pod exports the same series; the trigger pod has no metrics.
   - job_name: ate-ci-runner
     kubernetes_sd_configs:
       - role: pod
@@ -250,7 +251,7 @@ scrape_configs:
           names: [ate-system]
         selectors:
           - role: pod
-            label: app.kubernetes.io/name=ate-ci-runner,app.kubernetes.io/component=controller
+            label: app.kubernetes.io/name=ate-ci-runner,app.kubernetes.io/component in (controller,remote)
     relabel_configs:
       - source_labels: [__meta_kubernetes_pod_container_port_name, __meta_kubernetes_pod_container_port_number]
         regex: metrics;9090
@@ -265,24 +266,6 @@ scrape_configs:
         regex: ate_ci_runner_worker_pool_(demand|spare)
         replacement: factory_worker_pool_$1
         target_label: __name__
-
-  - job_name: bazel-runner-reaper
-    kubernetes_sd_configs:
-      - role: pod
-        namespaces:
-          names: [ate-system]
-        selectors:
-          - role: pod
-            label: app.kubernetes.io/name=bazel-runner-reaper
-    relabel_configs:
-      - source_labels: [__meta_kubernetes_pod_container_port_name, __meta_kubernetes_pod_container_port_number]
-        regex: metrics;9090
-        action: keep
-      - source_labels: [__meta_kubernetes_pod_phase]
-        regex: Running
-        action: keep
-      - source_labels: [__meta_kubernetes_pod_name]
-        target_label: pod
 
   - job_name: atelet
     kubernetes_sd_configs:

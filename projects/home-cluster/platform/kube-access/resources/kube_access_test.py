@@ -667,7 +667,7 @@ def test_storyboard_ingest_port_forward(
             NODE_SESSION["name"],
             "create",
             "pods/portforward",
-            "bazel-refresh-trigger-0",
+            "bazel-scaleset-ate-ci-runner-trigger-0",
             "ate-system",
             True,
         ),
@@ -675,7 +675,7 @@ def test_storyboard_ingest_port_forward(
             NODE_SESSION["name"],
             "get",
             "pods/portforward",
-            "bazel-refresh-trigger-0",
+            "bazel-scaleset-ate-ci-runner-trigger-0",
             "ate-system",
             True,
         ),
@@ -691,7 +691,7 @@ def test_storyboard_ingest_port_forward(
             NODE_SESSION["name"],
             "create",
             "pods/exec",
-            "bazel-refresh-trigger-0",
+            "bazel-scaleset-ate-ci-runner-trigger-0",
             "ate-system",
             False,
         ),
@@ -707,7 +707,7 @@ def test_storyboard_ingest_port_forward(
             SESSIONS,
             "create",
             "pods/portforward",
-            "bazel-refresh-trigger-0",
+            "bazel-scaleset-ate-ci-runner-trigger-0",
             "ate-system",
             False,
         ),
@@ -719,8 +719,9 @@ def test_bazel_refresh_trigger_port_forward(
     assert _allows(subject, verb, resource, name, namespace) == allowed
 
 
-# The bazel-remote session server accepts requests without credentials, so the
-# node session reaches it through the forwarder's named port-forward alone.
+# The Bazel session server accepts requests without credentials on its loopback,
+# so the node session's named port-forward is the only way to it. The pod of the
+# GitHub scaleset controller, which holds the GitHub App key, has no grant.
 def test_ate_system_session_role():
     (role,) = [
         d
@@ -732,8 +733,8 @@ def test_ate_system_session_role():
             "apiGroups": [""],
             "resources": ["pods/portforward"],
             "resourceNames": [
-                "bazel-refresh-trigger-0",
-                "bazel-remote-session-forward-0",
+                "bazel-scaleset-ate-ci-runner-trigger-0",
+                "bazel-scaleset-ate-ci-runner-remote-0",
             ],
             "verbs": ["get", "create"],
         }
@@ -752,21 +753,51 @@ def test_ate_system_session_role():
     [
         (NODE_SESSION["name"], resource, name, namespace, allowed)
         for resource, name, namespace, allowed in [
-            ("pods/portforward", "bazel-remote-session-forward-0", "ate-system", True),
-            ("pods/portforward", "bazel-remote-session-forward-1", "ate-system", False),
-            ("pods/portforward", "bazel-remote-ate-ci-runner-x", "ate-system", False),
-            ("pods/portforward", "bazel-remote-session-forward-0", "default", False),
-            ("pods/exec", "bazel-remote-session-forward-0", "ate-system", False),
-            ("pods/attach", "bazel-remote-session-forward-0", "ate-system", False),
-            ("pods/proxy", "bazel-remote-session-forward-0", "ate-system", False),
-            ("services/proxy", "bazel-remote-ate-ci-runner", "ate-system", False),
+            (
+                "pods/portforward",
+                "bazel-scaleset-ate-ci-runner-remote-0",
+                "ate-system",
+                True,
+            ),
+            (
+                "pods/portforward",
+                "bazel-scaleset-ate-ci-runner-remote-1",
+                "ate-system",
+                False,
+            ),
+            ("pods/portforward", "bazel-scaleset-ate-ci-runner-x", "ate-system", False),
+            (
+                "pods/portforward",
+                "bazel-scaleset-ate-ci-runner-remote-0",
+                "default",
+                False,
+            ),
+            ("pods/exec", "bazel-scaleset-ate-ci-runner-remote-0", "ate-system", False),
+            (
+                "pods/attach",
+                "bazel-scaleset-ate-ci-runner-remote-0",
+                "ate-system",
+                False,
+            ),
+            (
+                "pods/proxy",
+                "bazel-scaleset-ate-ci-runner-remote-0",
+                "ate-system",
+                False,
+            ),
+            (
+                "services/proxy",
+                "bazel-scaleset-ate-ci-runner-remote",
+                "ate-system",
+                False,
+            ),
         ]
     ]
     + [
         (
             SESSIONS,
             "pods/portforward",
-            "bazel-remote-session-forward-0",
+            "bazel-scaleset-ate-ci-runner-remote-0",
             "ate-system",
             False,
         )
