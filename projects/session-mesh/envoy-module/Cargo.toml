@@ -1,5 +1,5 @@
-# Dependency list for crate_universe. Bazel is the only build: the Envoy SDK
-# comes from the pinned @envoy_dynamic_modules_sdk archive, not from here.
+# Dependency list for crate_universe and the Dockerfile. It does not build alone:
+# Bazel and the Dockerfile each add mesh_core and the pinned Envoy SDK.
 [package]
 name = "mesh-envoy"
 version = "0.1.0"

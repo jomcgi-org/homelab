@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// The metrics of experiment.yaml in envoy-module. evaluation.ParseMetrics reads
-// them from stdout, and each name must be there exactly one time.
+// The metrics of experiment.yaml in envoy-module. The evaluator reads them
+// from stdout, and each name must be there exactly one time.
 const (
 	warmFastPathMetric   = "warm_fast_path_p99_us"
 	warmCookiePathMetric = "warm_cookie_path_p99_us"

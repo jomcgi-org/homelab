@@ -18,7 +18,7 @@ go_library(
         "soak.go",
         "streams.go",
     ],
-    importpath = "github.com/jomcgi/homelab/projects/session-mesh/benchmarks",
+    importpath = "github.com/jomcgi-org/ate-mesh/benchmarks",
     deps = [
         "//projects/session-mesh/proto/mesh/v1:meshv1",
         "@io_nhooyr_websocket//:websocket",
@@ -48,7 +48,6 @@ go_test(
         "metrics_test.go",
     ],
     embed = [":bench_lib"],
-    deps = ["//projects/factory/v2/evaluation"],
 )
 
 go_test(

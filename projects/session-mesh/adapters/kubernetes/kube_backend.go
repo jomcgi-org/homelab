@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -40,30 +44,93 @@ var (
 type kubeBackend struct {
 	meshv1.UnimplementedRuntimeServiceServer
 	meshv1.UnimplementedProvisionerServiceServer
-	api, ns, tenant, token string
-	client                 http.Client
-	flights                singleflight.Group
+	api, ns, tenant, token, tokenFile string
+	client                            http.Client
+	flights                           singleflight.Group
 }
 
-func newKubeBackend(api, ns, tenant, tokenEnv string) (*kubeBackend, error) {
-	u, err := url.Parse(api)
+// The kubelet mounts the CA of the API server here in each Pod.
+var serviceAccountCA = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+
+type kubeConfig struct {
+	api, ns, tenant string
+	// The bearer token comes from one of these two sources.
+	tokenEnv, tokenFile string
+	caFile              string
+}
+
+// kubeRoots returns nil for the system roots.
+func kubeRoots(scheme, caFile string) (*x509.CertPool, error) {
+	optional := caFile == ""
+	if optional {
+		if scheme != "https" {
+			return nil, nil
+		}
+		caFile = serviceAccountCA
+	}
+	pem, err := os.ReadFile(caFile)
+	if optional && errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read Kubernetes API CA: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("no CA certificates in %s", caFile)
+	}
+	return pool, nil
+}
+
+func newKubeBackend(c kubeConfig) (*kubeBackend, error) {
+	u, err := url.Parse(c.api)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, fmt.Errorf("expected an HTTP(S) Kubernetes API base URL")
 	}
-	if !namespaceName.MatchString(ns) || !labelValue.MatchString(tenant) {
+	if !namespaceName.MatchString(c.ns) || !labelValue.MatchString(c.tenant) {
 		return nil, fmt.Errorf("live API requires a valid --kube-namespace and --tenant-id")
 	}
-	token := strings.TrimSpace(os.Getenv(tokenEnv))
-	if token == "" {
-		return nil, fmt.Errorf("missing Kubernetes token environment variable")
+	if (c.tokenEnv == "") == (c.tokenFile == "") {
+		return nil, fmt.Errorf("live API requires exactly one of --kube-token-file and --kube-token-env")
 	}
-	b := &kubeBackend{api: strings.TrimRight(api, "/"), ns: ns, tenant: tenant, token: token}
+	b := &kubeBackend{api: strings.TrimRight(c.api, "/"), ns: c.ns, tenant: c.tenant, tokenFile: c.tokenFile}
+	if c.tokenEnv != "" {
+		b.token = strings.TrimSpace(os.Getenv(c.tokenEnv))
+		if b.token == "" {
+			return nil, fmt.Errorf("missing Kubernetes token environment variable")
+		}
+	} else if _, err := b.bearer(); err != nil {
+		return nil, fmt.Errorf("--kube-token-file is missing, unreadable or empty")
+	}
+	roots, err := kubeRoots(u.Scheme, c.caFile)
+	if err != nil {
+		return nil, err
+	}
+	if roots != nil {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
+		b.client.Transport = transport
+	}
 	b.client.Timeout = 15 * time.Second
 	b.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return b, nil
 }
 
 var unauthenticated = status.Error(codes.Unauthenticated, "invalid credential")
+
+// bearer reads the token file for each request, because the kubelet replaces a
+// projected ServiceAccount token before it expires.
+func (b *kubeBackend) bearer() (string, error) {
+	if b.tokenFile == "" {
+		return b.token, nil
+	}
+	data, err := os.ReadFile(b.tokenFile)
+	token := strings.TrimSpace(string(data))
+	if err != nil || token == "" {
+		return "", status.Error(codes.Unavailable, "Kubernetes API credential unavailable")
+	}
+	return token, nil
+}
 
 func (b *kubeBackend) call(ctx context.Context, method, path string, body, result any) error {
 	var buf bytes.Buffer
@@ -76,7 +143,11 @@ func (b *kubeBackend) call(ctx context.Context, method, path string, body, resul
 	if err != nil {
 		return status.Error(codes.Internal, "invalid API URL")
 	}
-	req.Header.Set("Authorization", "Bearer "+b.token)
+	token, err := b.bearer()
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
 	if method == http.MethodPatch {
 		req.Header.Set("Content-Type", "application/merge-patch+json")
 	} else if body != nil {
