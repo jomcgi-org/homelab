@@ -417,7 +417,7 @@ The chart value `v2.factoryOrchestrator.enabled` sets `factoryOrchestratorEnable
 stateDiagram-v2
   [*] --> Wait
   Wait --> Snapshot: 60 minutes, a signal or an operator update
-  Snapshot --> Wait: nothing to decide
+  Snapshot --> Wait: nothing to decide, or nothing changed
   Snapshot --> Turn: a candidate, a feature request, an escalation or an instruction
   Turn --> Apply: committed intents
   Turn --> Wait: failed turn, next try after 5 minutes or later
@@ -428,6 +428,8 @@ stateDiagram-v2
 - **Candidates (`VAL-1`):** top-level `Todo` issues without a person, an open blocker or one of the labels `human`, `needs-human`, `hold`, `security` and `deferred`. `Backlog` issues and sub-issues never start here.
 - **Feature requests ([HOME-2825](https://factory-plan.jomcgi.dev/factory/issue/HOME-2825#comment-42090)):** a turn also reads up to 10 top-level `Backlog` issues with the label `bosun-fr` and no hold. `triage_feature_request` admits a request to `Todo`, asks Joe a question or declines it. `author-apply` admits at most two in a UTC day, and it refuses a sensitive area. Each result is a comment on the issue that starts with `<!-- bosun-fr-status: accepted -->`, `needs_review` or `declined`, and the Discord bridge reads it.
 - **Gates (`VAL-4`):** each provider window must be below 90% for `urgent`, 80% for `high` and 65% for each other priority. The factory pool must hold the envelope, and no open run or mesh peer can work on an overlapping area. No answer from `factory-broker` or the meter starts nothing.
+- **Waiting features:** a snapshot queries `feature-status` of each open feature, also of a held issue. A feature that waits for a person while no sub-issue runs holds no area and no run slot. An area of a sub-issue in progress or of a mesh peer stays busy. `FeatureWorkflow` sends `factory-orchestrator-feature-waiting` when it asks, and a start reads the feature again. A feature that waits for budget keeps its areas.
+- **Unchanged portfolio:** each snapshot has a digest of what a turn decides on, without the time, the units and the quota percentage. When the last turn applied nothing and the digest is the same, the wake starts no turn. A signal, an operator update, a note, an open escalation, an ask for perf units or a feature request always starts one if there is something to decide.
 - **Intents (`VAL-2`):** the actor has no credentials. `author-apply` checks each intent again and applies it: `start_feature`, `start_work_item` for one PR, `transfer_budget`, `cancel_work_item`, `request_human_choice` and `triage_feature_request`.
 - **Perf pool:** `transfer_budget` also moves units between `factory-pool` and `perf-pool`. An ask of `PerfOrchestratorWorkflow` starts a turn, and the actor decides after the features. A move to `perf-pool` cannot take the units of a feature that started in the same turn.
 - **Escalations (`VAL-3`):** a transfer only moves units inside the pool. When the pool cannot pay, or after two wakes without an answer, Joe gets the question.

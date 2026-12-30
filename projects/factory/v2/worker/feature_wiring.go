@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
+	"time"
 
 	commonpb "go.temporal.io/api/common/v1"
 	enumspb "go.temporal.io/api/enums/v1"
@@ -227,6 +229,45 @@ func (r *liveFeatureRunner) StopFeature(ctx context.Context, binding, project, i
 func (r *liveFeatureRunner) FeatureRunning(ctx context.Context, binding, project, issueKey string) (bool, error) {
 	open, _, _, err := latestRun(ctx, r.Temporal, workflows.FeatureWorkflowID(binding, project, issueKey))
 	return open, err
+}
+
+// featureQueryTimeout is short, because a snapshot reads up to 16 open features in
+// one activity.
+const featureQueryTimeout = 5 * time.Second
+
+type workflowQuerier interface {
+	QueryWorkflow(ctx context.Context, workflowID, runID, queryType string, args ...any) (converter.EncodedValue, error)
+}
+
+func (r *liveFeatureRunner) FeatureStatus(ctx context.Context, binding, project, issueKey string) (author.FeatureRunStatus, error) {
+	id := workflows.FeatureWorkflowID(binding, project, issueKey)
+	open, _, _, err := latestRun(ctx, r.Temporal, id)
+	if err != nil || !open {
+		return author.FeatureRunStatus{}, err
+	}
+	out := author.FeatureRunStatus{Open: true}
+	status, err := queryFeature(ctx, r.Temporal, id)
+	if err != nil {
+		// The run is open, so the factory must not lose it.
+		slog.WarnContext(ctx, "an open feature did not give its status", "workflow", id, "error", err)
+		return out, ctx.Err()
+	}
+	out.WaitingForHuman, out.WaitReason, out.ActiveChildren = status.WaitingForHuman(), status.WaitReason, status.ActiveChildren()
+	return out, nil
+}
+
+func queryFeature(ctx context.Context, temporal workflowStarter, id string) (status workflows.FeatureStatus, err error) {
+	querier, can := temporal.(workflowQuerier)
+	if !can {
+		return status, errors.New("the Temporal client cannot query a workflow")
+	}
+	ctx, cancel := context.WithTimeout(ctx, featureQueryTimeout)
+	defer cancel()
+	value, err := querier.QueryWorkflow(ctx, id, "", workflows.QueryFeatureStatus)
+	if err != nil {
+		return status, err
+	}
+	return status, value.Get(&status)
 }
 
 // QuotaPressure reads the windows of all providers. No answer is an error, so

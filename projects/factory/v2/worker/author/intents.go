@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -528,7 +529,7 @@ func (a *AuthorApplyActivities) committedText(ctx context.Context, turnID, manif
 	case manifest.Role != role:
 		return "", refuse(RefusedTurn, "the zone %q cannot use these intents", CutText(manifest.Role, 64))
 	case manifest.TimedOut || manifest.ExitCode != 0:
-		return "", refuse(RefusedTurn, "the turn ended with exit code %d (timed out: %t)", manifest.ExitCode, manifest.TimedOut)
+		return "", a.failedTurn(ctx, dir, manifest)
 	}
 	i := slices.IndexFunc(manifest.Artifacts, func(e review.ArtifactEntry) bool { return e.Name == dir+"result.json" })
 	if i < 0 {
@@ -546,6 +547,28 @@ func (a *AuthorApplyActivities) committedText(ctx context.Context, turnID, manif
 		return "", refuse(RefusedTurn, "result.json: %v", err)
 	}
 	return result.FinalText, nil
+}
+
+// failedTurn refuses a turn whose CLI failed. The CLI reports a refused model call
+// in its last message, so result.json has the cause. The log gets that text, cut and
+// on one line. The refusal goes into the next prompt, so it has only fixed text.
+func (a *AuthorApplyActivities) failedTurn(ctx context.Context, dir string, manifest review.TurnManifest) error {
+	var result review.TurnResult
+	raw, _, err := a.blob(ctx, manifest.TurnID, dir+"result.json")
+	if err == nil && len(raw) > 0 {
+		err = json.Unmarshal(raw, &result)
+	}
+	slog.WarnContext(ctx, "an orchestrator turn failed", "turn", manifest.TurnID, "role", manifest.Role, "exit_code", manifest.ExitCode,
+		"timed_out", manifest.TimedOut, "aborted", manifest.Aborted, "fallback_reason", CutText(oneLine(manifest.FallbackReason), 300),
+		"stderr", CutText(oneLine(result.Error), 300), "final_text", CutText(oneLine(result.FinalText), 300), "read_error", err)
+	why := ""
+	switch {
+	case manifest.Aborted:
+		why = ": the control plane aborted it"
+	case review.ReportsQuotaRefusal(result.FinalText):
+		why = ": the provider or factory-broker refused a call for quota"
+	}
+	return refuse(RefusedTurn, "the turn ended with exit code %d (timed out: %t)%s", manifest.ExitCode, manifest.TimedOut, why)
 }
 
 // theIntent returns the only intent of type T in a turn.

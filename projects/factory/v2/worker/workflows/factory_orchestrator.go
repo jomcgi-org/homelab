@@ -20,6 +20,7 @@ import (
 const (
 	SignalFactoryFeatureCompleted  = "factory-orchestrator-feature-completed"
 	SignalFactoryWorkItemCompleted = "factory-orchestrator-work-item-completed"
+	SignalFactoryFeatureWaiting    = "factory-orchestrator-feature-waiting"
 	SignalFactoryBudgetEscalation  = "factory-orchestrator-budget-escalation"
 	SignalFactoryStop              = "factory-orchestrator-stop"
 	UpdateFactorySteer             = "factory-orchestrator-human-steer"
@@ -50,6 +51,12 @@ type FeatureCompletedSignal struct {
 	Outcome      string `json:"outcome"` // done, stopped or abandoned
 	ReviewRounds int    `json:"review_rounds,omitempty"`
 	SettledUnits uint64 `json:"settled_microdollars"`
+}
+
+// FeatureWaitingSignal reports that a feature asked a person, so that the factory
+// can use its areas and its slot at once.
+type FeatureWaitingSignal struct {
+	FeatureKey string `json:"feature_key"`
 }
 
 // WorkItemCompletedSignal reports the end of a WorkItemWorkflow. FeatureKey is
@@ -141,6 +148,10 @@ type FactoryOrchestratorInput struct {
 	// day FRAdmittedDay.
 	FRAdmittedDay   string `json:"fr_admitted_day,omitempty"`
 	FRAdmittedCount int    `json:"fr_admitted_count,omitempty"`
+
+	// LastFingerprint is the portfolio that the last turn left as it was. It is
+	// empty after each event and each turn that changed something.
+	LastFingerprint string `json:"last_fingerprint,omitempty"`
 }
 
 // FactoryOrchestratorStatus answers the factory-orchestrator-status query.
@@ -194,8 +205,8 @@ type factoryRun struct {
 	runner     *activities.RunnerActivities
 	apply      *author.AuthorApplyActivities
 
-	featureCh, itemCh, askCh, stopCh workflow.ReceiveChannel
-	steerCh                          workflow.Channel // an accepted update wakes the selector
+	featureCh, itemCh, waitingCh, askCh, stopCh workflow.ReceiveChannel
+	steerCh                                     workflow.Channel // an accepted update wakes the selector
 
 	activeUpdates int
 	stopped       bool
@@ -218,6 +229,7 @@ func (f *factoryRun) defaults() {
 	}
 	f.featureCh = workflow.GetSignalChannel(f.ctx, SignalFactoryFeatureCompleted)
 	f.itemCh = workflow.GetSignalChannel(f.ctx, SignalFactoryWorkItemCompleted)
+	f.waitingCh = workflow.GetSignalChannel(f.ctx, SignalFactoryFeatureWaiting)
 	f.askCh = workflow.GetSignalChannel(f.ctx, SignalFactoryBudgetEscalation)
 	f.stopCh = workflow.GetSignalChannel(f.ctx, SignalFactoryStop)
 	f.steerCh = workflow.NewBufferedChannel(f.ctx, 1)
@@ -276,7 +288,7 @@ func (f *factoryRun) steer(_ workflow.Context, req HumanSteerUpdate) (FeatureUpd
 	if strings.EqualFold(strings.TrimSpace(req.Action), "stop") {
 		f.stopped, f.stopReason = true, author.CutText(cmp.Or(strings.TrimSpace(req.Instructions), "operator stop"), 500)
 	} else {
-		s.Due = true
+		f.due()
 		if text := strings.TrimSpace(req.Instructions); text != "" {
 			f.note("The operator says:\n" + text)
 			s.Steered = true
@@ -288,6 +300,9 @@ func (f *factoryRun) steer(_ workflow.Context, req HumanSteerUpdate) (FeatureUpd
 	f.steerCh.SendAsync(true)
 	return FeatureUpdateAck{Accepted: true, IdempotencyKey: req.IdempotencyKey, Revision: s.Revision}, nil
 }
+
+// due asks for a wake that decides again, because an event came.
+func (f *factoryRun) due() { f.state.Due, f.state.LastFingerprint = true, "" }
 
 func (f *factoryRun) note(text string) { f.state.Notes = addNote(f.state.Notes, text) }
 
@@ -346,7 +361,7 @@ func (f *factoryRun) ended(key string, in author.OutcomeInput, settled uint64) {
 	if a := f.attempts(key); a != nil {
 		a.Stopped = in.Outcome == author.OutcomeStopped
 	}
-	s.Due = true
+	f.due()
 }
 
 // The receive functions take one signal each, and report whether there was one.
@@ -382,7 +397,7 @@ func (f *factoryRun) receiveAsk() bool {
 	s := &f.state
 	if sig.Kind == EscalatePerfPool && sig.WorkflowID == PerfOrchestratorWorkflowID(s.Binding, s.Project) && sig.AmountUnits > 0 {
 		s.PerfAsk = &author.PerfBudgetAsk{AmountUnits: sig.AmountUnits, Reason: author.CutText(sig.Reason, 200)}
-		s.Due = true
+		f.due()
 		return true
 	}
 	if !issueKeys.MatchString(sig.FeatureKey) || sig.RequestKey == "" || sig.WorkflowID != FeatureWorkflowID(s.Binding, s.Project, sig.FeatureKey) {
@@ -404,8 +419,22 @@ func (f *factoryRun) receiveAsk() bool {
 	if !f.active(sig.FeatureKey) {
 		s.Active = append(s.Active, author.PortfolioRun{IssueKey: sig.FeatureKey, Kind: author.OutcomeFeature})
 	}
-	s.Due = true
+	f.due()
 	return true
+}
+
+// receiveWaiting takes a FeatureWaitingSignal. An older worker left the signal in
+// its channel, so in its history the signal has no effect, and wakes reports that.
+func (f *factoryRun) receiveWaiting() (received, wakes bool) {
+	var sig FeatureWaitingSignal
+	if !f.waitingCh.ReceiveAsync(&sig) {
+		return false, false
+	}
+	if workflow.GetVersion(f.ctx, "factory-orchestrator-feature-waiting", workflow.DefaultVersion, 1) < 1 {
+		return true, false
+	}
+	f.due()
+	return true, true
 }
 
 func (f *factoryRun) dropEscalation(key string) {
@@ -422,7 +451,8 @@ func (f *factoryRun) receiveStop() bool {
 }
 
 func (f *factoryRun) drain() {
-	for f.receiveStop() || f.receiveFeature() || f.receiveItem() || f.receiveAsk() || f.steerCh.ReceiveAsync(nil) {
+	waiting := func() bool { received, _ := f.receiveWaiting(); return received }
+	for f.receiveStop() || f.receiveFeature() || f.receiveItem() || waiting() || f.receiveAsk() || f.steerCh.ReceiveAsync(nil) {
 	}
 }
 
@@ -435,10 +465,19 @@ func (f *factoryRun) wait(d time.Duration) error {
 	sel.AddReceive(f.stopCh, func(workflow.ReceiveChannel, bool) { f.receiveStop() })
 	sel.AddReceive(f.featureCh, func(workflow.ReceiveChannel, bool) { f.receiveFeature() })
 	sel.AddReceive(f.itemCh, func(workflow.ReceiveChannel, bool) { f.receiveItem() })
+	ignored := false
+	sel.AddReceive(f.waitingCh, func(workflow.ReceiveChannel, bool) {
+		received, wakes := f.receiveWaiting()
+		ignored = received && !wakes
+	})
 	sel.AddReceive(f.askCh, func(workflow.ReceiveChannel, bool) { f.receiveAsk() })
 	sel.AddReceive(f.steerCh, func(c workflow.ReceiveChannel, _ bool) { c.ReceiveAsync(nil) })
 	sel.AddReceive(f.ctx.Done(), func(workflow.ReceiveChannel, bool) {})
 	sel.Select(ctx)
+	for ignored { // the timer of an older history goes on
+		ignored = false
+		sel.Select(ctx)
+	}
 	f.drain()
 	return f.ctx.Err()
 }
@@ -503,6 +542,9 @@ func (f *factoryRun) trim() {
 		return len(raw)
 	}
 	for i := 0; i < len(s.Active) && size() > maxFactoryState; i++ {
+		s.Active[i].WaitReason = ""
+	}
+	for i := 0; i < len(s.Active) && size() > maxFactoryState; i++ {
 		s.Active[i].Areas = nil
 	}
 	if size() > maxFactoryState {
@@ -558,7 +600,19 @@ func (f *factoryRun) wake() error {
 		s.LastDecision = "Nothing to decide."
 		return nil
 	}
-	return f.turn()
+	if !open && !s.Steered && s.Notes == "" && s.PerfAsk == nil && !requests && f.unchanged(st.Fingerprint) {
+		s.LastDecision = "Nothing changed since last decision."
+		return nil
+	}
+	return f.turn(st.Fingerprint)
+}
+
+// unchanged reports that the last turn saw this portfolio and changed nothing. The
+// apply worker can roll out first, so a history of the old code can have a turn
+// after two equal fingerprints.
+func (f *factoryRun) unchanged(fingerprint string) bool {
+	return fingerprint != "" && fingerprint == f.state.LastFingerprint &&
+		workflow.GetVersion(f.ctx, "factory-orchestrator-skip-unchanged", workflow.DefaultVersion, 1) >= 1
 }
 
 // askAboutFailures gives an issue to a person when its runs deliver nothing.
@@ -646,8 +700,10 @@ func FactoryTurnID(project, runID string, turnSeq int) string {
 	return fmt.Sprintf("factory-%s-%s-t%d", project, shortRunToken(runID), turnSeq)
 }
 
-func (f *factoryRun) turn() error {
+// turn runs one turn on the portfolio with this fingerprint.
+func (f *factoryRun) turn(fingerprint string) error {
 	s := &f.state
+	s.LastFingerprint = ""
 	s.TurnSequence++
 	ref := author.FactoryTurnRef{TurnID: FactoryTurnID(s.Project, s.RunID, s.TurnSequence)}
 	revision, notes, perfAsk := s.Revision, s.Notes, s.PerfAsk
@@ -707,19 +763,24 @@ func (f *factoryRun) turn() error {
 	if s.PerfAsk == perfAsk {
 		s.PerfAsk = nil // the turn saw it, and the perf orchestrator can ask again
 	}
-	f.applyIntents(ref, intents)
+	applied := f.applyIntents(ref, intents)
+	// The turn read its own snapshot, a little later than the wake. An event during
+	// the turn, or a refused intent in the notes, needs another turn.
+	if applied == 0 && !s.Due && s.Notes == "" && staged.State.Fingerprint == fingerprint {
+		s.LastFingerprint = fingerprint
+	}
 	return f.ctx.Err()
 }
 
 // applyIntents applies the intents in order. They are independent, so a refusal
-// stops only its own intent, and the next turn gets the reason.
-func (f *factoryRun) applyIntents(ref author.FactoryTurnRef, turn author.ReadFactoryIntentsResult) {
+// stops only its own intent, and the next turn gets the reason. It returns how many
+// intents it applied.
+func (f *factoryRun) applyIntents(ref author.FactoryTurnRef, turn author.ReadFactoryIntentsResult) (applied int) {
 	s := &f.state
-	applied := 0
 	var reserved uint64 // features that start take their envelope a little later
 	for _, in := range turn.Intents {
 		if f.stopped || f.ctx.Err() != nil {
-			return
+			return applied
 		}
 		var err error
 		switch in.Kind {
@@ -749,6 +810,7 @@ func (f *factoryRun) applyIntents(ref author.FactoryTurnRef, turn author.ReadFac
 		f.note(fmt.Sprintf("Not done, %s %s: %s", in.Kind, in.IssueKey, author.CutText(text, 300)))
 	}
 	s.LastDecision = author.CutText(fmt.Sprintf("%d of %d intents applied. %s", applied, len(turn.Intents), turn.Summary), 500)
+	return applied
 }
 
 func (f *factoryRun) start(in author.FactoryIntentSummary, reserved uint64) (bool, error) {
@@ -759,14 +821,14 @@ func (f *factoryRun) start(in author.FactoryIntentSummary, reserved uint64) (boo
 	if f.active(in.IssueKey) {
 		return false, errors.New("it has an open run")
 	}
-	if len(s.Active) >= s.MaxActive {
+	if len(s.Active) >= s.MaxActive && !f.hasSlot() {
 		return false, fmt.Errorf("%d runs are open, and that is the limit", len(s.Active))
 	}
 	var res author.StartPortfolioIssueResult
 	if err := f.do(f.apply.StartPortfolioIssue, author.StartPortfolioIssueInput{
 		Kind: in.Kind, Binding: s.Binding, Project: s.Project, IssueKey: in.IssueKey, Areas: in.Areas, Repository: s.Repository, BaseRef: s.BaseRef,
 		FactoryWorkflowID: f.workflowID, RunKey: f.request(in.IssueKey), BudgetEnabled: s.BudgetEnabled, AmountUnits: in.AmountUnits, ReservedUnits: reserved,
-		AllowedOperators: s.AllowedOperators, Active: s.Active,
+		AllowedOperators: s.AllowedOperators, Active: s.Active, MaxActive: s.MaxActive,
 	}, &res); err != nil {
 		return false, err
 	}
@@ -783,6 +845,13 @@ func (f *factoryRun) start(in author.FactoryIntentSummary, reserved uint64) (boo
 	}
 	s.Attempts = append(s.Attempts, FactoryAttempts{IssueKey: in.IssueKey, Count: 1})
 	return true, nil
+}
+
+// hasSlot leaves the stalled features out of the limit. The apply worker can roll
+// out first, so an older history can refuse a start after a stalled feature.
+func (f *factoryRun) hasSlot() bool {
+	return !author.PortfolioFull(f.state.Active, f.state.MaxActive) &&
+		workflow.GetVersion(f.ctx, "factory-orchestrator-stalled-slots", workflow.DefaultVersion, 1) >= 1
 }
 
 // transfer moves units and answers the escalation of the feature. When the pool
@@ -957,7 +1026,7 @@ func recordOutcome(ctx workflow.Context, in author.OutcomeInput) uint64 {
 	return spend.SettledUnits
 }
 
-// tellOrchestrator sends the end of a run to the factory orchestrator or the perf
+// tellOrchestrator sends an event of a run to the factory orchestrator or the perf
 // orchestrator, which also reads the open runs at each wake.
 func tellOrchestrator(ctx workflow.Context, workflowID, signal string, event any) {
 	if workflowID == "" {
@@ -966,6 +1035,6 @@ func tellOrchestrator(ctx workflow.Context, workflowID, signal string, event any
 	ctx, cancel := workflow.NewDisconnectedContext(ctx)
 	defer cancel()
 	if err := workflow.SignalExternalWorkflow(ctx, workflowID, "", signal, event).Get(ctx, nil); err != nil {
-		workflow.GetLogger(ctx).Warn("the orchestrator did not get the end of the run", "signal", signal, "error", err)
+		workflow.GetLogger(ctx).Warn("the orchestrator did not get the event of the run", "signal", signal, "error", err)
 	}
 }
