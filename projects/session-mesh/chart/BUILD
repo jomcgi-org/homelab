@@ -11,7 +11,9 @@ helm_chart(
     },
     # chart_test runs Helm lint and checks the standalone and staged renders.
     lint = False,  # keep
-    publish = True,
+    # The live Application now consumes oci://ghcr.io/jomcgi-org/charts/ate-mesh.
+    # Keep publish = False so main's chart write-back never rewrites application.yaml.
+    publish = False,
     visibility = ["//visibility:public"],
 )
 
