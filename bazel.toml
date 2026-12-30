@@ -84,6 +84,7 @@ allow_manual_build_files = [
     "projects/factory/discord/hindsightview/pages/BUILD",
     "projects/factory/discord/libs/BUILD",
     "projects/factory/discord/render/BUILD",
+    "projects/factory/discord/render/evaluator/BUILD",
     "projects/factory/harness/claude/BUILD",
     "projects/factory/harness/codex/BUILD",
     "projects/factory/harness/model/BUILD",
@@ -709,7 +710,7 @@ exports_files = ["activities.go"]
 exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"]
 
 [go.packages."projects/factory/v2/worker/experiment"]
-test_data = ["//projects/session-mesh/envoy-module:experiment.yaml"]
+test_data = ["//projects/factory/discord/render:experiment.yaml", "//projects/session-mesh/envoy-module:experiment.yaml"]
 
 [go.packages."projects/factory/v2/worker/author"]
 exports_files = ["activities.go", "compensation.go", "delivery.go", "policy.go", "pushguard.go"]

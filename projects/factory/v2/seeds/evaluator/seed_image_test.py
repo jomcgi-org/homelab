@@ -83,6 +83,7 @@ def test_actor_directories_belong_to_the_user(members) -> None:
         "/usr/local/bin/everystate",
         "/usr/local/bin/factory-model",
         "/usr/local/bin/turn-agent",
+        "/opt/discord-render-oracle/gate",
         "/opt/envoy-oracle/envoy",
         "/opt/envoy-oracle/envoy_test",
         "/opt/envoy-oracle/loopback_test",
@@ -95,8 +96,9 @@ def test_tool_is_executable(members, tool: str) -> None:
     assert member.mode & 0o111
 
 
-def test_commands_of_the_contract_are_in_the_image(members) -> None:
-    contract = yaml.safe_load(Path(os.environ["CONTRACT"]).read_text())
+@pytest.mark.parametrize("path", os.environ["CONTRACTS"].split())
+def test_commands_of_the_contract_are_in_the_image(members, path: str) -> None:
+    contract = yaml.safe_load(Path(path).read_text())
     checks = contract["correctness_gate"]["checks"]
     commands = [c["cmd"] for c in checks] + [contract["benchmark_gate"]["cmd"]]
     for command in commands:

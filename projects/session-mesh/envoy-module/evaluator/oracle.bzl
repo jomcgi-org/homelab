@@ -1,4 +1,4 @@
-"""The layer /opt/envoy-oracle: what the gates of experiment.yaml run."""
+"""Offline Rust layers for the gates of experiment.yaml."""
 
 load("@rules_rust//rust:rust_common.bzl", "rust_common")
 
@@ -32,7 +32,7 @@ def _sysroot(files):
     return out
 
 def _oracle_layer_impl(ctx):
-    files = _sysroot(ctx.toolchains[_RUST].all_files.to_list())
+    files = _sysroot(ctx.toolchains[_RUST].all_files.to_list()) if ctx.attr.include_rust else {}
 
     def add(path, f):
         if files.get(path, f) != f:
@@ -40,6 +40,8 @@ def _oracle_layer_impl(ctx):
         files[path] = f
 
     for group, deps in {"core": ctx.attr.core, "glue": ctx.attr.glue, "loom": ctx.attr.loom}.items():
+        if not deps:
+            continue
         externs = []
         for dep in deps:
             crate = dep[rust_common.crate_info]
@@ -49,6 +51,8 @@ def _oracle_layer_impl(ctx):
         listing = ctx.actions.declare_file("%s_%s.externs" % (ctx.label.name, group))
         ctx.actions.write(listing, "".join([e + "\n" for e in externs]))
         add(group + ".externs", listing)
+    for source in ctx.files.sources:
+        add(source.short_path, source)
     for target, path in ctx.attr.files.items():
         add(path, target[DefaultInfo].files.to_list()[0])
 
@@ -58,20 +62,20 @@ def _oracle_layer_impl(ctx):
     ctx.actions.run_shell(
         outputs = [out],
         inputs = depset([listing] + files.values()),
-        arguments = [listing.path, out.path],
+        arguments = [listing.path, out.path, ctx.attr.directory],
         # The files are links in some sandboxes, and the layer needs their bytes.
         command = """
 set -euo pipefail
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-root=$stage/opt/envoy-oracle
+root=$stage/opt/$3
 cut -f2 "$1" | xargs -d '\\n' dirname | sort -u | sed "s|^|$root/|" | xargs -d '\\n' mkdir -p
 while IFS=$'\\t' read -r from to; do
   cp -L "$from" "$root/$to"
 done <"$1"
 tar -C "$stage" --sort=name --mtime=@1672560000 --mode=u=rwX,go=rX --owner=0 --group=0 --numeric-owner -cf - opt | gzip -n -6 >"$2"
 """,
-        mnemonic = "EnvoyOracle",
+        mnemonic = "RustOracle",
         progress_message = "Packing %{label}",
     )
     return [DefaultInfo(files = depset([out]))]
@@ -81,9 +85,12 @@ oracle_layer = rule(
     doc = "Packs rustc, the third-party crates in opt mode and the prebuilt judges.",
     attrs = {
         "core": attr.label_list(cfg = _opt, providers = [rust_common.crate_info]),
+        "directory": attr.string(default = "envoy-oracle"),
         "files": attr.label_keyed_string_dict(allow_files = True, doc = "A file and its path in the layer"),
         "glue": attr.label_list(cfg = _opt, providers = [rust_common.crate_info]),
+        "include_rust": attr.bool(default = True, doc = "Include the compiler unless another layer provides it."),
         "loom": attr.label_list(cfg = _opt, providers = [rust_common.crate_info]),
+        "sources": attr.label_list(allow_files = True, doc = "Source files to pack at their repository paths."),
     },
     toolchains = [_RUST],
 )

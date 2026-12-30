@@ -1,0 +1,84 @@
+#!/bin/sh
+# Run from the candidate repository root. The seed shares one Rust toolchain.
+set -eu
+oracle=$(cd "$(dirname "$0")" && pwd)
+rust=$oracle/../envoy-oracle/rust
+area=projects/factory/discord/render
+work=$(mktemp -d "${TMPDIR:-/tmp}/render.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+sha256sum --check --quiet "$oracle/oracle.sha256" || {
+	echo "gate: this evaluator image does not belong to this tree: pin the image of the baseline" >&2
+	exit 70
+}
+
+# Only the three editable modules come from the candidate.
+cp -R "$oracle/projects" "$work/"
+export RENDER_ROOT="$work/$area"
+cp "$area/src/chart.rs" "$area/src/table.rs" "$area/src/theme.rs" "$RENDER_ROOT/src/"
+
+compile() {
+	while IFS='=' read -r name file; do
+		set -- "$@" --extern "$name=$oracle/crates/$file"
+	done <"$oracle/core.externs"
+	"$rust/bin/rustc" --sysroot "$rust" --edition=2021 -Clinker=gcc -Clinker-features=-lld \
+		-L "dependency=$oracle/crates" "$@"
+}
+
+build_microbench() {
+	compile -O --crate-name renderer --crate-type rlib -A dead_code \
+		"$oracle/renderer.rs" -o "$work/librenderer.rlib"
+	compile -O --crate-name microbench --extern "renderer=$work/librenderer.rlib" \
+		"$oracle/microbench.rs" -o "$work/microbench"
+}
+
+# Use fixed caches and a fixed environment so the stack has the same alignment.
+count_instructions() {
+	env -i PATH="$PATH" ${VALGRIND_LIB:+"VALGRIND_LIB=$VALGRIND_LIB"} \
+		valgrind -q --vgdb=no --tool=cachegrind --instr-at-start=no --cache-sim=yes --branch-sim=no \
+		--I1=32768,8,64 --D1=32768,8,64 --LL=8388608,16,64 \
+		--cachegrind-out-file="$work/cg.out" "$work/microbench" --mode=count >"$work/count"
+	awk '
+		$1 == "count:" { requests = $2 }
+		$1 == "events:" { for (i = 2; i <= NF; i++) name[i] = $i }
+		$1 == "summary:" { for (i = 2; i <= NF; i++) n[name[i]] = $i }
+		END {
+			if (requests < 1 || n["Ir"] < 1 || !("DLmw" in n)) exit 1
+			l1 = n["I1mr"] + n["D1mr"] + n["D1mw"]
+			ll = n["ILmr"] + n["DLmr"] + n["DLmw"]
+			printf "gate: METRIC render_ir=%.1f\n", n["Ir"] / requests
+			printf "gate: METRIC render_est_cycles=%.1f\n", (n["Ir"] + 10 * l1 + 100 * ll) / requests
+		}' "$work/count" "$work/cg.out"
+}
+
+case ${1-} in
+unit)
+	compile --test --crate-name factory_discord_render -Copt-level=2 "$RENDER_ROOT/src/main.rs" -o "$work/input_test"
+	"$work/input_test" --list --format terse | sed -n 's/: test$//p' | LC_ALL=C sort >"$work/found"
+	missing=$(LC_ALL=C comm -23 "$oracle/input_test.list" "$work/found")
+	if [ -n "$missing" ]; then
+		printf 'gate: tests are missing:\n%s\n' "$missing" >&2
+		exit 1
+	fi
+	"$work/input_test" --include-ignored
+	;;
+verify)
+	build_microbench
+	"$work/microbench" --mode=verify >"$work/outputs"
+	# Pin the exact framed JSON and SVG bytes of the baseline.
+	expected=69f3404209a40311766b444fffe9401c6754316f6f33b62717d260ea4b5389ef
+	echo "$expected  $work/outputs" | sha256sum --check --quiet || {
+		echo "gate: renderer output changed" >&2
+		exit 1
+	}
+	;;
+microbench)
+	build_microbench
+	count_instructions
+	"$work/microbench" --mode=time
+	;;
+*)
+	echo "usage: gate unit|verify|microbench" >&2
+	exit 64
+	;;
+esac

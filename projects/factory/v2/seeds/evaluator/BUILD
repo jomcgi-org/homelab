@@ -7,7 +7,13 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # candidate. A new area adds its own layer at /opt.
 # gazelle:ignore
 
+CONTRACTS = [
+    "//projects/factory/discord/render:experiment.yaml",
+    "//projects/session-mesh/envoy-module:experiment.yaml",
+]
+
 LAYERS = [
+    "//projects/factory/discord/render/evaluator:layer",
     "//projects/factory/harness/codex:model_layer",
     "//projects/session-mesh/envoy-module/evaluator:layer",
     "//projects/factory/v2/turn-agent:layer",
@@ -34,12 +40,9 @@ apko_image(
 py_test(
     name = "seed_image_test",
     srcs = ["seed_image_test.py"],
-    data = [
-        ":image",
-        "//projects/session-mesh/envoy-module:experiment.yaml",
-    ],
+    data = [":image"] + CONTRACTS,
     env = {
-        "CONTRACT": "$(rootpath //projects/session-mesh/envoy-module:experiment.yaml)",
+        "CONTRACTS": " ".join(["$(rootpath %s)" % contract for contract in CONTRACTS]),
         "IMAGE_LAYOUT": "$(rootpath :image)",
     },
     target_compatible_with = LINUX_AMD64,

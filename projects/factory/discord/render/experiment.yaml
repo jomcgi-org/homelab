@@ -1,0 +1,49 @@
+# The evaluator measures the Rust preparation of chart JSON and table SVG.
+# The conversion to PNG stays in the fidelity suite.
+schema: experiment_contract_v1
+issue_key: HOME-2827
+target_area: projects/factory/discord/render
+editable_paths:
+  - projects/factory/discord/render/src/chart.rs
+  - projects/factory/discord/render/src/table.rs
+  - projects/factory/discord/render/src/theme.rs
+immutable_paths:
+  - projects/factory/discord/render/experiment.yaml
+  - projects/factory/discord/render/evaluator
+  - projects/factory/discord/render/BUILD
+  - projects/factory/discord/render/Cargo.toml
+  - projects/factory/discord/render/Cargo.lock
+  - projects/factory/discord/render/src/main.rs
+  - projects/factory/discord/render/goldens
+  - projects/factory/discord/render/fidelity.py
+  - projects/factory/discord/render/fidelity_test.py
+  - projects/factory/discord/render/fonts.conf
+  - projects/factory/discord/render/apko.yaml
+  - projects/factory/discord/render/apko.lock.json
+  - projects/factory/discord/render/README.md
+  - projects/shared/design-system/tokens/survey/mermaid.json
+  - projects/shared/design-system/tokens/survey/tokens.flat.json
+  - projects/shared/design-system/tokens/survey/vega-lite.json
+correctness_gate:
+  timeout_s: 900
+  checks:
+    - { name: unit, cmd: /opt/discord-render-oracle/gate unit }
+    - { name: verify, cmd: /opt/discord-render-oracle/gate verify }
+benchmark_gate:
+  timeout_s: 300
+  cmd: /opt/discord-render-oracle/gate microbench
+  # Ir + 10 per L1 miss + 100 per last-level miss, per request.
+  # The gate also reports render_ir and render_alloc_bytes.
+  metric: render_est_cycles
+  direction: min
+  min_delta_pct: 2
+  confirm_runs: 3
+  guard_metrics:
+    - { metric: render_ns, direction: min, max_regression_pct: 5 }
+    - { metric: render_allocs, direction: min, max_regression_pct: 0 }
+execution:
+  max_parallel_explorers: 2
+  max_trials: 12
+  plateau_limit: 4
+  max_wall_clock_h: 4
+  budget_microdollars: 15000000
