@@ -108,6 +108,7 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
         "LANG": "C.UTF-8",
         "USER": "root",
     }
+    assert values["seedRefresh"]["allowFileRoots"] == ["/bazel-out"]
     assert values["seedRefresh"]["imageVolumes"] == [
         {
             "name": "bazel-deps",
