@@ -188,6 +188,13 @@ func TestRequestToolsAndThreadDelivery(t *testing.T) {
 			t.Errorf("%+v", f)
 		}
 	}
+	// A follow-up never goes to an operator ticket thread.
+	b.Tickets = NewTicketThreads(nil, nil)
+	b.Tickets.add(archive.TicketThread{ThreadID: "saved", MessageID: "1"}, true)
+	*f = requestFake{}
+	if err := b.followRequest(t.Context(), f, archive.FeatureRequest{GuildID: placeGuildA, ChannelID: openA, IssueID: 42, ThreadID: "saved"}); err != nil || f.dest != "" || f.state != "closed" {
+		t.Errorf("a follow-up for a ticket thread: %v, %+v", err, f)
+	}
 	b.Config.Operator = Operator{Guild: placeGuildA, Channels: []string{openA}}
 	for _, name := range []string{"request_create", "request_update", "request_cancel", "request_status"} {
 		if b.turnTools(withToolTurn(t.Context(), turn)).has(name) {

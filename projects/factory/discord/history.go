@@ -341,6 +341,8 @@ type Importer struct {
 	// Archive, when set, gets every page read, for the verbatim archive
 	// (HOME-909). It never fails the import.
 	Archive *Archiver
+	// Tickets names the operator ticket threads, which are never imported.
+	Tickets *TicketThreads
 
 	mu     sync.Mutex
 	writes int
@@ -448,10 +450,11 @@ func (im *Importer) run(ctx context.Context, guilds []string) (ImportStats, erro
 			if len(g.Channels) > 0 && !contains(g.Channels, c.ID) {
 				continue
 			}
-			// The operator's channels stay out of the shared memory, as in
-			// the live bridge (Bridge.operatorScope).
+			// The operator's channels and ticket threads stay out of the shared
+			// memory, as in the live bridge (Bridge.operatorScope).
 			// invariant: HOME-2526-1
-			if im.Config.Operator.covers(gid, c.ID, c.ParentID) {
+			// invariant: HOME-2862-1
+			if im.Config.Operator.covers(gid, c.ID, c.ParentID) || im.Tickets.Hides(c) {
 				continue
 			}
 			jobs = append(jobs, job{gid, c})

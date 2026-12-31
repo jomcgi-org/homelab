@@ -301,6 +301,14 @@ func (l *lazyStore) DeleteNote(ctx context.Context, guildID, channelID string, p
 	return s.DeleteNote(ctx, guildID, channelID, private, name, actorID, operator)
 }
 
+func (l *lazyStore) SaveTicketThread(ctx context.Context, t archive.TicketThread) (archive.TicketThread, error) {
+	s, err := l.store()
+	if err != nil {
+		return archive.TicketThread{}, err
+	}
+	return s.SaveTicketThread(ctx, t)
+}
+
 // newArchive builds the verbatim message archive (HOME-909), or returns nil
 // when ARCHIVE_DATABASE_URL_FILE is not set. The file is a mounted Secret
 // key that factory-db-setup fills; runArchive waits for it.
@@ -368,12 +376,19 @@ func connectArchive(ctx context.Context) (*sql.DB, error) {
 // writes live events until ctx ends. Events wait in the archiver's bounded
 // queue meanwhile; backfill pages before then fail and the next pass
 // repeats them.
+//
+// The bridge learns its ticket threads before the first write and before any tool
+// can use the store, so no row of a ticket thread is written (HOME-2862).
+// invariant: HOME-2862-1
 func runArchive(ctx context.Context, log *slog.Logger, a *discord.Archiver, lazy *lazyStore, policy discord.Config) {
 	var db *sql.DB
 	for {
 		var err error
 		if db, err = connectArchive(ctx); err == nil {
-			break
+			if err = a.Tickets.Load(ctx, &archive.Store{DB: db}); err == nil {
+				break
+			}
+			db.Close()
 		}
 		log.Warn("archive not connected; trying again in a minute", "error", err)
 		select {

@@ -88,16 +88,20 @@ type OperatorAgent interface {
 	Turn(ctx context.Context, threadID, messageID, prompt string, images ...TurnImage) (string, error)
 }
 
-// operatorScope reports whether m is in the operator's channels, and then
-// handles it. A message there is never ingested and never starts a public
+// operatorScope reports whether m is in the operator's channels or a ticket
+// thread, and then handles it. A message there is never ingested and never starts a public
 // turn. A channel whose parent is not known yet is held until the bridge
 // reads it, so nothing passes before the bridge knows where it is.
 //
 // invariant: HOME-2526-1
+// invariant: HOME-2862-1
 func (b *Bridge) operatorScope(ctx context.Context, m Message) bool {
+	if b.ticketMessage(ctx, m) {
+		return true
+	}
 	o := b.Config.Operator
 	if !o.enabled() || m.GuildID != o.Guild {
-		return false
+		return b.holdForTickets(ctx, m)
 	}
 	if contains(o.Channels, m.ChannelID) {
 		text := ReplyOperatorThread
@@ -131,7 +135,7 @@ func (b *Bridge) operatorScope(ctx context.Context, m Message) bool {
 	}
 	b.mu.Unlock()
 	if !contains(o.Channels, parent) {
-		return false
+		return b.holdForTickets(ctx, m)
 	}
 	b.operatorMessage(ctx, m)
 	return true
@@ -227,6 +231,11 @@ func (b *Bridge) operatorMessage(ctx context.Context, m Message) {
 	if !ok {
 		return
 	}
+	b.queueOperator(ctx, notices, m)
+}
+
+// queueOperator puts m on its thread's queue and starts the queue's worker once.
+func (b *Bridge) queueOperator(ctx context.Context, notices chan notice, m Message) {
 	key := "operator:" + m.ChannelID
 	b.mu.Lock()
 	q, exists := b.queues[key]
@@ -254,13 +263,20 @@ func (b *Bridge) operatorTurn(ctx context.Context, m Message) {
 		b.reply(ctx, m, FailureReply(b.turnFailed(ctx, l, m, FailAgentOperator, err)))
 		return
 	}
+	ticket, inTicket := b.Tickets.get(m.ChannelID)
 	var earlier []OperatorLine
-	if s.Fresh {
+	if s.Fresh && !b.Tickets.opens(m) {
 		earlier = b.restore(ctx, m)
 	}
 	// Only Joe's own upload belongs to this turn. A reply preview can
-	// contain another author's files, even when Joe wrote the reply.
-	prompt := OperatorPrompt(m, b.Places.Resolve(m.GuildID, b.stripMention(m.Content), m.Mentions), earlier)
+	// contain another author's files, even when Joe wrote the reply. The message
+	// that opens a ticket thread quotes the text of its preview (ticketPrompt).
+	prompt := ""
+	if inTicket {
+		prompt = b.ticketPrompt(ctx, m, ticket, earlier)
+	} else {
+		prompt = OperatorPrompt(m, b.Places.Resolve(m.GuildID, b.stripMention(m.Content), m.Mentions), earlier)
+	}
 	var images []TurnImage
 	if b.Images != nil && hasImageAttachment(m.Attachments) {
 		fetchCtx, cancel := context.WithTimeout(ctx, attachmentFetchTimeout)

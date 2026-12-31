@@ -25,6 +25,7 @@ func TestTheArchiveToolsWaitForTheDatabase(t *testing.T) {
 		_ discord.ReminderStore = s
 		_ discord.StatsReader   = s
 		_ discord.NoteStore     = s
+		_ discord.TicketStore   = s
 	)
 	ctx := t.Context()
 	for name, call := range map[string]func() error{
@@ -49,6 +50,7 @@ func TestTheArchiveToolsWaitForTheDatabase(t *testing.T) {
 		"get note":      func() error { _, err := s.GetNote(ctx, "1", "3", false, "a", ""); return err },
 		"list notes":    func() error { _, err := s.ListNotes(ctx, "1", "3", false); return err },
 		"delete note":   func() error { _, err := s.DeleteNote(ctx, "1", "3", false, "a", "2", false); return err },
+		"save ticket":   func() error { _, err := s.SaveTicketThread(ctx, archive.TicketThread{}); return err },
 	} {
 		if err := call(); !errors.Is(err, errArchiveNotReady) {
 			t.Errorf("%s: %v", name, err)

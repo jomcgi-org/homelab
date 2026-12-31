@@ -66,6 +66,8 @@ type toolTurn struct {
 	// Only code_run gets the files already fetched for the prompt.
 	textFiles []TurnTextFile
 	images    []TurnImage
+	// source is the message itself, which only a ticket thread takes.
+	source Message
 }
 
 type toolTurnKey struct{}

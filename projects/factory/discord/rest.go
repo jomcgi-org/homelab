@@ -234,6 +234,29 @@ func (r *REST) StartThread(ctx context.Context, channelID, messageID, name strin
 	return out.ID, nil
 }
 
+// publicThread is the type of a thread that each reader of its channel can read.
+const publicThread = 11
+
+// StartChannelThread starts a public thread in a channel, without a message to
+// start from, and returns its ID.
+func (r *REST) StartChannelThread(ctx context.Context, channelID, name string) (string, error) {
+	in := struct {
+		Name                string `json:"name"`
+		AutoArchiveDuration int    `json:"auto_archive_duration"`
+		Type                int    `json:"type"`
+	}{name, threadArchiveMinutes, publicThread}
+	var out struct {
+		ID string `json:"id"`
+	}
+	if err := r.do(ctx, http.MethodPost, "/channels/"+channelID+"/threads", in, &out); err != nil {
+		return "", err
+	}
+	if out.ID == "" {
+		return "", errors.New("discord: thread ID is empty")
+	}
+	return out.ID, nil
+}
+
 // Pin pins a message. It needs the Pin Messages permission (formerly part
 // of Manage Messages).
 func (r *REST) Pin(ctx context.Context, channelID, messageID string) error {

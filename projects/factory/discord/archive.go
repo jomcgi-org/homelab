@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,8 +38,8 @@ const (
 // every conversation message, Bosun's own included, with edits and deletes.
 // Live gateway events go through a bounded queue, so Event never blocks the
 // gateway's reader; the history backfill writes each page it reads (Page).
-// Joe's operator channels and their threads are never archived, as they are
-// never ingested.
+// Joe's operator channels, their threads and his ticket threads are never
+// archived, as they are never ingested.
 type Archiver struct {
 	Store  ArchiveStore
 	Places *Places
@@ -55,6 +56,8 @@ type Archiver struct {
 	// Unsafe names Joe's unsafe mode turns (HOME-938, the Bridge); nil
 	// names none. Unsafe turns and their replies are never archived.
 	Unsafe UnsafeMarks
+	// Tickets names the operator ticket threads, which are never archived.
+	Tickets *TicketThreads
 
 	mu    sync.Mutex
 	botID string
@@ -259,6 +262,10 @@ func (a *Archiver) admit(guildID, channelID, parentID string, known bool) bool {
 	if len(g.Channels) > 0 && !contains(g.Channels, channelID) {
 		return false
 	}
+	// invariant: HOME-2862-1
+	if a.Tickets.Has(channelID) {
+		return false
+	}
 	// invariant: HOME-2526-1
 	o := a.Config.Operator
 	if o.enabled() && guildID == o.Guild && !known {
@@ -451,6 +458,9 @@ func (a *Archiver) Run(ctx context.Context) {
 // apply writes one op, and tries again after a failure. A write that still
 // fails is dropped and counted.
 func (a *Archiver) apply(ctx context.Context, op archiveOp) {
+	if op = a.withoutTickets(op); op.rows != nil && len(op.rows) == 0 {
+		return
+	}
 	kind, n := "upsert", len(op.rows)
 	write := func() error { return a.Store.Upsert(ctx, op.rows) }
 	switch {
@@ -480,6 +490,19 @@ func (a *Archiver) apply(ctx context.Context, op archiveOp) {
 		}
 		wait *= 2
 	}
+}
+
+// withoutTickets checks an op again for ticket threads. Event can run before the
+// bridge has read the ticket threads. Run starts after that.
+// invariant: HOME-2862-1
+func (a *Archiver) withoutTickets(op archiveOp) archiveOp {
+	op.rows = slices.DeleteFunc(op.rows, func(r archive.Row) bool { return a.Tickets.Has(r.ChannelID) })
+	if op.del != nil && a.Tickets.Has(op.del.channelID) {
+		del := *op.del
+		del.heldOnly = true // No tombstone names the thread.
+		op.del = &del
+	}
+	return op
 }
 
 func (a *Archiver) warn(msg string, args ...any) {

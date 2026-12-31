@@ -243,6 +243,9 @@ type Bridge struct {
 	HistoryReader   HistoryReader
 	Reminders       ReminderStore
 	FeatureRequests *FeatureRequests
+	// Tickets opens Joe's ticket threads and knows them all, in any allowlisted
+	// server (ticket_threads.go, HOME-2862); nil knows none.
+	Tickets *TicketThreads
 	// Notes keeps the notes of servers and channels (note_tools.go); nil gives a
 	// turn no such tool.
 	Notes NoteStore
@@ -277,11 +280,17 @@ type Bridge struct {
 	turns    map[string][]time.Time
 	notices  chan notice
 	wg       sync.WaitGroup
+	// work is the context that the queue workers run on. It outlives each turn.
+	work context.Context
 	// parents maps a channel in the operator's server to its parent: a
 	// thread's parent channel, or "" for a channel that is not a thread.
 	parents map[string]string
 	// pending holds the messages of a channel whose parent is being read.
 	pending map[string][]Message
+	// unsorted holds the thread messages that came before the ticket threads were
+	// read from the database; releasing says that a goroutine waits to handle them.
+	unsorted  []Message
+	releasing bool
 	// results holds explorer answers for a channel's next turn;
 	// exploreSlots bounds the explorer turns that run at once.
 	results      map[string][]ExploreResult
@@ -482,6 +491,7 @@ func (b *Bridge) start(ctx context.Context) {
 	}
 	b.seen, b.turns, b.queues = map[string]time.Time{}, map[string][]time.Time{}, map[string]chan Message{}
 	b.notices = make(chan notice, maxNotices)
+	b.work = ctx
 	if n := b.Config.Explore.Concurrency; n > 0 {
 		b.exploreSlots = make(chan struct{}, n)
 	}
@@ -795,6 +805,9 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 			l.WarnContext(ctx, "text files not attached", "count", len(missedText))
 		}
 	}
+	// A ticket thread gets the message itself, not the texts of this turn. Its
+	// replied-to message passed the checks above.
+	source := m
 	if r := m.Referenced; r != nil {
 		// A Components V2 message, such as Bosun's own reply, has its
 		// text in its components; Content carries the text from here on.
@@ -869,7 +882,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		agentCtx = withToolTurn(agentCtx, toolTurn{
 			guildID: m.GuildID, channelID: m.ChannelID, messageID: m.ID,
 			authorID: m.Author.ID, authorName: m.Author.Username, operator: operator, scope: scope, urls: turnURLs(m), pdfs: pdfs,
-			textFiles: textFiles, images: images,
+			textFiles: textFiles, images: images, source: source,
 		})
 		// invariant: HOME-2832-1
 		agentCtx = withReplyImages(withTurnImages(agentCtx, images), &pictures)
@@ -1045,7 +1058,11 @@ func (b *Bridge) reply(ctx context.Context, m Message, text string) {
 
 // replyWith answers m with text and any rendered images.
 func (b *Bridge) replyWith(ctx context.Context, m Message, text string, files []File) bool {
-	if err := b.Replies.Send(ctx, m.ChannelID, WithImages(NewReply(text, m.ID), text, files)); err != nil {
+	replyTo := m.ID
+	if b.Tickets.opens(m) {
+		replyTo = "" // Joe's message is in another channel, which a reply cannot reference.
+	}
+	if err := b.Replies.Send(ctx, m.ChannelID, WithImages(NewReply(text, replyTo), text, files)); err != nil {
 		b.Log.WarnContext(ctx, "reply failed", "channel", m.ChannelID, "message", m.ID, "error", err)
 		return false
 	}

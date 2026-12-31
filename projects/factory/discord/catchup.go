@@ -35,7 +35,7 @@ type CatchUpSource interface {
 // to him starts a turn when no later message of Bosun's replies to it, Bosun
 // did not react to it and no thread starts from it. The turn enters as a gateway message does
 // (answer), so the dedupe and the limits apply and a message never gets two
-// turns. The operator's channels are left out. It returns the turns it
+// turns. The operator's channels and ticket threads are left out. It returns the turns it
 // queued.
 func (b *Bridge) CatchUp(ctx context.Context, src CatchUpSource, window time.Duration) int {
 	bot := b.bot()
@@ -83,7 +83,8 @@ func (b *Bridge) catchUpChannels(ctx context.Context, src CatchUpSource, gid str
 		case !historyChannelTypes[c.Type], snowflakeTime(c.LastMessageID).Before(cutoff):
 		case len(g.Channels) > 0 && !contains(g.Channels, c.ID):
 		// invariant: HOME-2526-1
-		case o.covers(gid, c.ID, c.ParentID):
+		// invariant: HOME-2862-1
+		case o.covers(gid, c.ID, c.ParentID), b.Tickets.Hides(c):
 		default:
 			out = append(out, c)
 		}

@@ -101,7 +101,8 @@ func (b *Bridge) followRequest(ctx context.Context, rest RequestDiscord, r archi
 	if dest == "" {
 		dest = r.ChannelID
 	}
-	if b.Config.Operator.covers(r.GuildID, dest, r.ChannelID) {
+	// invariant: HOME-2862-1
+	if b.Config.Operator.covers(r.GuildID, dest, r.ChannelID) || b.Tickets.Has(dest) {
 		return closeRequest()
 	}
 	text := r.IssueKey + " · " + state
