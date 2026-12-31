@@ -189,11 +189,12 @@ sequenceDiagram
 
 ## 6. Durable experiment ledger and stop conditions
 
-Conversation transcripts never carry experiment history across iterations.
-`ExperimentWorkflow` stores a compact, append-only `experiment_log.jsonl` in `factory-artifacts` under `experiments/{exp_id}/log.jsonl`.
-Only the workers can use this route, and no actor can. `factory-artifacts` accepts a new log only when it starts with the stored one. The contract, the baseline and the bundles of each best commit are next to the log and never change.
+`ExperimentWorkflow` owns the append-only `experiment_log.jsonl` in `factory-artifacts` at `experiments/{exp_id}/log.jsonl`.
+Only workers can access the ledger (`OPT-4`).
+`factory-artifacts` accepts a new log only when it starts with the stored one.
+The contract, the baseline and the bundles of each best commit stay immutable beside the log.
 
-Each trial appends one JSON line:
+Each decision adds one JSON line.
 
 ```json
 {
@@ -212,7 +213,45 @@ Each trial appends one JSON line:
 }
 ```
 
-- Every new explorer turn receives the contract, the current `best_sha`, and the full `experiment_log.jsonl` summary (bounded to 32 KiB) so explorers build on winners and skip failed ideas.
+### What an explorer can read
+
+```mermaid
+flowchart LR
+  Git["Verified Git bundle"] -->|diff| Trial["RunTrial"]
+  Evaluator["Evaluator actor"] -->|reports and turn output| Trial
+  Trial -->|writes diff and sanitized trace, then appends decision| Ledger["Worker-only ledger"]
+  Ledger -->|reads logged trials| Stage["StageExplorerInputs"]
+  Stage -->|copies history.json before prompt.md| Agent["turn-agent"]
+  Agent -->|mounts read-only| Explorer["Explorer CLI"]
+```
+
+`RunTrial` writes `patch.diff` and `trace.json` under `experiments/{exp_id}/trials/trial-N/` before it appends trial N to the log.
+An evaluator fault produces no decision or history entry.
+The workflow receives only the compact decision. The files stay out of Temporal history.
+
+Each explorer request pins the log length for retries.
+The prompt includes the contract, `best_sha` and up to 32 KiB of log summaries.
+`StageExplorerInputs` selects complete entries from the last 32 logged trials, newest first, until the next entry would exceed 1 MiB of JSON.
+It skips older entries that predate the history files.
+`HydrateWorkspace` creates the following files outside the checkout.
+
+| File under `/work/history/trial-N/` | Contents |
+| --- | --- |
+| `patch.diff` | The verified change against the evaluated base, including any rebase. The worker marks a cut at 128 KiB or a missing verified diff. |
+| `outcome.json` | The controller's log entry for trial N. |
+| `trace.json` | Check results, timing, benchmark arms, declared metrics and any failed guard. A rejected patch has an empty trace. The limit is 128 KiB. |
+
+An offline check failure can include the last 8 KiB from the first 1 MiB of gate output, with terminal controls removed.
+For `broker_replay`, the worker copies only contract names, fixed status and arm values, and numeric or boolean results (`OPT-2`).
+It excludes transcripts, raw errors, per-case labels from `/var/lib/review-replay-oracle` and ground-truth rubric answers.
+Explorers treat every file as untrusted data.
+
+The CLI gets a read-only bind mount in a private mount namespace.
+The resident drops the files before it parks. A message-only wake restores the last request's snapshot.
+A new request replaces it.
+
+### Stop conditions
+
 - `ExperimentWorkflow` ends cleanly under four deterministic stop conditions:
   1. **Target met:** `best_metric` reaches an explicit `target_value` in the contract.
   2. **Plateau:** `plateau_limit` consecutive trials produce no kept improvement.
@@ -392,6 +431,6 @@ Recorded on [HOME-2831](https://factory-plan.jomcgi.dev/factory/issue/HOME-2831#
 
 Recorded on 2026-12-30 for v1.2 follow-on slices:
 
-6. **Read-only trial history filesystem ([HOME-2847](https://factory-plan.jomcgi.dev/factory/issue/HOME-2847#comment-42320)):** Stage prior trial diffs, `outcome.json`, and sanitized failure traces under read-only `/work/history/trial-N/` in explorer turns (Meta-Harness pattern). Keep `broker_replay` oracle labels and rubric answers excluded to preserve `OPT-2`.
+6. [Joe chose read-only trial history](https://factory-plan.jomcgi.dev/factory/issue/HOME-2847#comment-42320) for explorers. [Section 6](#what-an-explorer-can-read) defines the files and the replay boundary.
 7. **Bounded controller-owned Pareto archive ([HOME-2848](https://factory-plan.jomcgi.dev/factory/issue/HOME-2848#comment-42322)):** Replace single-SHA greedy ratcheting with a bounded Pareto frontier (`K=4`) over primary and guard metrics inside `ExperimentWorkflow` (`OPT-4`). Let `ExperimentOrchestrator` assign frontier parent SHAs to explorers while landing only the best guard-compliant commit (`OPT-6`).
 8. **Modular skills and hidden holdout split in `broker_replay` ([HOME-2849](https://factory-plan.jomcgi.dev/factory/issue/HOME-2849#comment-42324)):** Allow `broker_replay` contracts to evolve on-demand modular skills and deterministic pre-check scripts alongside Go prompt files (Harness2 pattern). Gate promotion on a hidden holdout split loaded from a private out-of-repo source (outside this public repository, such as a private Garage object or private Git input) into `/var/lib/review-replay-oracle` (`HOME-2829-2`).

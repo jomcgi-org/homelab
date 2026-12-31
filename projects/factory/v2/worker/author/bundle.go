@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,6 +33,8 @@ type BundleVerifyRequest struct {
 	KeepBareRepo           bool
 	// WithDiffs adds the diff and the line counts to each changed file.
 	WithDiffs bool
+	// Diff receives the unified diff of the verified commits before cleanup.
+	Diff io.Writer
 }
 
 // VerifiedBundle holds the cryptographically verified Git identities extracted
@@ -256,6 +259,11 @@ func VerifyBundle(ctx context.Context, req BundleVerifyRequest) (*VerifiedBundle
 	}
 	if req.WithDiffs {
 		if err := addDiffs(ctx, bareDir, baseSHA, actualHead, changedFiles); err != nil {
+			return nil, fmt.Errorf("bundle verify: diff: %w", err)
+		}
+	}
+	if req.Diff != nil {
+		if err := runGitTo(ctx, bareDir, req.Diff, "diff", "-M", "--no-color", "--no-ext-diff", "--no-textconv", baseSHA, actualHead); err != nil {
 			return nil, fmt.Errorf("bundle verify: diff: %w", err)
 		}
 	}
@@ -534,6 +542,14 @@ func BuildBaseBundle(ctx context.Context, baseRepoDir, repository, baseRef, base
 }
 
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
+	var stdout bytes.Buffer
+	if err := runGitTo(ctx, dir, &stdout, args...); err != nil {
+		return "", err
+	}
+	return stdout.String(), nil
+}
+
+func runGitTo(ctx context.Context, dir string, stdout io.Writer, args ...string) error {
 	fullArgs := append([]string{"--no-replace-objects", "-c", "core.hooksPath=/dev/null"}, args...)
 	cmd := exec.CommandContext(ctx, "git", fullArgs...)
 	cmd.Dir = dir
@@ -545,13 +561,13 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_NO_REPLACE_OBJECTS=1",
 	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
+	var stderr bytes.Buffer
+	cmd.Stdout = stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
 	}
-	return stdout.String(), nil
+	return nil
 }
 
 // baseBundleHead reads the base commit of a bundle that BuildBaseBundle made.

@@ -3,13 +3,17 @@
 package experiment_test
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
 	"go.temporal.io/sdk/temporal"
 
+	"github.com/jomcgi/homelab/projects/factory/v2/evaluation"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/experiment"
@@ -337,5 +341,149 @@ func TestNoPullRequestWithoutAKeptChange(t *testing.T) {
 	_, err := l.acts.PublishExperiment(t.Context(), experiment.PublishExperimentInput{Ref: l.ref, BestSHA: l.best, BaselineMetrics: l.start, BestMetrics: l.value})
 	if err == nil || l.github.PRs != 0 {
 		t.Fatalf("error = %v, pull requests = %d", err, l.github.PRs)
+	}
+}
+
+func (l *loop) stagedHistory(turnID string, request int) []evaluation.HistoryTrial {
+	l.t.Helper()
+	dir := turnID + "/" + activities.RequestDir(request)
+	raw := l.Artifacts.Inputs[dir+evaluation.HistoryInput]
+	var history []evaluation.HistoryTrial
+	if err := evaluation.DecodeStrict(raw, &history); err != nil || len(raw) > evaluation.MaxHistoryBytes || history == nil {
+		l.t.Fatalf("history: %d bytes, %v", len(raw), err)
+	}
+	return history
+}
+
+func TestHistoryUsesLoggedTrialsAndEvaluatedDiffs(t *testing.T) {
+	l := newLoop(t)
+	first := l.explore("a", 1, experimenttest.Speed("80", "a faster loop"))
+	peer := l.explore("b", 1, experimenttest.Turn{Files: map[string]string{"projects/a/src/notes": "second\n"}, Hypothesis: "notes"})
+	l.trial(first)
+	l.trial(peer)
+	l.trial(l.explore("a", 2, experimenttest.Turn{Files: map[string]string{experimenttest.FixtureFile: "immutable\n"}}))
+	l.explore("a", 3, experimenttest.Turn{})
+	if len(l.stagedHistory("a", 1)) != 0 || len(l.stagedHistory("a", 2)) != 2 {
+		t.Fatal("a request received a later trial")
+	}
+	history := l.stagedHistory("a", 3)
+	if len(history) != 3 {
+		t.Fatalf("got %d trials", len(history))
+	}
+	log := l.Log(l.ref.ExpID)
+	for i, trial := range history {
+		n := 3 - i
+		dir := fmt.Sprintf("%s/trials/trial-%d/", l.ref.ExpID, n)
+		line, err := log[n-1].Line()
+		if err != nil || trial.Trial != n || !bytes.Equal(bytes.TrimSpace(line), trial.Outcome) ||
+			string(l.Objects[dir+"patch.diff"]) != trial.Diff || !bytes.Equal(l.Objects[dir+"trace.json"], trial.Trace) {
+			t.Fatalf("trial %d = %+v, %v", n, trial, err)
+		}
+	}
+	if !strings.Contains(history[2].Diff, "-100\n+80") || !bytes.Contains(history[2].Trace, []byte(`"stage":"confirm"`)) ||
+		!strings.Contains(history[1].Diff, "+second") || strings.Contains(history[1].Diff, "speed") ||
+		!strings.Contains(history[0].Diff, "+immutable") || string(history[0].Trace) != "{}" {
+		t.Fatalf("wrong files in %s", l.Artifacts.Inputs["a/requests/0003/history.json"])
+	}
+	if err := l.acts.StageCoordinatorInputs(t.Context(), experiment.StageCoordinatorInputsInput{
+		Ref: l.ref, TurnID: "coordinator", BestSHA: l.best, BestMetrics: l.value,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := l.Artifacts.Inputs["coordinator/"+evaluation.HistoryInput]; ok {
+		t.Fatal("the coordinator got trial history")
+	}
+}
+
+func TestHistoryBoundsWholeTrialsNewestFirst(t *testing.T) {
+	l := newLoop(t)
+	l.trial(l.explore("t", 1, experimenttest.Turn{Files: map[string]string{"projects/a/src/large": strings.Repeat("x", evaluation.MaxDiffBytes+1)}}))
+	diff := l.Objects[l.ref.ExpID+"/trials/trial-1/patch.diff"]
+	if len(diff) > evaluation.MaxDiffBytes || !bytes.HasSuffix(diff, []byte("[diff truncated]\n")) {
+		t.Fatalf("large diff: %d bytes", len(diff))
+	}
+	entry := l.Log(l.ref.ExpID)[0]
+	const count = 40
+	for i, data := range [][]byte{diff, []byte("small")} {
+		var log []byte
+		for n := 1; n <= count; n++ {
+			entry.Trial = n
+			line, err := entry.Line()
+			if err != nil {
+				t.Fatal(err)
+			}
+			log = append(log, line...)
+			dir := fmt.Sprintf("%s/trials/trial-%d/", l.ref.ExpID, n)
+			l.Objects[dir+"patch.diff"], l.Objects[dir+"trace.json"] = data, []byte("{}")
+		}
+		l.Objects[l.ref.ExpID+"/log.jsonl"] = log
+		l.explore("t", i+2, experimenttest.Turn{})
+		history := l.stagedHistory("t", i+2)
+		want := evaluation.MaxHistoryTrials
+		if i == 0 {
+			want = evaluation.MaxHistoryBytes/evaluation.MaxDiffBytes - 1
+		}
+		if len(history) != want {
+			t.Fatalf("got %d trials, want %d", len(history), want)
+		}
+		for j, trial := range history {
+			if trial.Trial != count-j || trial.Diff != string(data) {
+				t.Fatalf("trial %d is missing or cut", count-j)
+			}
+		}
+	}
+}
+
+type failedTraceWrite struct{ experiment.Ledger }
+
+func (f failedTraceWrite) PutExperimentObject(ctx context.Context, expID, name string, data []byte) error {
+	if strings.HasSuffix(name, "/trace.json") {
+		return errors.New("no trace store")
+	}
+	return f.Ledger.PutExperimentObject(ctx, expID, name, data)
+}
+
+func TestTrialHistoryCommitsWithTheLog(t *testing.T) {
+	l := newLoop(t)
+	in := l.input(l.explore("t", 1, experimenttest.Speed("80", "faster")))
+	l.acts.Ledger = failedTraceWrite{l.Lab}
+	if _, err := l.acts.RunTrial(t.Context(), in); err == nil {
+		t.Fatal("missing trace accepted")
+	}
+	l.explore("peer", 1, experimenttest.Turn{})
+	if len(l.stagedHistory("peer", 1)) != 0 || len(l.Log(l.ref.ExpID)) != 0 {
+		t.Fatal("published a partial trial")
+	}
+	l.acts.Ledger = l.Lab
+	if _, err := l.acts.RunTrial(t.Context(), in); err != nil {
+		t.Fatal(err)
+	}
+	l.explore("peer", 2, experimenttest.Turn{})
+	if len(l.stagedHistory("peer", 2)) != 1 {
+		t.Fatal("retry did not publish trial")
+	}
+}
+
+// A peer can append to the log between the history upload and a retry of
+// prompt.md. Both inputs of the first attempt must remain reproducible.
+func TestExplorerHistoryRetryKeepsItsLogSnapshot(t *testing.T) {
+	l := newLoop(t)
+	in := experiment.StageExplorerInputsInput{Ref: l.ref, TurnID: "peer", Request: 2, Explorer: "e2", BestSHA: l.best, BestMetrics: l.value}
+	stage := func() []byte {
+		t.Helper()
+		if err := l.acts.StageExplorerInputs(t.Context(), in); err != nil {
+			t.Fatal(err)
+		}
+		dir := in.TurnID + "/" + activities.RequestDir(in.Request)
+		return bytes.Join([][]byte{l.Artifacts.Inputs[dir+"prompt.md"], l.Artifacts.Inputs[dir+evaluation.HistoryInput]}, nil)
+	}
+	before := stage()
+	l.trial(l.explore("t", 1, experimenttest.Speed("80", "different loop")))
+	if !bytes.Equal(before, stage()) {
+		t.Fatal("the retry changed the staged request")
+	}
+	in.Request++
+	if !bytes.Contains(stage(), []byte("different loop")) {
+		t.Fatal("the next request did not see the new trial")
 	}
 }

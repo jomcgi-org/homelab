@@ -860,6 +860,27 @@ func TestExperimentReplaysWithALiveModel(t *testing.T) {
 			t.Fatalf("result = %+v, %d trials started, %d reads, the explorer knows: %t", res, x.started["RunTrial"], reads, told)
 		}
 	})
+	t.Run("a private evaluator error stays out of the next request", func(t *testing.T) {
+		x := newExpWorld(t, experimenttest.ReplayContract()...)
+		const secret = "/var/lib/review-replay-oracle/private-answer"
+		x.lab.Fault = func(turnID string) error {
+			if !strings.Contains(turnID, "baseline") {
+				return temporal.NewNonRetryableApplicationError(secret, experiment.EvaluatorTurnFailed, nil)
+			}
+			return nil
+		}
+		res := x.finish(t, replay, workflows.ExperimentEvaluatorFailed)
+		told := false
+		for name, data := range x.lab.Artifacts.Inputs {
+			if strings.Contains(string(data), secret) {
+				t.Errorf("%s contains the replay error", name)
+			}
+			told = told || strings.Contains(string(data), "the factory has no result for it.")
+		}
+		if !told || len(x.lab.Log(res.ExpID)) != 0 {
+			t.Fatal("the explorer needs a failure note and no trial decision")
+		}
+	})
 	t.Run("a stop during the read of the account", func(t *testing.T) {
 		x := newExpWorld(t, experimenttest.ReplayContract()...)
 		reading, delayed := false, false
