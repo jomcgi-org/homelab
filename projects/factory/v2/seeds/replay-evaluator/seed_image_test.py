@@ -95,13 +95,17 @@ def test_commands_of_the_contract_are_in_the_image(members) -> None:
 
 
 def test_oracle_belongs_to_root_and_is_read_only(members) -> None:
+    for name in (".", "var", "var/lib", ORACLE):
+        directory = members[name]
+        assert directory.isdir() and directory.mode == 0o755
+        assert directory.uid == directory.gid == 0
     bundles = [name for name in members if name.endswith("replay-cases.bundle")]
     assert bundles == [f"{ORACLE}/replay-cases.bundle"]
     assert members[bundles[0]].isreg()
     files = {
         name.removeprefix(ORACLE + "/"): m.mode & 0o7777
         for name, m in members.items()
-        if name.startswith(ORACLE + "/")
+        if name.startswith(ORACLE + "/") and name != f"{ORACLE}/holdout"
     }
     assert files == {
         "cases.json": 0o444,
@@ -111,8 +115,19 @@ def test_oracle_belongs_to_root_and_is_read_only(members) -> None:
         "score.py": 0o444,
     }
     for name, member in members.items():
-        if name == "var" or name.startswith("var/"):
+        if name != f"{ORACLE}/holdout" and (name == "var" or name.startswith("var/")):
             assert member.uid == member.gid == 0 and not member.mode & 0o022, name
+
+
+def test_private_input_directory_is_empty_and_owned_by_the_actor(members) -> None:
+    path = f"{ORACLE}/holdout"
+    directory = members[path]
+    assert directory.isdir() and directory.mode == 0o700
+    assert directory.uid == directory.gid == members["work"].uid == 65532
+    assert not any(
+        name.startswith(path + "/") or Path(name).name == "holdout.tar"
+        for name in members
+    )
 
 
 def test_only_the_oracle_has_the_answers(added) -> None:
@@ -142,6 +157,7 @@ def test_live_fixtures_agree_with_the_oracle(added) -> None:
     with tarfile.open(added[3]) as layer:
         member = next(m for m in layer if _name(m) == f"{ORACLE}/cases.json")
         cases = json.loads(layer.extractfile(member).read())
+    assert all(c["split"] != "holdout" for c in cases)
     scored = {c["head"]: c["base"] for c in cases if c["split"] == "scored"}
     assert {c["head"]: c["base"] for c in manifest["cases"]} == scored
 

@@ -34,6 +34,7 @@ type evaluator struct {
 	plan      evaluation.Plan
 	workspace string
 	dir       string // holds the tree and the report
+	holdout   string // verified package, outside the workspace and exported tree
 	procRoot  string // not empty only when turn-agent is PID 1 of the actor
 	isolate   bool   // only a unit test of the gates turns it off
 	log       io.Writer
@@ -53,6 +54,13 @@ func runEvaluation(ctx context.Context, rawPlan, workspace, workDir, procRoot st
 	}
 	if err := os.MkdirAll(e.dir, 0o755); err != nil {
 		return err
+	}
+	if plan.HoldoutSHA256 != "" {
+		e.holdout, err = unpackHoldout(plan)
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(e.holdout)
 	}
 	head, err := runGit(ctx, workspace, "rev-parse", "HEAD")
 	if err != nil {
@@ -93,8 +101,14 @@ func (e *evaluator) gate1(ctx context.Context) (evaluation.Gate1Report, error) {
 		if err != nil {
 			return report, err
 		}
-		fmt.Fprintf(e.log, "gate 1: %s\n", check.Name)
-		run, err := e.command(ctx, tree, check.Cmd, time.Until(end), nil)
+		var run commandRun
+		if evaluation.InvokesStageHoldout(check.Cmd) {
+			fmt.Fprintln(e.log, "gate 1: private replay")
+			run, err = e.privateReplay(ctx, tree, check.Cmd, time.Until(end))
+		} else {
+			fmt.Fprintf(e.log, "gate 1: %s\n", check.Name)
+			run, err = e.command(ctx, tree, check.Cmd, time.Until(end), nil)
+		}
 		if err != nil {
 			return report, fmt.Errorf("check %s: %w", check.Name, err)
 		}
@@ -194,20 +208,27 @@ type commandRun struct {
 	took     time.Duration
 }
 
-// command runs one command of the plan. In a broker_replay plan, a stage-live
-// command only writes prompts, and the replay runner of the image gives the result.
+// command runs one visible command of the plan.
 func (e *evaluator) command(ctx context.Context, tree, command string, limit time.Duration, capture io.Writer) (commandRun, error) {
 	if !e.plan.BrokerReplay || !evaluation.InvokesStageLive(command) {
 		return e.run(ctx, tree, command, limit, capture)
 	}
+	return e.stageReplay(ctx, tree, command, limit, capture, false)
+}
+
+// Both stages only write prompts. The runner of the image gives the result.
+func (e *evaluator) stageReplay(ctx context.Context, tree, command string, limit time.Duration, capture io.Writer, private bool) (commandRun, error) {
 	staged, err := e.run(ctx, tree, command, limit, nil) // the candidate prints no metric
 	if err != nil || staged.exitCode != 0 || staged.timedOut {
+		if private {
+			return commandRun{}, errHoldout
+		}
 		return staged, err
 	}
 	if err := stopStrays(e.procRoot); err != nil {
 		return commandRun{}, err
 	}
-	run, err := e.replay(ctx, tree, limit-staged.took, capture)
+	run, err := e.replay(ctx, tree, limit-staged.took, capture, private)
 	run.took += staged.took
 	return run, err
 }

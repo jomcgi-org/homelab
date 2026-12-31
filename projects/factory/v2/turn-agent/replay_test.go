@@ -159,7 +159,7 @@ func TestReplayRunnerBelongsToTheImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := &evaluator{dir: r.work, isolate: true, log: t.Output(), plan: evaluation.Plan{Stage: evaluation.StageGate1, ReplayModel: replayModel}}
-	if run, err := e.replay(t.Context(), tree, time.Minute, nil); err == nil {
+	if run, err := e.replay(t.Context(), tree, time.Minute, nil, false); err == nil {
 		t.Fatalf("run = %+v", run)
 	}
 	if err := imageOwned("/etc/passwd"); err != nil {
@@ -196,8 +196,14 @@ func TestReplaySandboxShowsOnlyTheWorkspace(t *testing.T) {
 	for _, d := range []string{
 		filepath.Join(workspace, "bin"), root,
 		filepath.Join(dir, "replay.git"), filepath.Join(dir, "later", "workspace"),
+		filepath.Join(dir, "tree", ".replay-holdout"),
 	} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"later/workspace/other-pr", "tree/.replay-holdout/1.json"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("private fixture"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -212,6 +218,7 @@ fail() { echo "failed: $1"; exit 9; }
 test "$(cat)" = "the prompt" || fail prompt
 test "$PWD" = /workspace -a -e /workspace/bin/claude || fail workspace
 for d in /var /work /home /run /src /.old /opt/factory-eval/live-fixtures \
+         /workspace/.replay-holdout /workspace/../tree /workspace/other-pr \
          /workspace/.git /workspace/../replay.git /workspace/../later ` + dir + `; do
     test ! -e "$d" || fail "$d"
 done

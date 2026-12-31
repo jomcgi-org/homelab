@@ -15,6 +15,7 @@ import subprocess
 from pathlib import Path
 
 HERE = Path(__file__).parent
+ROOT = HERE.resolve().parents[3]
 SCHEMA = "reviewer_replay_fixture_v1"
 REPOSITORY = "jomcgi-org/homelab"
 RULE_ROOTS = ("AGENTS.md", "REVIEW.md")
@@ -34,7 +35,7 @@ NOTES = [
 
 def git(*args):
     return subprocess.run(
-        ["git", *args], cwd=HERE.parents[3], check=True, stdout=subprocess.PIPE
+        ["git", *args], cwd=ROOT, check=True, stdout=subprocess.PIPE
     ).stdout.decode("utf-8", "replace")
 
 
@@ -114,13 +115,11 @@ def changed(base, head):
     return sorted(files, key=lambda f: f["path"])
 
 
-def main():
-    out = HERE / "fixtures"
-    shutil.rmtree(out, ignore_errors=True)
+def build(cases, out, *, split="scored"):
     out.mkdir()
     entries, seen = [], set()
-    for case in json.loads((HERE / "cases.json").read_text()):
-        if case["split"] != "scored" or case["head"] in seen:
+    for case in cases:
+        if case["split"] != split or case["head"] in seen:
             continue
         seen.add(case["head"])
         pr, base, head = case["pr"], case["base"], case["head"]
@@ -164,4 +163,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    out = HERE / "fixtures"
+    shutil.rmtree(out, ignore_errors=True)
+    build(json.loads((HERE / "cases.json").read_text()), out)

@@ -46,7 +46,11 @@ const (
 	// StageLive is the last word of an evaluator command that stages the prompts
 	// of a candidate for the reviewer replay. After it, turn-agent runs its own
 	// replay runner, which calls the model.
-	StageLive = "stage-live"
+	StageLive    = "stage-live"
+	StageHoldout = "stage-holdout"
+
+	HoldoutInput    = "holdout.tar"
+	MaxHoldoutBytes = 64 << 20
 
 	maxPlanBytes = 16 << 10
 )
@@ -88,12 +92,21 @@ type Plan struct {
 	// have no network.
 	BrokerReplay bool   `json:"broker_replay,omitempty"`
 	ReplayModel  string `json:"replay_model,omitempty"`
+
+	// Gate 1 pins the private input and bounds the number of reviews.
+	HoldoutSHA256 string `json:"holdout_sha256,omitempty"`
+	HoldoutMaxPRs int    `json:"holdout_max_prs,omitempty"`
 }
 
 // InvokesStageLive reports a command that stages prompts for the replay runner.
-func InvokesStageLive(cmd string) bool {
+func InvokesStageLive(cmd string) bool { return invokes(cmd, StageLive) }
+
+// InvokesStageHoldout reports a command that stages the private split.
+func InvokesStageHoldout(cmd string) bool { return invokes(cmd, StageHoldout) }
+
+func invokes(cmd, stage string) bool {
 	fields := strings.Fields(cmd)
-	return len(fields) > 1 && fields[len(fields)-1] == StageLive
+	return len(fields) > 1 && fields[len(fields)-1] == stage
 }
 
 // Timeout is TimeoutS as a duration.
@@ -109,6 +122,7 @@ func (p Plan) SHA(arm Arm) string {
 
 var (
 	fullSHA    = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	sha256Hex  = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	metricName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 	modelName  = regexp.MustCompile(`^claude-[a-z0-9][a-z0-9.-]{0,63}$`)
 	metricLine = regexp.MustCompile(`(?:^|\s)METRIC ([a-z][a-z0-9_]{0,63})=(\S+)\s*$`)
@@ -137,6 +151,18 @@ func (p Plan) Validate() error {
 		return fmt.Errorf("evaluation plan: broker_replay needs a Claude model, not %q", p.ReplayModel)
 	case !p.BrokerReplay && p.ReplayModel != "":
 		return errors.New("evaluation plan: replay_model needs broker_replay")
+	}
+	holdout := p.HoldoutSHA256 != "" || p.HoldoutMaxPRs != 0
+	if holdout && (p.Stage != StageGate1 || !p.BrokerReplay || !sha256Hex.MatchString(p.HoldoutSHA256) || p.HoldoutMaxPRs <= 0) {
+		return errors.New("evaluation plan: a holdout needs Gate 1 with broker_replay, a SHA-256 digest and a positive PR limit")
+	}
+	if InvokesStageHoldout(p.Cmd) {
+		return errors.New("evaluation plan: stage-holdout is a Gate 1 check only")
+	}
+	for _, c := range p.Checks {
+		if InvokesStageHoldout(c.Cmd) && !holdout {
+			return errors.New("evaluation plan: stage-holdout needs holdout_sha256 and holdout_max_prs")
+		}
 	}
 	switch p.Stage {
 	case StageGate1:

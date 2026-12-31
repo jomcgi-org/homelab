@@ -11,10 +11,10 @@ from pathlib import Path
 REPOSITORY = "https://github.com/jomcgi-org/homelab.git"
 
 
-def build(cases, output, remote=REPOSITORY):
-    heads = sorted({c["head"] for c in cases if c["split"] == "scored"})
+def build(cases, output, remote=REPOSITORY, *, split="scored"):
+    heads = sorted({c["head"] for c in cases if c["split"] == split})
     if not heads or any(not re.fullmatch("[0-9a-f]{40}", h) for h in heads):
-        raise ValueError("expected full commit IDs for the scored replay heads")
+        raise ValueError("expected full commit IDs for the replay heads")
     refs = {h: f"refs/heads/replay-{h}" for h in heads}
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(
