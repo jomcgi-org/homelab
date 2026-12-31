@@ -145,7 +145,8 @@ pub fn styles_first(source: &str) -> String {
 
 // themed puts the house style before the source. Its rules have the lowest
 // specificity, so each rule of the source wins. The border reset is that of
-// Tailwind, whose border utilities set only a width.
+// Tailwind, whose border utilities set only a width. Fit each box to the
+// space inside its parent, which can be narrower than the page after padding.
 pub fn themed(source: &str) -> String {
     let sans = theme::text_font().replacen("cursive", "\"Source Sans 3\"", 1);
     let colours: String = [
@@ -178,6 +179,8 @@ pub fn themed(source: &str) -> String {
          :where(:root){{{colours}--font-sans:{sans};--font-serif:\"Source Serif 4\",{sans};\
          --font-mono:\"DejaVu Sans Mono\",{sans}}}\
          *,::before,::after{{box-sizing:border-box;border:0 solid}}\
+         :where(html,body){{margin:0;padding:0;overflow-wrap:anywhere}}\
+         :where(body,body *){{max-width:100%;min-width:0}}\
          :where(html){{background:var(--color-surface);color:var(--color-ink);font-family:var(--font-sans)}}\
          :where(hr){{border-top:1px solid var(--color-hairline)}}\
          :where(code,kbd,pre,samp){{font-family:var(--font-mono)}}\

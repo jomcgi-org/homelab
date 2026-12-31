@@ -336,7 +336,8 @@ func TestAReplacementOfTheOtherTypeChangesTheExtension(t *testing.T) {
 		t.Errorf("to a GIF: %s", got)
 	}
 	texts, images := sent[2].previews(t)
-	if last := texts[len(texts)-1]; !strings.HasPrefix(last, "Preview of html-1.gif, ") || !strings.Contains(last, "A GIF shows its start, then its middle") || len(images) != 1 {
+	if last := texts[len(texts)-1]; !strings.HasPrefix(last, "Preview of html-1.gif, ") || !strings.Contains(last, "A GIF shows its start, then its middle") ||
+		!strings.Contains(last, "Check all four edges for stray white borders or cut-off content") || len(images) != 1 {
 		t.Errorf("the preview: %q, %d images", texts, len(images))
 	}
 	if first, _ := sent[1].previews(t); strings.Contains(first[0], "A GIF") {
@@ -441,6 +442,7 @@ func TestTheToolSaysWhichKindFitsText(t *testing.T) {
 			"table {columns,rows:[[text]],bars?:[column],focal_row?:first cell}", "totals and chart into one figure", "Use the apps pack", "source: where the data is from",
 			"vega-lite (only a plot that no form shows", "mermaid (only a sequence, gantt or class diagram on request",
 			"html (any other picture with text: a meme, a caption", "CSS wraps its text", "an inline <svg> in the page",
+			"Fill the 380 px body. Pad inside.", `width="100%" and viewBox`,
 			"svg (only a drawing with little or no text", "wide margins", "feTurbulence", "replace set to its filename",
 			"gif (only when someone asks for motion", "@keyframes that loop", "at most 1024 px high", "transform-origin in viewBox px",
 		},

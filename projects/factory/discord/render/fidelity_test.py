@@ -454,11 +454,48 @@ class PhoneLayout(unittest.TestCase):
             self.assertGreaterEqual(gap, LABEL_GAP, f"{one.text} and {next_one.text}")
 
 
+# A 380 px box must fit inside the padding. Its right border would otherwise
+# fall outside the page. Only the colour inside the border changes.
+EDGE_PAGE = """<style>
+@keyframes pulse{50%{background-color:#4488cc}}
+main{background:#123456;padding:6px}
+div{width:380px;height:24px;border:4px solid #ffc000;animation:pulse 1s infinite}
+</style><main><div></div></main>"""
+
+
+def check_edges(test, image, scale):
+    test.assertEqual(image.size, (LAYOUT * scale, 36 * scale))
+    # Check every pixel of the outer background and all four borders.
+    expected = Image.new("RGB", image.size, "#123456")
+    for inset, colour in (
+        (6, "#ffc000"),
+        (10, image.getpixel((12 * scale, 12 * scale))),
+    ):
+        gap = inset * scale
+        expected.paste(colour, (gap, gap, image.width - gap, image.height - gap))
+    test.assertIsNone(ImageChops.difference(image, expected).getbbox())
+
+
 class Html(unittest.TestCase):
     def draw(self, source):
         status, result = fidelity.draw("/html", source.encode())
         self.assertEqual(status, 200, result[:80])
         return result
+
+    def test_a_page_fills_the_canvas_and_keeps_its_border(self):
+        with Image.open(BytesIO(self.draw(EDGE_PAGE))) as image:
+            check_edges(self, image.convert("RGB"), 3)
+
+    def test_a_long_word_wraps_before_the_right_edge(self):
+        word = "W" * 70 + '<span style="color:red">END</span>'
+        with Image.open(
+            BytesIO(self.draw(f'<main style="padding:8px">{word}</main>'))
+        ) as image:
+            pixels = image.convert("RGB")
+            self.assertIn((255, 0, 0), pixels.get_flattened_data())
+            self.assertLessEqual(
+                ImageChops.invert(pixels).getbbox()[2], image.width - 8 * 3
+            )
 
     def test_a_page_takes_the_house_style_and_its_own(self):
         text = "<p>Heron 1l0O</p>"
@@ -606,6 +643,11 @@ class Gif(unittest.TestCase):
         self.assertGreaterEqual(len(frames), 2)
         self.assertLessEqual(max(frames[0].size), 1024)
         return frames, delays
+
+    def test_every_frame_fills_the_canvas_and_keeps_its_border(self):
+        frames, _ = self.draw(EDGE_PAGE)
+        for frame in frames:
+            check_edges(self, frame, 2)
 
     def test_a_scene_moves_and_loops(self):
         frames, delays = self.draw(PELICAN)

@@ -341,20 +341,22 @@ func addRenderImageTool(t *turnTools, r Renderer, pictures *replyImages) {
 	var used atomic.Int64
 	log := t.log.With("tool", "render_image")
 	t.addWithin(renderTimeout, "render_image",
-		fmt.Sprintf("Draw a picture and attach it to your answer. "+
+		fmt.Sprintf("Draw and attach a picture. "+
 			"Kinds: figure (first choice for data, charts and flows. For 5 numbers or fewer with no trend or ranking, use prose. "+
 			"Put totals and chart into one figure; a second only for a story of two parts. Use the apps pack for filters or live data. %s); "+
 			"vega-lite (only a plot that no form shows, such as a scatter plot; inline data); "+
 			"mermaid (only a sequence, gantt or class diagram on request); "+
 			"html (any other picture with text: a meme, a caption. "+
-			"The page is 380 px wide; CSS wraps its text. Draw with an inline <svg> in the page. Tailwind in tw=\"text-ink2\", not class; no script, image or outside URL. "+
+			"Fill the 380 px body. Pad inside. CSS wraps its text. "+
+			"Fit an inline <svg> in the page with width=\"100%%\" and viewBox. "+
+			"Tailwind in tw=\"text-ink2\", not class; no script, image or outside URL. "+
 			"Fonts: var(--font-sans), --font-serif, --font-mono. Colours: var(--color-ink), ink2, surface, band, hairline, focal, comparison); "+
 			"table (plain words: JSON {columns,rows}); "+
 			"svg (only a drawing with little or no text: xmlns, viewBox and a background rect. "+
 			"Its text never wraps, so keep wide margins. No feTurbulence); "+
 			"gif (only when someone asks for motion: html at most 1024 px high, with CSS @keyframes that loop in 1 to 3 seconds, infinite; transform-origin in viewBox px). "+
-			"To repair a flaw in its preview, send the whole new source with replace set to its filename. "+
-			"At most %d pictures and %d calls for each answer.", figureGuide, maxImages, maxRenderCalls),
+			"To fix a preview, send the new source with replace set to its filename. "+
+			"Max %d pictures, %d calls per answer.", figureGuide, maxImages, maxRenderCalls),
 		json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{`+
 			`"kind":{"type":"string","enum":["figure","html","mermaid","vega-lite","table","svg","gif"]},`+
 			`"source":{"type":"string","minLength":1,"maxLength":%d,"description":"Without a code fence."},`+
