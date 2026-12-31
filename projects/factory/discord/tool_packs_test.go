@@ -20,11 +20,12 @@ func newAllTools(t *testing.T) *appFixture {
 	c.ExternalInspect = &fakeInspector{result: ExternalInspectResult{Risk: RiskLow, Summary: "Herons nest."}}
 	f.b.WebSearch, f.b.Researcher, f.b.Images = &fakeWeb{}, &fakeResearcher{}, &ImageFetcher{}
 	f.b.Render, f.b.Stats, f.b.Notes = &checkRenderer{png: pngOf(t, 40, 30)}, &fakeStats{}, &fakeNotes{}
+	f.b.ImageReader = &fakeImageReader{}
 	f.b.FeatureRequests = &FeatureRequests{Store: &requestFake{}}
 	return f
 }
 
-const allPacks = "stats reminders notes requests research code peers apps"
+const allPacks = "stats images reminders notes requests research code peers apps"
 
 // A turn with each tool starts with the core ones, and its packs hold exactly the
 // others that Bridge.turnTools gave it.
@@ -128,10 +129,10 @@ func TestAPackGivesOnlyTheToolsOfTheTurn(t *testing.T) {
 		pack, packed string
 		tool         string
 	}{
-		"private channel": {closedA, nil, "peers", "stats reminders notes requests research code apps", "peer_post"},
-		"unknown place":   {missingA, nil, "notes", "stats reminders requests research code", "note_list"},
-		"apps off":        {openA, func(b *Bridge) { b.Config.Guilds[placeGuildA] = Guild{Ingest: true} }, "apps", "stats reminders notes requests research code peers", "app_list"},
-		"no sandbox":      {openA, func(b *Bridge) { b.Config.OpenRouter.CodeRun = nil }, "code", "stats reminders notes requests research peers apps", "code_run"},
+		"private channel": {closedA, nil, "peers", "stats images reminders notes requests research code apps", "peer_post"},
+		"unknown place":   {missingA, nil, "notes", "stats images reminders requests research code", "note_list"},
+		"apps off":        {openA, func(b *Bridge) { b.Config.Guilds[placeGuildA] = Guild{Ingest: true} }, "apps", "stats images reminders notes requests research code peers", "app_list"},
+		"no sandbox":      {openA, func(b *Bridge) { b.Config.OpenRouter.CodeRun = nil }, "code", "stats images reminders notes requests research peers apps", "code_run"},
 	} {
 		f := newAllTools(t)
 		if c.change != nil {
@@ -306,6 +307,11 @@ func TestEachGuideHoldsTheRulesOfItsPack(t *testing.T) {
 			"Store each viewer's posts, votes or picks under their own keys",
 			"Briefly say what people can do together on the page",
 			"Share the https:// url that the tool returned, and never invent one",
+		},
+		"images": {
+			"Use image_search to find images posted in this server",
+			"Use image_tags to browse categories",
+			"Give the Discord link", "gallery_url", imageSearchNote,
 		},
 		"notes": {
 			"For a post at a set time, use a reminder",

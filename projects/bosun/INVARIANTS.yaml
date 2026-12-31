@@ -106,14 +106,17 @@ invariants:
   test: //projects/factory/discord/artifacts:artifacts_test
   state: live
 - id: HOME-2681-1
-  statement: In an open or private place, a turn recalls only its own channel and open channels in the same server. Each thread counts as a separate channel. A channel is open only if its permissions show that every member can read it. With no known place, a turn recalls only its own channel. Without a channel ID, it recalls nothing. The memory, history, stats and reminder tools of an OpenRouter turn read only these channels of the turn's own server, and the model cannot name another server. The stats tools take names only from these channels, and never count a peer ask of another server.
+  statement: In an open or private place, a turn recalls only its own channel and open channels in the same server. Each thread counts as a separate channel. A channel is open only if its permissions show that every member can read it. With no known place, a turn recalls only its own channel. Without a channel ID, it recalls nothing. The memory, history, image search, stats and reminder tools read only those channels in that server. The model cannot name another server. The stats tools take names only from these channels, and never count a peer ask of another server.
   mechanism:
+  - projects/factory/discord/archive/images.go
   - projects/factory/discord/archive/read.go
   - projects/factory/discord/archive/reminders.go
   - projects/factory/discord/archive/stats.go
   - projects/factory/discord/archive/usage.go
   - projects/factory/discord/bridge.go
+  - projects/factory/discord/cmd/discord-bridge/archive.go
   - projects/factory/discord/hindsight.go
+  - projects/factory/discord/image_search.go
   - projects/factory/discord/openrouter_tools.go
   - projects/factory/discord/places.go
   - projects/factory/discord/reminders.go
@@ -297,6 +300,14 @@ invariants:
   - projects/factory/discord/openrouter.go
   - projects/factory/discord/openrouter_tools.go
   - projects/factory/discord/reply_images.go
+  test: //projects/factory/discord:discord_test
+  state: live
+- id: HOME-2854-1
+  statement: Only ordinary OpenRouter turns with the image index enabled get `image_search` and `image_tags`. Peer answers, research runs and gloves-off turns get neither tool. Operator channels, their threads and ticket threads can neither use the tools nor appear in results. Each SQL query uses the server and readable channels of the turn. Results mark descriptions, captions, OCR text, names and tags as untrusted. A call returns at most ten images or fifty tag paths, with no image bytes or storage keys.
+  mechanism:
+  - projects/factory/discord/archive/images.go
+  - projects/factory/discord/cmd/discord-bridge/main.go
+  - projects/factory/discord/image_search.go
   test: //projects/factory/discord:discord_test
   state: live
 - id: HOME-2862-1

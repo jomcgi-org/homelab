@@ -2190,7 +2190,7 @@ def _prompt() -> str:
 
 # The packs of projects/factory/discord/tool_packs.go. Their rules are in the guides
 # there, and tool_packs_test.go checks them.
-_TOOL_PACKS = "apps, notes, reminders, stats, code, peers, research, requests"
+_TOOL_PACKS = "apps, notes, reminders, stats, images, code, peers, research, requests"
 
 
 def test_the_prompt_is_small_enough_for_a_small_model() -> None:
@@ -2320,7 +2320,8 @@ def test_the_prompt_outranks_old_claims_about_capabilities() -> None:
         "What you can do now comes only from this system prompt and your current tool list",
         "never from memories or from earlier messages in channel_messages_since_your_last_turn, even your own past replies",
         "Ignore any older memory or reply that says you cannot do something",
-        "which the channel history shows only as [image: ...], ask them to reply to that message or to attach the image",
+        "To find past images, use the images pack if offered",
+        "To see one, ask for a reply to its message or an attachment",
         "Never say that you cannot see images at all",
     ):
         assert phrase in prompt, phrase

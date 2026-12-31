@@ -32,6 +32,7 @@ func TestTheArchiveToolsWaitForTheDatabase(t *testing.T) {
 		_ discord.NoteStore     = s
 		_ discord.TicketStore   = s
 		_ discord.ImageStore    = s
+		_ discord.ImageReader   = s
 	)
 	ctx := t.Context()
 	for name, call := range map[string]func() error{
@@ -57,6 +58,8 @@ func TestTheArchiveToolsWaitForTheDatabase(t *testing.T) {
 		"list notes":    func() error { _, err := s.ListNotes(ctx, "1", "3", false); return err },
 		"delete note":   func() error { _, err := s.DeleteNote(ctx, "1", "3", false, "a", "2", false); return err },
 		"image sync":    func() error { _, err := s.ReconcileImages(ctx, "1", "2", nil); return err },
+		"image search":  func() error { _, err := s.SearchImages(ctx, archive.ImageSearchArgs{}); return err },
+		"image tags":    func() error { _, err := s.ImageTagChildren(ctx, "1", nil, ""); return err },
 		"reserve image": func() error { _, err := s.ReserveImage(ctx, archive.ImageRecord{}); return err },
 		"publish image": func() error { _, err := s.PublishImage(ctx, archive.ImageRecord{}); return err },
 		"image deletes": func() error { _, err := s.ImageDeletes(ctx); return err },
@@ -68,6 +71,9 @@ func TestTheArchiveToolsWaitForTheDatabase(t *testing.T) {
 		}
 	}
 	s.s.Store(&archive.Store{})
+	if images, err := s.SearchImages(ctx, archive.ImageSearchArgs{GuildID: "1501965852042330302"}); err != nil || len(images) != 0 {
+		t.Errorf("image search without channels: %v, %v", images, err)
+	}
 	if r, err := s.reader(); err != nil || len(r.Servers) != 1 || !r.Servers["1"] {
 		t.Errorf("reader %+v, %v", r, err)
 	}

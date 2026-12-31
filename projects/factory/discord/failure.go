@@ -188,6 +188,7 @@ var failedSteps = map[string]string{
 	"pdf_read":       "I couldn't read the PDF; try again, or paste the part that matters.",
 	"memory_recall":  "I couldn't search my memories for that answer; try again in a few minutes.",
 	"history_search": "I couldn't search the messages for that answer; try again, or name the channel and the day.",
+	"images":         "I couldn't search the images for that answer. Try again or name the channel and day.",
 	"apps":           "I couldn't finish the work on the app; ask for the list of apps, then try again.",
 	"notes":          "I couldn't finish the work on the notes; ask for the list of notes, then try again.",
 	"reminders":      "I couldn't finish the work on the reminders; ask for your reminders, then try again.",
