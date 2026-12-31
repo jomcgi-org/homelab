@@ -116,29 +116,42 @@ func (r *PreBundleReport) verify(ctx context.Context, dir string, a *Assignment,
 		return err
 	}
 
-	var failed []offlineCheck
+	var lint, formatters []offlineCheck
+	needsRepair := false
 	for _, c := range checks {
 		if len(c.files) == 0 {
 			continue
+		}
+		if c.name == "ruff-check" {
+			lint = append(lint, c)
+		} else {
+			formatters = append(formatters, c)
 		}
 		if err := r.run(ctx, dir, c, "check"); err != nil {
 			if ctx.Err() != nil || errors.Is(err, exec.ErrNotFound) {
 				return err
 			}
-			failed = append(failed, c)
+			needsRepair = true
 		}
 	}
-	if len(failed) == 0 {
+	if !needsRepair {
 		r.Status = "passed"
 		return nil
 	}
 
-	// One repair pass for the whole turn. Recheck even the tools that
-	// passed, since two tools can operate on the same file.
-	for _, c := range failed {
+	// Removing an import can leave a leading blank line. Run all matching
+	// formatters after lint fixes, even if their first check passed.
+	var repairErr error
+	for _, c := range append(lint, formatters...) {
 		if err := r.run(ctx, dir, c, "repair"); err != nil {
-			return err
+			repairErr = errors.Join(repairErr, err)
+			if ctx.Err() != nil {
+				break
+			}
 		}
+	}
+	if repairErr != nil {
+		return repairErr
 	}
 	for _, c := range checks {
 		if len(c.files) > 0 {
