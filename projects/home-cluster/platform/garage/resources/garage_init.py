@@ -144,10 +144,9 @@ DEFAULT_LIMIT = (10 * 2**30, 1_000_000)
 # before the stars archive starts, because that adds about a million objects in
 # three days (HOME-1490).
 LIMITS = {
-    # Each factory turn adds objects, up to 1 GiB on the busiest day before
-    # 2026-12-23. So this is a month of such days. HOME-2520 is to delete old
-    # files.
-    "factory-bundles": (30 * 2**30, 1_000_000),
+    # At 30 GiB per 8 days, 80 GiB leaves room for bursts and the daily
+    # Garage cleanup after the 14-day retention period (HOME-2520).
+    "factory-bundles": (80 * 2**30, 1_000_000),
     # A limit saves no disk here: PostgreSQL keeps each refused WAL segment,
     # uncompressed, on a volume of the same nodes. And recovery ends at the
     # last archived segment. These archives keep 3 days.
@@ -273,12 +272,11 @@ def garage(method, endpoint, body=None, query=None, missing_ok=False):
     )
 
 
-# Buckets whose objects expire outside their consumer, so expiry holds when
-# the consumer's chart is rolled back to a release without its own prune:
-# each run (every 10 minutes) deletes objects first received `days` ago or
-# more (x-amz-meta-created-at), and a Garage lifecycle rule (daily, from the
-# last upload) is the backstop if these runs stop. Per key prefix.
+# Garage checks each prefix daily and expires objects by last upload time.
 LIFECYCLE = {
+    # Immutable turn files have no x-amz-meta-created-at for the sweep.
+    "factory-bundles": (14, ["inputs/", "turns/", "experiments/"]),
+    "factory-intsec-bundles": (14, ["inputs/", "turns/"]),
     # The reviewer's private goal audits (HOME-1160): its own prune keeps
     # 14 days from first receipt; this bounds a rollback.
     "factory-reviewer-goal-audit": (14, ["records/", "tasks/", "invalid/"]),

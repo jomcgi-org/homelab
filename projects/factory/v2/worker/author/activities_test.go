@@ -650,6 +650,21 @@ func TestAuthorApplyStageInputsBaseBundlePriorWorkspace(t *testing.T) {
 	}
 }
 
+func TestStageAuthorInputsStopsWhenPriorPatchIsMissing(t *testing.T) {
+	art := newMemArtifacts()
+	art.blobs["turn-1/wip.patch"] = []byte("uncommitted edits")
+	acts := &AuthorApplyActivities{Artifacts: art}
+	_, err := acts.StageAuthorInputs(t.Context(), StageAuthorInputsInput{
+		TurnID: "turn-2", PriorAuthorTurnID: "turn-1",
+	})
+	if err == nil || !strings.Contains(err.Error(), "turn-1") || !strings.Contains(err.Error(), "patch.bundle") {
+		t.Fatalf("want missing patch.bundle error for turn-1, got %v", err)
+	}
+	if _, ok := art.inputs["turn-2/prompt.md"]; ok {
+		t.Fatal("staged a prompt without the prior commits")
+	}
+}
+
 // A prompt without the issue costs a turn that does nothing.
 func TestAuthorApplyStageInputsNeedsTheIssue(t *testing.T) {
 	art := newMemArtifacts()
