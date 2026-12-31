@@ -47,8 +47,8 @@ func TestProfileOrigin(t *testing.T) {
 		{"./src/conformance_test.rs", "renderer::chart::paint", OriginProjectImmutable},
 		{"projects/other/src/lib.rs", "renderer::chart::paint", OriginProjectImmutable},
 		{"src/chart.rs", "f", OriginEditable},
-		{"???", "renderer::chart::paint", OriginEditable},
-		{"", "renderer::conformance_test::test", OriginProjectImmutable},
+		{"???", "a::chart::paint", OriginEditable},
+		{"", "a::conformance_test::test", OriginProjectImmutable},
 		{"scan.go", goModule + "projects/a/detect.(*Host).Run", OriginEditable},
 		{"???", goModule + "projects/a/detect.Run", OriginEditable},
 		{"", goModule + "projects/b.Run", OriginProjectImmutable},
@@ -67,6 +67,21 @@ func TestProfileOrigin(t *testing.T) {
 	} {
 		if got := profileOrigin(c, tc.file, tc.name); got != tc.origin {
 			t.Errorf("%q %q: got %s, want %s", tc.file, tc.name, got, tc.origin)
+		}
+	}
+}
+
+func TestRustProfileSymbols(t *testing.T) {
+	for _, tc := range []struct{ area, symbol, want string }{
+		{"projects/factory/discord/render", "renderer::chart::paint", OriginEditable},
+		{"projects/factory/discord/render", "renderer::figure::paint", OriginProjectImmutable},
+		{"projects/factory/discord/render", "other::chart::paint", OriginDependency},
+		{"projects/plot-data", "plot_data::chart::paint", OriginEditable},
+		{"projects/plot-data", "renderer::chart::paint", OriginDependency},
+	} {
+		c := Contract{TargetArea: tc.area, EditablePaths: []string{tc.area + "/src/chart.rs"}}
+		if got := profileOrigin(c, "???", tc.symbol); got != tc.want {
+			t.Errorf("%s in %s: got %s, want %s", tc.symbol, tc.area, got, tc.want)
 		}
 	}
 }

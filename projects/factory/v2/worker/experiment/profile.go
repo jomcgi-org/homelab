@@ -124,7 +124,10 @@ func profileOrigin(c Contract, file, name string) string {
 	if runtimeSymbol.MatchString(name) {
 		return OriginRuntime
 	}
-	if mod, ok := strings.CutPrefix(name, "renderer::"); ok {
+	// Rust replaces hyphens in crate names with underscores. An evaluator
+	// can also build the target as a library (for example, render as renderer).
+	area := strings.ReplaceAll(path.Base(c.TargetArea), "-", "_")
+	if crate, mod, ok := strings.Cut(name, "::"); ok && (crate == area || crate == area+"er") {
 		part, _, _ := strings.Cut(mod, "::")
 		if pathOrigin(c, path.Join(c.TargetArea, "src", part+".rs")) == OriginEditable {
 			return OriginEditable

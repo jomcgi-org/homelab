@@ -9,7 +9,9 @@ The loop borrows the AWS Doppio idea: put a strict correctness check in front of
 
 ```mermaid
 flowchart LR
-  C[experiment.yaml] --> E[Parallel explorers]
+  C[experiment.yaml] --> B[Measure baseline]
+  B --> P[Rank ideas for parallel explorers]
+  P --> E[Parallel explorers]
   E -->|patch| G1["1. Correctness gate"]
   G1 -->|fail| D[Drop]
   G1 -->|pass| G2["2. Paired benchmark"]
@@ -22,10 +24,18 @@ Each target has an `experiment.yaml` checked into the repo.
 It lists the exact files agents are allowed to touch, the checks that must pass, the metric we care about, and the guard metrics that cannot get worse.
 Tests listed as immutable, TLA+ specs, and the evaluator code sit outside the editable paths, so an agent never grades its own patch.
 
-Multiple agents branch off the current best commit at the same time.
-Each gets the contract and a short summary of what earlier runs tried so they do not keep repeating failed ideas.
+The evaluator measures the starting commit first.
+If two or more explorers are about to start, the coordinator reads the code and any baseline profile.
+It ranks ideas by how much they might save and what might get worse. Each explorer gets a different idea to try.
+That first turn can only assign work. It gets up to ten minutes within the experiment's time limit.
+If it fails or times out and there's still time left, the explorers pick their own ideas.
+
+The explorers branch off the current best commit at the same time.
+Each gets the contract and a short summary of earlier trials so they do not keep repeating failed ideas.
 While they work, they drop notes into a shared `ate-mesh` topic when they hit a dead end or spot something hot.
-When one explorer lands a big win or a few get stuck on the same failure, a coordinator wakes up to steer them or reset them onto the new best commit.
+When one explorer lands a big win or a few get stuck on the same failure, the coordinator wakes up again.
+It can give an explorer a new idea without losing the feedback from its last trial.
+If a turn crashes before it submits a patch, the explorer still has its assignment when it tries again.
 
 Patches get graded one at a time in an offline sandbox.
 Gate 1 runs first: unit tests, conformance suites, TLA+ checks, or defect rubrics depending on the target.
@@ -90,14 +100,28 @@ A standing perf orchestrator scans `experiment.yaml` files on `main` and runs on
 It skips areas with open feature work, backs off after a plateau until the code changes, and pauses if an evaluator image goes stale.
 Explorers, coordinators, and offline evaluators hold no GitHub, tracker, or push credentials.
 
+## Where did the cycles go?
+
+A single cycle count tells you whether you won. It doesn't tell you what to try next.
+We borrowed a few ideas from Brendan Gregg's SREcon26 Europe talk ([Performance Prompts](https://www.brendangregg.com/blog/2026-12-29/performance-prompts.html), [slides](https://www.brendangregg.com/Slides/SREcon2026EU_PerformancePrompts.pdf)).
+
+The `egress-scan` and `discord/render` gates now pull the hottest functions and lines out of the same Cachegrind run that gives us the score.
+The coordinator, the explorers and the winning PR get a breakdown of where the estimated cycles went.
+It splits out editable code, the rest of the project, dependencies and the runtime, and shows how much the short list leaves out.
+
+Say the editable functions in the profile account for 8% of the cycles.
+Even removing all that work saves at most 8% if everything else stays the same. That's the Amdahl ceiling.
+Cutting the work in half saves about 4%.
+An editable caller might also be able to skip an expensive library call altogether.
+If we can't get a usable profile, we still grade the patch on the contract metrics.
+
+Each explorer also gets a short [performance guide](v2/worker/experiment/skills) picked from the contract.
+For Go, it suggests checking escape analysis with `go build -gcflags=-m`.
+For Rust, it shows how to check the optimized assembly for a copy you thought you removed.
+Prompt experiments get a guide to cutting cost without losing coverage. Other targets get a general guide.
+
 ## What's next
 
-Right now our Cachegrind evaluators sum the whole run into one number and throw the profile away, so explorers are guessing hot paths from source.
-Borrowing a few ideas from Brendan Gregg's SREcon26 Europe talk ([Performance Prompts](https://www.brendangregg.com/blog/2026-12-29/performance-prompts.html), [slides](https://www.brendangregg.com/Slides/SREcon2026EU_PerformancePrompts.pdf)), we are planning to:
-
-- Emit a small hot-function and hot-line profile back to explorers, split across editable code, deps, and runtime so they target real hotspots and we see the Amdahl ceiling up front.
-- Run a quick read-only diagnosis pass on the baseline profile to rank ideas, then give each explorer a different item from trial 1 instead of hoping they do not collide.
-- Give Go and Rust explorers perf skills covering the Cachegrind cost model and offline compiler checks (`-gcflags=-m`, disassembly) so they verify an optimization actually happened.
 - Keep a small Pareto frontier and read-only diffs and traces from past trials instead of throwing away everything that does not beat one single commit.
 - Test winning prompt changes on private holdout PRs so they cannot overfit the public rubric.
 

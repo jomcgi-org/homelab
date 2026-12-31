@@ -140,7 +140,8 @@ func (e *evaluator) gate2(ctx context.Context) (evaluation.MetricReport, error) 
 		}
 		profile, err := evaluation.ParseProfile(out.Bytes())
 		if err != nil {
-			return report, fmt.Errorf("run %d (%s): %w", i+1, arm, err)
+			fmt.Fprintf(e.log, "gate 2: ignoring invalid profile: %v\n", err)
+			profile = nil
 		}
 		report.Runs = append(report.Runs, evaluation.MetricRun{
 			Arm: arm, CommitSHA: e.plan.SHA(arm), DurationMS: run.took.Milliseconds(), Metrics: metrics, Profile: profile,

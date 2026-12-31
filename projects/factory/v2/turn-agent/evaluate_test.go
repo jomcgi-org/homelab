@@ -152,10 +152,34 @@ fi`))
 			t.Fatalf("wrong profile on run %+v", run)
 		}
 	}
+	for name, cmd := range map[string]string{
+		"malformed": `echo PROFILE_JSON bad`,
+		"oversized": `printf 'PROFILE_JSON %016385d\n' 0`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var log bytes.Buffer
+			plan := gate2("echo METRIC p99_us=1; " + cmd)
+			if err := runEvaluation(t.Context(), plan, r.workspace, r.work, "", false, &log); err != nil {
+				t.Fatal(err)
+			}
+			blobs, err := evaluatorBlobs(r.work)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runs := decode[evaluation.MetricReport](t, blobs[evaluation.MetricBlob]).Runs
+			if len(runs) != 4 || strings.Count(log.String(), "gate 2: ignoring invalid profile:") != len(runs) {
+				t.Fatalf("got %d runs, log: %s", len(runs), log.String())
+			}
+			for _, run := range runs {
+				if run.Profile != nil || run.Metrics["p99_us"] != 1 {
+					t.Fatalf("unexpected result: %+v", run)
+				}
+			}
+		})
+	}
 	// A benchmark that fails gives no report, and it removes the report of an earlier run.
 	for name, cmd := range map[string]string{
 		"exit code":        `echo METRIC p99_us=1; exit 1`,
-		"bad profile":      `echo METRIC p99_us=1; echo PROFILE_JSON bad`,
 		"no metric":        `echo fast`,
 		"only on one side": `test "$(cat speed)" = 100 && echo METRIC p99_us=1`,
 	} {
