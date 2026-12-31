@@ -3,7 +3,10 @@
 package experiment_test
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -14,6 +17,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/experiment"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/experiment/experimenttest"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 )
 
 // account is the replay account of broker-meter.
@@ -246,5 +250,119 @@ func TestReplayWaitsForTheSettlement(t *testing.T) {
 		if n != 5 {
 			t.Errorf("%d reads of the grant of %s, want 5", n, turnID)
 		}
+	}
+}
+
+// Put private text in a committed transcript and in free-form fields of the
+// reports. The manifest digests must match so the worker actually reads them.
+type noisyEvaluator struct {
+	*experimenttest.Lab
+	output string
+}
+
+func (r noisyEvaluator) RunEvaluatorTurn(ctx context.Context, turn experiment.EvaluatorTurn) (string, error) {
+	if _, err := r.Lab.RunEvaluatorTurn(ctx, turn); err != nil {
+		return "", err
+	}
+	raw, _, err := r.Artifacts.GetBlob(ctx, turn.TurnID, "manifest.json")
+	if err != nil {
+		return "", err
+	}
+	var m review.TurnManifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return "", err
+	}
+	put := func(file *review.ArtifactEntry, data []byte) {
+		file.Size = int64(len(data))
+		file.SHA256, _ = r.Artifacts.PutBlob(ctx, turn.TurnID, file.Name, data, "")
+	}
+	for i, file := range m.Artifacts {
+		data, _, err := r.Artifacts.GetBlob(ctx, turn.TurnID, file.Name)
+		if err != nil {
+			return "", err
+		}
+		switch file.Name {
+		case evaluation.Gate1Blob:
+			var report evaluation.Gate1Report
+			if err := json.Unmarshal(data, &report); err != nil {
+				return "", err
+			}
+			if report.Status == evaluation.StatusPartial {
+				report.Status = r.output
+				report.Checks[0].Status = r.output
+				data, _ = json.Marshal(report)
+			}
+		case evaluation.MetricBlob:
+			var report evaluation.MetricReport
+			if err := json.Unmarshal(data, &report); err != nil {
+				return "", err
+			}
+			report.Runs[0].Metrics[r.output] = 42
+			data, _ = json.Marshal(report)
+		}
+		put(&m.Artifacts[i], data)
+	}
+	var transcript bytes.Buffer
+	z := gzip.NewWriter(&transcript)
+	_, _ = z.Write([]byte(r.output))
+	_ = z.Close()
+	file := review.ArtifactEntry{Name: "transcript.jsonl.gz"}
+	put(&file, transcript.Bytes())
+	m.Artifacts = append(m.Artifacts, file)
+	raw, _ = json.Marshal(m)
+	return r.Artifacts.PutBlob(ctx, turn.TurnID, "manifest.json", raw, "")
+}
+
+func TestBrokerReplayHistoryExcludesOracleAnswers(t *testing.T) {
+	w := newReplay(t)
+	res, err := w.baseline()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.value = res.Metrics
+	const private = "/var/lib/review-replay-oracle/rubrics.json case_hidden_123 answer_hidden_456"
+	w.acts.Runner = noisyEvaluator{w.Lab, private}
+	for i, code := range []int{1, 0} {
+		w.GateExit = code
+		in := w.input(w.explore("coder", i+1, experimenttest.Speed("80", "new loop")))
+		in.ReplayEvaluatorTemplate, in.BudgetPool = "replay-evaluator", author.PerfPool
+		out, err := w.acts.RunTrial(t.Context(), in)
+		if err != nil || out.Decision != []string{experiment.DecisionGate1, experiment.DecisionKept}[i] {
+			t.Fatalf("decision %d: %+v, %v", i+1, out, err)
+		}
+		w.trials++
+		w.best, w.value = out.BestSHA, out.BestMetrics
+	}
+	w.explore("coder", 3, experimenttest.Turn{})
+	for _, files := range []map[string][]byte{w.Objects, w.Artifacts.Inputs} {
+		for name, data := range files {
+			for _, secret := range strings.Fields(private) {
+				if bytes.Contains(data, []byte(secret)) {
+					t.Errorf("%s contains %q", name, secret)
+				}
+			}
+		}
+	}
+	history := w.stagedHistory("coder", 3)
+	if len(history) != 2 || !bytes.Contains(history[1].Trace, []byte(`"exit_code":1`)) ||
+		!bytes.Contains(history[0].Trace, []byte(`"false_blocks":0`)) || !bytes.Contains(history[0].Trace, []byte(`"speed":80`)) ||
+		bytes.Contains(history[1].Trace, []byte("failure_output")) {
+		t.Fatalf("replay history = %+v", history)
+	}
+}
+
+func TestOfflineHistoryShowsTheFailedCheckOutput(t *testing.T) {
+	l := newLoop(t)
+	l.acts.Runner = noisyEvaluator{l.Lab, strings.Repeat("x", 10000) + "\x00\x1bunit failed at line 5\n"}
+	l.GateExit = 1
+	l.trial(l.explore("t", 1, experimenttest.Speed("80", "try")))
+	l.explore("t", 2, experimenttest.Turn{})
+	trace := l.stagedHistory("t", 2)[0].Trace
+	var result struct {
+		Output string `json:"failure_output"`
+	}
+	if err := json.Unmarshal(trace, &result); err != nil || len(result.Output) > 8<<10 ||
+		!strings.HasSuffix(result.Output, "unit failed at line 5\n") || strings.ContainsAny(result.Output, "\x00\x1b") {
+		t.Fatalf("offline trace: %.150s, %v", trace, err)
 	}
 }

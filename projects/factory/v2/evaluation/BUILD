@@ -7,6 +7,7 @@ go_library(
     name = "evaluation",
     srcs = [
         "evaluation.go",
+        "history.go",
         "profile.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/v2/evaluation",

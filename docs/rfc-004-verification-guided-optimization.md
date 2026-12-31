@@ -202,7 +202,7 @@ It keeps the contract, baseline and best commit bundles immutable.
 When available, `profile-<sha>.json` stores one sample for the baseline and each kept commit.
 Profile writes follow the same `factory-artifacts` retry rules as the trial log.
 
-Each trial appends one JSON line:
+Each decision adds one JSON line.
 
 ```json
 {
@@ -221,8 +221,57 @@ Each trial appends one JSON line:
 }
 ```
 
-- Each explorer gets the contract, `best_sha` and one [embedded skill](../projects/factory/v2/worker/experiment/skills). The metric, benchmark command, editable paths and evaluator select Go or Rust Cachegrind guidance, prompt evaluation or general performance guidance.
-- The profile and trial summary share 32 KiB. The worker shortens the log to keep the explorer prompt within 40 KiB. It keeps winning trials first.
+### What an explorer can read
+
+The two `turn-agent` steps below run only after the [activation](#activation-of-the-history-files).
+
+```mermaid
+flowchart LR
+  Git["Verified Git bundle"] -->|diff| Trial["RunTrial"]
+  Evaluator["Evaluator actor"] -->|reports and turn output| Trial
+  Trial -->|writes diff and sanitized trace, then appends decision| Ledger["Worker-only ledger"]
+  Ledger -->|reads logged trials| Stage["StageExplorerInputs"]
+  Stage -->|copies history.json before prompt.md| Agent["turn-agent"]
+  Agent -->|mounts read-only| Explorer["Explorer CLI"]
+```
+
+`RunTrial` writes `patch.diff` and `trace.json` under `experiments/{exp_id}/trials/trial-N/` before it appends trial N to the log.
+An evaluator fault produces no decision or history entry.
+The workflow receives only the compact decision. The files stay out of Temporal history.
+
+Each explorer request pins the log length for retries.
+The prompt has the contract, `best_sha` and one [embedded skill](../projects/factory/v2/worker/experiment/skills). The metric, benchmark command, editable paths and evaluator select Go or Rust Cachegrind guidance, prompt evaluation or general performance guidance.
+The profile and trial summary share 32 KiB. The worker shortens the log to keep the explorer prompt within 40 KiB. It keeps winning trials first.
+`StageExplorerInputs` selects complete entries from the last 32 logged trials, newest first, until the next entry would exceed 1 MiB of JSON.
+It skips older entries that predate the history files.
+With an activated seed, `HydrateWorkspace` creates the following files outside the checkout.
+
+| File under `/work/history/trial-N/` | Contents |
+| --- | --- |
+| `patch.diff` | The verified change against the evaluated base, including any rebase. The worker marks a cut at 128 KiB or a missing verified diff. |
+| `outcome.json` | The controller's log entry for trial N. |
+| `trace.json` | Check results, timing, benchmark arms, declared metrics and any failed guard. A rejected patch has an empty trace. The limit is 128 KiB. |
+
+An offline check failure can include the last 8 KiB from the first 1 MiB of gate output, with terminal controls removed.
+For `broker_replay`, the worker copies only contract names, fixed status and arm values, and numeric or boolean results (`OPT-2`).
+It excludes transcripts, raw errors, per-case labels from `/var/lib/review-replay-oracle` and ground-truth rubric answers.
+Explorers treat every file as untrusted data.
+
+The CLI gets a read-only bind mount in a private mount namespace.
+The resident drops the files before it parks. A message-only wake restores the last request's snapshot.
+A new request replaces it.
+
+### Activation of the history files
+
+The worker stages `history.json` as soon as this change deploys, but the pinned explorer seeds ignore it.
+Codex on `coder-v2-systrap-r4` is the default explorer. `explorer_cli: claude` selects `coder-v2-systrap-claude-r4`.
+Both templates pin `f26e559be` seeds, whose `turn-agent` predates `hydrateHistory`. Explorers on them have no `/work/history/` and use only the log summary in the prompt.
+
+**Activation:** A follow-up change must pin Codex and Claude seeds built from a commit with `hydrateHistory` in new template revisions, `coder-v2-systrap-r5` and `coder-v2-systrap-claude-r5`.
+It must also select them as the explorer templates in [`experiment.go`](../projects/factory/v2/worker/workflows/experiment.go).
+
+### Stop conditions
+
 - `ExperimentWorkflow` ends cleanly under four deterministic stop conditions:
   1. **Target met:** `best_metric` reaches an explicit `target_value` in the contract.
   2. **Plateau:** `plateau_limit` consecutive trials produce no kept improvement.
@@ -402,7 +451,7 @@ Recorded on [HOME-2831](https://factory-plan.jomcgi.dev/factory/issue/HOME-2831#
 
 Recorded on 2026-12-30 for v1.2 follow-on slices:
 
-6. **Read-only trial history filesystem ([HOME-2847](https://factory-plan.jomcgi.dev/factory/issue/HOME-2847#comment-42320)):** Stage prior trial diffs, `outcome.json`, and sanitized failure traces under read-only `/work/history/trial-N/` in explorer turns (Meta-Harness pattern). Keep `broker_replay` oracle labels and rubric answers excluded to preserve `OPT-2`.
+6. [Joe chose read-only trial history](https://factory-plan.jomcgi.dev/factory/issue/HOME-2847#comment-42320) for explorers. [Section 6](#what-an-explorer-can-read) defines the files and the replay boundary.
 7. **Bounded controller-owned Pareto archive ([HOME-2848](https://factory-plan.jomcgi.dev/factory/issue/HOME-2848#comment-42322)):** Replace single-SHA greedy ratcheting with a bounded Pareto frontier (`K=4`) over primary and guard metrics inside `ExperimentWorkflow` (`OPT-4`). Let `ExperimentOrchestrator` assign frontier parent SHAs to explorers while landing only the best guard-compliant commit (`OPT-6`).
 8. **Modular skills and hidden holdout split in `broker_replay` ([HOME-2849](https://factory-plan.jomcgi.dev/factory/issue/HOME-2849#comment-42324)):** Allow `broker_replay` contracts to evolve on-demand modular skills and deterministic pre-check scripts alongside Go prompt files (Harness2 pattern). Gate promotion on a hidden holdout split loaded from a private out-of-repo source (outside this public repository, such as a private Garage object or private Git input) into `/var/lib/review-replay-oracle` (`HOME-2829-2`).
 

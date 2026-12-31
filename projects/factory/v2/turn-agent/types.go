@@ -50,6 +50,7 @@ func (l *StringOrNamedInputList) UnmarshalJSON(data []byte) error {
 // Assignment describes a single turn fetched from GET /v1/assignment on
 // factory-artifacts or factory-artifacts-intsec.
 type Assignment struct {
+	historyDir         string                 // set locally after hydration, never by an assignment
 	TurnID             string                 `json:"turn_id"`
 	WorkflowHash       string                 `json:"workflow_hash,omitempty"`
 	TurnSeq            int                    `json:"turn_seq,omitempty"`
