@@ -115,7 +115,7 @@ func TestPreBundleStopsAfterOneRepair(t *testing.T) {
 	log := installCheck(t, "ruff", `
 case "$*" in
   "check --no-cache --no-fix ./bad.py") echo "unresolved finding"; exit 1 ;;
-  "check --no-cache --fix --no-unsafe-fixes ./bad.py") echo partial > "$5" ;;
+  "check --no-cache --fix --no-unsafe-fixes ./bad.py") echo partial > "$5"; exit 1 ;;
   *) exit 2 ;;
 esac
 `)
@@ -141,6 +141,69 @@ git commit -qm 'feat: add python'
 	}
 	if !strings.Contains(string(mock.blobs["wip.patch"]), "+partial") {
 		t.Error("a failed repair must stay out of the committed patch")
+	}
+}
+
+// Ruff reports E701 after --fix, but the formatter can split the statement.
+func TestPreBundleFormatterClearsRemainingLint(t *testing.T) {
+	installCheck(t, "ruff", `
+case "$*" in
+  "check --no-cache --no-fix ./source.py"|"format --no-cache --check ./source.py")
+    ! grep -q 'if x: return y' "$4" ;;
+  "check --no-cache --fix --no-unsafe-fixes ./source.py") echo E701; exit 1 ;;
+  "format --no-cache ./source.py") printf 'def f(x, y):\n    if x:\n        return y\n' > "$3" ;;
+  *) exit 2 ;;
+esac
+`)
+	mock := preBundleTurn(t, "coder", "ruff-check,ruff-format", `
+printf 'def f(x, y):\n    if x: return y\n' > source.py
+git add source.py
+git commit -qm 'feat: add source'
+`)
+	want := []PreBundleRun{
+		{"ruff-check", "check", 1, "failed"},
+		{"ruff-format", "check", 1, "failed"},
+		{"ruff-check", "repair", 1, "failed"},
+		{"ruff-format", "repair", 1, "passed"},
+		{"ruff-check", "recheck", 1, "passed"},
+		{"ruff-format", "recheck", 1, "passed"},
+	}
+	m := mock.committed
+	if m.ExitCode != 0 || m.PreBundle == nil || m.PreBundle.Status != "repaired" || !slices.Equal(m.PreBundle.Runs, want) {
+		t.Fatalf("exit %d, report %+v, result %s", m.ExitCode, m.PreBundle, mock.blobs["result.json"])
+	}
+	if len(mock.blobs["patch.bundle"]) == 0 || len(mock.blobs["wip.patch"]) != 0 {
+		t.Fatal("expected a committed repair with no worktree edits")
+	}
+}
+
+func TestPreBundleStopsOnToolErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, script string
+		runs         int
+	}{
+		{"cannot start", "", 1},
+		{"ruff error", `if [ "$3" = "--no-fix" ]; then exit 1; fi; exit 2`, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log := installCheck(t, "ruff", tc.script)
+			if tc.script == "" {
+				// The executable exists but the kernel cannot start it.
+				tool := filepath.Join(filepath.Dir(log), "ruff")
+				if err := os.WriteFile(tool, []byte("#!/missing-interpreter\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mock := preBundleTurn(t, "coder", "ruff-check", `
+echo bad > bad.py
+git add bad.py
+git commit -qm 'feat: add python'
+`)
+			m := mock.committed
+			if m.ExitCode == 0 || m.PreBundle == nil || m.PreBundle.Status != "failed" || len(m.PreBundle.Runs) != tc.runs {
+				t.Fatalf("exit %d, report %+v", m.ExitCode, m.PreBundle)
+			}
+		})
 	}
 }
 
