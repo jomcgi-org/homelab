@@ -298,7 +298,8 @@ func (r *resident) turn(ctx context.Context, messages []meshMessage) error {
 	}
 
 	life := time.Duration(lifetimeSeconds(r.cfg, &a)) * time.Second
-	budget := GracefulDeadline(int(life/time.Second)) - time.Since(started)
+	deadline := started.Add(GracefulDeadline(int(life / time.Second)))
+	budget := time.Until(deadline)
 	if budget <= 0 {
 		return fmt.Errorf("no time for the model: the start took %s of %s", time.Since(started).Round(time.Second), life)
 	}
@@ -312,7 +313,7 @@ func (r *resident) turn(ctx context.Context, messages []meshMessage) error {
 	r.client.giveUp = started.Add(life + uploadWindow)
 
 	postPhase(ctx, r.client, a.TurnID, "capturing")
-	captured, err := captureTurn(ctx, r.cfg, &a, ephCfg.ConfigDir, execRes)
+	captured, err := captureTurn(ctx, r.cfg, &a, ephCfg.ConfigDir, execRes, deadline)
 	if err != nil {
 		return err
 	}

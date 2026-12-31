@@ -213,14 +213,20 @@ formats files changed since that commit, including work restored from `patch.bun
 `go test` reads the modules in the seed by default. No seed has PostgreSQL.
 `pr-checks` still runs the Bazel tests.
 
-**Why.** Joe approved packaging pinned offline format and lint tools into the
-v2 coder seeds
-([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2845#comment-42316))
-and running deterministic pre-bundle checks in `turn-agent`
+Pre-bundle checks are `staged off`. A `coder` assignment opts in with
+`env.TURN_AGENT_PRE_BUNDLE_CHECKS` set to a comma-separated list of
+[`turn-agent` checks](v2/turn-agent/prebundle.go). The names are `gofmt`,
+`gofumpt`, `shfmt`, `ruff-check`, `ruff-format` and `buildifier`. The agent
+ignores this setting for reviewers and all other roles
 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2846#comment-42318)).
-These `designed` local checks ([Direction](#direction)) will catch format and
-lint errors inside the offline sandbox before `pr-checks` runs, without
-widening actor egress.
+
+After a successful CLI run, the tools check regular files changed from
+`base_sha` to `HEAD`. An uncommitted edit to a selected file fails the turn.
+The tools get one repair pass and a recheck. The entire step gets at most
+60 seconds of the remaining CLI budget. The agent commits verified fixes
+before it packs `patch.bundle`. The `pre_bundle` field in `manifest.json`
+records the results. A failure or timeout keeps the bundle for recovery and
+blocks publication.
 
 ### Read tools for agents
 
@@ -928,7 +934,6 @@ and facts stay in `factory-db`.
 | Give Joe a notice of each Arbiter decision and a veto after the merge | [HOME-1467](https://factory-plan.jomcgi.dev/factory/issue/HOME-1467) | `designed`: `arbiter-notices/` is on `main` and not deployed |
 | Delete the dead code of v1, or build its missing rules in v2 | [HOME-2506](https://factory-plan.jomcgi.dev/factory/issue/HOME-2506) | Joe decides |
 | Package pinned offline lint and check tools in v2 coder seeds | [HOME-2845](https://factory-plan.jomcgi.dev/factory/issue/HOME-2845) | `designed`: queued in `Todo` |
-| Run deterministic pre-bundle lint checks in `turn-agent` | [HOME-2846](https://factory-plan.jomcgi.dev/factory/issue/HOME-2846) | `designed`: blocked by `HOME-2845` |
 | Evolve RFC 4 with trial history traces, Pareto archive, and holdout skill evals | [HOME-2847](https://factory-plan.jomcgi.dev/factory/issue/HOME-2847), [HOME-2848](https://factory-plan.jomcgi.dev/factory/issue/HOME-2848), [HOME-2849](https://factory-plan.jomcgi.dev/factory/issue/HOME-2849) | `designed`: queued in `Todo` |
 
 [Known gaps](v2-architecture.md#known-gaps) lists the open work on the
