@@ -2,6 +2,7 @@ load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("@aspect_rules_py//py:defs.bzl", "py_library")
 load("//bazel/tools/image:multitool_tar.bzl", "multitool_tar")
 load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # gazelle:ignore
 
@@ -76,4 +77,16 @@ py_library(
     srcs = ["seed_checks.py"],
     imports = ["."],
     visibility = CODER_SEEDS,
+)
+
+py_library(
+    name = "check_layer_lib",
+    srcs = ["check_layer.py"],
+    imports = ["."],
+)
+
+py_test(
+    name = "check_layer_test",
+    srcs = ["check_layer_test.py"],
+    deps = [":check_layer_lib"],
 )
