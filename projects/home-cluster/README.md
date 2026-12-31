@@ -523,9 +523,11 @@ Build and test leftovers on the node-1 workstation filled its root filesystem
 on 2026-11-23, and the kubelet tainted the node for disk pressure.
 The disk filled again on 2026-11-28 (88%): the Go cache was 14 GiB of
 recently used files, and idle Claude Code session directories held 43 GiB.
+On 2026-12-31 (83%), the Bazel repository cache held 22 GiB. The script did not
+read that cache at that time.
 [`nodes/node-disk-gc.sh`](nodes/node-disk-gc.sh) removes only Go build cache
-files, Bazel disk cache files, old test directories (`/tmp/pgdata*` and
-`/tmp/tmp*`), and idle Claude Code session directories
+files, Bazel disk cache files, Bazel repository cache entries, old test
+directories (`/tmp/pgdata*` and `/tmp/tmp*`), and idle Claude Code session directories
 (`/tmp/claude-<uid>/<project>/<session>`). It does nothing until you pass
 `--apply`. Run it as the node operator, never as root:
 
@@ -545,15 +547,15 @@ sudo systemctl enable --now node-disk-gc@"$USER".timer
 journalctl -u node-disk-gc@"$USER" -n 20   # the last run
 ```
 
-Options `--go-days` (3), `--tmp-hours` (12), `--bazel-days` (7) and
-`--scratch-days` (3) set the age limits. A session directory goes only when no
+Options `--go-days` (3), `--tmp-hours` (12), `--bazel-days` (7),
+`--bazel-repo-days` (7) and `--scratch-days` (3) set the age limits. A session directory goes only when no
 file in it changed in `--scratch-days`. `--go-max-gib` (4) caps the Go cache:
 Go refreshes a file's time each time a build uses it, so the script then
 removes the oldest files until the cache fits. Each option is a whole number of
 at most 6 digits, and `--tmp-hours` and `--scratch-days` must be at least 1.
 The check is exact: with `--go-days 3`, a file 2.9 days old stays. The Go fuzz
-corpus (`fuzz/`) always stays. `GOCACHE`, `BAZEL_DISK_CACHE`, `GC_TMP_DIR` and
-`GC_SCRATCH_DIR` (default `<GC_TMP_DIR>/claude-<uid>`) set the paths. A session
+corpus (`fuzz/`) always stays. `GOCACHE`, `BAZEL_DISK_CACHE`, `BAZEL_REPO_CACHE`,
+`GC_TMP_DIR` and `GC_SCRATCH_DIR` (default `<GC_TMP_DIR>/claude-<uid>`) set the paths. A session
 root that is missing, not owned by the caller, or holds the home directory is
 skipped. Only `<project>/<session>` directories match, with a project name that
 starts with `-` and a UUID session name, so other trees in the root (such as
@@ -561,9 +563,18 @@ starts with `-` and a UUID session name, so other trees in the root (such as
 in-use and mount checks as test directories. A Claude Code session does not
 keep its scratchpad open, so a session idle for more than `--scratch-days`
 loses its scratch files. The timer runs with the default `GOCACHE`. The script uses real paths: it resolves `GC_TMP_DIR` first, and it
-skips a Go cache or Bazel disk cache that is the home directory or holds it
-(the Bazel path must also be named `disk_cache` after symlinks). `HOME` must be an
-absolute path.
+skips a Go or Bazel cache that is the home directory or holds it. After symlinks,
+the Bazel paths must also be named `disk_cache` and `repository_cache`. The caller
+must own the repository cache. `HOME` must be an absolute path.
+
+`--bazel-repo-max-gib` (8) caps the Bazel repository cache: the script removes
+the entries with the oldest last use until the cache fits. An entry is one
+download (`content_addressable/`) or one extracted repository (`contents/`).
+The script removes only whole entries, because output bases link to the
+extracted repositories. Bazel fetches a removed entry again at the next build
+that needs it. The script takes Bazel's own lock (`contents/gc_lock`) with
+`python3`. If a Bazel command runs, or a process uses the entry, the entry stays
+until a later run.
 
 A test directory stays when any of these is true. The script checks every
 process that the caller can read:

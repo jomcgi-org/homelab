@@ -1,6 +1,7 @@
 """Run node-disk-gc.sh against a fake home and a fake temporary directory."""
 
 import ctypes
+import fcntl
 import os
 import runpy
 import shutil
@@ -217,6 +218,12 @@ def test_age_options(node):
         ["--tmp-hours", "1000000"],
         ["--go-days", "99999999999999999999"],
         ["--bazel-days", "1000000"],
+        ["--bazel-repo-days"],
+        ["--bazel-repo-days", "x"],
+        ["--bazel-repo-days", "1000000"],
+        ["--bazel-repo-max-gib", "-1"],
+        ["--bazel-repo-max-gib", "08"],
+        ["--bazel-repo-max-gib", "1000000"],
         ["--scratch-days", "0"],
         ["--go-max-gib", "x"],
         ["extra"],
@@ -802,6 +809,255 @@ def test_the_go_cache_under_the_cap_keeps_new_files(node):
     result = run(node, "--apply", "--go-max-gib", "1")
     assert result.returncode == 0, result.stderr
     assert files(node["go"]) == {"README", "trim.txt", "ab/new-a"}
+
+
+def sparse(path, size):
+    """A file whose size counts, but that takes no disk."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as f:
+        f.truncate(size)
+    return path
+
+
+def download(cache, digit, days, size=100):
+    """One entry of the download cache, last used some days ago."""
+    entry = cache / "content_addressable" / "sha256" / (digit * 64)
+    age(sparse(entry / "file", size), days * DAY)
+    return entry
+
+
+def extracted(cache, digit, days, size=100):
+    """One extracted repository. Its files have the old times of an archive."""
+    entry = (
+        cache / "contents" / (digit * 64) / f"{digit * 8}-0000-4000-8000-000000000000"
+    )
+    age(sparse(entry / "pkg" / "source", size), 4000 * DAY)
+    age(entry / "pkg", 4000 * DAY)
+    age(entry, 4000 * DAY)
+    write(marker(entry), old=days * DAY)
+    return entry
+
+
+def marker(entry):
+    return entry.with_name(entry.name + ".recorded_inputs")
+
+
+@pytest.fixture
+def repo_cache(node):
+    # The default path under HOME, so BAZEL_REPO_CACHE is not set.
+    path = node["home"] / ".cache" / "bazel" / "repository_cache"
+    path.mkdir(parents=True)
+    return path
+
+
+def test_a_dry_run_keeps_the_repository_cache(node, repo_cache):
+    download(repo_cache, "a", 20)
+    extracted(repo_cache, "b", 20)
+    before = sorted(repo_cache.rglob("*"))
+    result = run(node)
+    assert result.returncode == 0, result.stderr
+    # No lock file and no trash directory either.
+    assert sorted(repo_cache.rglob("*")) == before
+    assert (
+        f"Bazel repository cache {repo_cache} (older than 7 days, or over 8 GiB):"
+        " 2 entries, 200.0 B" in result.stdout
+    )
+
+
+def test_apply_removes_unused_repository_cache_entries_whole(node, repo_cache):
+    old = [download(repo_cache, "a", 7.5), extracted(repo_cache, "b", 7.5)]
+    new = [download(repo_cache, "c", 6.5), extracted(repo_cache, "d", 6.5)]
+    # A read-only directory in a repository does not stop the removal.
+    (old[1] / "pkg").chmod(0o555)
+    old[1].chmod(0o555)
+    # Files that are not entries stay.
+    others = [
+        write(repo_cache / "loose", old=90 * DAY),
+        write(repo_cache / "other" / ("a" * 64) / "x" / "f", old=90 * DAY),
+        write(repo_cache / "contents" / "not-a-hash" / "x" / "f", old=90 * DAY),
+        write(repo_cache / "content_addressable" / "sha256" / "x" / "f", old=90 * DAY),
+    ]
+    result = run(node, "--apply")
+    assert result.returncode == 0, result.stderr
+    assert not any(entry.exists() for entry in old)
+    assert not marker(old[1]).exists()
+    # The old files in an entry that is in use stay: output bases link to it.
+    assert (new[0] / "file").exists()
+    assert (new[1] / "pkg" / "source").exists() and marker(new[1]).exists()
+    assert all(other.exists() for other in others)
+    assert list((repo_cache / "contents" / "_trash").iterdir()) == []
+    assert "2 entries, 200.0 B" in result.stdout
+    assert "failed" not in result.stdout
+
+
+def test_the_repository_cache_age_option(node, repo_cache):
+    old, new = download(repo_cache, "a", 3), extracted(repo_cache, "b", 1)
+    result = run(node, "--apply", "--bazel-repo-days", "2")
+    assert result.returncode == 0, result.stderr
+    assert not old.exists() and new.exists()
+
+
+def test_the_repository_cache_is_capped_least_recently_used_first(node, repo_cache):
+    # Both kinds of entry share one cap and one order.
+    entries = [
+        extracted(repo_cache, "a", 5, GIB),
+        download(repo_cache, "b", 4, GIB),
+        extracted(repo_cache, "c", 3, GIB),
+        download(repo_cache, "d", 2, GIB),
+    ]
+    result = run(node, "--apply", "--bazel-repo-max-gib", "2")
+    assert result.returncode == 0, result.stderr
+    assert [entry.exists() for entry in entries] == [False, False, True, True]
+    assert "2 entries, 2.0 GiB" in result.stdout
+    result = run(node, "--apply", "--bazel-repo-max-gib", "2")
+    assert [entry.exists() for entry in entries] == [False, False, True, True]
+    assert "over 2 GiB): 0 entries, 0.0 B" in result.stdout
+
+
+def test_the_default_repository_cache_cap_is_8_gib(node, repo_cache):
+    entries = [
+        download(repo_cache, d, 2 - i / 10, 4 * GIB) for i, d in enumerate("abc")
+    ]
+    result = run(node, "--apply")
+    assert result.returncode == 0, result.stderr
+    assert [entry.exists() for entry in entries] == [False, True, True]
+
+
+def test_a_hard_link_in_the_repository_cache_counts_once(node, repo_cache):
+    # Bazel links a download into the repository that asked for it.
+    blob = download(repo_cache, "a", 3, GIB)
+    repo = extracted(repo_cache, "b", 2)
+    os.link(blob / "file", repo / "blob")
+    kept = run(node, "--apply", "--bazel-repo-max-gib", "2")
+    assert blob.exists() and repo.exists(), kept.stdout
+    # The download alone frees nothing, so the repository goes too.
+    result = run(node, "--apply", "--bazel-repo-max-gib", "0")
+    assert result.returncode == 0, result.stderr
+    assert not blob.exists() and not repo.exists()
+    assert "2 entries, 1.0 GiB" in result.stdout
+
+
+@pytest.mark.parametrize("mode", [fcntl.LOCK_SH, fcntl.LOCK_EX])
+def test_a_running_bazel_command_keeps_the_repository_cache(node, repo_cache, mode):
+    old = [download(repo_cache, "a", 20), extracted(repo_cache, "b", 20)]
+    # The same kind of lock as in Bazel: a POSIX record lock.
+    with open(repo_cache / "contents" / "gc_lock", "w+") as lock:
+        fcntl.lockf(lock, mode)
+        result = run(node, "--apply")
+    assert result.returncode == 0, result.stderr
+    assert all(entry.exists() for entry in old) and marker(old[1]).exists()
+    assert "keep all (a Bazel command is running)" in result.stdout
+    result = run(node, "--apply")
+    assert not any(entry.exists() for entry in old), result.stdout
+
+
+def test_a_repository_in_use_stays(node, repo_cache):
+    held, gone = extracted(repo_cache, "a", 20), extracted(repo_cache, "b", 20)
+    with open(held / "pkg" / "source", "rb"):
+        result = run(node, "--apply", "--bazel-repo-max-gib", "0")
+    assert result.returncode == 0, result.stderr
+    assert held.exists() and marker(held).exists() and not gone.exists()
+    assert f"keep (in use): {held}" in result.stdout
+
+
+def test_leftovers_in_the_repository_cache_go(node, repo_cache):
+    # The trash of a run that stopped, and an entry that Bazel did not finish.
+    trash = write(repo_cache / "contents" / "_trash" / "left" / "f")
+    unfinished = extracted(repo_cache, "a", 0)
+    marker(unfinished).unlink()
+    result = run(node, "--apply")
+    assert result.returncode == 0, result.stderr
+    assert not trash.parent.exists()
+    assert unfinished.exists()  # New: its age is the time that it arrived.
+    result = run(node, "--apply", "--bazel-repo-days", "0")
+    assert not unfinished.exists(), result.stdout
+
+
+def test_symlinks_in_the_repository_cache_are_not_followed(node, repo_cache, base):
+    outside = base / "outside"
+    keep = write(outside / "precious", old=90 * DAY)
+    entry = extracted(repo_cache, "a", 20)
+    (entry / "link").symlink_to(outside, target_is_directory=True)
+    parent = entry.parent
+    (parent / "linked").symlink_to(outside, target_is_directory=True)
+    result = run(node, "--apply")
+    assert result.returncode == 0, result.stderr
+    assert not entry.exists()
+    assert keep.exists() and (parent / "linked").is_symlink()
+
+
+@pytest.mark.parametrize("name", ["contents", "content_addressable", "contents/_trash"])
+def test_a_symlink_out_of_the_repository_cache_is_refused(node, repo_cache, base, name):
+    outside = base / "outside"
+    victims = [download(outside, "a", 90) / "file"]
+    victims.append(extracted(outside, "b", 90) / "pkg" / "source")
+    link = repo_cache / name
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(outside / name.split("/")[0], target_is_directory=True)
+    result = run(node, "--apply")
+    assert result.returncode == 0, result.stderr
+    assert all(victim.exists() for victim in victims)
+    assert f"keep all (a symlink): {link}" in result.stdout
+
+
+@pytest.mark.parametrize("case", ["name", "home", "holds home", "link", "missing"])
+def test_unsafe_repository_cache_paths_are_refused(node, base, case):
+    env = dict(node["env"])
+    link = base / "links" / "repository_cache"
+    link.parent.mkdir()
+    if case == "name":
+        cache = path = base / "documents"
+    elif case == "home":
+        cache = node["home"]
+        link.symlink_to(cache, target_is_directory=True)
+        path = link
+    elif case == "holds home":
+        cache = path = base / "holder" / "repository_cache"
+        (cache / "home").mkdir(parents=True)
+        env["HOME"] = str(cache / "home")
+    elif case == "link":
+        # The link has the right name, but the real directory does not.
+        cache = base / "documents"
+        cache.mkdir()
+        link.symlink_to(cache, target_is_directory=True)
+        path = link
+    else:
+        cache, path = base / "documents", base / "missing" / "repository_cache"
+    entries = [download(cache, "a", 90), extracted(cache, "b", 90)]
+    for suffix in ("", "/"):
+        env["BAZEL_REPO_CACHE"] = str(path) + suffix
+        result = run(node, "--apply", "--bazel-repo-max-gib", "0", env=env)
+        assert result.returncode == 0, result.stderr
+        assert all(entry.exists() for entry in entries)
+        assert "skipped (not a repository_cache directory" in result.stdout
+
+
+def test_a_repository_cache_of_another_user_is_refused(node, repo_cache, base):
+    # A stat program that names another owner stands in for chown.
+    entry = download(repo_cache, "a", 90)
+    fake = base / "bin"
+    fake.mkdir()
+    real = shutil.which("stat")
+    (fake / "stat").write_text(
+        '#!/bin/sh\ncase "$*" in *%u*repository_cache) echo 4242; exit ;; esac\n'
+        f'exec {real} "$@"\n'
+    )
+    (fake / "stat").chmod(0o755)
+    env = dict(node["env"], PATH=f"{fake}:{os.environ['PATH']}")
+    result = run(node, "--apply", env=env)
+    assert result.returncode == 0, result.stderr
+    assert entry.exists()
+    assert "not owned by the caller" in result.stdout
+
+
+def test_a_symlink_to_a_real_repository_cache_works(node, repo_cache, base):
+    old = download(repo_cache, "a", 20)
+    link = base / "any-name"
+    link.symlink_to(repo_cache, target_is_directory=True)
+    env = dict(node["env"], BAZEL_REPO_CACHE=str(link))
+    result = run(node, "--apply", env=env)
+    assert result.returncode == 0, result.stderr
+    assert not old.exists()
 
 
 OLD = "00000000-0000-4000-8000-00000000000a"

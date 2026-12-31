@@ -3,7 +3,7 @@
 #
 # On 2026-11-23 these leftovers filled node-1's root filesystem. The kubelet
 # then tainted the node for disk pressure and left 22 pods Pending. The script
-# lists and, with --apply, removes only these four kinds of file:
+# lists and, with --apply, removes only these five kinds of file:
 #
 #   1. Go build cache files not modified for --go-days (default 3), under
 #      GOCACHE, and then the oldest files until the cache is at most
@@ -46,6 +46,19 @@
 #      a UUID. Other trees in the root, such as bundled-skills/<version> or a
 #      virtualenv, stay. The same in-use, mount and ownership checks as for the
 #      test directories apply.
+#   5. Bazel repository cache entries not used for --bazel-repo-days (default
+#      7), under BAZEL_REPO_CACHE, and then the oldest entries until the cache
+#      is at most --bazel-repo-max-gib (default 8) GiB. An entry is one
+#      download (content_addressable/<type>/<hash>) or one extracted repository
+#      (contents/<hash>/<id>), and it goes as a whole: output bases link to the
+#      extracted repositories, and the files in them have the old times of
+#      their archives. Bazel sets the time of the download, or of
+#      <id>.recorded_inputs, at each cache hit. The script follows Bazel's own
+#      garbage collection (LocalRepoContentsCache.java, 9.4.0): it takes
+#      Bazel's lock contents/gc_lock, moves the entries to contents/_trash,
+#      releases the lock and deletes them. A running Bazel command holds the
+#      lock, and the script then removes nothing. An entry that a process uses
+#      stays (the /proc checks of the test directories).
 #
 # It touches nothing else. node-disk-gc@<user>.timer runs it with --apply every 6 h.
 # Dry run is the default.
@@ -54,11 +67,13 @@
 #
 # Usage:
 #   node-disk-gc.sh [--apply] [--go-days N] [--go-max-gib N] [--tmp-hours N]
-#                   [--bazel-days N] [--scratch-days N]
+#                   [--bazel-days N] [--bazel-repo-days N]
+#                   [--bazel-repo-max-gib N] [--scratch-days N]
 #
 # Environment:
 #   GOCACHE            Go build cache (default: ~/.cache/go-build)
 #   BAZEL_DISK_CACHE   Bazel disk cache (default: ~/.cache/bazel/disk_cache)
+#   BAZEL_REPO_CACHE   Bazel repository cache (default: ~/.cache/bazel/repository_cache)
 #   GC_TMP_DIR         Directory that holds the test directories (default: /tmp)
 #   GC_SCRATCH_DIR     Claude Code session root (default: <GC_TMP_DIR>/claude-<uid>)
 set -euo pipefail
@@ -68,11 +83,13 @@ apply=false
 go_days=3
 tmp_hours=12
 bazel_days=7
+bazel_repo_days=7
+bazel_repo_max_gib=8
 go_max_gib=4
 scratch_days=3
 
 usage() {
-	echo "usage: ${0##*/} [--apply] [--go-days N] [--go-max-gib N] [--tmp-hours N] [--bazel-days N] [--scratch-days N]" >&2
+	echo "usage: ${0##*/} [--apply] [--go-days N] [--go-max-gib N] [--tmp-hours N] [--bazel-days N] [--bazel-repo-days N] [--bazel-repo-max-gib N] [--scratch-days N]" >&2
 	exit 2
 }
 
@@ -89,7 +106,7 @@ while [[ $# -gt 0 ]]; do
 	case "$1" in
 	--scratch-only) scratch_only=true ;;
 	--apply) apply=true ;;
-	--go-days | --go-max-gib | --tmp-hours | --bazel-days | --scratch-days)
+	--go-days | --go-max-gib | --tmp-hours | --bazel-days | --bazel-repo-days | --bazel-repo-max-gib | --scratch-days)
 		[[ $# -ge 2 ]] || usage
 		number "$2"
 		case "$1" in
@@ -110,6 +127,8 @@ while [[ $# -gt 0 ]]; do
 			tmp_hours=$2
 			;;
 		--bazel-days) bazel_days=$2 ;;
+		--bazel-repo-days) bazel_repo_days=$2 ;;
+		--bazel-repo-max-gib) bazel_repo_max_gib=$2 ;;
 		esac
 		shift
 		;;
@@ -152,6 +171,7 @@ fi
 
 go_cache="${GOCACHE:-$HOME/.cache/go-build}"
 bazel_cache="${BAZEL_DISK_CACHE:-$HOME/.cache/bazel/disk_cache}"
+repo_cache="${BAZEL_REPO_CACHE:-$HOME/.cache/bazel/repository_cache}"
 tmp_root="${GC_TMP_DIR:-/tmp}"
 mountinfo=/proc/self/mountinfo
 
@@ -609,6 +629,172 @@ if [[ "$bazel_cache" == /* && -n "$bazel_real" && "${bazel_real##*/}" == disk_ca
 	report_files "Bazel disk cache $bazel_real (older than $bazel_days days)" "$scratch/bazel"
 else
 	echo "Bazel disk cache $bazel_cache: skipped (not a disk_cache directory, or it holds the home directory)"
+fi
+
+# 5. Bazel repository cache. The arguments are the cache, the age limit in days,
+# the size cap in GiB, true or false for --apply, the paths in use (from scan)
+# and the result file, which gets the entry count, their bytes and the bytes
+# removed. Python takes the lock, because Bazel uses POSIX record locks and
+# flock(1) does not.
+prune_repo_cache() {
+	python3 -I - "$@" <<'PY'
+import collections
+import fcntl
+import os
+import re
+import stat
+import subprocess
+import sys
+import time
+import uuid
+
+root, days, cap_gib, apply, held_path, result_path = sys.argv[1:]
+contents = os.path.join(root, "contents")
+downloads = os.path.join(root, "content_addressable")
+trash = os.path.join(contents, "_trash")
+HASH = re.compile(r"[0-9a-f]{40,128}")
+
+
+def subdirs(path):
+    """The directories in path. A symlink is not one."""
+    try:
+        with os.scandir(path) as found:
+            return [e.path for e in found if e.is_dir(follow_symlinks=False)]
+    except OSError:
+        return []
+
+
+def last_use(entry):
+    """The time that Bazel sets at each cache hit."""
+    if entry.startswith(contents + os.sep):
+        try:
+            return os.lstat(entry + ".recorded_inputs").st_mtime
+        except FileNotFoundError:
+            # Bazel stopped before it finished the entry, and never uses it.
+            return os.lstat(entry).st_ctime
+    with os.scandir(entry) as found:
+        return max((e.stat(follow_symlinks=False).st_mtime for e in found), default=0)
+
+
+for path in (contents, downloads, trash):
+    if os.path.islink(path):
+        print(f"  keep all (a symlink): {path}")
+        sys.exit(1)
+
+entries = []
+for parent in subdirs(contents):
+    if HASH.fullmatch(os.path.basename(parent)):
+        entries += subdirs(parent)
+for parent in subdirs(downloads):
+    entries += [e for e in subdirs(parent) if HASH.fullmatch(os.path.basename(e))]
+
+# A download and an extracted repository can be hard links to one file. It
+# counts once, and it is free when its last entry goes.
+sizes, links, files, times = {}, collections.Counter(), {}, {}
+for entry in entries:
+    try:
+        times[entry] = last_use(entry)
+    except OSError:
+        continue
+    files[entry] = set()
+    for top, _, names in os.walk(entry):
+        for name in names:
+            try:
+                info = os.lstat(os.path.join(top, name))
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                sizes[info.st_ino] = info.st_size
+                files[entry].add(info.st_ino)
+    links.update(files[entry])
+
+with open(held_path, "rb") as stream:
+    held = stream.read()
+total = sum(sizes.values())
+cutoff = time.time() - int(days) * 86400
+chosen = {}
+for entry in sorted(times, key=times.get):
+    if times[entry] >= cutoff and total <= int(cap_gib) * 1024**3:
+        break
+    if os.fsencode(entry) in held:
+        print(f"  keep (in use): {entry}")
+        continue
+    links.subtract(files[entry])
+    chosen[entry] = sum(sizes[i] for i in files[entry] if links[i] == 0)
+    total -= chosen[entry]
+
+
+def remove():
+    """Removes the chosen entries and returns the bytes freed."""
+    os.makedirs(trash, exist_ok=True)
+    lock = os.open(
+        os.path.join(contents, "gc_lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644
+    )
+    try:
+        fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (BlockingIOError, PermissionError):
+        print("  keep all (a Bazel command is running)")
+        return 0
+    # Under the lock, so that no command stages a file in the trash directory.
+    # What is there now is left from a run that stopped.
+    doomed = {os.path.join(trash, name): 0 for name in os.listdir(trash)}
+    for entry, size in chosen.items():
+        try:
+            if last_use(entry) != times[entry]:
+                continue  # Bazel used it after the scan.
+            # A move to another directory needs write permission on the entry.
+            os.chmod(entry, os.lstat(entry).st_mode | stat.S_IRWXU)
+            if entry.startswith(contents + os.sep):
+                # First, as in Bazel: without this file, the entry is not valid.
+                try:
+                    os.unlink(entry + ".recorded_inputs")
+                except FileNotFoundError:
+                    pass
+            target = os.path.join(trash, str(uuid.uuid4()))
+            os.rename(entry, target)
+            doomed[target] = size
+        except OSError as error:
+            print(f"  failed: {entry}: {error.strerror}")
+    os.close(lock)
+    freed = 0
+    for path, size in doomed.items():
+        # A read-only directory would stop rm.
+        for top, names, _ in os.walk(path):
+            for name in names:
+                inner = os.path.join(top, name)
+                if not os.path.islink(inner):
+                    os.chmod(inner, os.lstat(inner).st_mode | stat.S_IRWXU)
+        subprocess.run(["rm", "-rf", "--one-file-system", "--", path], check=False)
+        if os.path.lexists(path):
+            print(f"  failed: {path}")
+        else:
+            freed += size
+    return freed
+
+
+planned = len(chosen), sum(chosen.values())
+freed = remove() if apply == "true" and (chosen or subdirs(trash)) else 0
+with open(result_path, "w") as stream:
+    print(*planned, freed, file=stream)
+PY
+}
+
+# The real path must be named repository_cache, the caller must own it, and it
+# must not be the home directory or hold it.
+repo_real="$(realdir "$repo_cache" || true)"
+if [[ "$repo_cache" == /* && -n "$repo_real" && "${repo_real##*/}" == repository_cache ]] && ! holds_home "$repo_real" &&
+	[[ "$(stat -c %u -- "$repo_real")" == "$proc_euid" ]]; then
+	scan
+	if prune_repo_cache "$repo_real" "$bazel_repo_days" "$bazel_repo_max_gib" "$apply" "$held" "$scratch/repo"; then
+		read -r repo_count repo_bytes repo_removed <"$scratch/repo"
+		echo "Bazel repository cache $repo_real (older than $bazel_repo_days days, or over $bazel_repo_max_gib GiB): $repo_count entries, $(human "$repo_bytes")"
+		total_bytes=$((total_bytes + repo_bytes))
+		removed_bytes=$((removed_bytes + repo_removed))
+	else
+		echo "  failed: Bazel repository cache $repo_real"
+	fi
+else
+	echo "Bazel repository cache $repo_cache: skipped (not a repository_cache directory, not owned by the caller, or it holds the home directory)"
 fi
 
 echo "Reclaimable: $(human "$total_bytes")"
