@@ -224,6 +224,8 @@ After a successful CLI run, the tools check regular files changed from
 `base_sha` to `HEAD`. An uncommitted edit to a selected file fails the turn.
 If a check fails, every selected tool with matching files gets one repair
 pass before the recheck. The agent runs `ruff-check` fixes before formatters.
+If `ruff check --fix` exits with code 1, the recheck determines whether
+findings remain after formatting. A tool that cannot start fails the turn.
 The entire step gets at most 60 seconds of the remaining CLI budget.
 The agent commits verified fixes before it packs `patch.bundle`. The
 `pre_bundle` field in `manifest.json` records the results. A failure or

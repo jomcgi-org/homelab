@@ -15,6 +15,8 @@ import (
 
 const preBundleEnv = "TURN_AGENT_PRE_BUNDLE_CHECKS"
 
+var errFormattingRequired = errors.New("formatting required")
+
 // The assignment selects names, never a shell command or a script in the
 // checkout. Only include offline tools with a local repair mode.
 type offlineCheck struct {
@@ -128,7 +130,8 @@ func (r *PreBundleReport) verify(ctx context.Context, dir string, a *Assignment,
 			formatters = append(formatters, c)
 		}
 		if err := r.run(ctx, dir, c, "check"); err != nil {
-			if ctx.Err() != nil || errors.Is(err, exec.ErrNotFound) {
+			var exit *exec.ExitError
+			if ctx.Err() != nil || (!errors.Is(err, errFormattingRequired) && !errors.As(err, &exit)) {
 				return err
 			}
 			needsRepair = true
@@ -144,10 +147,16 @@ func (r *PreBundleReport) verify(ctx context.Context, dir string, a *Assignment,
 	var repairErr error
 	for _, c := range append(lint, formatters...) {
 		if err := r.run(ctx, dir, c, "repair"); err != nil {
-			repairErr = errors.Join(repairErr, err)
-			if ctx.Err() != nil {
-				break
+			var exit *exec.ExitError
+			if ctx.Err() != nil || !errors.As(err, &exit) {
+				return err
 			}
+			// Ruff exits 1 when findings remain after --fix. The formatter
+			// can still clear them, so let the recheck decide.
+			if c.name == "ruff-check" && exit.ExitCode() == 1 {
+				continue
+			}
+			repairErr = errors.Join(repairErr, err)
 		}
 	}
 	if repairErr != nil {
@@ -242,7 +251,7 @@ func (r *PreBundleReport) run(ctx context.Context, dir string, c offlineCheck, p
 	err := cmd.Run()
 	// The -l formatters report drift on stdout with a zero exit code.
 	if err == nil && argv[1] == "-l" && stdout.Len() != 0 {
-		err = errors.New("formatting required")
+		err = errFormattingRequired
 	}
 	run := PreBundleRun{Check: c.name, Phase: phase, Files: len(c.files), Status: "passed"}
 	if err != nil {
