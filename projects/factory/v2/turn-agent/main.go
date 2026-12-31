@@ -246,7 +246,8 @@ func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
 
 	maxLife := lifetimeSeconds(cfg, assignment)
 	// The workflow waits for the turn from the start of the actor.
-	budget := GracefulDeadline(maxLife) - time.Since(started)
+	deadline := started.Add(GracefulDeadline(maxLife))
+	budget := time.Until(deadline)
 	if budget <= 0 {
 		return fmt.Errorf("no time for the model: the start took %s of %d seconds", time.Since(started).Round(time.Second), maxLife)
 	}
@@ -269,7 +270,7 @@ func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
 
 	postPhase(ctx, client, assignment.TurnID, "capturing")
 
-	turn, err := captureTurn(ctx, cfg, assignment, ephCfg.ConfigDir, execRes)
+	turn, err := captureTurn(ctx, cfg, assignment, ephCfg.ConfigDir, execRes, deadline)
 	if err != nil {
 		return err
 	}
@@ -359,7 +360,8 @@ type capturedTurn struct {
 
 // captureTurn archives the workspace, the native CLI session and the result of
 // one CLI run.
-func captureTurn(ctx context.Context, cfg Config, assignment *Assignment, configDir string, execRes *ExecResult) (*capturedTurn, error) {
+func captureTurn(ctx context.Context, cfg Config, assignment *Assignment, configDir string, execRes *ExecResult, deadline time.Time) (*capturedTurn, error) {
+	checks := preBundle(ctx, cfg.WorkspaceDir, assignment, execRes, deadline)
 	wsArtifacts, err := CaptureWorkspace(ctx, cfg.WorkspaceDir, cfg.WorkDir, assignment.BaseSHA)
 	if err != nil {
 		return nil, fmt.Errorf("capture workspace: %w", err)
@@ -522,6 +524,7 @@ func captureTurn(ctx context.Context, cfg Config, assignment *Assignment, config
 		SessionArchived:  sessionArchived,
 		HandoffBriefUsed: handoffBriefUsed,
 		FallbackReason:   fallbackReason,
+		PreBundle:        checks,
 	}}, nil
 }
 

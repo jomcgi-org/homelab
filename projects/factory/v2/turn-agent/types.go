@@ -154,6 +154,20 @@ type ArtifactEntry struct {
 	Size   int64  `json:"size"`
 }
 
+// PreBundleReport records each invocation without copying tool output into
+// the manifest. The diagnostic of a failed turn goes in result.json.
+type PreBundleReport struct {
+	Status string         `json:"status"`
+	Runs   []PreBundleRun `json:"runs,omitempty"`
+}
+
+type PreBundleRun struct {
+	Check  string `json:"check"`
+	Phase  string `json:"phase"`
+	Files  int    `json:"files"`
+	Status string `json:"status"`
+}
+
 // Manifest is committed last via POST /v1/commit after every blob upload succeeds.
 type Manifest struct {
 	TurnID           string          `json:"turn_id"`
@@ -170,4 +184,6 @@ type Manifest struct {
 	HandoffBriefUsed bool            `json:"handoff_brief_used"`
 	FallbackReason   string          `json:"fallback_reason,omitempty"`
 	Artifacts        []ArtifactEntry `json:"artifacts"`
+
+	PreBundle *PreBundleReport `json:"pre_bundle,omitempty"`
 }
