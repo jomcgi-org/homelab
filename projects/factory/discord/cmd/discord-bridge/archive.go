@@ -87,6 +87,14 @@ func (l *lazyStore) Reconcile(ctx context.Context, guildID, channelID, oldest, n
 	return s.Reconcile(ctx, guildID, channelID, oldest, newest, present)
 }
 
+func (l *lazyStore) ReconcileImages(ctx context.Context, guildID, channelID string, messages []archive.MessageImages) (int64, error) {
+	s, err := l.store()
+	if err != nil {
+		return 0, err
+	}
+	return s.ReconcileImages(ctx, guildID, channelID, messages)
+}
+
 func (l *lazyStore) ReserveImage(ctx context.Context, i archive.ImageRecord) (bool, error) {
 	s, err := l.store()
 	if err != nil {

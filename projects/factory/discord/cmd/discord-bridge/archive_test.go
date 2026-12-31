@@ -56,6 +56,7 @@ func TestTheArchiveToolsWaitForTheDatabase(t *testing.T) {
 		"get note":      func() error { _, err := s.GetNote(ctx, "1", "3", false, "a", ""); return err },
 		"list notes":    func() error { _, err := s.ListNotes(ctx, "1", "3", false); return err },
 		"delete note":   func() error { _, err := s.DeleteNote(ctx, "1", "3", false, "a", "2", false); return err },
+		"image sync":    func() error { _, err := s.ReconcileImages(ctx, "1", "2", nil); return err },
 		"reserve image": func() error { _, err := s.ReserveImage(ctx, archive.ImageRecord{}); return err },
 		"publish image": func() error { _, err := s.PublishImage(ctx, archive.ImageRecord{}); return err },
 		"image deletes": func() error { _, err := s.ImageDeletes(ctx); return err },

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/internal/pgtest"
 )
@@ -250,6 +251,67 @@ func TestIndexImagesOnceAndDeleteWithMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(0, "b.jpg", "c.jpg", "d.jpg")
+}
+
+func TestImageReconciliationKeepsOnlyTheCurrentRevision(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	seed(t, s)
+	keep := imageRow("keep.jpg")
+	keep.Status, keep.Summary = "ready", "boat"
+	keep = createImage(t, s, keep)
+	createImage(t, s, imageRow("removed.jpg"))
+	unchanged := imageRow("other.jpg")
+	unchanged.MessageID, unchanged.Caption = id(2), "Other"
+	createImage(t, s, unchanged)
+	inFlight := imageRow("upload.jpg")
+	if ok, err := s.ReserveImage(ctx, inFlight); !ok || err != nil {
+		t.Fatalf("reserve: %v, %v", ok, err)
+	}
+	at := day.Add(time.Hour)
+	caption := "Harbour"
+	if err := s.Edit(ctx, Edit{ID: id(1), GuildID: guild, Content: caption, EditedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	reconcile := func(want int64, messages ...MessageImages) {
+		t.Helper()
+		if got, err := s.ReconcileImages(ctx, guild, general, messages); got != want || err != nil {
+			t.Fatalf("removed %d, want %d: %v", got, want, err)
+		}
+	}
+	current := MessageImages{MessageID: id(1), EditedAt: &at, Caption: &caption, Keys: []string{keep.ObjectKey}}
+	reconcile(1, current)
+	reconcile(0, current)
+	if ok, err := s.PublishImage(ctx, inFlight); ok || err != nil {
+		t.Fatalf("published a superseded upload: %v, %v", ok, err)
+	}
+	if ok, err := s.ReserveImage(ctx, imageRow("late.jpg")); ok || err != nil {
+		t.Fatalf("reserved a stale job: %v, %v", ok, err)
+	}
+	// A stale page must neither remove a retained image nor restore old text.
+	reconcile(0, MessageImages{MessageID: id(1), Caption: &keep.Caption, Keys: []string{}})
+	got, err := s.GetImage(ctx, guild, keep.ID)
+	if err != nil || got.Caption != caption || got.Status != "ready" || got.Summary != "boat" {
+		t.Fatalf("retained image %+v, %v", got, err)
+	}
+	if rows, err := s.SearchImages(ctx, ImageSearchArgs{GuildID: guild, Query: "lighthouse"}); err != nil || len(rows) != 0 {
+		t.Fatalf("old caption still searchable: %+v, %v", rows, err)
+	}
+	if keys, err := s.ImageDeletes(ctx); err != nil || !slices.Equal(keys, []string{"removed.jpg"}) {
+		t.Fatalf("deletes %q, %v", keys, err)
+	}
+	// A page repairs missed edits, including removal of the last image.
+	r := row(1, general, "joe", "Updated")
+	r.EditedAt = at.Add(time.Minute)
+	if err := s.Upsert(ctx, []Row{r}); err != nil {
+		t.Fatal(err)
+	}
+	reconcile(1, MessageImages{MessageID: r.ID, EditedAt: &r.EditedAt, Keys: []string{}},
+		MessageImages{MessageID: id(2), Caption: &r.Content})
+	rows, err := s.SearchImages(ctx, ImageSearchArgs{GuildID: guild})
+	if err != nil || len(rows) != 1 || rows[0].ObjectKey != unchanged.ObjectKey || rows[0].Caption != r.Content {
+		t.Fatalf("page left %+v, %v", rows, err)
+	}
 }
 
 func TestImageDeleteDuringUpload(t *testing.T) {

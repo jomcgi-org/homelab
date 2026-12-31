@@ -13,6 +13,7 @@ import (
 
 // ImageStore tracks the lifetime of each display copy, including failed PUTs.
 type ImageStore interface {
+	ReconcileImages(context.Context, string, string, []archive.MessageImages) (int64, error)
 	ReserveImage(context.Context, archive.ImageRecord) (bool, error)
 	PublishImage(context.Context, archive.ImageRecord) (bool, error)
 	ImageDeletes(context.Context) ([]string, error)
@@ -68,6 +69,34 @@ func (a *Archiver) openForImages(guildID, channelID string) bool {
 		a.admit(guildID, channelID, c.ParentID, true)
 }
 
+// File names are untrusted and can repeat within one message.
+func imageKey(guildID, channelID, messageID string, file Attachment) string {
+	return strings.Join([]string{guildID, channelID, messageID, file.ID.String()}, "/") + ".jpg"
+}
+
+// Match retained files by ID even when Discord omits their media type.
+func (a *Archiver) messageImages(guildID, channelID string, m HistoryMessage) archive.MessageImages {
+	caption := a.Places.Resolve(guildID, m.Text(), m.Mentions)
+	keys := make([]string, 0, len(m.Attachments))
+	for _, file := range m.Attachments {
+		keys = append(keys, imageKey(guildID, channelID, m.ID, file))
+	}
+	return archive.MessageImages{MessageID: m.ID, EditedAt: m.Edited, Caption: &caption, Keys: keys}
+}
+
+func (a *Archiver) reconcileImages(ctx context.Context, source, guildID, channelID string, messages []archive.MessageImages) {
+	if len(messages) == 0 || !a.openForImages(guildID, channelID) {
+		return
+	}
+	n, err := a.ImageIndex.store.ReconcileImages(ctx, guildID, channelID, messages)
+	if err != nil {
+		a.Metrics.imageFailed(source, "reconcile")
+		a.warn("archive image reconcile failed", "guild", guildID, "channel", channelID, "source", source)
+	} else if n > 0 {
+		a.ImageIndex.wakeCleanup()
+	}
+}
+
 func (a *Archiver) imageJobs(r archive.Row, m HistoryMessage) []archiveImage {
 	if a.ImageIndex == nil || !hasImageAttachment(m.Attachments) || m.Forwarded() ||
 		(m.ChannelID != "" && m.ChannelID != r.ChannelID) || (m.GuildID != "" && m.GuildID != r.GuildID) ||
@@ -80,12 +109,11 @@ func (a *Archiver) imageJobs(r archive.Row, m HistoryMessage) []archiveImage {
 		if id, err := file.ID.Int64(); err != nil || id <= 0 || !strings.HasPrefix(file.ContentType, "image/") {
 			continue
 		}
-		// File names are untrusted and can repeat within one message.
-		key := strings.Join([]string{r.GuildID, r.ChannelID, r.ID, file.ID.String()}, "/") + ".jpg"
+		key := imageKey(r.GuildID, r.ChannelID, r.ID, file)
 		jobs = append(jobs, archiveImage{record: archive.ImageRecord{
 			GuildID: r.GuildID, ChannelID: r.ChannelID, MessageID: r.ID,
 			AuthorID: r.AuthorID, AuthorName: r.AuthorName, Caption: caption, ObjectKey: key,
-			Status: "pending",
+			Status: "pending", MessageEditedAt: m.Edited,
 		}, file: file})
 	}
 	return jobs

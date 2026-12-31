@@ -145,10 +145,12 @@ func (a *Archiver) skipUnsafe(m HistoryMessage, live bool) bool {
 }
 
 type archiveOp struct {
-	images []archiveImage
-	rows   []archive.Row
-	edit   *archive.Edit
-	del    *archiveDelete
+	images    []archiveImage
+	imageEdit *archive.MessageImages
+	channelID string
+	rows      []archive.Row
+	edit      *archive.Edit
+	del       *archiveDelete
 }
 
 type archiveDelete struct {
@@ -203,9 +205,18 @@ func (a *Archiver) Event(t string, data json.RawMessage) {
 		op.rows = []archive.Row{r}
 		op.images = a.imageJobs(r, m)
 	case "MESSAGE_UPDATE":
-		var m HistoryMessage
-		if json.Unmarshal(data, &m) != nil || m.Edited == nil || m.GuildID == "" {
+		// Discord sends partial updates. Distinguish an omitted caption
+		// from a caption that the author cleared.
+		var update struct {
+			HistoryMessage
+			Content *string `json:"content"`
+		}
+		if json.Unmarshal(data, &update) != nil || update.Edited == nil || update.GuildID == "" {
 			return // Not an edit: an embed unfurl or a pin.
+		}
+		m := update.HistoryMessage
+		if update.Content != nil {
+			m.Content = *update.Content
 		}
 		// New text is stored only where a create is.
 		parent, known := a.Places.parentOf(m.GuildID, m.ChannelID)
@@ -213,6 +224,21 @@ func (a *Archiver) Event(t string, data json.RawMessage) {
 			return
 		}
 		op.edit = &archive.Edit{ID: m.ID, GuildID: m.GuildID, Content: a.text(m.GuildID, m), EditedAt: *m.Edited}
+		if a.ImageIndex != nil && a.openForImages(m.GuildID, m.ChannelID) {
+			state := a.messageImages(m.GuildID, m.ChannelID, m)
+			if update.Content == nil && m.Components == nil {
+				state.Caption = nil
+			}
+			if m.Attachments == nil {
+				state.Keys = nil
+			}
+			op.channelID, op.imageEdit = m.ChannelID, &state
+			if state.Caption != nil && a.live(m.GuildID) && hasImageAttachment(m.Attachments) {
+				if r, ok := a.row(m.GuildID, Channel{ID: m.ChannelID}, m); ok {
+					op.images = a.imageJobs(r, m)
+				}
+			}
+		}
 	case "MESSAGE_DELETE", "MESSAGE_DELETE_BULK":
 		var d struct {
 			ID        string   `json:"id"`
@@ -280,7 +306,7 @@ func (a *Archiver) admit(guildID, channelID, parentID string, known bool) bool {
 
 // row makes the archive row of one message, or reports that it is not
 // archived: a system message, another bot's or a webhook's (unless
-// IncludeBots), or one with nothing to show.
+// IncludeBots), or an empty message with no edit to apply.
 func (a *Archiver) row(guildID string, c Channel, m HistoryMessage) (archive.Row, bool) {
 	if !conversationTypes[m.Type] || m.ID == "" {
 		return archive.Row{}, false
@@ -291,7 +317,9 @@ func (a *Archiver) row(guildID string, c Channel, m HistoryMessage) (archive.Row
 		return archive.Row{}, false
 	}
 	text := a.text(guildID, m)
-	if text == "" {
+	// An edit can remove the final attachment and its caption. Keep that
+	// revision so a history pass can clear the old display copy.
+	if text == "" && (m.Edited == nil || a.ImageIndex == nil) {
 		return archive.Row{}, false
 	}
 	author := m.Author
@@ -360,6 +388,8 @@ func (a *Archiver) Page(ctx context.Context, guildID string, c Channel, before s
 	}
 	var rows []archive.Row
 	var images []archiveImage
+	var states []archive.MessageImages
+	index := a.ImageIndex != nil && !c.NSFW && c.Type != privateThread && a.openForImages(guildID, c.ID)
 	present := make([]string, 0, len(page))
 	for _, m := range page {
 		if a.skipUnsafe(m, false) {
@@ -368,7 +398,8 @@ func (a *Archiver) Page(ctx context.Context, guildID string, c Channel, before s
 		present = append(present, m.ID)
 		if r, ok := a.row(guildID, c, m); ok {
 			rows = append(rows, r)
-			if !c.NSFW && c.Type != privateThread {
+			if index && (m.GuildID == "" || m.GuildID == guildID) && (m.ChannelID == "" || m.ChannelID == c.ID) {
+				states = append(states, a.messageImages(guildID, c.ID, m))
 				images = append(images, a.imageJobs(r, m)...)
 			}
 		}
@@ -380,6 +411,7 @@ func (a *Archiver) Page(ctx context.Context, guildID string, c Channel, before s
 	}
 	a.Metrics.wrote("backfill", "upsert", len(rows))
 	a.reconcile(ctx, guildID, c, page[len(page)-1].ID, newest, present)
+	a.reconcileImages(ctx, "backfill", guildID, c.ID, states)
 	for _, job := range images {
 		a.indexImage(ctx, job, "backfill")
 	}
@@ -504,6 +536,9 @@ func (a *Archiver) apply(ctx context.Context, op archiveOp) {
 			a.Metrics.wrote("live", kind, n)
 			if op.del != nil {
 				a.ImageIndex.wakeCleanup()
+			}
+			if op.imageEdit != nil {
+				a.reconcileImages(ctx, "live", op.edit.GuildID, op.channelID, []archive.MessageImages{*op.imageEdit})
 			}
 			for _, job := range op.images {
 				select {

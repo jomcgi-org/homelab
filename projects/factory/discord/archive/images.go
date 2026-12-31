@@ -3,9 +3,11 @@ package archive
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/lib/pq"
 )
@@ -97,6 +99,55 @@ type ImageRecord struct {
 	Width, Height                 int
 	Status, Summary, OCRText      string
 	Tags                          []string
+	// MessageEditedAt identifies the source revision during reserve and
+	// publish. It is nil for an unedited message and is not stored here.
+	MessageEditedAt *time.Time
+}
+
+// MessageImages describes the fields Discord supplied on a message edit or
+// history page. A nil field is absent from a partial gateway update. An empty
+// caption or list explicitly clears the previous value.
+type MessageImages struct {
+	MessageID string     `json:"message_id"`
+	EditedAt  *time.Time `json:"edited_at"`
+	Caption   *string    `json:"caption"`
+	Keys      []string   `json:"object_keys"`
+}
+
+// ReconcileImages applies a page or a live edit in one statement. Lock the
+// matching message revisions so a late page cannot undo a newer edit. Only
+// the caption changes on retained copies. The delete trigger queues the rest.
+func (s *Store) ReconcileImages(ctx context.Context, guildID, channelID string, messages []MessageImages) (int64, error) {
+	if len(messages) == 0 {
+		return 0, nil
+	}
+	data, err := json.Marshal(messages)
+	if err != nil {
+		return 0, err
+	}
+	res, err := s.DB.ExecContext(ctx, `
+WITH revisions AS (
+	SELECT m.id, u.caption, u.object_keys
+	FROM jsonb_to_recordset($3::jsonb) AS u(message_id bigint, edited_at timestamptz, caption text, object_keys text[])
+	JOIN discord_message m ON m.id = u.message_id
+	WHERE m.guild_id = $1 AND m.channel_id = $2 AND NOT m.deleted
+		AND m.edited_at IS NOT DISTINCT FROM u.edited_at
+		AND EXISTS (SELECT FROM discord_image WHERE guild_id = $1 AND message_id = m.id)
+	FOR UPDATE OF m
+), recaptioned AS (
+	UPDATE discord_image i SET caption = r.caption FROM revisions r
+	WHERE i.guild_id = $1 AND i.channel_id = $2 AND i.message_id = r.id
+		AND (r.object_keys IS NULL OR i.object_key = ANY(r.object_keys))
+		AND i.caption <> r.caption
+)
+DELETE FROM discord_image i USING revisions r
+WHERE i.guild_id = $1 AND i.channel_id = $2 AND i.message_id = r.id
+	AND i.object_key <> ALL(r.object_keys)`,
+		guildID, channelID, string(data))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 const imageColumns = `id, guild_id::text, channel_id::text, message_id::text, author_id::text,
@@ -138,8 +189,9 @@ func (s *Store) ReserveImage(ctx context.Context, i ImageRecord) (bool, error) {
 INSERT INTO discord_image_object (object_key, delete_after)
 SELECT $4, now() + interval '2 minutes' FROM discord_message
 WHERE guild_id = $1 AND channel_id = $2 AND id = $3 AND NOT deleted
+	AND edited_at IS NOT DISTINCT FROM $5::timestamptz
 	AND NOT EXISTS (SELECT FROM discord_image WHERE object_key = $4)
-ON CONFLICT DO NOTHING`, i.GuildID, i.ChannelID, i.MessageID, i.ObjectKey)
+ON CONFLICT DO NOTHING`, i.GuildID, i.ChannelID, i.MessageID, i.ObjectKey, i.MessageEditedAt)
 	if err != nil {
 		return false, err
 	}
@@ -148,13 +200,14 @@ ON CONFLICT DO NOTHING`, i.GuildID, i.ChannelID, i.MessageID, i.ObjectKey)
 }
 
 // PublishImage makes the uploaded copy visible. Lock the message against a
-// concurrent tombstone. If the delete won, leave the object due for cleanup.
+// concurrent tombstone or edit. If either won, leave the object due for cleanup.
 // Replays must never reset the classification of an existing image.
 func (s *Store) PublishImage(ctx context.Context, i ImageRecord) (bool, error) {
 	res, err := s.DB.ExecContext(ctx, `
 WITH live AS (
 	SELECT id FROM discord_message
-	WHERE guild_id = $1 AND channel_id = $2 AND id = $3 AND NOT deleted FOR UPDATE
+	WHERE guild_id = $1 AND channel_id = $2 AND id = $3 AND NOT deleted
+		AND edited_at IS NOT DISTINCT FROM $10::timestamptz FOR UPDATE
 ), stored AS (
 	UPDATE discord_image_object SET delete_after = NULL
 	WHERE object_key = $7 AND delete_after > now() AND EXISTS (SELECT FROM live)
@@ -164,7 +217,7 @@ INSERT INTO discord_image (guild_id, channel_id, message_id, author_id, author_n
 	caption, object_key, width, height)
 SELECT $1, $2, $3, $4, $5, $6, object_key, $8, $9 FROM stored
 ON CONFLICT (object_key) DO NOTHING`, i.GuildID, i.ChannelID, i.MessageID,
-		i.AuthorID, i.AuthorName, i.Caption, i.ObjectKey, i.Width, i.Height)
+		i.AuthorID, i.AuthorName, i.Caption, i.ObjectKey, i.Width, i.Height, i.MessageEditedAt)
 	if err != nil {
 		return false, err
 	}
