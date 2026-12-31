@@ -70,20 +70,23 @@ fn find_loop(alike: impl Fn(usize, usize) -> bool) -> Option<Loop> {
     if end == 0 {
         return None;
     }
-    if end + PROOF <= SAMPLES {
-        let length = (end + HOLD).min(LONGEST);
-        return Some(Loop { start: 0, length });
-    }
-    (2..=LONGEST)
+    if let Some(found) = (2..=LONGEST)
         .map(|length| Loop {
             start: starts(length),
             length,
         })
-        .find(|found| found.start + found.length + PROOF <= SAMPLES)
-        .or(Some(Loop {
-            start: 0,
-            length: CUT,
-        }))
+        .find(|found| found.start < end && found.start + found.length + PROOF <= SAMPLES)
+    {
+        return Some(found);
+    }
+    if end + PROOF <= SAMPLES {
+        let length = (end + HOLD).min(LONGEST);
+        return Some(Loop { start: 0, length });
+    }
+    Some(Loop {
+        start: 0,
+        length: CUT,
+    })
 }
 
 // The colour of a pixel on a white ground.
@@ -332,6 +335,20 @@ mod tests {
         assert_eq!(of(|n| (n % 20).min(20 - n % 20)), some(0, 20));
         // A delay before the loop does not come back.
         assert_eq!(of(|n| if n < 9 { 99 } else { n % 10 }), some(9, 10));
+        // A long still hold inside a loop does not look like a page that runs once.
+        assert_eq!(
+            of(|n| {
+                let m = n % 100;
+                if m <= 20 {
+                    m
+                } else if m >= 80 {
+                    100 - m
+                } else {
+                    20
+                }
+            }),
+            some(0, 100)
+        );
     }
 
     #[test]
