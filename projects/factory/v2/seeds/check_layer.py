@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import re
 import sys
 import tarfile
 import zipfile
@@ -12,6 +13,7 @@ from pathlib import Path
 
 LIB = "usr/lib/factory-checks"
 SITE = "opt/python/lib/python3.13/site-packages"
+LIBSTDCXX_SONAME = re.compile(r"libstdc\+\+\.so\.6\.\d+(?:\.\d+)*")
 
 
 def runtime(layout: Path) -> dict[str, bytes]:
@@ -41,10 +43,13 @@ def runtime(layout: Path) -> dict[str, bytes]:
                 if not member.isfile():
                     continue
                 name = Path(member.name).name
-                if name.startswith("libstdc++.so.6."):
+                if LIBSTDCXX_SONAME.fullmatch(name):
                     name = "libstdc++.so.6"
                 if name in needed:
-                    libraries[name] = archive.extractfile(member).read()
+                    data = archive.extractfile(member).read()
+                    if not data.startswith(b"\x7fELF"):
+                        continue
+                    libraries[name] = data
     missing = needed - libraries.keys()
     if missing:
         raise ValueError(f"Missing runtime libraries: {sorted(missing)}")
