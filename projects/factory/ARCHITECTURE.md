@@ -195,23 +195,21 @@ the services that a turn does not reach yet.
 
 ### Checks in a turn
 
-The seed image holds every tool of a turn:
+Bazel builds the [offline checks](v2/seeds/BUILD) from the
+[native tool pins](../../bazel/tools/tools.lock.json), [Python lockfile](../../uv.lock)
+and [Prettier layer](../../bazel/tools/image/BUILD). A turn downloads no tools
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2845#comment-42316)).
 
 | Seed | Used by | Tools |
 | --- | --- | --- |
-| Codex ([BUILD](v2/seeds/codex/BUILD)) | Coder, Codex passes and the pool `bosun-operator` | Go with an offline module proxy, `gofmt`, CPython without packages, the TLA+ commands `factory-model` and `everystate`, the explorer command `pi` |
-| Claude ([BUILD](v2/seeds/claude/BUILD)) | Reviewer, INTSEC passes, the other Bosun pools and `t3-operator` | Go with an offline module proxy, `gofmt`, CPython without packages |
+| Codex and Claude | All turns with either seed | Go with `GOPROXY=file:///opt/go-proxy`, `gofmt`, CPython, `pytest`, `ci lint`, `gofumpt`, `ruff`, `shfmt`, `buildifier`, `prettier`, `shellcheck` and `helm` |
+| Codex ([BUILD](v2/seeds/codex/BUILD)) | Coder, Codex passes and the pool `bosun-operator` | The shared checks, the TLA+ commands `factory-model` and `everystate`, the explorer command `pi` |
+| Claude ([BUILD](v2/seeds/claude/BUILD)) | Reviewer, INTSEC passes, the other Bosun pools and `t3-operator` | The shared checks |
 | Evaluator ([BUILD](v2/seeds/evaluator/BUILD)) | `evaluator-v2-r6` (`factory-r-homelab-evaluator`), for the experiments that [`PerfOrchestratorWorkflow`](v2-architecture.md#perforchestratorworkflow) or an operator starts | `everystate`, a C linker, Valgrind, and one directory in `/opt` with prebuilt judges for each area with an `experiment.yaml` |
 | Replay evaluator ([BUILD](v2/seeds/replay-evaluator/BUILD)) | `replay-evaluator-v2-r2` (`factory-r-homelab-replay-evaluator`). The [live reviewer replay](../../docs/rfc-004-verification-guided-optimization.md#broker-mediated-reviewer-replay) waits until an operator selects this template | Claude CLI, CPython without packages, the prebuilt judge of `v2/worker/review`, and the replay runner with its answers in `/var/lib/review-replay-oracle` |
 
-A coder can run Go tests after it sets `GOPROXY=file:///opt/go-proxy`, but no
-prompt says so. Tests that start PostgreSQL fail, because no seed has it. A
-coder also cannot run `ci lint`, `pytest`, `gofumpt`, `ruff`, `prettier`,
-`shellcheck`, `buildifier` or `helm`.
-[`toolchain/bootstrap.sh`](toolchain/bootstrap.sh) installs those tools from
-download hosts that an actor cannot reach. `pr-checks` is the first run of the
-format stage, the lint stage and the Bazel tests for a coder's change
-(HOME-2512).
+`go test` reads the modules in the seed by default. No seed has PostgreSQL.
+`pr-checks` still runs the Bazel tests.
 
 ### Read tools for agents
 

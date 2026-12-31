@@ -9,6 +9,8 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from seed_checks import verify_offline_checks
+
 
 def _blob(layout: Path, digest: str) -> Path:
     algo, hex_digest = digest.split(":", 1)
@@ -44,9 +46,9 @@ def test_seed_keeps_claude_harness_base_and_adds_its_layers() -> None:
     base = _layers(Path(os.environ["BASE_LAYOUT"]))
     image = _layers(Path(os.environ["IMAGE_LAYOUT"]))
     assert image[: len(base)] == base
-    # python, go, the goproxy layers, seed_config, turn-agent.
+    # python, go, the goproxy layers, checks, prettier, seed_config, turn-agent.
     goproxy = os.environ["GOPROXY_LAYERS"].split()
-    assert len(image) == len(base) + 4 + len(goproxy)
+    assert len(image) == len(base) + 6 + len(goproxy)
 
 
 def test_toolchain_layers_provide_python_go_and_goproxy() -> None:
@@ -64,13 +66,23 @@ def test_toolchain_layers_provide_python_go_and_goproxy() -> None:
         assert version.startswith("go1.")
     proxy_names = set()
     goproxy = os.environ["GOPROXY_LAYERS"].split()
-    for blob, layer in zip(_added()[2:-2], goproxy, strict=True):
+    for blob, layer in zip(_added()[2:-4], goproxy, strict=True):
         assert _names(blob) == _names(Path(layer)), layer
         proxy_names |= _names(blob)
     assert any(
         n.startswith("opt/go-proxy/") and n.endswith(".zip") for n in proxy_names
     )
     assert not any(n.endswith(".lock") for n in proxy_names)
+
+
+def test_seed_runs_offline_checks(tmp_path: Path) -> None:
+    layout = Path(os.environ["IMAGE_LAYOUT"])
+    digest = _manifest(layout)["config"]["digest"]
+    config = json.loads(_blob(layout, digest).read_text())
+    env = dict(entry.split("=", 1) for entry in config["config"]["Env"])
+    assert env["GOPROXY"] == "file:///opt/go-proxy"
+    layers = _added()
+    verify_offline_checks(tmp_path, env, layers[0], layers[-4:-2])
 
 
 def test_seed_config_layer_contains_static_settings_work_dirs_and_path_symlinks() -> (

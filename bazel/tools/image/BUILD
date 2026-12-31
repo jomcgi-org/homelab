@@ -145,6 +145,7 @@ WRAPPER
             --mode=00755 --format=gnu -I "gzip -n" -cf $@ -C "$$WORK" .
         rm -rf "$$WORK"
     """,
+    visibility = ["//projects/factory/v2/seeds:__pkg__"],
 )
 
 # Shim py_venv_binary that declares all monorepo pip deps.
