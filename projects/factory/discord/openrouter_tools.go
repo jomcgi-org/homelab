@@ -139,25 +139,40 @@ type turnTools struct {
 // toolUse is what became of the tool calls of one turn.
 type toolUse struct {
 	calls int
+	// worked are the tools that succeeded at least once in this turn.
+	worked []string
 	// failed are the tools whose last call failed, the latest one last.
 	failed []string
 }
 
 // failedResult is a result that tells the model of a failure. failedTool names the
 // tool whose work failed, and is empty when all of it worked.
-type failedResult interface{ failedTool() string }
+type failedResult interface{ failedTool(called string) string }
 
 // note keeps the outcome of a call of tool.
 func (u *toolUse) note(tool string, out any, refused *toolError) {
 	failed := ""
-	if refused != nil {
+	switch {
+	case refused != nil:
+		// A per-turn call limit or duplicate-start refusal after the tool
+		// already succeeded means the work succeeded earlier, not that the tool failed.
+		if (refused.reason == "limit" || refused.reason == "already_started") && slices.Contains(u.worked, tool) {
+			return
+		}
 		failed = tool
-	} else if r, ok := out.(failedResult); ok {
-		failed = r.failedTool()
+	default:
+		if r, ok := out.(renderRefusal); ok && r.Reason == "limit" && slices.Contains(u.worked, tool) {
+			return
+		}
+		if r, ok := out.(failedResult); ok {
+			failed = r.failedTool(tool)
+		}
 	}
 	u.failed = slices.DeleteFunc(u.failed, func(name string) bool { return name == tool || name == failed })
 	if failed != "" {
 		u.failed = append(u.failed, failed)
+	} else if !slices.Contains(u.worked, tool) {
+		u.worked = append(u.worked, tool)
 	}
 }
 

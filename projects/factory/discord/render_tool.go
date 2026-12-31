@@ -129,7 +129,12 @@ type renderRefusal struct {
 	Message string `json:"message"`
 }
 
-func (renderRefusal) failedTool() string { return "render_image" }
+func (renderRefusal) failedTool(called string) string {
+	if called != "" {
+		return called
+	}
+	return "render_image"
+}
 
 // refusedRender is the result for err, a fixed text that holds nothing of err.
 func refusedRender(ctx context.Context, kind string, err error) renderRefusal {
