@@ -48,7 +48,8 @@ type Result struct {
 	BestMetrics map[string]float64 `json:"best_metrics"`
 	Log         TrialLogEntry      `json:"log"`
 	// LogLine is the line for experiment_log.jsonl.
-	LogLine string `json:"log_line"`
+	LogLine string                     `json:"log_line"`
+	Profile *evaluation.ProfileSummary `json:"profile,omitempty"`
 }
 
 // EvaluateCandidate grades one candidate:
@@ -102,18 +103,20 @@ func EvaluateCandidate(ctx context.Context, c Contract, t Trial, ev Evaluator) (
 	if err != nil {
 		return Result{}, err
 	}
-	cmp, err := compare(gate, t.BestMetrics, first[0])
+	cmp, err := compare(gate, t.BestMetrics, first.metrics[0])
 	if err != nil {
 		return Result{}, badReport("gate 2", err)
 	}
+	profile := first.profile
 	measured := func(decision string, cmp comparison, base, candidate float64, change func(*Result)) (Result, error) {
 		return result(decision, func(r *Result) {
+			r.Profile = profile
 			r.Log.BaselineMetric, r.Log.Gate2Metric, r.Log.DeltaPct = &base, &candidate, &cmp.delta
 			change(r)
 		})
 	}
 	single := func(decision, guard string) (Result, error) {
-		return measured(decision, cmp, t.BestMetrics[gate.Metric], first[0][gate.Metric], func(r *Result) { r.FailedGuard = guard })
+		return measured(decision, cmp, t.BestMetrics[gate.Metric], first.metrics[0][gate.Metric], func(r *Result) { r.FailedGuard = guard })
 	}
 	if !cmp.improves(gate) {
 		return single(DecisionNoImprovement, "")
@@ -126,11 +129,14 @@ func EvaluateCandidate(ctx context.Context, c Contract, t Trial, ev Evaluator) (
 	if err != nil {
 		return Result{}, err
 	}
-	confirmed, err := comparePairs(gate, base, candidate)
+	if candidate.profile != nil {
+		profile = candidate.profile
+	}
+	confirmed, err := comparePairs(gate, base.metrics, candidate.metrics)
 	if err != nil {
 		return Result{}, badReport("confirm", err)
 	}
-	baseMedians, best := medians(gate.metricNames(), base), medians(gate.metricNames(), candidate)
+	baseMedians, best := medians(gate.metricNames(), base.metrics), medians(gate.metricNames(), candidate.metrics)
 	paired := func(decision string, change func(*Result)) (Result, error) {
 		return measured(decision, confirmed, baseMedians[gate.Metric], best[gate.Metric], change)
 	}
@@ -195,15 +201,22 @@ func mismatched(r Gate1Report, failed string) bool {
 	return slices.ContainsFunc(r.Checks, func(c evaluation.CheckResult) bool { return c.Name == failed && c.EvaluatorMismatch() })
 }
 
+// Each arm keeps the first available profile as one sample. The decision
+// still uses every metric run.
+type measurement struct {
+	metrics []map[string]float64
+	profile *evaluation.ProfileSummary
+}
+
 // measure runs the benchmark in the given order. It returns the metrics of each
 // side in the order of the pairs.
-func measure(ctx context.Context, ev Evaluator, g BenchmarkGate, t Trial, order []evaluation.Arm) (base, candidate []map[string]float64, err error) {
+func measure(ctx context.Context, ev Evaluator, g BenchmarkGate, t Trial, order []evaluation.Arm) (base, candidate measurement, err error) {
 	report, err := ev.Measure(ctx, slices.Clone(order))
 	if err != nil {
-		return nil, nil, err
+		return base, candidate, err
 	}
-	refuse := func(format string, args ...any) (_, _ []map[string]float64, err error) {
-		return nil, nil, badReport("gate 2", fmt.Errorf(format, args...))
+	refuse := func(format string, args ...any) (measurement, measurement, error) {
+		return measurement{}, measurement{}, badReport("gate 2", fmt.Errorf(format, args...))
 	}
 	if report.Schema != evaluation.MetricSchema {
 		return refuse("the report has the schema %q", report.Schema)
@@ -224,10 +237,13 @@ func measure(ctx context.Context, ev Evaluator, g BenchmarkGate, t Trial, order 
 				return refuse("run %d has no value for %s", i+1, name)
 			}
 		}
-		if order[i] == evaluation.ArmBaseline {
-			base = append(base, run.Metrics)
-		} else {
-			candidate = append(candidate, run.Metrics)
+		side := &candidate
+		if run.Arm == evaluation.ArmBaseline {
+			side = &base
+		}
+		side.metrics = append(side.metrics, run.Metrics)
+		if side.profile == nil {
+			side.profile = run.Profile
 		}
 	}
 	return base, candidate, nil

@@ -24,6 +24,17 @@ for run in 1 2; do
 	for metric in render_ir render_est_cycles render_ns render_allocs render_alloc_bytes; do
 		[[ $(grep -Ec "METRIC $metric=[0-9]+\.[0-9]+$" "$work/$run.log") == 1 ]]
 	done
+	python3 - "$work/$run.log" <<'PYTHON'
+import json, sys
+
+with open(sys.argv[1]) as log:
+    rows = log.readlines()
+profile, = [json.loads(row.split(" ", 1)[1]) for row in rows if row.startswith("PROFILE_JSON ")]
+assert profile["schema"] == "cachegrind_profile_v1" and profile["functions"]
+metric, = [float(row.split("=")[1]) for row in rows if "METRIC render_est_cycles=" in row]
+assert profile["total_est_cycles"] == metric
+assert profile["lines"]
+PYTHON
 	grep METRIC "$work/$run.log" | grep -v render_ns= >"$work/$run.counts"
 done
 diff -u "$work/1.counts" "$work/2.counts"

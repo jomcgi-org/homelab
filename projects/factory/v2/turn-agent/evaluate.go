@@ -138,7 +138,13 @@ func (e *evaluator) gate2(ctx context.Context) (evaluation.MetricReport, error) 
 		if err != nil {
 			return report, fmt.Errorf("run %d (%s): %w", i+1, arm, err)
 		}
-		report.Runs = append(report.Runs, evaluation.MetricRun{Arm: arm, CommitSHA: e.plan.SHA(arm), DurationMS: run.took.Milliseconds(), Metrics: metrics})
+		profile, err := evaluation.ParseProfile(out.Bytes())
+		if err != nil {
+			return report, fmt.Errorf("run %d (%s): %w", i+1, arm, err)
+		}
+		report.Runs = append(report.Runs, evaluation.MetricRun{
+			Arm: arm, CommitSHA: e.plan.SHA(arm), DurationMS: run.took.Milliseconds(), Metrics: metrics, Profile: profile,
+		})
 	}
 	return report, nil
 }

@@ -110,6 +110,7 @@ NAMES = [
 ]
 
 ORACLE_INPUTS = [
+    "//projects/factory/v2/evaluation:cg_summary.py",
     SCAN_LABEL + ":oracle_inputs",
     SCAN_LABEL + "/detect:oracle_inputs",
     SCAN_LABEL + "/detect/betterleaks:oracle_inputs",
@@ -143,6 +144,7 @@ oracle_layer(
         SCAN_IMPORT + "/detect/gitleaks",
     ],
     files = {
+        "//projects/factory/v2/evaluation:cg_summary.py": "cg_summary.py",
         "gate": "gate",
         ":go_mod_pins": "go.mod.pins",
         ":oracle_sha256": "oracle.sha256",

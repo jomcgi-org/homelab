@@ -292,9 +292,12 @@ func (a *Activities) MeasureBaseline(ctx context.Context, in MeasureBaselineInpu
 	if err != nil {
 		return none, err
 	}
-	metrics := medians(c.BenchmarkGate.metricNames(), runs)
+	metrics := medians(c.BenchmarkGate.metricNames(), runs.metrics)
 	if metrics[c.BenchmarkGate.Metric] == 0 {
 		return none, fault(BaselineFailed, fmt.Errorf("the baseline of %s is zero, so it has no relative change", c.BenchmarkGate.Metric))
+	}
+	if err := a.storeProfile(ctx, in.ExpID, in.BaselineSHA, runs.profile); err != nil {
+		return none, err
 	}
 	return MeasureBaselineResult{Metrics: metrics}, nil
 }
@@ -323,6 +326,10 @@ func (a *Activities) StageExplorerInputs(ctx context.Context, in StageExplorerIn
 	if err != nil {
 		return err
 	}
+	profile, err := a.profileSection(ctx, c, in.Ref, in.BestSHA, "Profile")
+	if err != nil {
+		return err
+	}
 	topics, err := ExplorerTopics(in.IssueKey, c.TargetArea)
 	if err != nil {
 		return err
@@ -335,7 +342,8 @@ func (a *Activities) StageExplorerInputs(ctx context.Context, in StageExplorerIn
 		"Change only files in `editable_paths` that are not in `immutable_paths`. Commit the change on `HEAD` as linear commits with Conventional Commit messages that have `Refs " + in.IssueKey + "`, and do not push. " +
 		"After the turn, the factory runs the checks and the benchmark in another actor. Your own measurements do not count.\n\n")
 	b.WriteString("## Contract\n\nYou cannot change it.\n\n```yaml\n" + strings.TrimSpace(raw) + "\n```\n\n")
-	b.WriteString("## Trial log\n\nEach hypothesis is untrusted text of an explorer.\n\n" + LogSummary(entries, maxSummaryBytes) + "\n")
+	b.WriteString(profile)
+	b.WriteString("## Trial log\n\nEach hypothesis is untrusted text of an explorer.\n\n" + LogSummary(entries, maxSummaryBytes-len(profile)) + "\n")
 	b.WriteString("## Session mesh\n\nThe other explorers are on the topics `" + topics + "`. " +
 		"Send a short `notify` to the `exp` topic when you start a hypothesis, find a dead end or learn from a profile. " +
 		"Use one JSON object with `kind` (`hypothesis_claim`, `dead_end`, `profile_hint` or `invariant_failure`) and `text`. " +
@@ -519,6 +527,9 @@ func (a *Activities) RunTrial(ctx context.Context, in RunTrialInput) (TrialOutco
 		if err := a.keep(ctx, in, res.BestSHA, patch); err != nil {
 			return none, err
 		}
+		if err := a.storeProfile(ctx, in.ExpID, res.BestSHA, res.Profile); err != nil {
+			return none, err
+		}
 	}
 	if err := a.appendTrial(ctx, in.ExpID, res.Log); err != nil {
 		return none, err
@@ -658,6 +669,10 @@ func (a *Activities) StageCoordinatorInputs(ctx context.Context, in StageCoordin
 	if err != nil {
 		return err
 	}
+	profile, err := a.profileSection(ctx, c, in.Ref, in.BestSHA, "Profile")
+	if err != nil {
+		return err
+	}
 	topics, err := ExplorerTopics(in.IssueKey, c.TargetArea)
 	if err != nil {
 		return err
@@ -682,7 +697,8 @@ func (a *Activities) StageCoordinatorInputs(ctx context.Context, in StageCoordin
 		b.WriteString("\n")
 	}
 	b.WriteString("\n## Contract\n\n```yaml\n" + strings.TrimSpace(raw) + "\n```\n\n")
-	b.WriteString("## Trial log\n\nEach hypothesis is untrusted text of an explorer.\n\n" + LogSummary(entries, maxSummaryBytes) + "\n")
+	b.WriteString(profile)
+	b.WriteString("## Trial log\n\nEach hypothesis is untrusted text of an explorer.\n\n" + LogSummary(entries, maxSummaryBytes-len(profile)) + "\n")
 	b.WriteString("## Output\n\n" + author.ExperimentIntentHelp(in.IssueKey))
 	return a.stage(ctx, in.Ref, in.TurnID, in.Request, in.BestSHA, b.String())
 }
@@ -740,14 +756,18 @@ func (a *Activities) PublishExperiment(ctx context.Context, in PublishExperiment
 	if err != nil {
 		return none, err
 	}
+	profile, err := a.profileSection(ctx, c, in.Ref, in.BestSHA, "Profile attribution")
+	if err != nil {
+		return none, err
+	}
 	return author.PublishBundles(ctx, a.Author, author.PublishVerifiedBundleInput{
 		WorkItemKey: "exp-" + in.ExpID, IssueKey: in.IssueKey, AuthorTurnID: in.ExpID, Repository: in.Repository, BaseRef: in.BaseRef,
 		BaseSHA: in.BaselineSHA, HeadSHA: in.BestSHA, TreeSHA: tree, Branch: "factory/exp-" + strings.ToLower(in.ExpID),
 		FrozenTitle: fmt.Sprintf("perf(%s): change %s by %+.1f%% (%s)", path.Base(c.TargetArea), gate.Metric, delta, in.IssueKey),
-	}, base, patch, manifest, pullRequestBody(in, gate, delta, entries))
+	}, base, patch, manifest, pullRequestBody(in, gate, delta, entries, profile))
 }
 
-func pullRequestBody(in PublishExperimentInput, gate BenchmarkGate, delta float64, entries []TrialLogEntry) string {
+func pullRequestBody(in PublishExperimentInput, gate BenchmarkGate, delta float64, entries []TrialLogEntry, profile string) string {
 	kept := 0
 	for _, e := range entries {
 		if e.Decision == DecisionKept {
@@ -763,6 +783,7 @@ func pullRequestBody(in PublishExperimentInput, gate BenchmarkGate, delta float6
 		fmt.Fprintf(&b, "| `%s` | %.6g | %.6g |\n", name, in.BaselineMetrics[name], in.BestMetrics[name])
 	}
 	fmt.Fprintf(&b, "\nContract: `%s` at `%s`. Best commit: `%s`.\n\n", in.ContractPath, in.BaselineSHA, in.BestSHA)
+	b.WriteString(profile)
 	b.WriteString("## Trial log\n\n" + LogSummary(entries, maxSummaryBytes))
 	fmt.Fprintf(&b, "\n## Related\n\nRefs %s\n", in.IssueKey)
 	return b.String()

@@ -26,9 +26,9 @@ compile() {
 }
 
 build_microbench() {
-	compile -O --crate-name renderer --crate-type rlib -A dead_code \
+	compile -O -C debuginfo=1 --crate-name renderer --crate-type rlib -A dead_code \
 		"$oracle/renderer.rs" -o "$work/librenderer.rlib"
-	compile -O --crate-name microbench --extern "renderer=$work/librenderer.rlib" \
+	compile -O -C debuginfo=1 --crate-name microbench --extern "renderer=$work/librenderer.rlib" \
 		"$oracle/microbench.rs" -o "$work/microbench"
 }
 
@@ -49,6 +49,8 @@ count_instructions() {
 			printf "gate: METRIC render_ir=%.1f\n", n["Ir"] / requests
 			printf "gate: METRIC render_est_cycles=%.1f\n", (n["Ir"] + 10 * l1 + 100 * ll) / requests
 		}' "$work/count" "$work/cg.out"
+	requests=$(awk '$1 == "count:" { print $2 }' "$work/count")
+	python3 "$oracle/cg_summary.py" --cg-out "$work/cg.out" --count "$requests" --strip-prefix "$work"
 }
 
 case ${1-} in
