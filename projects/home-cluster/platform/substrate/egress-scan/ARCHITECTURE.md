@@ -141,11 +141,7 @@ puts the child back. After that the child is spent.
 
 ### Why a separate `engine-gate`
 
-The router checks a client by its SPIFFE ID alone. `atenet-router.yaml`
-(`frontendPolicies.networkAuthorization`) allows the IDs in
-`ingressAllowedSPIFFEIDs`. No per-atespace rule limits which actor a client
-may name. An ID on that list can send a request to any actor's port 80 in any
-atespace.
+`atenet-router.yaml` checks each client's SPIFFE ID (`frontendPolicies.networkAuthorization`) and enforces per-caller atespace rules (`directResponse.conditional`, `HOME-2856`): `factory-run` reaches only `code-runner/*`, `bazel-scaleset-bridge` reaches only `bazel-rbe/*`, and `live-apps/*` and `bosun-apps/*` admit only `session-mesh`. Only `atenet-client` and `ate-client` stay cluster-wide. A newly added client ID such as `engine-gate` therefore needs its own atespace scope rule alongside its `networkAuthorization` entry; without one it could reach actors outside its atespace.
 
 `egress-scan` reads untrusted request bytes. If it held the router identity,
 a bug in its parser would reach every actor. So the identity goes to a small
@@ -567,7 +563,7 @@ closes.
 | Pro engine image, private package | HOME-TBD | `designed` |
 | The private `engine-pro` workflow | HOME-TBD | `designed` |
 | Latency Jobs `gvisor-fork-latency-1` and `-data-1` | HOME-TBD | `staged off`, suspended and unwired |
-| Per-client atespace rule in the router | HOME-TBD | `designed`, replaces the two router grants (Decided 2) |
+| Per-client atespace rule for `engine-gate` | HOME-2856 | `live` for `factory-run` and `bazel-scaleset-bridge`; add an `egress-scan-engine/*` rule if `engine-gate` returns |
 | Windowed scan of large bodies, per-route config | HOME-TBD | `designed` ([DESIGN-large-bodies.md](DESIGN-large-bodies.md)) |
 | Prior-art check: Pipelock as a detector service | HOME-TBD | `evaluated` ([DESIGN-prior-art.md](DESIGN-prior-art.md)) |
 
