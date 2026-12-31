@@ -55,11 +55,15 @@ type ticketServer struct {
 	mu       sync.Mutex
 	started  []string // How each thread started.
 	refuse   error    // The answer to a thread on a message.
+	channels map[string]Channel
 	sent     map[string][]Reply
 	messages map[string][]HistoryMessage // channel -> messages, newest first
 }
 
 func (d *ticketServer) Channel(_ context.Context, id string) (Channel, error) {
+	if c, ok := d.channels[id]; ok {
+		return c, nil
+	}
 	switch id {
 	case threadA:
 		return Channel{ID: id, Type: 11, ParentID: openA}, nil
@@ -301,6 +305,21 @@ func TestARequestInAThreadGetsItsOwnThread(t *testing.T) {
 	if _, err := f.create(t, f.message(4, joeUser, threadA, "file this")); !errors.Is(err, errTicketChannel) {
 		t.Errorf("below a channel that is not allowed: %v", err)
 	}
+	// Forum, media and announcement parents cannot take a standalone public thread.
+	f.b.Config.Guilds[placeGuildA] = Guild{}
+	f.server.channels = map[string]Channel{
+		"forum-parent": {ID: "forum-parent", Type: 15},
+		"forum-post":   {ID: "forum-post", Type: 11, ParentID: "forum-parent"},
+		"media-parent": {ID: "media-parent", Type: 16},
+		"media-post":   {ID: "media-post", Type: 11, ParentID: "media-parent"},
+		"news-parent":  {ID: "news-parent", Type: 5},
+		"news-thread":  {ID: "news-thread", Type: 10, ParentID: "news-parent"},
+	}
+	for i, ch := range []string{"forum-post", "media-post", "news-thread"} {
+		if _, err := f.create(t, f.message(5+i, joeUser, ch, "file this")); !errors.Is(err, errTicketTextChannel) {
+			t.Errorf("in %s: %v, want %v", ch, err, errTicketTextChannel)
+		}
+	}
 	if len(f.server.started) != 1 || len(f.op.wait(1)) != 1 {
 		t.Errorf("threads %q, %d turns", f.server.started, len(f.op.wait(0)))
 	}
@@ -352,11 +371,19 @@ func TestAMessageGetsOneTicketThread(t *testing.T) {
 	f := newTickets(t, &ticketRows{}).load(t)
 	m := f.message(1, joeUser, openA, "file this")
 	f.rows.err = errors.New("down")
-	if _, err := f.create(t, m); !errors.Is(err, errTicketFailed) {
+	_, err := f.create(t, m)
+	var te *toolError
+	if !errors.As(err, &te) || te.reason != "save_failed" || !strings.Contains(te.text, "<#"+ticketThread+">") {
 		t.Fatalf("without the database: %v", err)
 	}
 	if !f.b.Tickets.Has(ticketThread) || len(f.op.wait(0)) != 0 {
 		t.Error("the bridge does not know the thread, or gave it a turn")
+	}
+	// A message in an unsaved thread runs no operator turn while the database is still down.
+	f.b.Handle(t.Context(), f.message(2, joeUser, ticketThread, "hello"))
+	waitFor(t, func() bool { return len(f.server.replies(ticketThread)) == 1 })
+	if len(f.op.wait(0)) != 0 {
+		t.Fatal("unsaved thread ran an operator turn while the database was down")
 	}
 	f.rows.err = nil
 	for i := range 3 {
@@ -369,6 +396,23 @@ func TestAMessageGetsOneTicketThread(t *testing.T) {
 	time.Sleep(50 * time.Millisecond) // Let any wrongly queued turn run.
 	if len(f.server.started) != 1 || len(f.op.wait(0)) != 1 {
 		t.Errorf("threads %q, %d turns", f.server.started, len(f.op.wait(0)))
+	}
+}
+
+// A follow-up message in an unsaved thread retries saving once the database recovers.
+// invariant: HOME-2862-1
+func TestAnUnsavedTicketThreadSavesBeforeItsTurn(t *testing.T) {
+	f := newTickets(t, &ticketRows{}).load(t)
+	f.rows.err = errors.New("down")
+	m := f.message(1, joeUser, openA, "file this")
+	if _, err := f.create(t, m); err == nil {
+		t.Fatal("expected save failure")
+	}
+	f.rows.err = nil
+	f.b.Handle(t.Context(), f.message(2, joeUser, ticketThread, "retry here"))
+	f.op.wait(1)
+	if len(f.rows.rows) != 1 || f.rows.rows[0].ThreadID != ticketThread {
+		t.Errorf("rows %+v, want saved ticket thread", f.rows.rows)
 	}
 }
 

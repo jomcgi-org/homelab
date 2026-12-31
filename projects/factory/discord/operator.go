@@ -255,6 +255,14 @@ func (b *Bridge) operatorTurn(ctx context.Context, m Message) {
 	record := turnRecord{outcome: "error"}
 	defer record.log(ctx, b, m)
 	l := b.Log.With("guild", m.GuildID, "thread", m.ChannelID, "message", m.ID)
+	ticket, inTicket, err := b.Tickets.ensureSaved(ctx, m.ChannelID)
+	if err != nil {
+		start := time.Now()
+		defer func() { record.reply = time.Since(start) }()
+		l.WarnContext(ctx, "ticket thread not stored; refusing operator turn", "error", err)
+		b.reply(ctx, m, FailureReply(b.turnFailed(ctx, l, m, FailAgentOperator, err)))
+		return
+	}
 	s, err := b.Operator.Session(ctx, m.ChannelID)
 	if err != nil {
 		start := time.Now()
@@ -263,7 +271,6 @@ func (b *Bridge) operatorTurn(ctx context.Context, m Message) {
 		b.reply(ctx, m, FailureReply(b.turnFailed(ctx, l, m, FailAgentOperator, err)))
 		return
 	}
-	ticket, inTicket := b.Tickets.get(m.ChannelID)
 	var earlier []OperatorLine
 	if s.Fresh && !b.Tickets.opens(m) {
 		earlier = b.restore(ctx, m)

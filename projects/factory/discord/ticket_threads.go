@@ -36,6 +36,8 @@ const (
 	maxUnsorted = 256
 	// ticketTitle names a thread without a usable title.
 	ticketTitle = "Ticket discussion"
+	// textChannel is a standard guild text channel (Discord channel type 0).
+	textChannel = 0
 	// codeThreadExists is Discord's error for a message that has a thread.
 	codeThreadExists = 160004
 )
@@ -140,6 +142,46 @@ func (t *TicketThreads) get(threadID string) (archive.TicketThread, bool) {
 	return row, ok
 }
 
+// ensureSaved returns the ticket thread for threadID, storing an unsaved row first
+// so no operator turn ever runs in a thread that a restart would forget.
+// invariant: HOME-2862-1
+func (t *TicketThreads) ensureSaved(ctx context.Context, threadID string) (archive.TicketThread, bool, error) {
+	if t == nil {
+		return archive.TicketThread{}, false, nil
+	}
+	t.mu.RLock()
+	row, ok := t.byThread[threadID]
+	unsaved := ok && t.unsaved[threadID]
+	t.mu.RUnlock()
+	if !ok || !unsaved {
+		return row, ok, nil
+	}
+	if t.store == nil {
+		return row, true, errors.New("ticket store unavailable")
+	}
+	t.opening.Lock()
+	defer t.opening.Unlock()
+	t.mu.RLock()
+	row, ok = t.byThread[threadID]
+	unsaved = ok && t.unsaved[threadID]
+	t.mu.RUnlock()
+	if !ok || !unsaved {
+		return row, ok, nil
+	}
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ticketTimeout)
+	defer cancel()
+	stored, err := t.store.SaveTicketThread(sctx, row)
+	if err != nil {
+		return row, true, err
+	}
+	if stored.ThreadID != row.ThreadID {
+		t.add(stored, true)
+		return row, true, errors.New("ticket thread superseded by an earlier thread for this message")
+	}
+	t.add(stored, true)
+	return stored, true, nil
+}
+
 // Has reports whether a channel is a ticket thread.
 // invariant: HOME-2862-1
 func (t *TicketThreads) Has(channelID string) bool {
@@ -182,11 +224,16 @@ func (t *TicketThreads) add(row archive.TicketThread, saved bool) {
 }
 
 var (
-	errTicketFailed   = &toolError{"failed", "No thread opened, and nothing was filed. Say so, and ask Joe to try again later."}
-	errTicketDraining = &toolError{"draining", "Bosun restarts now, so no thread opened and nothing was filed. Ask Joe to try again in a few minutes."}
-	errTicketPrivate  = &toolError{"private_thread", "No thread opened, and nothing was filed: a ticket thread is public, and this thread is private. Ask Joe to send the request in a channel."}
-	errTicketChannel  = &toolError{"channel_not_allowed", "No thread opened, and nothing was filed: Bosun may not use the channel of this thread. Ask Joe to send the request in another channel."}
+	errTicketFailed      = &toolError{"failed", "No thread opened, and nothing was filed. Say so, and ask Joe to try again later."}
+	errTicketDraining    = &toolError{"draining", "Bosun restarts now, so no thread opened and nothing was filed. Ask Joe to try again in a few minutes."}
+	errTicketPrivate     = &toolError{"private_thread", "No thread opened, and nothing was filed: a ticket thread is public, and this thread is private. Ask Joe to send the request in a channel."}
+	errTicketChannel     = &toolError{"channel_not_allowed", "No thread opened, and nothing was filed: Bosun may not use the channel of this thread. Ask Joe to send the request in another channel."}
+	errTicketTextChannel = &toolError{"channel_not_supported", "No thread opened, and nothing was filed: a separate ticket thread can only open in a text channel. Ask Joe to send the request in a text channel."}
 )
+
+func errTicketSaveFailed(threadID string) *toolError {
+	return &toolError{"save_failed", "Opened <#" + threadID + ">, but could not save it, so it gets no turn yet. Ask Joe to try again later; a retry will reuse that thread."}
+}
 
 // startTicketThread opens a ticket thread for Joe's message, stores it and queues
 // its first turn. A repeated call for the message returns the same thread and
@@ -228,7 +275,7 @@ func (b *Bridge) startTicketThread(ctx context.Context, turn toolTurn, title str
 	if err != nil {
 		// Without a row, a restart would forget the thread, so it gets no turn.
 		l.ErrorContext(ctx, "ticket thread not stored; it gets no turn", "thread", row.ThreadID, "error", err)
-		return nil, errTicketFailed
+		return nil, errTicketSaveFailed(row.ThreadID)
 	}
 	t.add(stored, true)
 	if stored.ThreadID != row.ThreadID {
@@ -276,10 +323,20 @@ func (b *Bridge) openTicketThread(ctx context.Context, m Message, name string) (
 		if g := b.Config.Guilds[m.GuildID]; len(g.Channels) > 0 && !contains(g.Channels, ch.ParentID) {
 			return "", errTicketChannel
 		}
+		parent, err := d.Channel(ctx, ch.ParentID)
+		if err != nil {
+			return "", err
+		}
+		if parent.Type != textChannel {
+			return "", errTicketTextChannel
+		}
 		return d.StartChannelThread(ctx, ch.ParentID, name)
 	}
 	id, err := d.StartThread(ctx, m.ChannelID, m.ID, name)
 	if threadExists(err) {
+		if ch.Type != textChannel {
+			return "", errTicketTextChannel
+		}
 		return d.StartChannelThread(ctx, m.ChannelID, name)
 	}
 	return id, err
