@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/s3"
@@ -13,12 +14,16 @@ import (
 // experimentLogName is the only object of an experiment that can grow.
 const experimentLogName = "log.jsonl"
 
+// The worker escapes the complete object name as one URL segment. Only
+// controller-owned trial files can name a directory inside the ledger.
+var trialObject = regexp.MustCompile(`^trials/trial-[1-9][0-9]*/(patch\.diff|trace\.json)$`)
+
 // experimentKey gives the S3 key of an object of an experiment, or "". These
 // routes are internal: no actor can read or write the ledger (OPT-4).
 func experimentKey(r *http.Request) string {
 	id, name := r.PathValue("exp_id"), r.PathValue("name")
 	key := "experiments/" + id + "/" + name
-	if strings.Contains(id, "/") || strings.Contains(name, "/") || validateRelativePath(key) != nil {
+	if strings.Contains(id, "/") || (strings.Contains(name, "/") && !trialObject.MatchString(name)) || validateRelativePath(key) != nil {
 		return ""
 	}
 	return key

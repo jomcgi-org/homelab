@@ -145,17 +145,17 @@ func (a *Activities) EvaluateCandidatePatch(ctx context.Context, in EvaluateCand
 	if err != nil {
 		return Result{}, fmt.Errorf("fetch base.bundle of turn %s: %w", in.ExplorerTurnID, err)
 	}
-	return a.evaluatePatch(ctx, contract, in, manifest, base, blobs["patch.bundle"])
+	return a.evaluatePatch(ctx, contract, in, manifest, base, blobs["patch.bundle"], nil)
 }
 
 // evaluatePatch checks the patch on in.BestSHA, which is the commit of base, and
 // evaluates it.
-func (a *Activities) evaluatePatch(ctx context.Context, contract Contract, in EvaluateCandidatePatchInput, manifest review.TurnManifest, base, patch []byte) (Result, error) {
+func (a *Activities) evaluatePatch(ctx context.Context, contract Contract, in EvaluateCandidatePatchInput, manifest review.TurnManifest, base, patch []byte, history *trialHistory) (Result, error) {
 	trial := Trial{
 		Number: in.Trial, Explorer: in.Explorer, BaseSHA: in.BestSHA, Hypothesis: in.Hypothesis,
 		Microdollars: in.Microdollars, BestMetrics: in.BestMetrics,
 	}
-	verified, err := checkPatch(ctx, contract, manifest, base, patch, in.BestSHA)
+	verified, err := checkPatch(ctx, contract, manifest, base, patch, in.BestSHA, history)
 	if err != nil {
 		return Result{}, err
 	}
@@ -164,16 +164,24 @@ func (a *Activities) evaluatePatch(ctx context.Context, contract Contract, in Ev
 		return Result{}, fault(InvalidEvaluation, err)
 	}
 	return EvaluateCandidate(ctx, contract, trial, &actorEvaluator{
-		acts: a, contract: contract, trial: trial, in: in, base: base, patch: patch,
+		acts: a, contract: contract, trial: trial, in: in, base: base, patch: patch, history: history,
 	})
 }
 
 // checkPatch verifies the bundle and its paths before any evaluator actor (OPT-2).
-func checkPatch(ctx context.Context, contract Contract, manifest review.TurnManifest, base, patch []byte, baseSHA string) (*author.VerifiedBundle, error) {
-	verified, err := author.VerifyBundle(ctx, author.BundleVerifyRequest{
+func checkPatch(ctx context.Context, contract Contract, manifest review.TurnManifest, base, patch []byte, baseSHA string, history *trialHistory) (*author.VerifiedBundle, error) {
+	req := author.BundleVerifyRequest{
 		BaseBundle: base, PatchBundle: patch, Manifest: manifest, ExpectedBaseSHA: baseSHA, ExpectedRef: explorerRef,
-	})
+	}
+	if history != nil {
+		history.diff = nil // on a rebase, keep the change against the new best
+		req.Diff = history
+	}
+	verified, err := author.VerifyBundle(ctx, req)
 	if err != nil {
+		if history != nil {
+			history.diff = nil // discard partial output from a failed git command
+		}
 		if ctx.Err() != nil {
 			return nil, err
 		}
@@ -314,6 +322,7 @@ type actorEvaluator struct {
 	in       EvaluateCandidatePatchInput
 	base     []byte
 	patch    []byte
+	history  *trialHistory
 }
 
 func (e *actorEvaluator) Gate1(ctx context.Context) (Gate1Report, error) {
@@ -334,11 +343,16 @@ func (e *actorEvaluator) Measure(ctx context.Context, order []evaluation.Arm) (M
 	plan := evaluation.Plan{
 		Stage: evaluation.StageGate2, TimeoutS: gate.TimeoutS, Order: order, Cmd: gate.Cmd, Metrics: e.contract.printedMetrics(),
 	}
-	if e.contract.Evaluator.IsBrokerReplay() {
-		return e.replay(ctx, stage, plan)
-	}
 	var report MetricReport
-	err := e.run(ctx, stage, plan, gate.TimeoutS*len(order), evaluation.MetricBlob, &report)
+	var err error
+	if e.contract.Evaluator.IsBrokerReplay() {
+		report, err = e.replay(ctx, stage, plan)
+	} else {
+		err = e.run(ctx, stage, plan, gate.TimeoutS*len(order), evaluation.MetricBlob, &report)
+	}
+	if err == nil && e.history != nil {
+		e.history.metrics(gate, stage, report)
+	}
 	return report, err
 }
 
@@ -405,6 +419,9 @@ func (e *actorEvaluator) run(ctx context.Context, stage string, plan evaluation.
 	}
 	if err := evaluation.DecodeStrict(data, out); err != nil {
 		return fault(EvaluatorTurnFailed, fmt.Errorf("turn %s: parse %s: %w", turn.TurnID, blob, err))
+	}
+	if gate, ok := out.(*Gate1Report); ok && e.history != nil {
+		e.history.checks(e.contract, *gate, blobs["transcript.jsonl.gz"])
 	}
 	return nil
 }

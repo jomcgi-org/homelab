@@ -824,7 +824,7 @@ func (x *experimentRun) trial(ctx workflow.Context, c *submission) {
 	case err != nil:
 		// Without the balance, a replay could start that its account cannot pay for.
 		workflow.GetLogger(ctx).Error("the replay account has no answer", "error", err)
-		x.evaluationFailed(e, "The factory did not evaluate your last change, because it cannot read the replay account: ", err)
+		x.evaluationFailed(e, "The factory did not evaluate your last change, because it cannot read the replay account", err)
 		return
 	case !ok:
 		x.halt(ExperimentBudget)
@@ -849,7 +849,7 @@ func (x *experimentRun) trial(ctx workflow.Context, c *submission) {
 		}
 		// A fault of the evaluator is no decision (FACT-10).
 		workflow.GetLogger(ctx).Error("the evaluation failed", "trial", s.Trials, "error", err)
-		x.evaluationFailed(e, "The evaluation of your last change failed, and the factory has no result for it: ", err)
+		x.evaluationFailed(e, "The evaluation of your last change failed, and the factory has no result for it", err)
 		x.checkTrials()
 		return
 	}
@@ -890,7 +890,13 @@ func (x *experimentRun) trial(ctx workflow.Context, c *submission) {
 // evaluationFailed tells the explorer that its change has no decision, and ends the
 // loop after consecutive failures.
 func (x *experimentRun) evaluationFailed(e *ExplorerState, note string, err error) {
-	e.Note = note + author.CutText(author.OneLine(err.Error()), maxFeatureNote)
+	// Replay errors can quote a malformed report or a private oracle label.
+	// Keep the error in the worker log and send only the controller's note.
+	if x.state.Limits.BrokerReplay {
+		e.Note = note + "."
+	} else {
+		e.Note = note + ": " + author.CutText(author.OneLine(err.Error()), maxFeatureNote)
+	}
 	if x.state.EvaluationFails++; x.state.EvaluationFails >= experimentFailureLimit {
 		x.halt(ExperimentEvaluatorFailed)
 	}

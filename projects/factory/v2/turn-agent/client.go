@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/evaluation"
 )
 
 // errRefused marks an answer that the same request always gets, so it is fatal.
@@ -149,8 +151,12 @@ func (c *ArtifactsClient) download(ctx context.Context, path string, dst io.Writ
 		req.Header.Set("Authorization", actorJWTPlaceholder)
 		return req, nil
 	}, func(resp *http.Response) error {
+		var body io.Reader = resp.Body
+		if strings.HasPrefix(path, "/v1/inputs/") && strings.HasSuffix(path, "/"+evaluation.HistoryInput) {
+			body = io.LimitReader(body, evaluation.MaxHistoryBytes+1)
+		}
 		var readErr error
-		data, readErr = io.ReadAll(resp.Body)
+		data, readErr = io.ReadAll(body)
 		return readErr
 	})
 	if errors.Is(err, errNotFound) {

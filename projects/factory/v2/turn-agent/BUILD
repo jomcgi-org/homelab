@@ -10,6 +10,7 @@ go_library(
     srcs = [
         "client.go",
         "evaluate.go",
+        "history.go",
         "inbox.go",
         "isolate.go",
         "main.go",
@@ -42,6 +43,7 @@ go_binary(
 TURN_AGENT_TEST_SRCS = [
     "client_test.go",
     "evaluate_test.go",
+    "history_test.go",
     "isolate_test.go",
     "mesh_test.go",
     "replay_test.go",
