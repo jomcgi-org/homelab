@@ -22,26 +22,27 @@ flowchart LR
   EW -->|branch K explorers| E1["Explorer 1: hypothesis A"]
   EW -->|branch K explorers| E2["Explorer 2: hypothesis B"]
   E1 <-->|dead ends and clues| SM["ate-mesh topic"]
-  E1 -->|candidate patch| G1["1. Correctness oracle (TLA+ and tests)"]
-  E2 -->|candidate patch| G1
+  E1 -->|patch| AA["author-apply (path check and rebase)"]
+  E2 -->|patch| AA
+  AA -->|on best_sha| G1["1. Correctness oracle (TLA+ and tests)"]
   G1 -->|fail: discard and log| EW
   G1 -->|pass| G2["2. Performance gate (paired A/B)"]
   G2 -->|measurements| EW
-  EW -->|advance best_sha and rebase peers| EO[ExperimentOrchestrator]
-  EW -->|winning branch only| PR["PRReviewWorkflow and merge queue"]
+  EW -->|wake on breakthrough| EO[ExperimentOrchestrator]
+  EW -->|best_sha if improved| PR["PRReviewWorkflow and merge queue"]
 ```
 
 1. **Frame the problem as a contract.** Each target checks in an `experiment.yaml` listing the editable files and locked oracle (specs, tests, benchmarks). The contract also sets one primary metric, guard metrics, and stop bounds (max trials, plateau limit, wall clock, budget cap).
 2. **Fan out across hypotheses.** Up to `max_parallel_explorers` resident actors start from `best_sha` with the contract and a bounded summary of prior trials (up to 32 KiB) in `prompt.md`. Default explorers run Codex `gpt-6.3-astra`; contracts can select Claude instead.
 3. **Share clues mid-turn, steer on breakthroughs.**
    - **Peer messages:** Explorers publish JSON hints (`dead_end`, `profile_hint`, `invariant_failure`, `hypothesis_claim`) on the experiment's `ate-mesh` topic. A background poller checks the inbox every 5 seconds by default and `PostToolUse` surfaces new messages after tool calls so peers avoid repeating dead ends.
-   - **Coordinator steering:** `ExperimentOrchestrator` (`claude-opus-5-6`) wakes on shared Gate 1 failures, `max(1, plateau_limit / 2)` consecutive failures by one explorer, low explorer budget, escalations, or gains of at least `2 * min_delta_pct`. It can message siblings to pivot or issue `abort_turn` so a warm actor resets onto the new `best_sha` in seconds.
+   - **Coordinator steering:** `ExperimentOrchestrator` (`claude-opus-5-6`) wakes when two explorers fail the same Gate 1 check or one explorer hits `max(1, plateau_limit / 2)` consecutive Gate 1 failures. It also wakes on escalations, low explorer budget, or confirmed gains of at least `2 * min_delta_pct`. The coordinator can message siblings to pivot or issue `abort_turn` so a warm actor resets onto `best_sha` in seconds.
 4. **Grade through an immutable two-stage oracle.**
-   - **Path boundary:** `author-apply` checks every patch in a hook-free bare repository before evaluation starts ([`ValidatePatchPaths`](v2/worker/experiment/paths.go)). Any edit outside `editable_paths` or touching tests, `**/*.tla`, `**/specs/**`, `**/INVARIANTS.yaml`, or evaluator code fails immediately with `RejectedImmutableEdit`.
+   - **Path boundary:** `author-apply` checks every patch in a hook-free bare repository before evaluation starts ([`ValidatePatchPaths`](v2/worker/experiment/paths.go)). Any edit outside `editable_paths` or touching tests listed in `immutable_paths`, `**/*.tla`, `**/specs/**`, `**/INVARIANTS.yaml`, or evaluator code fails with `RejectedImmutableEdit`.
    - **Gate 1 (correctness):** Contract checks run inside isolated namespaces with loopback-only networking ([`isolate.go`](v2/turn-agent/isolate.go)). Every check must pass with complete coverage before Gate 2 starts.
    - **Gate 2 (performance):** A candidate first runs once against `best_metrics`. If it beats `min_delta_pct` without tripping any guard, the controller runs `confirm_runs` alternating pairs (`AB`, `BA`, `AB`, ...) ([`ratchet.go`](v2/worker/experiment/ratchet.go)). The median pair delta and median guards decide whether `best_sha` advances.
 5. **Combine independent wins.** One evaluator worker grades candidates in submission order. When Explorer 1 advances `best_sha`, `author-apply` reapplies Explorer 2's in-flight patch onto that new `best_sha` before grading it. Orthogonal wins stack automatically onto one branch; conflicting patches record `rejected_patch` and the explorer retries on the updated tip.
-6. **Land one reviewed PR.** A run ends on `target_met`, `plateau`, `max_trials`, `budget`, `wall_clock`, or an operator stop. `ExperimentWorkflow` stops remaining explorers and opens one PR from `best_sha` with the experiment log attached.
+6. **Land one reviewed PR.** A run ends on `target_met`, `plateau`, `max_trials`, `budget`, `wall_clock`, or an operator stop. `ExperimentWorkflow` stops remaining explorers and skips publication if `best_sha` equals `baseline_sha`. When `best_sha` improves on `baseline_sha`, it opens one PR with a bounded summary of `log.jsonl` (up to 32 KiB) in the PR body.
 
 Today the ratchet tracks one `best_sha` at a time.
 Planned v1.2 work replaces single-SHA ratcheting with a bounded Pareto frontier (`HOME-2848`) and stages read-only prior trial diffs and failure traces for explorers (`HOME-2847`).
@@ -76,7 +77,7 @@ The Rust Envoy dynamic module (`libmesh_envoy.so`, now in [`jomcgi-org/ate-mesh`
 
 - **Problem:** Cut fast-path CPU cost across `src/{fast_path,state,headers,grant,control,protocol,lib}.rs` without breaking auth, header handling, concurrency, or stream-cut semantics.
 - **Gate 1 (correctness):** `fast_path_conformance.json`, `conformance_test.rs`, `loom` concurrency checks, and `specs/stream_cut/` TLA+ checks run with `everystate`. Any protocol or concurrency violation discarded the patch before measurement.
-- **Lesson from the first live run (`HOME-2806-d710619d8916`, 2026-12-29):** Four trials ran on `b43db2af4aa9` using full Envoy loopback `warm_fast_path_p99_us` as Gate 2. Every candidate passed all four Gate 1 checks (`conformance`, `loom`, `envoy`, `stream_cut` TLA+). Baseline `p99` was `[5198, 4854, 4505]` us (median `4854` us). Trial 4 measured `3951` us (`-18.6%`) on its initial run, triggered 3 paired confirmation runs (`5458/5043`, `4842/5279`, `5003/5641`), and failed confirmation at `+9.0%` paired median (`discarded_unconfirmed`). The run stopped on `plateau` and opened 0 PRs.
+- **Lesson from the first live run (`HOME-2806-d710619d8916`, 2026-12-29):** Four trials ran on `b43db2af4aa9` with full Envoy loopback `warm_fast_path_p99_us` as Gate 2. Every candidate passed all four Gate 1 checks (`conformance`, `loom`, `envoy`, `stream_cut` TLA+). Baseline `p99` was `[5198, 4854, 4505]` us (median `4854` us). Trial 4 dipped to `3951` us (`-18.6%`) on its single run. Three paired confirmation runs (`5458/5043`, `4842/5279`, `5003/5641`) then rejected it at `+9.0%` median (`discarded_unconfirmed`). The run stopped on `plateau` and opened 0 PRs.
 
 Full Envoy and gVisor loopback jitter (`~5 ms`, `7%` to `18%` variance) drowned out microsecond wins inside `mesh_core`.
 Replacing loopback latency with `gate microbench` under Valgrind Cachegrind gave exact userspace repeatability inside gVisor Systrap without hardware performance counters:
@@ -140,16 +141,17 @@ flowchart LR
 
 ### Upstream performance forks (`HOME-2830`, planned)
 
-The planned [`jomcgi-org/everystate`](https://github.com/jomcgi-org/everystate) pilot checks candidate `everystate` against Java TLC on homelab TLA+ specs and mutant configs.
+No contract or fork seed image exists in this repository yet.
+The designed [`jomcgi-org/everystate`](https://github.com/jomcgi-org/everystate) pilot checks candidate `everystate` against Java TLC on homelab TLA+ specs and mutant configs.
 Verdicts, state counts, violated invariants, and counterexample traces must match.
-Planned Gate 2 minimizes Cachegrind instructions on `bench12` with peak RSS as a guard.
-Multi-repo selection and fork push-guard routing are tracked in [RFC 4](../../docs/rfc-004-verification-guided-optimization.md#external-forks) and [docs/forks.md](../../docs/forks.md).
+Designed Gate 2 minimizes Cachegrind instructions on `bench12` with peak RSS as a guard.
+The contract, fork seed image, multi-repo selection, and fork push-guard routing are tracked in [RFC 4](../../docs/rfc-004-verification-guided-optimization.md#external-forks) and [docs/forks.md](../../docs/forks.md).
 
 ## Running continuously across the repo
 
 `PerfOrchestratorWorkflow` runs as a standing loop (`perf-orchestrator/homelab/HOME`) that discovers `experiment.yaml` contracts on `main` and runs one experiment at a time (`exp/homelab`):
 
-- **No collisions with feature work.** Before starting an experiment, `author-apply` verifies that no open delivery run or mesh peer works in `target_area`. It also checks that the issue has no hold or human owner, provider quota has headroom, and budget covers the contract.
+- **No collisions with feature work.** Before starting an experiment, `author-apply` verifies that no open delivery run works in `target_area`. Blocking on live mesh peers is not wired yet ([known gap `HOME-2797`](v2-architecture.md#known-gaps)). `author-apply` also checks that the issue has no hold or human owner, provider quota has headroom, and budget covers the contract.
 - **Automatic backoff on saturated targets.** After `plateau` or `target_met`, a contract waits until `target_area` changes on `main`. Consecutive plateaus double the 24-hour cooldown up to 7 days.
 - **Stale oracle protection.** A judge returns exit code `70` when immutable files in `/src` differ from its pinned image. On baseline that halts the contract until the evaluator template updates, so outdated images never produce false failures.
 - **Zero-credential actors.** Explorers, orchestrators, and offline evaluators hold no GitHub, tracker, or push tokens. Unspent budget returns to `perf-pool` (for scheduled runs) or `factory-pool` (for manual runs).
