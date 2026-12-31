@@ -5,10 +5,12 @@
 # 8081. When Substrate moves, compare this file with manifests/ate-install/
 # agentgateway-router at the new release.
 #
-# The router checks only the mTLS client's SPIFFE ID. An allowed ID can reach
-# any actor in any atespace, except live-apps/* and bosun-apps/*: only
-# session-mesh reaches them. A live app trusts the x-mesh-* headers of its
-# caller, so the check of session-mesh is its only access control
+# The router checks the mTLS client's SPIFFE ID and enforces per-caller atespace
+# bounds. Only session-mesh reaches live-apps/* and bosun-apps/*. factory-run
+# reaches only code-runner/*, and bazel-scaleset-bridge reaches only bazel-rbe/*
+# (HOME-2856). atenet-client and ate-client remain cluster-wide for operator and
+# provisioning Jobs. A live app trusts the x-mesh-* headers of its caller, so
+# the check of session-mesh is its only access control
 # (projects/live-app/ARCHITECTURE.md).
 # The engine-gate ID (egress-scan/gate) was here from 2026-11-23 to 2026-11-24
 # and left when Joe deferred the Semgrep tier (egress-scan/ARCHITECTURE.md
@@ -114,6 +116,23 @@ data:
                 source.connectHeaders['ate-target-actor'].startsWith('bosun-apps/')) ||
                ('ate-target-actor' in request.headers &&
                 request.headers['ate-target-actor'].startsWith('bosun-apps/')))
+            status: 403
+            body: Forbidden actor namespace
+          # Scoped callers may reach only their own atespace (HOME-2856).
+          - condition: >-
+              default(source.spiffeId, '') == 'spiffe://cluster.local/ns/factory/sa/factory-run' &&
+              (('ate-target-actor' in source.connectHeaders &&
+                !source.connectHeaders['ate-target-actor'].startsWith('code-runner/')) ||
+               ('ate-target-actor' in request.headers &&
+                !request.headers['ate-target-actor'].startsWith('code-runner/')))
+            status: 403
+            body: Forbidden actor namespace
+          - condition: >-
+              default(source.spiffeId, '') == 'spiffe://cluster.local/ns/ate-system/sa/bazel-scaleset-bridge' &&
+              (('ate-target-actor' in source.connectHeaders &&
+                !source.connectHeaders['ate-target-actor'].startsWith('bazel-rbe/')) ||
+               ('ate-target-actor' in request.headers &&
+                !request.headers['ate-target-actor'].startsWith('bazel-rbe/')))
             status: 403
             body: Forbidden actor namespace
         substrateIngress:
@@ -225,7 +244,7 @@ spec:
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/port: "15020"
-        homelab.jomcgi.dev/config-sha256: "2a6856611533ff918b1ee9f49aef240660b2b74380cdcc1db9bf16b939f648e9"
+        homelab.jomcgi.dev/config-sha256: "9ac2fab5e83fd50c3466ddc4f564d40213b55475bb7be435465f90e751d470b4"
     spec:
       serviceAccountName: atenet-router
       containers:

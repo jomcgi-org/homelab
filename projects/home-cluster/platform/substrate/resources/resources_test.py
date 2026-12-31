@@ -346,20 +346,27 @@ def test_egress_scan_changes_only_the_scanned_routes() -> None:
             "packAsBytes": True,
         }
         assert check["policies"] == {"http": {"requestTimeout": "80ms"}}
-    # HOME-938: the terminated HTTPS catch-all route scans abliteration.ai.
+    # HOME-938 and HOME-2856: the terminated HTTPS catch-all route scans
+    # abliteration.ai and Cloudflare Workers AI.
     (tls_route,) = [
         r for r in _internal_listener(config, "HTTPS")["routes"] if "name" not in r
     ]
-    (tls_check,) = tls_route["policies"].pop("extAuthz")["conditional"]
-    assert tls_check["condition"] == (
-        'destination.hostname == "api.abliteration.ai" && destination.port == 443'
-    )
-    assert tls_check["failureMode"] == "deny"
-    assert tls_check["protocol"]["grpc"]["context"] == {"route": "abliteration"}
-    for key in ("host", "includeRequestBody"):
-        assert tls_check[key] == checks[0][key], key
-    # An LLM session scans under the route deadline of 2s (test below).
-    assert tls_check["policies"] == {"http": {"requestTimeout": "2005ms"}}
+    tls_checks = tls_route["policies"].pop("extAuthz")["conditional"]
+    tls_wanted = [
+        ("api.abliteration.ai", 443, "abliteration"),
+        ("api.cloudflare.com", 443, "workers-ai"),
+    ]
+    assert len(tls_checks) == len(tls_wanted)
+    for tls_check, (host, port, name) in zip(tls_checks, tls_wanted):
+        assert tls_check["condition"] == (
+            f'destination.hostname == "{host}" && destination.port == {port}'
+        )
+        assert tls_check["failureMode"] == "deny"
+        assert tls_check["protocol"]["grpc"]["context"] == {"route": name}
+        for key in ("host", "includeRequestBody"):
+            assert tls_check[key] == checks[0][key], key
+        # An LLM payload scans under the route deadline of 2s (test below).
+        assert tls_check["policies"] == {"http": {"requestTimeout": "2005ms"}}
     assert config == yaml.safe_load((_HERE / "atenet-egress-config.yaml").read_text())
 
 
@@ -828,6 +835,8 @@ def test_router_allows_only_the_expected_client_identities() -> None:
 
 
 _SESSION_MESH_ID = "spiffe://cluster.local/ns/session-mesh/sa/session-mesh-session-mesh"
+_FACTORY_RUN_ID = "spiffe://cluster.local/ns/factory/sa/factory-run"
+_BAZEL_SCALESET_ID = "spiffe://cluster.local/ns/ate-system/sa/bazel-scaleset-bridge"
 
 
 def _router_refusal(
@@ -841,7 +850,8 @@ def _router_refusal(
     `connect` and `inner` are the ate-target-actor values of the CONNECT and of
     the inner request. The first matching rule answers. None: no rule matches.
     """
-    duplicate, namespace = policy["directResponse"]["conditional"]
+    rules = policy["directResponse"]["conditional"]
+    duplicate, namespace, *scoped = rules
     headers = {"source.connectHeaders": connect, "request.headers": inner}
     assert " ".join(duplicate["condition"].split()) == " || ".join(
         f"('ate-target-actor' in {name} && size({name}.raw()['ate-target-actor']) != 1)"
@@ -867,6 +877,26 @@ def _router_refusal(
         for check in checks
     ):
         return namespace["status"]
+
+    scoped_clause = re.compile(
+        r"\('ate-target-actor' in ([\w.]+) && "
+        r"!\1\['ate-target-actor'\]\.startsWith\('([^']+)'\)\)"
+    )
+    for rule in scoped:
+        scond = " ".join(rule["condition"].split())
+        sexpr = re.fullmatch(
+            r"default\(source\.spiffeId, ''\) == '([^']+)' && \((.+)\)", scond
+        )
+        assert sexpr, scond
+        caller, stargets = sexpr.groups()
+        schecks = [scoped_clause.fullmatch(part) for part in stargets.split(" || ")]
+        assert all(schecks), stargets
+        if (spiffe_id or "") == caller and any(
+            headers[check[1]] is not None
+            and not headers[check[1]][0].startswith(check[2])
+            for check in schecks
+        ):
+            return rule["status"]
     return None
 
 
@@ -884,6 +914,7 @@ def test_only_session_mesh_reaches_the_live_apps(atespace: str) -> None:
     assert len(routes) == 4
     assert _SESSION_MESH_ID in _ROUTER_CLIENTS
     live, other = [f"{atespace}/demo"], ["factory-r-homelab/session-1"]
+    scoped_clients = {_FACTORY_RUN_ID, _BAZEL_SCALESET_ID}
     for route in routes:
         policy = route["policies"]
         assert "substrateIngress" in policy, route["name"]
@@ -898,13 +929,57 @@ def test_only_session_mesh_reaches_the_live_apps(atespace: str) -> None:
             ):
                 case = (route["name"], client, connect, inner)
                 assert _router_refusal(policy, client, connect, inner) == want, case
+            other_want = 403 if client in scoped_clients else None
             for name in (other, [f"{atespace}-other/demo"], [f"other/{atespace}"]):
-                assert _router_refusal(policy, client, name, None) is None
-                assert _router_refusal(policy, client, None, name) is None
+                assert _router_refusal(policy, client, name, None) == other_want
+                assert _router_refusal(policy, client, None, name) == other_want
             # A second value cannot hide the target.
             for values in (live + other, other + live):
                 assert _router_refusal(policy, client, None, values) == 404
                 assert _router_refusal(policy, client, values, None) == 404
+
+
+@pytest.mark.parametrize(
+    ("client", "allowed_atespace"),
+    [
+        (_FACTORY_RUN_ID, "code-runner"),
+        (_BAZEL_SCALESET_ID, "bazel-rbe"),
+    ],
+)
+def test_scoped_router_clients_reach_only_their_own_atespace(
+    client: str, allowed_atespace: str
+) -> None:
+    # HOME-2856: factory-run and bazel-scaleset-bridge may reach only their own
+    # target atespace, never arbitrary actors.
+    config = yaml.safe_load(
+        _one(_docs(), "ConfigMap", "atenet-router-agentgateway-config")["data"][
+            "config.yaml"
+        ]
+    )
+    listeners = [li for bind in config["binds"] for li in bind["listeners"]]
+    routes = config["routes"] + [r for li in listeners for r in li["routes"]]
+    assert len(routes) == 4
+    own = [f"{allowed_atespace}/child-1"]
+    forbidden_targets = [
+        ["factory-r-homelab/session-1"],
+        [f"{allowed_atespace}-other/child-1"],
+        [f"other/{allowed_atespace}"],
+        ["live-apps/demo"],
+        ["bosun-apps/demo"],
+    ]
+    for route in routes:
+        policy = route["policies"]
+        assert _router_refusal(policy, client, own, None) is None
+        assert _router_refusal(policy, client, None, own) is None
+        assert _router_refusal(policy, client, own, own) is None
+        for bad in forbidden_targets:
+            assert _router_refusal(policy, client, bad, None) == 403
+            assert _router_refusal(policy, client, None, bad) == 403
+            assert _router_refusal(policy, client, own, bad) == 403
+            assert _router_refusal(policy, client, bad, own) == 403
+        for dup in (own + forbidden_targets[0], forbidden_targets[0] + own):
+            assert _router_refusal(policy, client, dup, None) == 404
+            assert _router_refusal(policy, client, None, dup) == 404
 
 
 def _factory_v2_provision_job(docs: list[dict]) -> dict:
@@ -1944,8 +2019,10 @@ def test_gateway_timeout_covers_the_detector_deadline() -> None:
             )
     # A route deadline for a route that no policy names would do nothing.
     assert set(per_route) <= routes, set(per_route) - routes
-    # The LLM provider route (abliteration.ai) carries a whole session.
+    # The LLM provider routes (abliteration.ai and Cloudflare Workers AI) carry
+    # full prompt payloads up to 512 KiB.
     assert per_route.get("abliteration") == "2s"
+    assert per_route.get("workers-ai") == "2s"
 
 
 def test_the_coupling_check_fails_when_the_gateway_is_too_short() -> None:

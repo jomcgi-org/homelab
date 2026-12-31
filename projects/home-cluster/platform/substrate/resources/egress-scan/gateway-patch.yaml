@@ -47,8 +47,6 @@ data:
           - dynamic: {}
             policies:
               backendTLS:
-                # The receiver's servicedns certificate names only <service>.<namespace>.svc
-                # ("tls: bad certificate" on the cluster.local name, HOME-804).
                 hostname: factory-push-guard.factory-r-homelab.svc
                 cert: /run/podidentity.podcert.ate.dev/credential-bundle.pem
                 key: /run/podidentity.podcert.ate.dev/credential-bundle.pem
@@ -105,6 +103,22 @@ data:
                   grpc:
                     context:
                       route: abliteration
+                    metadata:
+                      actor: '{"spiffe": source.spiffeId}'
+                failureMode: deny
+                includeRequestBody:
+                  maxRequestBytes: 524288
+                  allowPartialMessage: false
+                  packAsBytes: true
+                policies:
+                  http:
+                    requestTimeout: 2005ms
+              - condition: destination.hostname == "api.cloudflare.com" && destination.port == 443
+                host: egress-scan.ate-system.svc:8080
+                protocol:
+                  grpc:
+                    context:
+                      route: workers-ai
                     metadata:
                       actor: '{"spiffe": source.spiffeId}'
                 failureMode: deny
