@@ -380,6 +380,43 @@ func TestPerfGates(t *testing.T) {
 		"a delivery run on the issue": {
 			func(p *perfWorld, _ *author.PerfInput) { p.runs.runs = []author.PortfolioRun{{IssueKey: featureKey}} }, author.PerfMetrics{Waiting: 1}, "open delivery run",
 		},
+		"an idle feature on the contract issue": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				p.runs.runs = []author.PortfolioRun{{IssueKey: featureKey, Kind: author.OutcomeFeature, WaitingForHuman: true}}
+			}, author.PerfMetrics{Waiting: 1}, "open delivery run",
+		},
+		"an idle feature releases its intent and tracker areas": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				other := p.tracker.Add(featuretest.Issue{Description: "area:projects/a/src", Column: featuretest.Doing})
+				p.runs.runs = []author.PortfolioRun{{IssueKey: other.Key(), Kind: author.OutcomeFeature, WaitingForHuman: true, Areas: []string{"projects/a"}}}
+			}, author.PerfMetrics{Ready: 1}, "",
+		},
+		"an idle feature without an area": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				other := p.tracker.Add(featuretest.Issue{Title: "Waiting"})
+				p.runs.runs = []author.PortfolioRun{{IssueKey: other.Key(), Kind: author.OutcomeFeature, WaitingForHuman: true}}
+			}, author.PerfMetrics{Ready: 1}, "",
+		},
+		"a waiting feature with a running child": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				other := p.tracker.Add(featuretest.Issue{Description: "area:projects/a/src"})
+				p.runs.runs = []author.PortfolioRun{{IssueKey: other.Key(), Kind: author.OutcomeFeature, WaitingForHuman: true, ActiveChildren: 1}}
+			}, author.PerfMetrics{Waiting: 1}, "projects/a/src",
+		},
+		"a running work item under an idle feature": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				parent := p.tracker.Add(featuretest.Issue{Title: "Waiting"})
+				child := p.tracker.Add(featuretest.Issue{Parent: parent.ID, Description: "area:projects/a/src"})
+				p.runs.runs = []author.PortfolioRun{{IssueKey: parent.Key(), Kind: author.OutcomeFeature, WaitingForHuman: true}, {IssueKey: child.Key(), Kind: author.OutcomePR}}
+			}, author.PerfMetrics{Waiting: 1}, "projects/a/src",
+		},
+		"a running child cannot rely on released areas": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				parent := p.tracker.Add(featuretest.Issue{Title: "Waiting"})
+				child := p.tracker.Add(featuretest.Issue{Parent: parent.ID, Title: "Child"})
+				p.runs.runs = []author.PortfolioRun{{IssueKey: parent.Key(), Kind: author.OutcomeFeature, WaitingForHuman: true, Areas: []string{"projects/a"}}, {IssueKey: child.Key(), Kind: author.OutcomePR}}
+			}, author.PerfMetrics{Waiting: 1}, "names no area",
+		},
 		"a feature in the area": {
 			func(p *perfWorld, _ *author.PerfInput) {
 				other := p.tracker.Add(featuretest.Issue{Title: "Other", Description: "area:projects/a/src", Column: featuretest.Doing})

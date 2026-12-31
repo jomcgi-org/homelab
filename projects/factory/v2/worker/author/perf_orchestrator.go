@@ -39,6 +39,10 @@ const (
 	// perfEvaluatorStale lasts until the evaluator template changes.
 	perfEvaluatorStale = "evaluator_stale"
 
+	// Advance this template when a new evaluator is available. Temporal records
+	// the value with the snapshot, so old wakes keep their original decisions.
+	defaultPerfEvaluator = "evaluator-v2-r7"
+
 	perfSnapshotSchema = "perf_snapshot_v1"
 	contractFile       = "experiment.yaml"
 
@@ -350,9 +354,10 @@ type PerfMetrics struct {
 
 // PerfState is the compact result of a snapshot.
 type PerfState struct {
-	BaseSHA string      `json:"base_sha"`
-	Metrics PerfMetrics `json:"metrics"`
-	Open    bool        `json:"open,omitempty"` // PerfInput.Active still runs
+	DefaultEvaluatorTemplate string      `json:"default_evaluator_template,omitempty"`
+	BaseSHA                  string      `json:"base_sha"`
+	Metrics                  PerfMetrics `json:"metrics"`
+	Open                     bool        `json:"open,omitempty"` // PerfInput.Active still runs
 	// Ended is the end of PerfInput.Active, when its run is closed. Only
 	// InspectPerf reads it.
 	Ended *ExperimentEnd `json:"ended,omitempty"`
@@ -484,7 +489,11 @@ func (a *AuthorApplyActivities) deliveryRuns(ctx context.Context, b *board, in P
 		}
 	}
 	for i, run := range runs {
-		covered := slices.ContainsFunc(runs, func(r PortfolioRun) bool { return r.IssueKey == parents[i] && len(r.Areas) > 0 })
+		if run.stalled() {
+			continue
+		}
+		// A stalled parent does not hold its areas for an unlabelled child.
+		covered := slices.ContainsFunc(runs, func(r PortfolioRun) bool { return r.IssueKey == parents[i] && !r.stalled() && len(r.Areas) > 0 })
 		if len(run.Areas) == 0 && !covered {
 			return runs, run.IssueKey + " has an open run, and it names no area"
 		}
@@ -506,7 +515,7 @@ func (a *AuthorApplyActivities) perf(ctx context.Context, in PerfInput) (*perfSn
 	if p.BaseSHA, p.bundle, p.Candidates, err = a.discoverContracts(ctx, in); err != nil {
 		return nil, fmt.Errorf("find the experiment contracts: %w", err)
 	}
-	p.state.BaseSHA = p.BaseSHA
+	p.state.BaseSHA, p.state.DefaultEvaluatorTemplate = p.BaseSHA, defaultPerfEvaluator
 	if p.PerfPool, err = PerfPoolAvailable(ctx, a.Meter); err != nil {
 		return nil, fmt.Errorf("read the perf pool: %w", err)
 	}

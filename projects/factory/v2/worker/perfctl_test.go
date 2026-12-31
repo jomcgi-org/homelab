@@ -35,7 +35,7 @@ func TestPerfStart(t *testing.T) {
 	if !ok || f.started[0] != perfID || f.lastStartOpts.TaskQueue != "author-runner" || !f.lastStartOpts.WorkflowExecutionErrorWhenAlreadyStarted {
 		t.Fatalf("started %v with %+v", f.started, f.lastStartOpts)
 	}
-	if in.Binding != "homelab" || in.Project != "HOME" || in.Heartbeat != 2*time.Hour || in.EvaluatorTemplate != "evaluator" || in.ReplayEvaluatorTemplate != "replay" || len(in.AllowedOperators) != 1 ||
+	if in.Binding != "homelab" || in.Project != "HOME" || in.Heartbeat != 2*time.Hour || in.EvaluatorTemplate != "evaluator" || !in.EvaluatorTemplatePinned || in.ReplayEvaluatorTemplate != "replay" || len(in.AllowedOperators) != 1 ||
 		in.FactoryWorkflowID != workflows.FactoryOrchestratorWorkflowID("homelab") {
 		t.Fatalf("input = %+v", in)
 	}
@@ -63,7 +63,7 @@ func TestPerfStartAfterAClosedRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := f.lastIn.(workflows.PerfOrchestratorInput)
-	if !slices.Equal(in.Targets, last.Targets) || in.Active == nil || *in.Active != *last.Active || in.EvaluatorTemplate != "" || in.Revision != 0 {
+	if !slices.Equal(in.Targets, last.Targets) || in.Active == nil || *in.Active != *last.Active || in.EvaluatorTemplate != "" || in.EvaluatorTemplatePinned || in.Revision != 0 {
 		t.Fatalf("input = %+v", in)
 	}
 

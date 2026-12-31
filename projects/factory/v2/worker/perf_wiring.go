@@ -186,6 +186,11 @@ func (r *liveRunLister) OpenRuns(ctx context.Context, factoryWorkflowID string) 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var runs []author.PortfolioRun
+	type featureRun struct {
+		index int
+		id    string
+	}
+	var features []featureRun
 	request := &workflowservice.ListWorkflowExecutionsRequest{Query: openDeliveryRuns, PageSize: deliveryRunPage}
 	for page := 0; ; page++ {
 		if page == deliveryRunPages {
@@ -197,14 +202,15 @@ func (r *liveRunLister) OpenRuns(ctx context.Context, factoryWorkflowID string) 
 		}
 		for _, info := range res.GetExecutions() {
 			id := info.GetExecution().GetWorkflowId()
-			kind, key := author.OutcomePR, id[strings.LastIndex(id, "/")+1:]
+			run := author.PortfolioRun{IssueKey: id[strings.LastIndex(id, "/")+1:], Kind: author.OutcomePR}
 			switch {
 			case strings.HasPrefix(id, "feature/"):
-				kind = author.OutcomeFeature
+				run.Kind = author.OutcomeFeature
+				features = append(features, featureRun{len(runs), id})
 			case !strings.HasPrefix(id, "wi/"):
 				return nil, fmt.Errorf("the open run %q has no issue in its ID", id)
 			}
-			runs = append(runs, author.PortfolioRun{IssueKey: key, Kind: kind})
+			runs = append(runs, run)
 		}
 		if request.NextPageToken = res.GetNextPageToken(); len(request.NextPageToken) == 0 {
 			break
@@ -215,12 +221,25 @@ func (r *liveRunLister) OpenRuns(ctx context.Context, factoryWorkflowID string) 
 		return nil, err
 	}
 	for _, run := range known {
-		at := slices.IndexFunc(runs, func(o author.PortfolioRun) bool { return o.IssueKey == run.IssueKey })
+		at := slices.IndexFunc(runs, func(o author.PortfolioRun) bool {
+			return o.IssueKey == run.IssueKey && (run.Kind == "" || o.Kind == run.Kind)
+		})
 		if at >= 0 {
 			runs[at].Areas = append(runs[at].Areas, run.Areas...)
 		} else if open {
 			// The list of Temporal is a little late, so it can miss a new run.
 			runs = append(runs, run)
+		}
+	}
+	// Finish the required reads first. A slow feature can then use up the
+	// deadline without losing the list. Keep the feature for the same-issue
+	// gate and its children. An unanswered query keeps its own areas busy.
+	for _, f := range features {
+		if ctx.Err() != nil {
+			break
+		}
+		if status, err := queryFeature(ctx, r.Temporal, f.id); err == nil {
+			runs[f.index].WaitingForHuman, runs[f.index].ActiveChildren = status.WaitingForHuman(), status.ActiveChildren()
 		}
 	}
 	return runs, nil
