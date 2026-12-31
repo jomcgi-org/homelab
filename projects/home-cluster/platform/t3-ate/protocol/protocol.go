@@ -85,9 +85,16 @@ type AgentsResponse struct {
 // ActorInfo describes the Agent Substrate (ate.dev) actor backing a thread or factory run.
 type ActorInfo struct {
 	// FeatureKnown distinguishes a peer without a feature from failed discovery.
-	FeatureKnown  bool   `json:"featureKnown,omitempty"`
-	FeatureKey    string `json:"featureKey,omitempty"`
-	FeatureTitle  string `json:"featureTitle,omitempty"`
+	FeatureKnown bool   `json:"featureKnown,omitempty"`
+	FeatureKey   string `json:"featureKey,omitempty"`
+	FeatureTitle string `json:"featureTitle,omitempty"`
+	// GroupKey is the ID of the folder of the actor in T3. It is empty for an actor
+	// that a static route places. All actors with one key have one title.
+	GroupKey   string `json:"groupKey,omitempty"`
+	GroupTitle string `json:"groupTitle,omitempty"`
+	// GroupKnown says that the bridge read the mesh topics of the actor and the
+	// names of the factory orchestrator. Without it, a missing group proves nothing.
+	GroupKnown    bool   `json:"groupKnown,omitempty"`
 	Zone          string `json:"zone,omitempty"`
 	Parked        bool   `json:"parked,omitempty"`
 	Atespace      string `json:"atespace"`
@@ -450,6 +457,26 @@ func FactoryZone(space string) string {
 var featureKey = regexp.MustCompile(`^HOME-[0-9]{1,51}$`)
 
 func ValidFeatureKey(key string) bool { return featureKey.MatchString(key) }
+
+// The start of a GroupKey says where the group comes from.
+const (
+	FeatureGroup    = "feature-" // of the actors of one feature
+	ExperimentGroup = "exp-"     // of the actors of one experiment
+	NamedGroup      = "fo-"      // named by the factory orchestrator
+)
+
+// WorkGroup is the name that the factory orchestrator gives to the folder of an
+// issue. It matches projects/factory/v2/worker/author.WorkGroup.
+type WorkGroup struct {
+	IssueKey   string `json:"issue_key"`
+	GroupKey   string `json:"group_key"`
+	GroupTitle string `json:"group_title"`
+}
+
+var groupKey = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+
+// ValidGroupKey reports whether T3 Code takes key as the ID of a thread group.
+func ValidGroupKey(key string) bool { return groupKey.MatchString(key) }
 
 // MeshActor excludes direct turns, legacy sessions and fork seeds even when
 // they share an atespace with Factory workers.

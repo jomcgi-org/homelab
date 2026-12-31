@@ -126,6 +126,7 @@ func matchRoutePattern(pattern, value string) bool {
 // a kagent session's prompt history or session name.
 type SessionMetadata struct {
 	Label        string
+	role         string // that the prompt or the actor names, or empty
 	IssueTracker string
 	IssueHost    string
 	IssueScope   string
@@ -149,9 +150,17 @@ var (
 	reFactoryRevName = regexp.MustCompile(`^factory-review/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(\d+)$`)
 	reFeaturePrompt    = regexp.MustCompile(`^# Feature Orchestrator: ([A-Z][A-Z0-9]+-\d+)[ \t]*(?:\r?\n\s*Title:[ \t]*([^\r\n]+))?`)
 	reExperimentPrompt = regexp.MustCompile(`^# Experiment orchestrator: ([A-Z][A-Z0-9]+-\d+)\b`)
+	reItemPrompt       = regexp.MustCompile(`^# Work Item Assignment: ([A-Z][A-Z0-9]+-\d+)[ \t]*(?:\r?\n\s*Title:[ \t]*([^\r\n]+))?`)
 	reAnyHomeIssue   = regexp.MustCompile(`\b(HOME-\d+)\b`)
 	reJSONChannel    = regexp.MustCompile(`"channel"\s*:\s*"([^"\\]+)"`)
 	reJSONMessage    = regexp.MustCompile(`"(?:message|content)"\s*:\s*"([^"\\]{1,200})`)
+)
+
+// Roles of SessionMetadata that change the title of a thread in a folder.
+const (
+	roleFeature    = "feature orchestrator"
+	roleExperiment = "experiment orchestrator"
+	roleCoder      = "coder"
 )
 
 const (
@@ -210,7 +219,16 @@ func ExtractSessionMetadata(actor protocol.ActorSummary, msgs []protocol.History
 		}
 
 		// Extract issue + label from structured factory prompt shapes.
+		item := reItemPrompt.FindStringSubmatch(strings.TrimSpace(firstUser))
 		switch {
+		case item != nil:
+			meta.role = roleCoder
+			setIssue(&meta, item[1], item[2])
+			meta.Label = item[1]
+			if meta.IssueTitle != "" {
+				meta.Label += " - " + meta.IssueTitle
+			}
+
 		case reIssueQuoted.MatchString(firstUser):
 			m := reIssueQuoted.FindStringSubmatch(firstUser)
 			setIssue(&meta, m[1], m[2])
@@ -333,11 +351,13 @@ func orchestratorMetadata(actor protocol.ActorSummary, prompt string) (meta Sess
 
 func setExperiment(meta *SessionMetadata, key string) {
 	setIssue(meta, key, "")
+	meta.role = roleExperiment
 	meta.Label = "Experiment Orchestrator · " + key
 }
 
 func setFeature(meta *SessionMetadata, key, title string) {
 	setIssue(meta, key, title)
+	meta.role = roleFeature
 	meta.Label = "Feature Orchestrator · " + key
 	if meta.IssueTitle != "" {
 		meta.Label = "Orchestrator · " + key + " - " + meta.IssueTitle
@@ -459,6 +479,8 @@ func ActorStateEmoji(state string) string {
 		return "🟡"
 	case "SUSPENDED":
 		return "⏸"
+	case stateOrchestratorParked:
+		return "💤"
 	case "CRASHED":
 		return "🔴"
 	case acp.ActorStateDeleted:
@@ -498,11 +520,16 @@ func ParseManagedCompactTitle(title, atespace string) (label, state string, isLe
 		{"🟢 ", "RUNNING"},
 		{"🟡 ", "SUSPENDING"},
 		{"⏸ ", "SUSPENDED"},
+		{"💤 ", stateOrchestratorParked},
 		{"🔴 ", "CRASHED"},
 		{"⚫ ", acp.ActorStateDeleted},
 		{"⚪ ", "UNKNOWN"},
 	}
 	for _, entry := range iconStates {
+		if entry.state == stateOrchestratorParked && atespace != "" &&
+			atespace != protocol.FactoryOrchestratorSpace && atespace != protocol.OrchestratorSpace {
+			continue
+		}
 		if strings.HasPrefix(trimmed, entry.prefix) {
 			rest := strings.TrimSpace(strings.TrimPrefix(trimmed, entry.prefix))
 			if rest != "" {
@@ -551,36 +578,137 @@ func persistentOrchestrator(a protocol.ActorSummary) bool {
 		a.Atespace == protocol.OrchestratorSpace || a.Role == "orchestrator" || a.Zone == "orchestrator"
 }
 
+var (
+	reExplorerTurn     = regexp.MustCompile(`^exp-(HOME-[0-9]+)-[a-z0-9]+-(e[0-9]+)-t[0-9]+`)
+	reExplorerEnvelope = regexp.MustCompile(`\.exp\.(HOME-[0-9]+)\.explorer\.(e[0-9]+)$`)
+	reCoderTurn        = regexp.MustCompile(`^wi-[A-Z][A-Z0-9]*-(HOME-[0-9]+)-`)
+	rePrepushTurn      = regexp.MustCompile(`^prepush-[A-Z][A-Z0-9]*-(HOME-[0-9]+)-`)
+	// The digits of a pull request, and then the 8 characters of its run.
+	rePRReviewTurn = regexp.MustCompile(`^pr-review-.+?-([0-9]+)(?:-[a-z0-9]{8})?-r[0-9]+(?:\.|$)`)
+)
+
+// actorLabel names a thread by the role of its actor. The folder of the thread
+// already names the work, so a label in it leaves that out.
+func actorLabel(a protocol.ActorSummary, folder *ThreadGroup, meta SessionMetadata) string {
+	id := ""
+	if folder != nil && groupRank(folder) > 0 {
+		id = folder.ID
+	}
+	key, label := meta.IssueKey, meta.Label
+	explorer := reExplorerTurn.FindStringSubmatch(a.TurnID)
+	if explorer == nil {
+		explorer = reExplorerEnvelope.FindStringSubmatch(a.TurnID)
+	}
+	coder := reCoderTurn.FindStringSubmatch(a.TurnID)
+	switch {
+	case factoryRoot(a), perfOrchestrator(a):
+	case explorer != nil:
+		label = "Explorer " + explorer[2]
+		if id == "" {
+			label += " · " + explorer[1]
+		}
+	case meta.role == roleExperiment && id == protocol.ExperimentGroup+key:
+		label = "Experiment Orchestrator"
+	case meta.role == roleExperiment && id != "":
+		label = "Experiment · " + key
+	case meta.role == roleFeature && id == protocol.FeatureGroup+key:
+		label = "Orchestrator"
+	case meta.role == roleFeature && id != "":
+		label = "Orchestrator · " + key
+	case coder != nil && (meta.role != roleCoder || key != coder[1]):
+		label = "Coder · " + coder[1]
+	case meta.role == roleCoder:
+		label = "Coder · " + label
+	default:
+		if m := rePrepushTurn.FindStringSubmatch(a.TurnID); m != nil {
+			label = "Reviewer · " + m[1]
+		} else if m := rePRReviewTurn.FindStringSubmatch(a.TurnID); m != nil {
+			label = "Reviewer · PR #" + m[1]
+		}
+	}
+	return truncateTitleRunes(label, 72)
+}
+
+// groupRank orders the folders by how closely they describe the work. It is zero
+// for a folder of a static route or of the user.
+func groupRank(g *ThreadGroup) int {
+	switch {
+	case g == nil:
+		return 0
+	case strings.HasPrefix(g.ID, protocol.NamedGroup):
+		return 3
+	case strings.HasPrefix(g.ID, protocol.FeatureGroup):
+		return 2
+	case strings.HasPrefix(g.ID, protocol.ExperimentGroup):
+		return 1
+	}
+	return 0
+}
+
+// featureTitle returns the title of a feature. Without the mesh and the tracker,
+// the prompt of the feature orchestrator still gives it.
+func (s *Syncer) featureTitle(a protocol.ActorSummary) string {
+	if title := cleanTitleText(a.FeatureTitle); title != "" {
+		return title
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.featureTitles[a.FeatureKey]
+}
+
 func (s *Syncer) actorGroup(a protocol.ActorSummary) *ThreadGroup {
 	if !s.cfg.DisableFeatureGrouping {
 		if factoryRoot(a) {
 			return nil
 		}
-		if protocol.ValidFeatureKey(a.FeatureKey) {
-			name := a.FeatureKey
-			if title := strings.Join(strings.Fields(a.FeatureTitle), " "); title != "" {
+		feature := protocol.ValidFeatureKey(a.FeatureKey)
+		id, name := a.GroupKey, cleanTitleText(a.GroupTitle)
+		switch {
+		case feature && (!protocol.ValidGroupKey(id) || id == protocol.FeatureGroup+a.FeatureKey):
+			id, name = protocol.FeatureGroup+a.FeatureKey, a.FeatureKey
+			if title := s.featureTitle(a); title != "" {
 				name += " · " + title
 			}
+		case !protocol.ValidGroupKey(id):
+			id = ""
+		case name == "":
+			name = id
+		}
+		if id != "" {
 			r := []rune(name)
-			return &ThreadGroup{ID: "feature-" + a.FeatureKey, Name: string(r[:min(len(r), 80)])}
+			return &ThreadGroup{ID: id, Name: string(r[:min(len(r), 80)])}
 		}
 	}
 	return ResolveGroup(s.cfg.GroupRoutes, s.cfg.DefaultGroup, a.Atespace, a.AgentID)
 }
 
-// A missing peer during a mesh outage does not revoke feature ownership.
-// Leave a manually chosen folder alone when no route applies.
+// changeGroup reports whether the thread moves to the desired folder. An outage
+// of the mesh or of the factory orchestrator does not take a thread out of its
+// folder. Leave a manually chosen folder alone when no route applies.
 func (s *Syncer) changeGroup(actor protocol.ActorSummary, current, desired *ThreadGroup) bool {
 	if !s.cfg.DisableFeatureGrouping && current != nil {
 		if factoryRoot(actor) {
 			return true
 		}
-		if strings.HasPrefix(current.ID, "feature-") && actor.FeatureKey == "" {
-			return actor.FeatureKnown && (desired == nil || *desired != *current)
+		if rank := groupRank(current); rank > 0 {
+			if groupRank(desired) < rank {
+				if rank == groupRank(&ThreadGroup{ID: protocol.NamedGroup}) {
+					return actor.GroupKnown
+				}
+				return actor.FeatureKnown
+			}
+			// Moving between two different named folders requires both mesh and
+			// orchestrator group visibility so a mesh outage cannot jump a coder
+			// from its feature's named folder to a different task-level folder.
+			if desired != nil && desired.ID != current.ID && rank == groupRank(&ThreadGroup{ID: protocol.NamedGroup}) && (!actor.GroupKnown || !actor.FeatureKnown) {
+				return false
+			}
 		}
 	}
-	// Without the mesh, the turn still names the feature but not its title.
-	if desired != nil && current != nil && desired.ID == current.ID && actor.FeatureTitle == "" && strings.HasPrefix(current.ID, "feature-") {
+	// Without the mesh, the turn still names the work but not its title.
+	if desired != nil && current != nil && desired.ID == current.ID && groupRank(current) > 0 &&
+		cleanTitleText(actor.FeatureTitle+actor.GroupTitle) == "" &&
+		current.Name != actor.FeatureKey && current.Name != current.ID {
 		return false
 	}
 	return desired != nil && (current == nil || *desired != *current)

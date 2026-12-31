@@ -916,6 +916,8 @@ type Service struct {
 
 	mu    sync.Mutex
 	turns map[string][]*turnSlot // by session ID: the turn that runs, then those that wait
+
+	groups factoryGroups
 }
 
 // turnSlot is the place of one turn in the queue of its thread.
@@ -1511,6 +1513,9 @@ func (s *Service) GetActorDetail(ctx context.Context, atespace, name string) (pr
 		case !isNotFound(err):
 			s.logger.Warn("read turn of actor failed", "atespace", atespace, "actor", name, "error", err)
 		}
+		actors := []protocol.ActorSummary{out.ActorSummary}
+		s.enrichActors(ctx, actors)
+		out.ActorSummary = actors[0]
 	}
 	return out, nil
 }

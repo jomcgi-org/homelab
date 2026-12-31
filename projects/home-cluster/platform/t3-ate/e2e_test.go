@@ -34,6 +34,10 @@ type e2eFakeTemporal struct {
 	decides []protocol.WorkflowDecideRequest
 }
 
+func (f *e2eFakeTemporal) FactoryGroups(context.Context) (map[string]protocol.WorkGroup, error) {
+	return map[string]protocol.WorkGroup{}, nil
+}
+
 func (f *e2eFakeTemporal) DescribeWorkflow(_ context.Context, workflowID, runID string) (*protocol.WorkflowStatusResponse, error) {
 	return &protocol.WorkflowStatusResponse{
 		WorkflowID:   workflowID,

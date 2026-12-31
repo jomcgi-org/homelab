@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"time"
 
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
@@ -28,6 +29,13 @@ const (
 	// UpdateFactoryOrchestratorSteer matches projects/factory/v2/worker/workflows.UpdateFactorySteer.
 	UpdateFactoryOrchestratorSteer = "factory-orchestrator-human-steer"
 
+	// factoryWorkflowID and queryFactoryStatus match FactoryOrchestratorWorkflowID
+	// and QueryFactoryStatus of projects/factory/v2/worker/workflows.
+	factoryWorkflowID  = "factory-orchestrator/homelab"
+	queryFactoryStatus = "factory-orchestrator-status"
+	// factoryGroupsTimeout bounds the query, because the list of actors waits for it.
+	factoryGroupsTimeout = 750 * time.Millisecond
+
 	// maxTemporalUpdateBytes matches the Factory v2 16 KiB Temporal payload limit.
 	maxTemporalUpdateBytes = 16 * 1024
 )
@@ -37,6 +45,8 @@ type TemporalController interface {
 	DescribeWorkflow(ctx context.Context, workflowID, runID string) (*protocol.WorkflowStatusResponse, error)
 	SteerWorkflow(ctx context.Context, req protocol.WorkflowSteerRequest) (*protocol.WorkflowUpdateResponse, error)
 	DecideWorkflow(ctx context.Context, req protocol.WorkflowDecideRequest) (*protocol.WorkflowUpdateResponse, error)
+	// FactoryGroups reads the names of the factory orchestrator, by issue.
+	FactoryGroups(ctx context.Context) (map[string]protocol.WorkGroup, error)
 }
 
 // TemporalConfig configures SPIFFE mTLS dialing to temporal-server:7233.
@@ -198,6 +208,38 @@ func (c *SDKTemporalClient) DescribeWorkflow(ctx context.Context, workflowID, ru
 		}
 	}
 	return out, nil
+}
+
+// FactoryGroups asks the factory orchestrator for the names of its work. An older
+// orchestrator answers without names.
+func (c *SDKTemporalClient) FactoryGroups(ctx context.Context) (map[string]protocol.WorkGroup, error) {
+	ctx, cancel := context.WithTimeout(ctx, factoryGroupsTimeout)
+	defer cancel()
+	value, err := c.sdk.QueryWorkflow(ctx, factoryWorkflowID, "", queryFactoryStatus)
+	if err != nil {
+		return nil, temporalError("query factory orchestrator", err)
+	}
+	var status struct {
+		Groups []protocol.WorkGroup `json:"groups"`
+	}
+	if err := value.Get(&status); err != nil {
+		return nil, fmt.Errorf("%w: decode factory orchestrator status: %v", ErrUnavailable, err)
+	}
+	groups := make(map[string]protocol.WorkGroup, len(status.Groups))
+	titles := make(map[string]string)
+	for _, g := range status.Groups {
+		g.GroupTitle = strings.Join(strings.Fields(g.GroupTitle), " ")
+		if !protocol.ValidFeatureKey(g.IssueKey) || !protocol.ValidGroupKey(protocol.NamedGroup+g.GroupKey) || g.GroupTitle == "" {
+			continue
+		}
+		// One folder has one title.
+		if titles[g.GroupKey] == "" {
+			titles[g.GroupKey] = g.GroupTitle
+		}
+		g.GroupTitle = titles[g.GroupKey]
+		groups[g.IssueKey] = g
+	}
+	return groups, nil
 }
 
 // SteerWorkflow sends a validated UpdateWorkflow (/steer) without binding to a transient RunID.

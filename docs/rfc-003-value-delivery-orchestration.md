@@ -192,6 +192,7 @@ Actors never hold external credentials (`VAL-2`).
 | `cancel_work_item` | `factory_orchestrator`, `orchestrator` | Verifies child ownership (`parentId` for `orchestrator`, portfolio for `factory_orchestrator`) and no human assignee (`VAL-7`). In `hard_stop` mode, raises the child stop generation, revokes its `turn_grant`, deletes the actor, and calls `broker-meter` `Reclaim`. In `abort_turn` mode, aborts only the active CLI turn on a resident actor so it can rebase and replan without a cold boot. |
 | `transfer_budget` | `factory_orchestrator`, `orchestrator` | Calls `broker-meter` `Transfer`; caps `orchestrator` at 2x child initial funding inside its feature; caps `factory_orchestrator` at `factory-pool`. |
 | `request_human_choice` | `factory_orchestrator`, `orchestrator` | Posts `## Choices` comment or update on the parent issue, applies `needs-human`, and assigns Joe. |
+| `set_group` | `factory_orchestrator` | Names the group of an issue of the portfolio for the folders in T3 Code. Checks the key, the title and the issue; starts and stops nothing. |
 | `close_feature` | `orchestrator` | Requires all required child sub-issues to be `Done` and a verified acceptance report; moves parent to `Done` and calls `Reclaim`. |
 
 ## 6. Live coordination and value telemetry
