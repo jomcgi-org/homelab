@@ -137,18 +137,20 @@ type OpenExperimentInput struct {
 
 // Limits is the part of the contract that ExperimentWorkflow uses.
 type Limits struct {
-	TargetArea   string   `json:"target_area"`
-	Metric       string   `json:"metric"`
-	Direction    string   `json:"direction"`
-	MinDeltaPct  float64  `json:"min_delta_pct"`
-	TargetValue  *float64 `json:"target_value,omitempty"`
-	Explorers    int      `json:"explorers"`
-	MaxTrials    int      `json:"max_trials"`
-	PlateauLimit int      `json:"plateau_limit"`
-	MaxSeconds   int      `json:"max_seconds"`
-	InboxPollS   int      `json:"inbox_poll_s"`
-	BudgetUnits  uint64   `json:"budget_units"`
-	EvaluationS  int      `json:"evaluation_s"` // the longest evaluation of one candidate
+	ExplorerCLI   string   `json:"explorer_cli,omitempty"`
+	ExplorerModel string   `json:"explorer_model,omitempty"`
+	TargetArea    string   `json:"target_area"`
+	Metric        string   `json:"metric"`
+	Direction     string   `json:"direction"`
+	MinDeltaPct   float64  `json:"min_delta_pct"`
+	TargetValue   *float64 `json:"target_value,omitempty"`
+	Explorers     int      `json:"explorers"`
+	MaxTrials     int      `json:"max_trials"`
+	PlateauLimit  int      `json:"plateau_limit"`
+	MaxSeconds    int      `json:"max_seconds"`
+	InboxPollS    int      `json:"inbox_poll_s"`
+	BudgetUnits   uint64   `json:"budget_units"`
+	EvaluationS   int      `json:"evaluation_s"` // the longest evaluation of one candidate
 
 	// The fields of a broker_replay evaluator. ReplayBudgetUnits is a part of
 	// BudgetUnits.
@@ -224,6 +226,7 @@ func (a *Activities) OpenExperiment(ctx context.Context, in OpenExperimentInput)
 	}
 	e, g := c.Execution, c.BenchmarkGate
 	limits := Limits{
+		ExplorerCLI: e.ExplorerCLI, ExplorerModel: e.ExplorerModel,
 		TargetArea: c.TargetArea, Metric: g.Metric, Direction: g.Direction, MinDeltaPct: g.MinDeltaPct, TargetValue: g.TargetValue,
 		Explorers: e.MaxParallelExplorers, MaxTrials: e.MaxTrials, PlateauLimit: e.PlateauLimit,
 		MaxSeconds: int(math.Ceil(e.MaxWallClockH * 3600)), InboxPollS: e.ExplorerInboxPollS, BudgetUnits: uint64(e.BudgetMicrodollars),

@@ -158,6 +158,8 @@ func (cli experimentCLI) start(fs *flag.FlagSet) func() (experimentAction, error
 	fs.Int64Var(&in.IssueID, "issue-id", 0, "Numeric tracker ID of the issue in the contract")
 	fs.StringVar(&in.EvaluatorTemplate, "evaluator-template", "", "Actor template of the evaluator")
 	fs.StringVar(&in.ReplayEvaluatorTemplate, "replay-evaluator-template", "", "Actor template of the evaluator of a broker_replay contract")
+	fs.StringVar(&in.ExplorerCLI, "explorer-cli", "", "Override the contract explorer CLI (codex or claude)")
+	fs.StringVar(&in.ExplorerModel, "explorer-model", "", "Override the explorer model for the selected CLI")
 	fs.StringVar(&in.ExplorerTemplate, "explorer-template", "", "Actor template of the explorers (default: the workflow picks it)")
 	fs.StringVar(&in.OrchestratorTemplate, "orchestrator-template", "", "Actor template of the orchestrator (default: the workflow picks it)")
 	return func() (experimentAction, error) {
@@ -179,6 +181,9 @@ func (cli experimentCLI) start(fs *flag.FlagSet) func() (experimentAction, error
 		}
 		if c.Evaluator.IsBrokerReplay() && in.ReplayEvaluatorTemplate == "" {
 			return nil, errors.New("a broker_replay contract needs --replay-evaluator-template")
+		}
+		if _, _, _, err := in.ExplorerConfig(c.Execution.ExplorerCLI, c.Execution.ExplorerModel); err != nil {
+			return nil, err
 		}
 		in.IssueKey = c.IssueKey
 		in.Project, _, _ = strings.Cut(c.IssueKey, "-")

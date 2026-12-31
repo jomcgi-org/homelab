@@ -62,6 +62,37 @@ func testContract(t *testing.T) Contract {
 	return c
 }
 
+func TestParseContractExplorer(t *testing.T) {
+	for _, tc := range []struct {
+		cli, model string
+	}{
+		{"", "gpt-6.3-astra"},
+		{"codex", "gpt-6.2-astra"},
+		{"claude", ""},
+		{"claude", "claude-sonnet-5-6"},
+	} {
+		raw := contractYAML + "  explorer_cli: " + tc.cli + "\n  explorer_model: " + tc.model + "\n"
+		c, err := ParseContract([]byte(raw))
+		if err != nil || c.Execution.ExplorerCLI != tc.cli || c.Execution.ExplorerModel != tc.model {
+			t.Errorf("explorer %+v: got %+v, %v", tc, c.Execution, err)
+		}
+	}
+	for _, fields := range []string{
+		"explorer_cli: other",
+		"explorer_model: claude-opus-5-6",
+		"explorer_cli: codex\n  explorer_model: claude-opus-5-6",
+		"explorer_cli: claude\n  explorer_model: gpt-6.3-astra",
+		"explorer_model: gpt-",
+		"explorer_model: gpt-6.3 astra",
+		`explorer_model: "gpt-6.3\n"`,
+		"explorer_model: gpt-" + strings.Repeat("a", 65),
+	} {
+		if _, err := ParseContract([]byte(contractYAML + "  " + fields + "\n")); err == nil || !strings.Contains(err.Error(), "explorer_") {
+			t.Errorf("fields %q: got %v, want an explorer error", fields, err)
+		}
+	}
+}
+
 func TestParseContractRejects(t *testing.T) {
 	testContract(t)
 	for name, edit := range map[string][2]string{

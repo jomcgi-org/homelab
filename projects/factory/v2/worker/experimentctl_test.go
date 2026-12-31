@@ -186,6 +186,29 @@ func TestExperimentStart(t *testing.T) {
 	}
 }
 
+func TestExperimentStartExplorerOverrides(t *testing.T) {
+	t.Setenv("FACTORY_V2_TEMPORAL_ADDRESS", "temporal:7233")
+	contract := pilotContract(t) + "  explorer_cli: claude\n  explorer_model: claude-opus-5-6\n"
+	for _, tc := range []struct {
+		args       []string
+		cli, model string
+	}{
+		{nil, "", ""},
+		{[]string{"--explorer-cli=codex"}, "codex", ""},
+		{[]string{"--explorer-model=claude-sonnet-5-6"}, "", "claude-sonnet-5-6"},
+		{[]string{"--explorer-cli=codex", "--explorer-model=gpt-6.2-astra"}, "codex", "gpt-6.2-astra"},
+	} {
+		f := &fakeExperimentClient{}
+		if _, err := f.command(t, contract, startArgs(tc.args...)...); err != nil {
+			t.Fatal(err)
+		}
+		in := f.lastIn.(workflows.ExperimentInput)
+		if in.ExplorerCLI != tc.cli || in.ExplorerModel != tc.model {
+			t.Errorf("args %v: input = %+v", tc.args, in)
+		}
+	}
+}
+
 func TestExperimentStartRefuses(t *testing.T) {
 	t.Setenv("FACTORY_V2_TEMPORAL_ADDRESS", "temporal:7233")
 	good := pilotContract(t)
@@ -205,14 +228,19 @@ func TestExperimentStartRefuses(t *testing.T) {
 			client:   fakeExperimentClient{fakeRunReader: fakeRunReader{fakeWorkflowStarter: fakeWorkflowStarter{already: map[string]bool{"exp/homelab": true}}}},
 			contract: good, args: startArgs(), want: "another experiment runs already", dials: true,
 		},
-		"a bad contract":    {contract: strings.Replace(good, "confirm_runs: 3", "confirm_runs: 30", 1), args: startArgs(), want: "do not fit in one turn"},
-		"an unknown field":  {contract: good + "extra: 1\n", args: startArgs(), want: "extra"},
-		"a short commit":    {contract: good, args: startArgs("--baseline-sha=abc"), want: "full commit ID"},
-		"no issue ID":       {contract: good, args: startArgs("--issue-id=0"), want: "--issue-id"},
-		"no template":       {contract: good, args: startArgs("--evaluator-template="), want: "are required"},
-		"a stray argument":  {contract: good, args: startArgs("now"), want: "unexpected argument"},
-		"an unknown action": {args: []string{"pause"}, want: "unknown command"},
-		"no action":         {want: "no command"},
+		"a bad contract":        {contract: strings.Replace(good, "confirm_runs: 3", "confirm_runs: 30", 1), args: startArgs(), want: "do not fit in one turn"},
+		"unknown explorer CLI":  {contract: good, args: startArgs("--explorer-cli=other"), want: "explorer_cli"},
+		"wrong default model":   {contract: good, args: startArgs("--explorer-model=claude-opus-5-6"), want: "explorer_model"},
+		"wrong Claude model":    {contract: good, args: startArgs("--explorer-cli=claude", "--explorer-model=gpt-6.3-astra"), want: "explorer_model"},
+		"model with whitespace": {contract: good, args: startArgs("--explorer-model=gpt-6.3-astra "), want: "explorer_model"},
+		"wrong template":        {contract: good, args: startArgs("--explorer-cli=claude", "--explorer-template=coder-v2-systrap-r4"), want: "explorer_template"},
+		"an unknown field":      {contract: good + "extra: 1\n", args: startArgs(), want: "extra"},
+		"a short commit":        {contract: good, args: startArgs("--baseline-sha=abc"), want: "full commit ID"},
+		"no issue ID":           {contract: good, args: startArgs("--issue-id=0"), want: "--issue-id"},
+		"no template":           {contract: good, args: startArgs("--evaluator-template="), want: "are required"},
+		"a stray argument":      {contract: good, args: startArgs("now"), want: "unexpected argument"},
+		"an unknown action":     {args: []string{"pause"}, want: "unknown command"},
+		"no action":             {want: "no command"},
 		"no template for a live replay": {
 			contract: string(replay), args: startArgs("--contract-path=projects/factory/reviewer/eval/experiment.yaml"),
 			want: "a broker_replay contract needs --replay-evaluator-template",

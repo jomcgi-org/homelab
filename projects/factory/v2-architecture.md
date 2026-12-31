@@ -453,6 +453,10 @@ flowchart LR
 
 - **Gates (`HOME-2822-1`):** `author-apply` checks each gate in the snapshot and again at the start. A contract is a standing goal, so its issue can be `Done`. The issue must have no hold, no assigned person, no delivery run, and must not be canceled or archived. No open run or known mesh peer can work in the target area. The provider quota must have room for the priority of the issue, which is the lowest one without a priority. The perf pool must hold the full budget of the contract.
 - **One experiment:** all experiments have the workflow ID `exp/{binding}`, also those of `worker experiment start`. Temporal keeps one open run of an ID, so two starts at the same time give one experiment.
+- **Explorers:** [Joe chose Codex](https://factory-plan.jomcgi.dev/factory/issue/HOME-2873#comment-42491) with `gpt-6.3-astra` on `coder-v2-systrap-r4`. The experiment orchestrator stays on `claude-opus-5-6`.
+  In the contract, `execution.explorer_cli: claude` selects `claude-opus-5-6` on `coder-v2-systrap-claude-r4`. Use `execution.explorer_model` to select another model for that CLI.
+  The `worker experiment start` flags `--explorer-cli`, `--explorer-model` and `--explorer-template` set the `ExperimentInput` overrides. These take precedence over the contract, then the defaults.
+  Either built-in template selects its CLI. A custom template keeps the selected CLI. Changing the CLI drops the contract model.
 - **Busy areas:** Temporal lists the open delivery runs. Their areas come from the tracker and from the status of `FactoryOrchestratorWorkflow`. When a list fails or is too long, or a run names no area, nothing starts on that wake, and the status says why.
 - **State limit:** the state always keeps the stop, the plateaus and the cooldown of each contract on `main`. When it has no room for one more, nothing starts, and the status says so.
 - **Saturated target:** after a plateau or a met target, the contract waits until its target area changes on `main`. Each new run of a contract also waits 24 hours after the last one, and twice as long for each more plateau in sequence, 7 days at most.

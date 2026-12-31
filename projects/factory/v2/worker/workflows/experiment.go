@@ -4,6 +4,7 @@
 package workflows
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -41,14 +42,15 @@ const (
 	explorerRunning = "running"
 	explorerStopped = "stopped"
 
-	defaultExplorerTemplate   = "coder-v2-systrap-claude-r4"
-	defaultExplorerPool       = "coder-v2-systrap"
-	defaultExperimentTurn     = 30 * 60
-	defaultMinTrialUnits      = 500_000 // $0.50
-	experimentFailureLimit    = 3       // consecutive failures of one explorer, or of the evaluator
-	maxExperimentEvents       = 10
-	evaluationSlack           = 30 * time.Minute
-	evaluationHeartbeatWindow = 2 * time.Minute
+	defaultExplorerTemplate       = "coder-v2-systrap-r4"
+	defaultExplorerClaudeTemplate = "coder-v2-systrap-claude-r4"
+	defaultExplorerPool           = "coder-v2-systrap"
+	defaultExperimentTurn         = 30 * 60
+	defaultMinTrialUnits          = 500_000 // $0.50
+	experimentFailureLimit        = 3       // consecutive failures of one explorer, or of the evaluator
+	maxExperimentEvents           = 10
+	evaluationSlack               = 30 * time.Minute
+	evaluationHeartbeatWindow     = 2 * time.Minute
 )
 
 // ExperimentInput is the compact state carried across ExperimentWorkflow runs.
@@ -111,6 +113,37 @@ type ExperimentInput struct {
 	Feedback        []string           `json:"feedback,omitempty"` // for its next turn, without a wake
 	Explorers       []ExplorerState    `json:"explorers,omitempty"`
 	Resident        *ResidentActor     `json:"resident,omitempty"` // the orchestrator
+}
+
+// ExplorerConfig applies input overrides before contract settings and defaults.
+// A known template selects its CLI. A change of CLI drops the contract model.
+// A custom template leaves CLI selection to the input or contract.
+func (in ExperimentInput) ExplorerConfig(contractCLI, contractModel string) (cli, model, template string, err error) {
+	template = strings.TrimSpace(in.ExplorerTemplate)
+	var templateCLI string
+	switch template {
+	case defaultExplorerTemplate:
+		templateCLI = "codex"
+	case defaultExplorerClaudeTemplate:
+		templateCLI = "claude"
+	}
+	contractCLI = cmp.Or(contractCLI, "codex")
+	cli = cmp.Or(in.ExplorerCLI, templateCLI, contractCLI)
+	if templateCLI != "" && templateCLI != cli {
+		return "", "", "", fmt.Errorf("explorer_template %q requires explorer_cli %q", template, templateCLI)
+	}
+	model = in.ExplorerModel
+	if cli == contractCLI {
+		model = cmp.Or(model, contractModel)
+	}
+	if cli == "claude" {
+		model = cmp.Or(model, "claude-opus-5-6")
+		template = cmp.Or(template, defaultExplorerClaudeTemplate)
+	} else {
+		model = cmp.Or(model, "gpt-6.3-astra")
+		template = cmp.Or(template, defaultExplorerTemplate)
+	}
+	return cli, model, template, experiment.ValidateExplorer(cli, model)
 }
 
 // ExplorerState is what the workflow keeps of one explorer.
@@ -394,6 +427,11 @@ func (x *experimentRun) open() error {
 			s.ExplorerUnits = max(1, (opened.Limits.BudgetUnits-opened.Limits.ReplayBudgetUnits)/uint64(opened.Limits.Explorers+1))
 		}
 	}
+	cli, model, template, err := s.ExplorerConfig(s.Limits.ExplorerCLI, s.Limits.ExplorerModel)
+	if err != nil {
+		return temporal.NewNonRetryableApplicationError(err.Error(), experiment.InvalidContract, nil)
+	}
+	s.ExplorerCLI, s.ExplorerModel, s.ExplorerTemplate = cli, model, template
 	if !s.Funded {
 		s.Funded = true // cleanup also returns the units after a lost reply
 		if err := x.do(x.ctx, x.apply.AllocateExperimentBudget, x.budget("", s.Limits.BudgetUnits), nil); err != nil {
@@ -637,7 +675,6 @@ func (x *experimentRun) explorerTurn(ctx workflow.Context, e *ExplorerState, bes
 	if err != nil {
 		return residentTurn{}, err
 	}
-	cli, model := orchestratorCLI(s.ExplorerCLI, s.ExplorerModel)
 	pool := firstNonEmpty(s.ExplorerPool, defaultExplorerPool)
 	s.TurnSequence++
 	return orchestratorTurn(ctx, x.runner, &e.Resident, activities.ReserveGrantInput{
@@ -646,13 +683,13 @@ func (x *experimentRun) explorerTurn(ctx workflow.Context, e *ExplorerState, bes
 		TurnSeq:        s.TurnSequence,
 		Generation:     s.TurnSequence,
 		Atespace:       x.explorerAtespace(),
-		ActorTemplate:  firstNonEmpty(s.ExplorerTemplate, defaultExplorerTemplate),
+		ActorTemplate:  s.ExplorerTemplate,
 		Pool:           pool,
 		PoolName:       pool,
 		Role:           author.ExplorerRole,
-		ModelAllowlist: modelAllowlist(model),
+		ModelAllowlist: modelAllowlist(s.ExplorerModel),
 		Assignment: &activities.TurnAssignment{
-			CLI: cli, Model: model, MaxLifetimeSeconds: s.MaxTurnSeconds, Interactive: true, BaseSHA: best,
+			CLI: s.ExplorerCLI, Model: s.ExplorerModel, MaxLifetimeSeconds: s.MaxTurnSeconds, Interactive: true, BaseSHA: best,
 			Env: map[string]string{
 				"TURN_AGENT_RESIDENT":       "true",
 				"TURN_AGENT_INBOX_POLL_SEC": strconv.Itoa(s.Limits.InboxPollS),
