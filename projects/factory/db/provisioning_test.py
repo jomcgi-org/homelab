@@ -51,8 +51,8 @@ LOGINS = [
         "factory",
         "factory-webhook-db",
     ),
-    # Bosun's message archive (HOME-909): the bridge's login and
-    # bosun-history's SELECT-only login.
+    # The bridge owns the archive. History and the image viewer have
+    # separate read-only logins (HOME-909, HOME-2851).
     (
         "factory-db-discord-archive-login",
         "factory_discord_archive",
@@ -64,6 +64,12 @@ LOGINS = [
         "factory_discord_archive_reader",
         "factory-discord",
         "discord-archive-reader-db",
+    ),
+    (
+        "factory-db-discord-image-viewer-login",
+        "factory_discord_image_viewer",
+        "factory-discord",
+        "bosun-images-viewer-db",
     ),
     # Bosun's factory requests (HOME-941).
     (
@@ -179,6 +185,7 @@ DATABASES = {
     "factory_storyboard": "factory_connector",
     "factory_webhook": "factory_connector",
     "factory_discord_archive_reader": "factory_discord_archive",
+    "factory_discord_image_viewer": "factory_discord_archive",
     "factory_bosun_requests": "factory_connector",
     "factory_observe": "factory_connector",
     "bosun_reader": "factory_connector",
@@ -759,6 +766,22 @@ def test_a_role_that_no_program_uses_cannot_log_in(provisioning):
             assert options.get("argocd.argoproj.io/sync-options") == (
                 "Prune=false,Delete=false"
             ), name
+
+
+def test_image_viewer_connects_only_to_the_archive_without_role_membership():
+    cluster, roles, _ = cluster_manifests()
+    login = "factory_discord_image_viewer"
+    assert DATABASES[login] == "factory_discord_archive"
+    role = roles[login]
+    assert not role.get("inRoles")
+    assert role["inherit"] is False
+    for flag in ("superuser", "createdb", "createrole", "replication", "bypassrls"):
+        assert role[flag] is False
+    hba = cluster["postgresql"]["pg_hba"]
+    assert [rule for rule in hba if login in rule.split()] == [
+        f"hostssl factory_discord_archive {login} all scram-sha-256",
+        f"host all {login} all reject",
+    ]
 
 
 def test_history_sql_logins_cover_the_discord_servers():

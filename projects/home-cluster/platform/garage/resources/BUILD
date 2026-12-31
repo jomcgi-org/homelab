@@ -40,6 +40,7 @@ py_test(
         "garage_init.py",
         "network-policy.yaml",
         "//projects/factory:ARCHITECTURE.md",
+        "//projects/factory/buckets/resources:discord.yaml",
         "//projects/factory/discord:server-agents.md",
         "//projects/home-assistant:README.md",
     ],

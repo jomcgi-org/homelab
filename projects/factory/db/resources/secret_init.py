@@ -72,8 +72,8 @@ LOGINS = [
         "factory",
         "factory-webhook-db",
     ),
-    # Bosun's message archive (HOME-909): the bridge's login and
-    # bosun-history's SELECT-only login.
+    # The bridge owns the archive. History and the image viewer have
+    # separate read-only logins (HOME-909, HOME-2851).
     (
         "factory-db-discord-archive-login",
         "factory_discord_archive",
@@ -85,6 +85,12 @@ LOGINS = [
         "factory_discord_archive_reader",
         "factory-discord",
         "discord-archive-reader-db",
+    ),
+    (
+        "factory-db-discord-image-viewer-login",
+        "factory_discord_image_viewer",
+        "factory-discord",
+        "bosun-images-viewer-db",
     ),
     # Bosun's factory requests (HOME-941).
     (
@@ -200,6 +206,7 @@ DATABASES = {
     "factory_storyboard": "factory_connector",
     "factory_webhook": "factory_connector",
     "factory_discord_archive_reader": "factory_discord_archive",
+    "factory_discord_image_viewer": "factory_discord_archive",
     "factory_bosun_requests": "factory_connector",
     "factory_observe": "factory_connector",
     "bosun_reader": "factory_connector",

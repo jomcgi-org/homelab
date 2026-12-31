@@ -1,0 +1,178 @@
+package archive
+
+import (
+	"database/sql"
+	"errors"
+	"reflect"
+	"slices"
+	"testing"
+
+	"github.com/jomcgi/homelab/projects/factory/connector/internal/pgtest"
+)
+
+const imageViewer = "factory_discord_image_viewer"
+
+func imageRow(key string) ImageRecord {
+	return ImageRecord{
+		GuildID: guild, ChannelID: general, MessageID: id(1), AuthorID: joe, AuthorName: "Joseph",
+		Caption: "Lighthouse", ObjectKey: key, Width: 640, Height: 480,
+	}
+}
+
+func createImage(t *testing.T, s *Store, i ImageRecord) ImageRecord {
+	t.Helper()
+	got, err := s.CreateImage(t.Context(), i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestImageCRUD(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	i := imageRow("one.jpg")
+	got := createImage(t, s, i)
+	if got.ID == 0 || got.Status != "pending" || len(got.Tags) != 0 {
+		t.Fatalf("new image: %+v", got)
+	}
+	if _, err := s.CreateImage(ctx, i); err == nil {
+		t.Fatal("two rows for the same object")
+	}
+	// Two images can belong to one message.
+	second := createImage(t, s, imageRow("two.jpg"))
+	if second.ID == got.ID {
+		t.Fatal("images share an ID")
+	}
+	i.ID, i.Status = got.ID, "ready"
+	i.Caption, i.Summary, i.OCRText = "Coast", "Boats in the harbour", "Pier 9"
+	i.Tags = []string{"places/sea", "transport/boat"}
+	if updated, err := s.UpdateImage(ctx, i); err != nil || !reflect.DeepEqual(updated, i) {
+		t.Fatalf("update: %+v, %v", updated, err)
+	}
+	wrong := i
+	wrong.GuildID, wrong.Caption = other, "wrong server"
+	if _, err := s.UpdateImage(ctx, wrong); !errors.Is(err, ErrNotFound) {
+		t.Errorf("update in another server: %v", err)
+	}
+	if _, err := s.GetImage(ctx, other, i.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("get in another server: %v", err)
+	}
+	if _, err := s.DeleteImage(ctx, other, i.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("delete in another server: %v", err)
+	}
+	if got, err := s.GetImage(ctx, guild, i.ID); err != nil || !reflect.DeepEqual(got, i) {
+		t.Fatalf("get: %+v, %v", got, err)
+	}
+	if deleted, err := s.DeleteImage(ctx, guild, i.ID); err != nil || deleted.ObjectKey != i.ObjectKey {
+		t.Fatalf("delete: %+v, %v", deleted, err)
+	}
+	if _, err := s.GetImage(ctx, guild, i.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("get after delete: %v", err)
+	}
+	if _, err := s.GetImage(ctx, guild, second.ID); err != nil {
+		t.Errorf("other image of the message: %v", err)
+	}
+}
+
+func TestImageSearch(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	viewer := &Store{DB: pgtest.AsRole(t, s.DB, imageViewer)}
+	i := createImage(t, s, imageRow("coast.jpg"))
+	j := imageRow("hill.jpg")
+	j.ChannelID, j.MessageID, j.Caption = random, id(2), "Highland"
+	j.Tags = []string{"places/seattle"}
+	createImage(t, s, j)
+	k := imageRow("another.jpg")
+	k.GuildID = other
+	createImage(t, s, k)
+
+	var indexed bool
+	if err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT FROM pg_indexes WHERE tablename = 'discord_image'
+		AND indexdef LIKE '% USING gin (search_tsv)%')`).Scan(&indexed); err != nil || !indexed {
+		t.Fatalf("GIN index on search_tsv: %t, %v", indexed, err)
+	}
+
+	check := func(a ImageSearchArgs, want ...string) {
+		t.Helper()
+		a.GuildID = guild
+		results, err := viewer.SearchImages(ctx, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keys []string
+		for _, r := range results {
+			keys = append(keys, r.ObjectKey)
+		}
+		if !slices.Equal(keys, want) {
+			t.Errorf("search %+v: got %q, want %q", a, keys, want)
+		}
+	}
+	check(ImageSearchArgs{Query: "lighthouse"}, "coast.jpg")
+	check(ImageSearchArgs{Limit: 1}, "hill.jpg")
+	check(ImageSearchArgs{AllowedChannels: []string{general}}, "coast.jpg")
+	check(ImageSearchArgs{AllowedChannels: []string{}})
+	check(ImageSearchArgs{Query: "lighthouse", AllowedChannels: []string{random}})
+
+	i.Status, i.Caption, i.Summary, i.OCRText = "ready", "Harbour", "Fishing boats", "PORTSMOUTH"
+	i.Tags = []string{"places/sea/channel", "weather/fog"}
+	if _, err := s.UpdateImage(ctx, i); err != nil {
+		t.Fatal(err)
+	}
+	check(ImageSearchArgs{Query: "lighthouse"})
+	for _, q := range []string{"harbour", "boat", "portsmouth", "fog", "sea", "fishing portsmouth"} {
+		check(ImageSearchArgs{Query: q}, "coast.jpg")
+	}
+	check(ImageSearchArgs{Tag: "places"}, "hill.jpg", "coast.jpg")
+	check(ImageSearchArgs{Tag: "places/sea"}, "coast.jpg")
+	check(ImageSearchArgs{Tag: "places/sea/channel"}, "coast.jpg")
+	check(ImageSearchArgs{Tag: "places/%"})
+	check(ImageSearchArgs{Tag: "places/seattle", Query: "harbour"})
+	if _, err := s.Purge(ctx, guild); err != nil {
+		t.Fatal(err)
+	}
+	check(ImageSearchArgs{})
+	remaining, err := viewer.SearchImages(ctx, ImageSearchArgs{GuildID: other})
+	if err != nil || len(remaining) != 1 || remaining[0].ObjectKey != k.ObjectKey {
+		t.Fatalf("other server after purge: %+v, %v", remaining, err)
+	}
+}
+
+func TestImageViewerReadsOnlyImages(t *testing.T) {
+	s, r, ro := setup(t)
+	ctx := t.Context()
+	i := createImage(t, s, imageRow("one.jpg"))
+	// A migration repairs excess rights without replacing stored images.
+	if _, err := s.DB.ExecContext(ctx, `GRANT UPDATE ON discord_image TO factory_discord_image_viewer`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(ctx, s.DB, reader, sqlGroup, JoeReader{Role: joeRole, UserID: joe}); err != nil {
+		t.Fatal(err)
+	}
+	db := pgtest.AsRole(t, s.DB, imageViewer)
+	viewer := &Store{DB: db}
+	if got, err := viewer.GetImage(ctx, guild, i.ID); err != nil || !reflect.DeepEqual(got, i) {
+		t.Fatalf("viewer read: %+v, %v", got, err)
+	}
+	denied := func(db *sql.DB, statement string) {
+		t.Helper()
+		_, err := db.ExecContext(ctx, statement)
+		assertPermissionDenied(t, statement, err)
+	}
+	for _, table := range []string{
+		"discord_message", "discord_turn_failure", "discord_turn_usage", "discord_reminder",
+		"discord_feature_request", "discord_ticket_thread", "discord_decision_proposal",
+		"bosun_app", "discord_note",
+	} {
+		denied(db, "SELECT * FROM "+table)
+	}
+	denied(db, "INSERT INTO discord_image DEFAULT VALUES")
+	denied(db, "UPDATE discord_image SET caption = 'changed'")
+	denied(db, "DELETE FROM discord_image")
+	denied(db, "TRUNCATE discord_image")
+	for _, otherReader := range []*sql.DB{ro, r.SQLDB[guild], pgtest.AsRole(t, s.DB, joeRole)} {
+		denied(otherReader, "SELECT * FROM discord_image")
+	}
+}
