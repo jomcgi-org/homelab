@@ -44,6 +44,39 @@ CREATE INDEX IF NOT EXISTS discord_image_search ON discord_image USING gin (sear
 CREATE INDEX IF NOT EXISTS discord_image_recent ON discord_image (guild_id, message_id DESC, id DESC);
 REVOKE ALL ON discord_image FROM PUBLIC, factory_discord_image_viewer;
 GRANT SELECT ON discord_image TO factory_discord_image_viewer;
+
+-- A key stays here from before PUT until Garage confirms DELETE. A deadline
+-- covers both interrupted uploads and objects whose messages were deleted.
+CREATE TABLE IF NOT EXISTS discord_image_object (
+	object_key text PRIMARY KEY,
+	delete_after timestamptz
+);
+REVOKE ALL ON discord_image_object FROM PUBLIC, factory_discord_image_viewer;
+CREATE INDEX IF NOT EXISTS discord_image_due ON discord_image_object (delete_after)
+	WHERE delete_after IS NOT NULL;
+
+-- Both message tombstones and server purges remove rows. Only the bridge
+-- can read the keys that still need a Garage DELETE.
+CREATE OR REPLACE FUNCTION discord_queue_image_delete() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+	INSERT INTO discord_image_object (object_key, delete_after) VALUES (OLD.object_key, now())
+	ON CONFLICT (object_key) DO UPDATE SET delete_after = now();
+	RETURN NULL;
+END; $$;
+CREATE OR REPLACE TRIGGER discord_image_delete
+	AFTER DELETE ON discord_image
+	FOR EACH ROW EXECUTE FUNCTION discord_queue_image_delete();
+
+CREATE OR REPLACE FUNCTION discord_remove_message_images() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+	DELETE FROM discord_image WHERE guild_id = NEW.guild_id AND message_id = NEW.id;
+	RETURN NULL;
+END; $$;
+CREATE OR REPLACE TRIGGER discord_message_images
+	AFTER INSERT OR UPDATE OF deleted ON discord_message
+	FOR EACH ROW WHEN (NEW.deleted) EXECUTE FUNCTION discord_remove_message_images();
 `
 
 // If CloudNativePG has yet to create the login, runArchive retries the
@@ -95,6 +128,76 @@ INSERT INTO discord_image (guild_id, channel_id, message_id, author_id, author_n
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, COALESCE($13::text[], '{}'))
 RETURNING `+imageColumns, i.GuildID, i.ChannelID, i.MessageID, i.AuthorID, i.AuthorName,
 		i.Caption, i.ObjectKey, i.Width, i.Height, i.Status, i.Summary, i.OCRText, pq.Array(i.Tags)))
+}
+
+// ReserveImage claims a new attachment before the download. A repeat pass
+// skips both stored and in-flight copies. The bridge gives each attempt at
+// most one minute. After two minutes an unfinished PUT is safe to clean up.
+func (s *Store) ReserveImage(ctx context.Context, i ImageRecord) (bool, error) {
+	res, err := s.DB.ExecContext(ctx, `
+INSERT INTO discord_image_object (object_key, delete_after)
+SELECT $4, now() + interval '2 minutes' FROM discord_message
+WHERE guild_id = $1 AND channel_id = $2 AND id = $3 AND NOT deleted
+	AND NOT EXISTS (SELECT FROM discord_image WHERE object_key = $4)
+ON CONFLICT DO NOTHING`, i.GuildID, i.ChannelID, i.MessageID, i.ObjectKey)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// PublishImage makes the uploaded copy visible. Lock the message against a
+// concurrent tombstone. If the delete won, leave the object due for cleanup.
+// Replays must never reset the classification of an existing image.
+func (s *Store) PublishImage(ctx context.Context, i ImageRecord) (bool, error) {
+	res, err := s.DB.ExecContext(ctx, `
+WITH live AS (
+	SELECT id FROM discord_message
+	WHERE guild_id = $1 AND channel_id = $2 AND id = $3 AND NOT deleted FOR UPDATE
+), stored AS (
+	UPDATE discord_image_object SET delete_after = NULL
+	WHERE object_key = $7 AND delete_after > now() AND EXISTS (SELECT FROM live)
+	RETURNING object_key
+)
+INSERT INTO discord_image (guild_id, channel_id, message_id, author_id, author_name,
+	caption, object_key, width, height)
+SELECT $1, $2, $3, $4, $5, $6, object_key, $8, $9 FROM stored
+ON CONFLICT (object_key) DO NOTHING`, i.GuildID, i.ChannelID, i.MessageID,
+		i.AuthorID, i.AuthorName, i.Caption, i.ObjectKey, i.Width, i.Height)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// ImageDeletes returns a bounded batch. The bridge retries unconfirmed keys
+// after a Garage failure or a restart.
+func (s *Store) ImageDeletes(ctx context.Context) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+SELECT object_key FROM discord_image_object WHERE delete_after <= now()
+ORDER BY delete_after LIMIT 100`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var keys []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	return keys, rows.Err()
+}
+
+// ConfirmImageDelete releases the key only after Garage removed the object.
+func (s *Store) ConfirmImageDelete(ctx context.Context, key string) error {
+	_, err := s.DB.ExecContext(ctx, `
+DELETE FROM discord_image_object WHERE object_key = $1 AND delete_after <= now()`, key)
+	return err
 }
 
 // GetImage reads an image of one server.

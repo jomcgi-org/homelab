@@ -58,6 +58,8 @@ type Archiver struct {
 	Unsafe UnsafeMarks
 	// Tickets names the operator ticket threads, which are never archived.
 	Tickets *TicketThreads
+	// ImageIndex copies open-channel images. A nil index leaves only placeholders.
+	ImageIndex *ImageIndex
 
 	mu    sync.Mutex
 	botID string
@@ -143,9 +145,10 @@ func (a *Archiver) skipUnsafe(m HistoryMessage, live bool) bool {
 }
 
 type archiveOp struct {
-	rows []archive.Row
-	edit *archive.Edit
-	del  *archiveDelete
+	images []archiveImage
+	rows   []archive.Row
+	edit   *archive.Edit
+	del    *archiveDelete
 }
 
 type archiveDelete struct {
@@ -198,6 +201,7 @@ func (a *Archiver) Event(t string, data json.RawMessage) {
 			return
 		}
 		op.rows = []archive.Row{r}
+		op.images = a.imageJobs(r, m)
 	case "MESSAGE_UPDATE":
 		var m HistoryMessage
 		if json.Unmarshal(data, &m) != nil || m.Edited == nil || m.GuildID == "" {
@@ -355,6 +359,7 @@ func (a *Archiver) Page(ctx context.Context, guildID string, c Channel, before s
 		newest = archive.PrevID(before)
 	}
 	var rows []archive.Row
+	var images []archiveImage
 	present := make([]string, 0, len(page))
 	for _, m := range page {
 		if a.skipUnsafe(m, false) {
@@ -363,6 +368,9 @@ func (a *Archiver) Page(ctx context.Context, guildID string, c Channel, before s
 		present = append(present, m.ID)
 		if r, ok := a.row(guildID, c, m); ok {
 			rows = append(rows, r)
+			if !c.NSFW && c.Type != privateThread {
+				images = append(images, a.imageJobs(r, m)...)
+			}
 		}
 	}
 	if err := a.Store.Upsert(ctx, rows); err != nil {
@@ -372,6 +380,9 @@ func (a *Archiver) Page(ctx context.Context, guildID string, c Channel, before s
 	}
 	a.Metrics.wrote("backfill", "upsert", len(rows))
 	a.reconcile(ctx, guildID, c, page[len(page)-1].ID, newest, present)
+	for _, job := range images {
+		a.indexImage(ctx, job, "backfill")
+	}
 }
 
 // Start marks deleted the archived messages that are older than oldest, the
@@ -396,6 +407,9 @@ func (a *Archiver) reconcile(ctx context.Context, guildID string, c Channel, old
 		return
 	}
 	a.Metrics.wrote("backfill", "reconcile", int(n))
+	if n > 0 {
+		a.ImageIndex.wakeCleanup()
+	}
 	if n > 0 && a.Log != nil {
 		a.Log.Info("archive messages cleared, because Discord no longer returns them",
 			"guild", guildID, "channel", c.ID, "messages", n)
@@ -415,6 +429,12 @@ func (a *Archiver) settled() string {
 // Run writes queued live events until ctx ends, then for at most a few
 // seconds more. Consecutive creates go in one batch.
 func (a *Archiver) Run(ctx context.Context) {
+	if a.ImageIndex != nil {
+		var workers sync.WaitGroup
+		workers.Go(func() { a.runImages(ctx) })
+		workers.Go(func() { a.runImageCleanup(ctx) })
+		defer workers.Wait()
+	}
 	q := a.queue()
 	for {
 		select {
@@ -439,6 +459,7 @@ func (a *Archiver) Run(ctx context.Context) {
 				case next := <-q:
 					if next.rows != nil {
 						op.rows = append(op.rows, next.rows...)
+						op.images = append(op.images, next.images...)
 						continue
 					}
 					pending = &next
@@ -481,6 +502,17 @@ func (a *Archiver) apply(ctx context.Context, op archiveOp) {
 		err := write()
 		if err == nil {
 			a.Metrics.wrote("live", kind, n)
+			if op.del != nil {
+				a.ImageIndex.wakeCleanup()
+			}
+			for _, job := range op.images {
+				select {
+				case a.ImageIndex.live <- job:
+				default:
+					a.Metrics.failed("live", "image")
+					a.warn("image queue full", "message", job.record.MessageID)
+				}
+			}
 			return
 		}
 		if attempt == archiveRetries || sleep(ctx, wait) != nil {
@@ -547,7 +579,7 @@ func NewArchiveMetrics(reg prometheus.Registerer) *ArchiveMetrics {
 	m := &ArchiveMetrics{
 		Rows: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_discord_archive_rows_total",
-			Help: "Archive rows written, by source (live, backfill) and op (upsert, edit, delete, reconcile: marked deleted by a backfill page).",
+			Help: "Archive rows written, by source (live, backfill) and op (upsert, edit, delete, reconcile, image).",
 		}, []string{"source", "op"}),
 		Failures: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_discord_archive_failures_total",

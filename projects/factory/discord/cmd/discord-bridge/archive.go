@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/discord"
 	"github.com/jomcgi/homelab/projects/factory/discord/archive"
+	"github.com/jomcgi/homelab/projects/factory/discord/artifacts"
 )
 
 // errArchiveNotReady is a write before the database is connected and its
@@ -83,6 +85,38 @@ func (l *lazyStore) Reconcile(ctx context.Context, guildID, channelID, oldest, n
 		return 0, err
 	}
 	return s.Reconcile(ctx, guildID, channelID, oldest, newest, present)
+}
+
+func (l *lazyStore) ReserveImage(ctx context.Context, i archive.ImageRecord) (bool, error) {
+	s, err := l.store()
+	if err != nil {
+		return false, err
+	}
+	return s.ReserveImage(ctx, i)
+}
+
+func (l *lazyStore) PublishImage(ctx context.Context, i archive.ImageRecord) (bool, error) {
+	s, err := l.store()
+	if err != nil {
+		return false, err
+	}
+	return s.PublishImage(ctx, i)
+}
+
+func (l *lazyStore) ImageDeletes(ctx context.Context) ([]string, error) {
+	s, err := l.store()
+	if err != nil {
+		return nil, err
+	}
+	return s.ImageDeletes(ctx)
+}
+
+func (l *lazyStore) ConfirmImageDelete(ctx context.Context, key string) error {
+	s, err := l.store()
+	if err != nil {
+		return err
+	}
+	return s.ConfirmImageDelete(ctx, key)
 }
 
 func (l *lazyStore) ProposalFor(ctx context.Context, decisionID int64) (*archive.Proposal, error) {
@@ -417,4 +451,51 @@ func runArchive(ctx context.Context, log *slog.Logger, a *discord.Archiver, lazy
 	lazy.s.Store(store)
 	log.Info("archive on")
 	a.Run(ctx)
+}
+
+// imageBucket reads the mounted Garage Secret for each call so a key rotation
+// takes effect without a bridge restart.
+type imageBucket string
+
+func (dir imageBucket) client() (*artifacts.S3, error) {
+	read := func(name string) string {
+		v, _ := fileValue(filepath.Join(string(dir), name))()
+		return v
+	}
+	if read("BUCKET") != "bosun-images" {
+		return nil, errors.New("image index needs the bosun-images bucket")
+	}
+	return artifacts.NewS3(read("AWS_ENDPOINT_URL"), read("AWS_REGION"), "bosun-images",
+		read("AWS_ACCESS_KEY_ID"), read("AWS_SECRET_ACCESS_KEY"))
+}
+
+func (dir imageBucket) Put(ctx context.Context, key string, data []byte, contentType string) error {
+	c, err := dir.client()
+	if err != nil {
+		return err
+	}
+	return c.Put(ctx, key, data, contentType)
+}
+
+func (dir imageBucket) Delete(ctx context.Context, key string) error {
+	c, err := dir.client()
+	if err != nil {
+		return err
+	}
+	return c.Delete(ctx, key)
+}
+
+func wireImageIndex(a *discord.Archiver, store *lazyStore, fetcher *discord.ImageFetcher) error {
+	dir := imageBucket(os.Getenv("IMAGE_INDEX_S3_DIR"))
+	if dir == "" {
+		return nil
+	}
+	if a == nil {
+		return errors.New("IMAGE_INDEX_S3_DIR needs the message archive")
+	}
+	if _, err := dir.client(); err != nil {
+		return err
+	}
+	a.ImageIndex = discord.NewImageIndex(store, dir, fetcher)
+	return nil
 }

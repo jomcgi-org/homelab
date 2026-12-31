@@ -3,6 +3,11 @@ package main
 import (
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +31,7 @@ func TestTheArchiveToolsWaitForTheDatabase(t *testing.T) {
 		_ discord.StatsReader   = s
 		_ discord.NoteStore     = s
 		_ discord.TicketStore   = s
+		_ discord.ImageStore    = s
 	)
 	ctx := t.Context()
 	for name, call := range map[string]func() error{
@@ -50,6 +56,10 @@ func TestTheArchiveToolsWaitForTheDatabase(t *testing.T) {
 		"get note":      func() error { _, err := s.GetNote(ctx, "1", "3", false, "a", ""); return err },
 		"list notes":    func() error { _, err := s.ListNotes(ctx, "1", "3", false); return err },
 		"delete note":   func() error { _, err := s.DeleteNote(ctx, "1", "3", false, "a", "2", false); return err },
+		"reserve image": func() error { _, err := s.ReserveImage(ctx, archive.ImageRecord{}); return err },
+		"publish image": func() error { _, err := s.PublishImage(ctx, archive.ImageRecord{}); return err },
+		"image deletes": func() error { _, err := s.ImageDeletes(ctx); return err },
+		"image deleted": func() error { return s.ConfirmImageDelete(ctx, "a.jpg") },
 		"save ticket":   func() error { _, err := s.SaveTicketThread(ctx, archive.TicketThread{}); return err },
 	} {
 		if err := call(); !errors.Is(err, errArchiveNotReady) {
@@ -59,5 +69,62 @@ func TestTheArchiveToolsWaitForTheDatabase(t *testing.T) {
 	s.s.Store(&archive.Store{})
 	if r, err := s.reader(); err != nil || len(r.Servers) != 1 || !r.Servers["1"] {
 		t.Errorf("reader %+v, %v", r, err)
+	}
+}
+
+func TestImageIndexUsesTheMountedBucket(t *testing.T) {
+	a := &discord.Archiver{}
+	store, fetcher := &lazyStore{}, &discord.ImageFetcher{}
+	t.Setenv("IMAGE_INDEX_S3_DIR", "")
+	if err := wireImageIndex(a, store, fetcher); err != nil || a.ImageIndex != nil {
+		t.Fatalf("index with no Secret: %v, %v", a.ImageIndex, err)
+	}
+	dir := t.TempDir()
+	t.Setenv("IMAGE_INDEX_S3_DIR", dir)
+	write := func(key, value string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, key), []byte(value+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen := make(chan string, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/bosun-images/1/2/3/4.jpg" {
+			t.Errorf("object path %q", r.URL.Path)
+		}
+		if r.Method == http.MethodPut && r.Header.Get("Content-Type") != "image/jpeg" {
+			t.Errorf("content type %q", r.Header.Get("Content-Type"))
+		}
+		seen <- r.Method + " " + r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	write("AWS_ENDPOINT_URL", server.URL)
+	write("AWS_REGION", "garage")
+	write("AWS_ACCESS_KEY_ID", "first")
+	write("AWS_SECRET_ACCESS_KEY", "test-secret")
+	write("BUCKET", "bosun-artifacts")
+	if err := wireImageIndex(a, store, fetcher); err == nil || a.ImageIndex != nil {
+		t.Fatal("accepted a different bucket")
+	}
+	write("BUCKET", "bosun-images")
+	if err := wireImageIndex(nil, nil, fetcher); err == nil {
+		t.Fatal("index without a message archive")
+	}
+	if err := wireImageIndex(a, store, fetcher); err != nil || a.ImageIndex == nil {
+		t.Fatalf("index with a mounted key: %v", err)
+	}
+	bucket := imageBucket(dir)
+	if err := bucket.Put(t.Context(), "1/2/3/4.jpg", []byte("copy"), "image/jpeg"); err != nil {
+		t.Fatal(err)
+	}
+	write("AWS_ACCESS_KEY_ID", "second")
+	if err := bucket.Delete(t.Context(), "1/2/3/4.jpg"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"PUT AWS4-HMAC-SHA256 Credential=first/", "DELETE AWS4-HMAC-SHA256 Credential=second/"} {
+		if got := <-seen; !strings.HasPrefix(got, want) {
+			t.Errorf("request %q, want prefix %q", got, want)
+		}
 	}
 }

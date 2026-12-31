@@ -96,6 +96,10 @@ bridge:
     # Quoted server IDs whose archive rows the bridge deletes at start. It
     # skips a server that policy.guilds still names.
     purge: []
+  # The archive copies images from open channels during live ingest and backfill.
+  imageIndex:
+    enabled: false
+    secretName: bosun-images-s3
   # The history backfill (HOME-836). The bridge reads the Discord history of
   # each server with `history: true`, once after it connects and then every 6
   # hours. It brings the archive, and each finished day in the server's bank,

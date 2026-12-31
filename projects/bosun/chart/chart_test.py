@@ -683,6 +683,50 @@ def test_the_deployed_bridge_backfills_history() -> None:
     assert "BACKFILL_ENABLED" not in env
 
 
+def test_only_the_enabled_image_index_gets_the_bucket_and_egress() -> None:
+    def bridge_labels(docs: list[dict[str, Any]]) -> dict[str, str]:
+        deploy = _one(docs, "Deployment", "discord-bridge")
+        return deploy["spec"]["template"]["metadata"]["labels"]
+
+    garage = {
+        "toEndpoints": _peer("garage", "app.kubernetes.io/name", "garage"),
+        "toPorts": _port("3900"),
+    }
+    for deployed in (False, True):
+        docs = _render(use_deploy_values=deployed)
+        pod, env = _bridge(docs)
+        assert "factory.jomcgi.dev/garage-client" not in bridge_labels(docs)
+        assert "IMAGE_INDEX_S3_DIR" not in env
+        assert "image-index" not in yaml.safe_dump(pod)
+        assert "bosun-images-s3" not in yaml.safe_dump_all(docs)
+        policy = _one(docs, "CiliumNetworkPolicy", "discord-bridge")
+        assert garage not in policy["spec"]["egress"]
+
+    docs = _render("bridge.imageIndex.enabled=true")
+    pod, env = _bridge(docs)
+    assert bridge_labels(docs)["factory.jomcgi.dev/garage-client"] == "true"
+    assert env["IMAGE_INDEX_S3_DIR"] == "/var/run/secrets/bosun-images"
+    assert {
+        "name": "image-index",
+        "mountPath": env["IMAGE_INDEX_S3_DIR"],
+        "readOnly": True,
+    } in pod["containers"][0]["volumeMounts"]
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    assert volumes["image-index"]["secret"] == {"secretName": "bosun-images-s3"}
+    assert yaml.safe_dump_all(docs).count("bosun-images-s3") == 1
+    policy = _one(docs, "CiliumNetworkPolicy", "discord-bridge")
+    assert garage in policy["spec"]["egress"]
+
+    result = _helm(
+        "--set",
+        "bridge.imageIndex.enabled=true",
+        "--set",
+        "bridge.archive.enabled=false",
+    )
+    assert result.returncode != 0
+    assert "bridge.imageIndex.enabled needs bridge.archive.enabled" in result.stderr
+
+
 def test_the_purge_list_reaches_the_bridge() -> None:
     removed = "bridge.archive.purge={100000000000000001,100000000000000002}"
     _, env = _bridge(_render(removed))
