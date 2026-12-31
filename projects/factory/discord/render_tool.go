@@ -60,7 +60,8 @@ var renderAdvice = map[string]string{
 		"All forms but line start at zero, so they take no negative value, and value is at most max in a meter. " +
 		"focal, focal_at, focal_row and note.at repeat a name of the data exactly, and that name stands in the data once. For bars and focal_row, a table also takes an index from 0. at is a date of the calendar, such as 2026-12-31 or 2026-12-31T09:30Z. " +
 		"Values that are too small or too near to each other have no scale: use another unit, or show the difference. Limits: 2 to 100 rows in line, 31 in bars, 20 in hbars, 14 in paired, 60 in multiples, 30 in table with 8 columns, 12 series, 4 stats and 12 nodes. " +
-		"A flow starts and ends with a node, with one edge between two nodes. A bar column of a table holds numbers of one unit, such as $1,234.50, with a comma only before each three digits. When the figure is too tall, use fewer rows.",
+		"A flow starts and ends with a node, with one edge between two nodes. A bar column of a table holds numbers of one unit, such as $1,234.50, with a comma only before each three digits. When the figure is too tall, use fewer rows. " +
+		"The image fonts cover Latin, Greek, Cyrillic, common symbols and emoji; a name with another script (such as CJK) is refused, so transliterate or shorten it.",
 	"vega-lite": "The renderer refused the chart. Check that it is valid JSON and a valid Vega-Lite spec, with inline data only: " +
 		"no url or href key and no image mark, and width and height at most 4096.",
 	"mermaid": "The renderer refused the diagram. Check the Mermaid syntax. Use no %%{ init, no YAML frontmatter (---), " +

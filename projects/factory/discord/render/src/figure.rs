@@ -337,9 +337,28 @@ impl Numbers {
         Some(numbers)
     }
 
-    fn dress(&self, v: f64, digits: &str) -> String {
+    fn dress_with(&self, v: f64, digits: &str, suffix: &str) -> String {
         let sign = if v < 0.0 { "\u{2212}" } else { "" };
-        format!("{sign}{}{digits}{}", self.prefix, self.suffix)
+        format!("{sign}{}{digits}{suffix}", self.prefix)
+    }
+
+    fn dress(&self, v: f64, digits: &str) -> String {
+        self.dress_with(v, digits, &self.suffix)
+    }
+
+    // precise formats v with enough decimals for v itself, without changing row labels.
+    fn precise(&self, v: f64) -> String {
+        let mut d = self.decimals.max(decimals(&[v]));
+        if !self.prefix.is_empty() && d == 1 {
+            d = 2;
+        }
+        Numbers {
+            decimals: d,
+            prefix: self.prefix.clone(),
+            suffix: self.suffix.clone(),
+            word: self.word.clone(),
+        }
+        .text(v)
     }
 
     fn text(&self, v: f64) -> String {
@@ -348,9 +367,9 @@ impl Numbers {
             0.0 if self.decimals >= DECIMALS => "0".to_string(),
             size if size >= 1e6 => {
                 let (size, letter) = if size >= 1e9 {
-                    (size / 1e9, "B")
+                    (size / 1e9, if self.suffix == "k" { "T" } else { "B" })
                 } else {
-                    (size / 1e6, "M")
+                    (size / 1e6, if self.suffix == "k" { "B" } else { "M" })
                 };
                 let decimals = if size >= 100.0 {
                     0
@@ -359,7 +378,9 @@ impl Numbers {
                 } else {
                     2
                 };
-                grouped(size, decimals) + letter
+                let digits = grouped(size, decimals) + letter;
+                let suffix = if self.suffix == "k" { "" } else { &self.suffix };
+                return self.dress_with(v, &digits, suffix);
             }
             size => {
                 // A small value never prints as zero, or with a wrong digit.
@@ -450,11 +471,20 @@ impl Scale {
         const DIGITS: usize = 6;
         const ROOM: f64 = 96.0;
         let most = self.hi.abs().max(self.lo.abs());
-        let (unit, letter) = match most {
-            most if most >= 1e9 => (1e9, "B"),
-            most if most >= 1e6 => (1e6, "M"),
-            most if most >= 1e4 => (1e3, "k"),
-            _ => (1.0, ""),
+        let (unit, letter, folded) = if numbers.suffix == "k" {
+            match most {
+                most if most >= 1e9 => (1e9, "T", true),
+                most if most >= 1e6 => (1e6, "B", true),
+                most if most >= 1e4 => (1e3, "M", true),
+                _ => (1.0, "", false),
+            }
+        } else {
+            match most {
+                most if most >= 1e9 => (1e9, "B", false),
+                most if most >= 1e6 => (1e6, "M", false),
+                most if most >= 1e4 => (1e3, "k", false),
+                _ => (1.0, "", false),
+            }
         };
         let count = ((self.hi - self.lo) / self.step).round() as usize;
         let values: Vec<f64> = (0..=count)
@@ -479,12 +509,18 @@ impl Scale {
         let print = |v: f64| {
             // The sum of the steps can miss zero.
             let v = if v.abs() < self.step * 1e-6 { 0.0 } else { v };
-            let text = match decimals {
-                _ if v == 0.0 => "0".to_string(),
-                Some(decimals) => grouped(v.abs() / unit, decimals) + letter,
-                None => power(v.abs(), digits),
+            let (text, suffix) = match decimals {
+                _ if v == 0.0 => (
+                    "0".to_string(),
+                    if folded { "" } else { numbers.suffix.as_str() },
+                ),
+                Some(decimals) => (
+                    grouped(v.abs() / unit, decimals) + letter,
+                    if folded { "" } else { numbers.suffix.as_str() },
+                ),
+                None => (power(v.abs(), digits), numbers.suffix.as_str()),
             };
-            numbers.dress(v, &text)
+            numbers.dress_with(v, &text, suffix)
         };
         let ticks: Vec<(f64, String)> = values.iter().map(|v| (*v, print(*v))).collect();
         let apart = ticks.windows(2).all(|pair| pair[0].1 != pair[1].1);
@@ -1218,7 +1254,7 @@ fn plot(spec: &Fields, over: bool) -> Option<Option<Drawing>> {
         }
     }
     let target = target.map(|(value, label)| {
-        let label = label.unwrap_or_else(|| format!("target {}", numbers.text(value)));
+        let label = label.unwrap_or_else(|| format!("target {}", numbers.precise(value)));
         (value, label)
     });
     if let (true, Some((_, label))) = (over, &target) {
@@ -3322,5 +3358,72 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn default_target_label_keeps_fractional_precision() {
+        let spec = json!({
+            "claim": "Availability stayed near *99%*",
+            "form": "line",
+            "unit": "%",
+            "target": {"value": 99.9},
+            "rows": [
+                {"label": "Mon", "value": 100},
+                {"label": "Tue", "value": 98},
+                {"label": "Wed", "value": 97}
+            ],
+            "source": "uptime"
+        });
+        let out = page(spec.to_string().as_bytes()).unwrap();
+        assert!(out.contains("target 99.9%"), "{out}");
+        assert!(!out.contains("target 100%"), "{out}");
+
+        let plain = json!({
+            "claim": "Rounds stayed near *2*",
+            "form": "line",
+            "target": {"value": 2.5},
+            "rows": [
+                {"label": "W1", "value": 1},
+                {"label": "W2", "value": 2},
+                {"label": "W3", "value": 3}
+            ],
+            "source": "review"
+        });
+        let out = page(plain.to_string().as_bytes()).unwrap();
+        assert!(out.contains("target 2.5"), "{out}");
+    }
+
+    #[test]
+    fn unit_k_folds_large_scales_without_double_suffix() {
+        let spec = json!({
+            "claim": "Tokens reached *12,000k*",
+            "form": "line",
+            "unit": "k",
+            "rows": [
+                {"label": "Mon", "value": 5000},
+                {"label": "Tue", "value": 12000},
+                {"label": "Wed", "value": 15000}
+            ],
+            "source": "usage"
+        });
+        let out = page(spec.to_string().as_bytes()).unwrap();
+        assert!(!out.contains("kk"), "{out}");
+        assert!(out.contains(">16M<"), "{out}");
+        assert!(out.contains(">10M<"), "{out}");
+
+        let huge = json!({
+            "claim": "Tokens reached *1.20B*",
+            "form": "line",
+            "unit": "k",
+            "rows": [
+                {"label": "Mon", "value": 800_000},
+                {"label": "Tue", "value": 1_200_000}
+            ],
+            "source": "usage"
+        });
+        let out = page(huge.to_string().as_bytes()).unwrap();
+        assert!(!out.contains("Mk"), "{out}");
+        assert!(!out.contains("Bk"), "{out}");
+        assert!(out.contains("1.20B"), "{out}");
     }
 }
