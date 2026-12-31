@@ -262,6 +262,7 @@ allow_manual_build_files = [
     "projects/stars-forecast/BUILD",
     "projects/stars-forecast/chart/BUILD",
     "projects/stars-forecast/deploy/BUILD",
+    "projects/temporal-policy/BUILD",
     "projects/trips/BUILD",
     "projects/trips/chart/BUILD",
     "projects/trips/deploy/BUILD",
@@ -278,6 +279,7 @@ itsaplan_web_lock = "//projects/factory/itsaplan-web:apko.lock.json"
 jomcgi_site_lock = "//projects/jomcgi-site:apko.lock.json"
 live_app_lock = "//projects/live-app:apko.lock.json"
 roam_lock = "//projects/roam:apko.lock.json"
+temporal_policy_lock = "//projects/temporal-policy:apko.lock.json"
 trips_lock = "//projects/trips/image:apko.lock.json"
 wolfi_busybox_base_lock = "//bazel/images/bases:busybox/apko.lock.json"
 wolfi_python313_base_lock = "//bazel/images/bases:python3.13/apko.lock.json"

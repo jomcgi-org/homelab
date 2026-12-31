@@ -1,0 +1,14 @@
+namespace Policy {
+  entity Principal;
+  entity Service;
+
+  action "SearchResult" appliesTo {
+    principal: [Principal], resource: [Service],
+    context: { input: { url: String } }
+  };
+
+  action "Fetch" appliesTo {
+    principal: [Principal], resource: [Service],
+    context: { input: { url: String } }
+  };
+}
