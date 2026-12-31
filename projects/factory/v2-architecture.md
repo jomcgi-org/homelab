@@ -439,7 +439,7 @@ stateDiagram-v2
 
 ### `PerfOrchestratorWorkflow`
 
-One singleton picks the next experiment from each `experiment.yaml` on `main` ([RFC 4](../../docs/rfc-004-verification-guided-optimization.md) section 9).
+One singleton picks the next experiment from each `experiment.yaml` on `main` ([RFC 4](../../docs/rfc-004-verification-guided-optimization.md) section 9; end-to-end overview in [perf-experimentation-loop.md](perf-experimentation-loop.md)).
 It uses the wait, snapshot, turn and apply loop of `FactoryOrchestratorWorkflow`, with the actor template of a feature orchestrator.
 
 ```mermaid
