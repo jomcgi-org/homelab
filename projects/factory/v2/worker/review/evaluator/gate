@@ -2,12 +2,11 @@
 # Judges the review package of one tree of the repository, from its root.
 # experiment.yaml runs it as
 #
-#   /opt/factory-eval/gate unit|replay|bench|stage-live
+#   /opt/factory-eval/gate unit|replay|bench|stage-live|stage-holdout
 #
-# Only the review package comes from the tree. The compiler, the archives of the
-# standard library and of the dependencies, replay_eval.go, stage_live.go, the corpus
-# and live-fixtures come from this directory, which CI built. So a gate needs no network, no module cache and
-# no C compiler.
+# The review package and any holdout fixtures come from the tree. CI packs the
+# compiler, dependency archives, judges, corpus and live fixtures in this directory.
+# A gate runs offline without a module cache or a C compiler.
 set -eu
 oracle=$(cd "$(dirname "$0")" && pwd)
 area=projects/factory/v2/worker/review
@@ -31,8 +30,8 @@ go=$oracle/go/bin/go
 # The judge runs in one process with the candidate. The files that a candidate can
 # change only make text and hashes, so allow only pure computation imports and no
 # init hooks or linkname directives.
-python3 - "$area" <<'PY'
-import re, sys
+python3 - "$area" "$work/embedcfg" <<'PY'
+import json, re, sys
 from pathlib import Path
 
 allowed = {
@@ -41,7 +40,19 @@ allowed = {
     "strconv", "strings", "sync", "unicode", "unicode/utf8", "unicode/utf16",
 }
 area = Path(sys.argv[1])
-for name in ("prompt", "basis", "feedback", "rules", "goal_prompt"):
+# Match the go:embed patterns in the pinned loader. Only these files are
+# available to the compiler, even when a candidate adds an embed directive.
+patterns = {
+    pattern: sorted(p.relative_to(area).as_posix() for p in area.glob(pattern))
+    for pattern in ("skills/*.md", "precheck_*.go")
+}
+files = {name: str(area / name) for paths in patterns.values() for name in paths}
+with open(sys.argv[2], "w", encoding="utf-8") as config:
+    json.dump({"Patterns": patterns, "Files": files}, config)
+
+names = ["prompt", "basis", "feedback", "rules", "goal_prompt"]
+names.extend(Path(p).stem for p in patterns["precheck_*.go"] if not p.endswith("_test.go"))
+for name in names:
     src = (area / f"{name}.go").read_text(encoding="utf-8")
     if re.search(r"//go:linkname\b", src):
         print(f"gate: {name}.go reaches outside of the review: //go:linkname", file=sys.stderr)
@@ -97,7 +108,7 @@ sources() { # <package clause>, or nothing for the files that are not tests
 
 build_judge() { # <name>: replay_eval or stage_live
 	# shellcheck disable=SC2046 # no path has a space
-	[ -f "$work/review.a" ] || compile "$module/$area" "$work/review.a" $(sources "")
+	[ -f "$work/review.a" ] || compile "$module/$area" "$work/review.a" -embedcfg "$work/embedcfg" $(sources "")
 	compile main "$work/$1.a" "$oracle/$1.go"
 	link "$work/$1.a" "$work/$1"
 }
@@ -113,7 +124,7 @@ build_tests() {
 	inner=$(sources review)
 	outer=$(sources review_test)
 	# shellcheck disable=SC2046,SC2086 # no path has a space
-	compile "$module/$area" "$work/review_with_tests.a" $(sources "") $inner
+	compile "$module/$area" "$work/review_with_tests.a" -embedcfg "$work/embedcfg" $(sources "") $inner
 	# shellcheck disable=SC2086 # no path has a space
 	compile "$module/${area}_test" "$work/review_test.a" $outer
 	# shellcheck disable=SC2086 # no path has a space
@@ -185,14 +196,18 @@ bench)
 	build_judge replay_eval
 	"$work/replay_eval" -mode=bench -corpus="$oracle/corpus"
 	;;
-stage-live)
-	# It writes the prompts of the live replay and judges nothing. The runner of
+stage-live | stage-holdout)
+	# It writes the prompts of the replay and judges nothing. The runner of
 	# //projects/factory/reviewer/eval gives them to a model.
+	fixtures=$oracle/live-fixtures
+	if [ "$1" = stage-holdout ]; then
+		fixtures=$PWD/.replay-holdout
+	fi
 	build_judge stage_live
-	"$work/stage_live" -fixtures="$oracle/live-fixtures" -out="$PWD/.replay-stage/prompts.json"
+	"$work/stage_live" -mode="$1" -fixtures="$fixtures" -out="$PWD/.replay-stage/prompts.json"
 	;;
 *)
-	echo "usage: gate unit|replay|bench|stage-live" >&2
+	echo "usage: gate unit|replay|bench|stage-live|stage-holdout" >&2
 	exit 64
 	;;
 esac

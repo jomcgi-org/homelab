@@ -722,10 +722,10 @@ exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"
 exports = [
     { srcs = ["experiment.yaml"], visibility = ["//projects/factory/v2:__subpackages__"] },
 ]
-# The two lists of files follow experiment.yaml.
+# The evaluator pins the loaders and all tests. The contract sets edit rights.
 filegroups = [
-    { name = "experiment_surface", srcs = ["basis.go", "feedback.go", "goal_prompt.go", "prompt.go", "rules.go"], visibility = ["//projects/factory/v2/worker/review/evaluator:__pkg__"] },
-    { name = "oracle_inputs", glob = ["*.go"], exclude = ["basis.go", "feedback.go", "goal_prompt.go", "prompt.go", "rules.go"], visibility = ["//projects/factory/v2/worker/review/evaluator:__pkg__"] },
+    { name = "experiment_surface", srcs = ["basis.go", "feedback.go", "goal_prompt.go", "prompt.go", "rules.go"], glob = ["precheck_*.go", "skills/*.md"], exclude = ["*_test.go"], visibility = ["//projects/factory/v2/worker/review/evaluator:__pkg__"] },
+    { name = "oracle_inputs", srcs = [":oracle_tests"], glob = ["*.go"], exclude = ["*_test.go", "basis.go", "feedback.go", "goal_prompt.go", "precheck_*.go", "prompt.go", "rules.go"], visibility = ["//projects/factory/v2/worker/review/evaluator:__pkg__"] },
     { name = "oracle_tests", glob = ["*_test.go"], visibility = ["//projects/factory/v2/worker/review/evaluator:__pkg__"] },
 ]
 

@@ -678,6 +678,11 @@ func (c *corpus) checkReviewPrompt(p *problems, pc *prCase, s staged, name strin
 	if hasDiff {
 		labels = append(labels, "DIFF")
 	}
+	// A pre-check adds a block only when it has notes. Apply the same quoting
+	// and duplicate checks as for the diff.
+	if strings.Contains(s.prompt, "\nBEGIN UNTRUSTED PR PRE-CHECKS\n") {
+		labels = append(labels, "PRE-CHECKS")
+	}
 	if len(pc.PriorFindings) > 0 {
 		labels = append(labels, "PRIOR FINDINGS")
 		terms = slices.Concat(terms, priorTerms)

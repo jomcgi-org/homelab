@@ -115,6 +115,8 @@ func BuildReviewPrompt(in PromptInput) string {
 		if writeDiff(&b, "Unified Diff", "DIFF", files) {
 			b.WriteString("\nThe diff above is cut. Read the files under `/workspace` for the rest of the change.\n")
 		}
+		writeSkills(&b, modules.skills, extractChangedPaths(files))
+		writePrechecks(&b, prechecks, files)
 	}
 
 	if len(in.RulesExcerpts) > 0 {
@@ -316,11 +318,14 @@ func meshAreas(files []PullRequestFile) []string {
 	return areas[:min(len(areas), maxMeshAreas)]
 }
 
-// PromptFingerprint digests BuildReviewPrompt over canonical fixture inputs so
-// any edit to the prompt builder invalidates candidate_review_v1 basis hashes. It
-// leaves out Resident and Delta: they change how one turn covers a head, and a
-// stored review is complete in each case.
+// PromptFingerprint covers the canonical prompts and every module source, even
+// when no fixture selects a skill or triggers a pre-check. Resident and Delta
+// change how one turn covers a head. A stored review is complete in each case.
 var PromptFingerprint = sync.OnceValue(func() string {
+	return promptFingerprint(modules.digest)
+})
+
+func promptFingerprint(moduleDigest string) string {
 	fixtures := []PromptInput{
 		{
 			Repository:  "o/r",
@@ -369,12 +374,13 @@ var PromptFingerprint = sync.OnceValue(func() string {
 		},
 	}
 	h := sha256.New()
+	h.Write([]byte(moduleDigest))
 	for _, f := range fixtures {
 		h.Write([]byte(BuildReviewPrompt(f)))
 		h.Write([]byte{0})
 	}
 	return hex.EncodeToString(h.Sum(nil)[:16])
-})
+}
 
 // writeUntrusted writes text of the change as a block. Each line has the prefix
 // `> `, so no text can end the block or start a line outside of it.

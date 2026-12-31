@@ -1,9 +1,9 @@
 //go:build ignore
 
-// Command stage_live writes the review prompts of a candidate for the pinned pull
-// requests of //projects/factory/reviewer/eval:fixtures. The stage-live gate of this
-// directory builds it against the review package of the candidate and runs it
-// without a network. The runner of the live replay then gives the prompts to a model.
+// Command stage_live writes the review prompts of a candidate for the pinned
+// live fixtures or a holdout directory. Both gates build it against the review
+// package of the candidate and run it without a network. The replay runner then
+// gives the prompts to a model.
 //
 // It is a program of its own next to replay_eval.go. The gate names the file for the
 // compiler, so the build constraint only hides it from the go command.
@@ -130,7 +130,7 @@ func stage(repository, model string, f *fixture) (stagedCase, error) {
 	return out, nil
 }
 
-func run(dir, model, out string) error {
+func run(mode, dir, model, out string) error {
 	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if err != nil {
 		return err
@@ -176,17 +176,18 @@ func run(dir, model, out string) error {
 	if err := os.WriteFile(out, raw, 0o644); err != nil {
 		return err
 	}
-	fmt.Printf("stage-live: %d prompts\n", len(staged.Cases))
+	fmt.Printf("%s: %d prompts\n", mode, len(staged.Cases))
 	return nil
 }
 
 func main() {
+	mode := flag.String("mode", "stage-live", "gate name in the log")
 	fixtures := flag.String("fixtures", "", "the directory of manifest.json")
 	model := flag.String("model", "replay-model", "the model in the basis hash")
 	out := flag.String("out", ".replay-stage/prompts.json", "the file to write")
 	flag.Parse()
-	if err := run(*fixtures, *model, *out); err != nil {
-		fmt.Fprintf(os.Stderr, "stage-live: %v\n", err)
+	if err := run(*mode, *fixtures, *model, *out); err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", *mode, err)
 		os.Exit(1)
 	}
 }
