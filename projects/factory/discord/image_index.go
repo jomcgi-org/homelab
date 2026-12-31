@@ -112,7 +112,7 @@ func (a *Archiver) indexImage(ctx context.Context, job archiveImage, source stri
 	defer cancel()
 	// Errors from the HTTP client can contain signed URLs. Log IDs and the stage only.
 	fail := func(stage string) {
-		a.Metrics.failed(source, "image")
+		a.Metrics.imageFailed(source, stage)
 		a.warn("archive image failed", "stage", stage, "message", i.MessageID, "attachment", job.file.ID)
 	}
 	ok, err := x.store.ReserveImage(ctx, i)

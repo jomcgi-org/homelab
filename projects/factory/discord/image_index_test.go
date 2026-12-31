@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/jomcgi/homelab/projects/factory/discord/archive"
 )
 
@@ -215,6 +217,28 @@ func TestIndexRechecksPermissionsAndRejectsBadCopies(t *testing.T) {
 	a.Page(t.Context(), placeGuildA, Channel{ID: openA}, "", []HistoryMessage{imageMessage(openA)})
 	if len(cdn.seen) != 2 || len(s.rows) != 0 {
 		t.Fatal("published after a failed PUT")
+	}
+}
+
+func TestImageFailuresDoNotCountAsLostMessages(t *testing.T) {
+	a, _, cdn := testImageIndex(t)
+	a.ImageIndex.live = make(chan archiveImage, 1)
+	cdn.files["media.discordapp.net/attachments/1/2/a.png"] = cdnFile{contentType: "image/png", body: []byte("bad")}
+	for _, id := range []string{"1501965852042340010", "1501965852042340011"} {
+		m := imageMessage(openA)
+		m.ID = id
+		a.Event("MESSAGE_CREATE", archiveEvent(t, m))
+		a.apply(t.Context(), <-a.queue())
+	}
+	a.indexImage(t.Context(), <-a.ImageIndex.live, "live")
+	for _, stage := range []string{"queue", "download"} {
+		if got := testutil.ToFloat64(a.Metrics.ImageFailures.WithLabelValues("live", stage)); got != 1 {
+			t.Errorf("%s failures = %v, want 1", stage, got)
+		}
+	}
+	if testutil.CollectAndCount(a.Metrics.Failures) != 0 || testutil.ToFloat64(a.Metrics.Dropped) != 0 ||
+		testutil.ToFloat64(a.Metrics.Rows.WithLabelValues("live", "upsert")) != 2 {
+		t.Fatal("image failure counted as a lost archive write")
 	}
 }
 

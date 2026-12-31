@@ -509,7 +509,7 @@ func (a *Archiver) apply(ctx context.Context, op archiveOp) {
 				select {
 				case a.ImageIndex.live <- job:
 				default:
-					a.Metrics.failed("live", "image")
+					a.Metrics.imageFailed("live", "queue")
 					a.warn("image queue full", "message", job.record.MessageID)
 				}
 			}
@@ -568,9 +568,10 @@ func (p *Places) parentOf(guildID, channelID string) (string, bool) {
 // ArchiveMetrics is the archive's Prometheus metrics. Labels take fixed
 // values only.
 type ArchiveMetrics struct {
-	Rows     *prometheus.CounterVec // source, op
-	Failures *prometheus.CounterVec // source, op
-	Dropped  prometheus.Counter
+	Rows          *prometheus.CounterVec // source, op
+	Failures      *prometheus.CounterVec // source, op
+	ImageFailures *prometheus.CounterVec // source, stage
+	Dropped       prometheus.Counter
 }
 
 // NewArchiveMetrics registers the metrics with reg; a nil reg leaves them
@@ -585,13 +586,19 @@ func NewArchiveMetrics(reg prometheus.Registerer) *ArchiveMetrics {
 			Name: "factory_discord_archive_failures_total",
 			Help: "Archive writes that failed, by source and op. A failed live write is dropped after its retries.",
 		}, []string{"source", "op"}),
+		// BosunArchiveWritesLost counts every live archive failure. A failed
+		// display copy leaves the archived message intact.
+		ImageFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "factory_discord_image_failures_total",
+			Help: "Discord image index failures by source and stage.",
+		}, []string{"source", "stage"}),
 		Dropped: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "factory_discord_archive_dropped_total",
 			Help: "Live gateway events dropped because the archive queue was full.",
 		}),
 	}
 	if reg != nil {
-		reg.MustRegister(m.Rows, m.Failures, m.Dropped)
+		reg.MustRegister(m.Rows, m.Failures, m.ImageFailures, m.Dropped)
 	}
 	return m
 }
@@ -605,6 +612,12 @@ func (m *ArchiveMetrics) wrote(source, op string, n int) {
 func (m *ArchiveMetrics) failed(source, op string) {
 	if m != nil {
 		m.Failures.WithLabelValues(source, op).Inc()
+	}
+}
+
+func (m *ArchiveMetrics) imageFailed(source, stage string) {
+	if m != nil {
+		m.ImageFailures.WithLabelValues(source, stage).Inc()
 	}
 }
 
