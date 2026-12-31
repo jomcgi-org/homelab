@@ -139,9 +139,23 @@ func TestEvaluateGate2(t *testing.T) {
 			t.Fatalf("run %d = %+v, want %+v", i+1, run, want)
 		}
 	}
+	blobs, err = r.evaluate(t, gate2(`echo "METRIC p99_us=$(cat speed)"
+if test "$(cat speed)" = 80; then
+    echo 'PROFILE_JSON {"schema":"cachegrind_profile_v1","total_est_cycles":42,"total_ir":42,"total_l1_misses":0,"total_ll_misses":0,"functions":[],"lines":[]}'
+fi`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range decode[evaluation.MetricReport](t, blobs[evaluation.MetricBlob]).Runs {
+		if run.Arm == evaluation.ArmCandidate && (run.Profile == nil || run.Profile.TotalIR != 42) ||
+			run.Arm == evaluation.ArmBaseline && run.Profile != nil {
+			t.Fatalf("wrong profile on run %+v", run)
+		}
+	}
 	// A benchmark that fails gives no report, and it removes the report of an earlier run.
 	for name, cmd := range map[string]string{
 		"exit code":        `echo METRIC p99_us=1; exit 1`,
+		"bad profile":      `echo METRIC p99_us=1; echo PROFILE_JSON bad`,
 		"no metric":        `echo fast`,
 		"only on one side": `test "$(cat speed)" = 100 && echo METRIC p99_us=1`,
 	} {

@@ -13,7 +13,7 @@ export PATH="$work/bin:$PATH" TMPDIR="$work"
 # An actor has none of them.
 unset TEST_SRCDIR TEST_WORKSPACE RUNFILES_DIR XML_OUTPUT_FILE TEST_TIMEOUT TEST_TOTAL_SHARDS
 scan=projects/home-cluster/platform/substrate/egress-scan
-tar -chf - --exclude='*.tar.gz' go.mod "$scan" | tar -xf - -C "$work/tree"
+tar -chf - --exclude='*.tar.gz' go.mod "$scan" projects/factory/v2/evaluation/cg_summary.py | tar -xf - -C "$work/tree"
 chmod -R u+w "$work/tree"
 cd "$work/tree"
 gate=$work/opt/egress-scan-oracle/gate
@@ -29,6 +29,17 @@ for name in unit microbench; do
 	echo "$SECONDS s"
 done
 cat "$work/microbench.log"
+python3 - "$work/microbench.log" <<'PYTHON'
+import json, sys
+
+with open(sys.argv[1]) as log:
+    rows = log.readlines()
+profile, = [json.loads(row.split(" ", 1)[1]) for row in rows if row.startswith("PROFILE_JSON ")]
+assert profile["schema"] == "cachegrind_profile_v1" and profile["functions"]
+metric, = [float(row.split("=")[1]) for row in rows if "METRIC scan_est_cycles=" in row]
+assert profile["total_est_cycles"] == metric
+assert profile["lines"]
+PYTHON
 for metric in scan_ir scan_est_cycles scan_ns scan_allocs scan_alloc_bytes; do
 	[[ $(grep -c "^METRIC $metric=[0-9][0-9]*\.[0-9]*\$" "$work/microbench.log") == 1 ]]
 done

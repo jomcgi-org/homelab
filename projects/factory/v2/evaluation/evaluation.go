@@ -219,6 +219,7 @@ type Gate1Report struct {
 
 // MetricRun is one run of the benchmark on one commit.
 type MetricRun struct {
+	Profile    *ProfileSummary    `json:"profile,omitempty"`
 	Arm        Arm                `json:"arm"`
 	CommitSHA  string             `json:"commit_sha"`
 	DurationMS int64              `json:"duration_ms"`

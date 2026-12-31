@@ -339,3 +339,45 @@ func TestNoPullRequestWithoutAKeptChange(t *testing.T) {
 		t.Fatalf("error = %v, pull requests = %d", err, l.github.PRs)
 	}
 }
+
+func TestProfilesFollowTheBestCommit(t *testing.T) {
+	l := newLoop(t, "cat projects/a/src/speed", "profile")
+	prompt := func(id string) string {
+		return string(l.Artifacts.Inputs[id+"/"+activities.RequestDir(1)+"prompt.md"])
+	}
+	first := l.explore("first", 1, experimenttest.Speed("80", "speed"))
+	if got := prompt("first"); !strings.Contains(got, "## Profile\n") || strings.Contains(got, "vs baseline") {
+		t.Fatalf("baseline prompt: %s", got)
+	}
+	l.trial(first)
+	l.trial(l.explore("second", 1, experimenttest.Speed("90", "slower")))
+	log := l.Log(l.ref.ExpID)
+	for _, sha := range []string{l.ref.BaselineSHA, l.best, log[1].CandidateSHA} {
+		_, found := l.Objects[l.ref.ExpID+"/profile-"+sha+".json"]
+		if found != (sha != log[1].CandidateSHA) {
+			t.Fatalf("unexpected profile presence %t for %s", found, sha)
+		}
+	}
+	if err := l.acts.StageCoordinatorInputs(t.Context(), experiment.StageCoordinatorInputsInput{
+		Ref: l.ref, TurnID: "coord", Request: 1, BestSHA: l.best, BestMetrics: l.value,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.acts.PublishExperiment(t.Context(), experiment.PublishExperimentInput{
+		Ref: l.ref, Repository: "jomcgi-org/homelab", BaseRef: "main", BestSHA: l.best,
+		BestMetrics: l.value, BaselineMetrics: l.start, StopReason: "plateau",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for name, out := range map[string]string{"explorer": prompt("second"), "coordinator": prompt("coord"), "PR": l.github.Body} {
+		header := "## Profile\n"
+		if name == "PR" {
+			header = "## Profile attribution\n"
+		}
+		for _, want := range []string{header, "untrusted evaluator output", "-20.0 vs baseline", "projects/a/src/speed:1"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s missing %q in %s", name, want, out)
+			}
+		}
+	}
+}

@@ -59,7 +59,7 @@ libraries() {
 	library $scan/detect/gitleaks
 }
 
-# build_test <name> <directory> links the test binary $work/<name>_test.
+# build_test <name> <directory> [strip DWARF] keeps line numbers for Cachegrind only.
 build_test() {
 	for config in compile link; do
 		# The last line for a package wins.
@@ -71,7 +71,7 @@ build_test() {
 	# shellcheck disable=SC2046 # no path has a space
 	compile "$module/$2" "$work/$1_test.a" "$work/compile.cfg" $(sources "$2") "$2"/*_test.go
 	compile main "$work/$1_main.a" "$work/$1_compile.cfg" "$oracle/$1_main.go"
-	"$oracle/tool/link" -importcfg "$work/$1_link.cfg" -linkmode internal -w \
+	"$oracle/tool/link" -importcfg "$work/$1_link.cfg" -linkmode internal "-w=${3:-true}" \
 		-X testing.testBinary=1 -o "$work/$1_test" "$work/$1_main.a"
 }
 
@@ -108,6 +108,8 @@ count_instructions() {
 		echo "gate: Cachegrind counted nothing" >&2
 		exit 1
 	}
+	scans=$(awk '$1 == "count:" { print $2 }' "$work/count")
+	python3 "$oracle/cg_summary.py" --cg-out "$work/cg.out" --count "$scans"
 }
 
 case ${1-} in
@@ -124,7 +126,7 @@ unit)
 	;;
 microbench)
 	libraries
-	build_test egress-scan $scan
+	build_test egress-scan $scan false
 	count_instructions
 	EGRESS_SCAN_ORACLE=time "$work/egress-scan_test"
 	;;

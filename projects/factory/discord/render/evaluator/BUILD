@@ -18,6 +18,7 @@ genrule(
 )
 
 ORACLE_INPUTS = [
+    "//projects/factory/v2/evaluation:cg_summary.py",
     "BUILD",
     "gate",
     "gate_test.sh",
@@ -41,6 +42,7 @@ oracle_layer(
     ],
     directory = "discord-render-oracle",
     files = {
+        "//projects/factory/v2/evaluation:cg_summary.py": "cg_summary.py",
         "gate": "gate",
         "microbench.rs": "microbench.rs",
         "renderer.rs": "renderer.rs",

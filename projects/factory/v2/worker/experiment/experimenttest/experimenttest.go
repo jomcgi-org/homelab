@@ -289,7 +289,15 @@ func (l *Lab) RunEvaluatorTurn(ctx context.Context, turn experiment.EvaluatorTur
 				metrics = map[string]float64{"false_blocks": 0}
 				l.Charge(turn.TurnID, uint64(value)*ReplayPRs)
 			}
-			metric.Runs = append(metric.Runs, evaluation.MetricRun{Arm: arm, CommitSHA: plan.SHA(arm), Metrics: metrics})
+			run := evaluation.MetricRun{Arm: arm, CommitSHA: plan.SHA(arm), Metrics: metrics}
+			if plan.Cmd == "profile" {
+				run.Profile = &evaluation.ProfileSummary{
+					Schema: evaluation.ProfileSchema, TotalIR: value, TotalEstCycles: value,
+					Functions: []evaluation.ProfileFunction{{Name: "hot", File: SpeedFile, IR: value, EstCycles: value, Pct: 100}},
+					Lines:     []evaluation.ProfileLine{{File: SpeedFile, Line: 1, Fn: "hot", EstCycles: value, Pct: 100}},
+				}
+			}
+			metric.Runs = append(metric.Runs, run)
 		}
 		name, report = evaluation.MetricBlob, metric
 	}
