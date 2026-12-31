@@ -70,12 +70,17 @@ fn find_loop(alike: impl Fn(usize, usize) -> bool) -> Option<Loop> {
     if end == 0 {
         return None;
     }
+    // Look for a repeating loop first so an infinite loop whose tail holds still
+    // is not mistaken for a one-shot animation. The repeat must begin before end,
+    // otherwise the proof window only compares the final still hold against itself.
     if let Some(found) = (2..=LONGEST)
         .map(|length| Loop {
             start: starts(length),
             length,
         })
-        .find(|found| found.start < end && found.start + found.length + PROOF <= SAMPLES)
+        .find(|found| {
+            found.start + found.length < end && found.start + found.length + PROOF <= SAMPLES
+        })
     {
         return Some(found);
     }
