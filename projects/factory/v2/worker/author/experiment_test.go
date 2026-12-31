@@ -52,6 +52,7 @@ func TestExperimentIntentsHaveOneShape(t *testing.T) {
 		t.Fatalf("no intents = %+v, %v", read, err)
 	}
 	for name, intents := range map[string]string{
+		"parent on transfer": strings.TrimSuffix(top, "}") + `,"parent_sha":"` + strings.Repeat("a", 40) + `"}`,
 		"a path as explorer": cancelExplorer("e1/explorer=e2", "abort_turn"),
 		"another mode":       cancelExplorer("e1", "pause"),
 		"no reason":          `{"kind": "cancel_work_item", "explorer": "e1", "mode": "hard_stop", "reason": " "}`,
@@ -83,6 +84,7 @@ func TestAssignHypothesis(t *testing.T) {
 		t.Fatalf("intents = %+v, %v", got, err)
 	}
 	for name, intents := range map[string]string{
+		"short SHA":        assign("e1", "r", `,"parent_sha":"123abc"`),
 		"duplicate":        first + "," + assign("e1", "another idea", ""),
 		"invalid explorer": assign("e0", "r", ""),
 		"mode":             assign("e1", "r", `,"mode":"abort_turn"`),

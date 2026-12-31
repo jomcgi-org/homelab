@@ -104,6 +104,8 @@ type ExperimentInput struct {
 	Limits          *experiment.Limits `json:"limits,omitempty"`
 	Funded          bool               `json:"funded,omitempty"`
 	ReplayFunded    bool               `json:"replay_funded,omitempty"`
+	Pareto          bool               `json:"pareto,omitempty"` // carried across ContinueAsNew
+	Archive         experiment.Archive `json:"archive,omitempty"`
 	Planned         bool               `json:"planned,omitempty"` // the initial diagnosis ran, even if it failed
 	BaselineMetrics map[string]float64 `json:"baseline_metrics,omitempty"`
 	BestSHA         string             `json:"best_sha,omitempty"`
@@ -165,7 +167,8 @@ type ExplorerState struct {
 	Gate1Fails int            `json:"gate1_fails,omitempty"` // in sequence
 	Idle       int            `json:"idle,omitempty"`        // turns in sequence without a candidate
 	Note       string         `json:"note,omitempty"`        // last turn or trial result
-	Assignment string         `json:"assignment,omitempty"`  // until a candidate or a new assignment
+	ParentSHA  string         `json:"parent_sha,omitempty"`
+	Assignment string         `json:"assignment,omitempty"` // until a candidate or a new assignment
 	Resident   *ResidentActor `json:"resident,omitempty"`
 
 	inTurn  bool
@@ -183,6 +186,7 @@ type ExperimentStopSignal struct {
 
 // ExperimentStatus answers the experiment-status query.
 type ExperimentStatus struct {
+	Archive     experiment.Archive `json:"archive,omitempty"`
 	IssueKey    string             `json:"issue_key"`
 	ExpID       string             `json:"exp_id"`
 	Reason      string             `json:"reason,omitempty"` // why the loop ended
@@ -219,10 +223,15 @@ type ExperimentResult struct {
 //	                           candidate  v    | decision
 //	                         one evaluation at a time
 //
-// It owns best_sha and the log (OPT-4). Explorers work in parallel, and the
+// It owns the archive, best_sha and the log (OPT-4). Explorers work in parallel, and the
 // evaluator pool has one worker, so their candidates wait in one queue. Each end
 // except ContinueAsNew deletes the actors and returns the unspent units.
 func ExperimentWorkflow(ctx workflow.Context, in ExperimentInput) (res ExperimentResult, retErr error) {
+	// Existing histories and their continuations keep the original ratchet.
+	if in.RunID == "" {
+		in.Archive = nil
+		in.Pareto = workflow.GetVersion(ctx, "experiment-pareto-archive", workflow.DefaultVersion, 1) >= 1
+	}
 	x := &experimentRun{ctx: ctx, state: in}
 	x.defaults()
 	if err := workflow.SetQueryHandler(ctx, QueryExperimentStatus, x.status); err != nil {
@@ -263,10 +272,11 @@ type experimentRun struct {
 
 // submission is the candidate of one turn. done reports its decision.
 type submission struct {
-	explorer *ExplorerState
-	turn     experiment.ExplorerTurn
-	spent    uint64
-	done     bool
+	explorer     *ExplorerState
+	turn         experiment.ExplorerTurn
+	pinnedParent bool
+	spent        uint64
+	done         bool
 }
 
 func (x *experimentRun) defaults() {
@@ -299,7 +309,7 @@ func (x *experimentRun) status() (ExperimentStatus, error) {
 	s := x.state
 	return ExperimentStatus{
 		IssueKey: s.IssueKey, ExpID: x.expID, Reason: x.reason, BestSHA: s.BestSHA, BestMetrics: s.BestMetrics, Trials: s.Trials,
-		Plateau: s.Plateau, Evaluating: x.evaluating, Queued: len(x.queue), Explorers: s.Explorers, Ended: x.ended,
+		Archive: s.Archive, Plateau: s.Plateau, Evaluating: x.evaluating, Queued: len(x.queue), Explorers: s.Explorers, Ended: x.ended,
 	}, nil
 }
 
@@ -626,9 +636,20 @@ func (x *experimentRun) turn(ctx workflow.Context, e *ExplorerState) error {
 		return err
 	}
 
-	best, metrics, assignment := s.BestSHA, s.BestMetrics, e.Assignment
+	// A peer can evict an assigned parent before this explorer is ready.
+	// Pin a snapshot for the entire turn, including the evaluator queue.
+	parent := s.Archive.Find(e.ParentSHA)
+	best, metrics := s.BestSHA, s.BestMetrics
+	var scores []float64
+	if parent != nil {
+		best, metrics, scores = parent.SHA, nil, parent.Scores
+	} else if e.ParentSHA != "" {
+		x.feedback(e.ID + " lost its assigned parent before the turn started.")
+		e.Assignment, e.ParentSHA = "", ""
+	}
+	assignment, parentSHA := e.Assignment, e.ParentSHA
 	e.inTurn, e.aborted = true, ""
-	committed, err := x.explorerTurn(ctx, e, best, metrics, assignment)
+	committed, err := x.explorerTurn(ctx, e, best, metrics, assignment, scores)
 	e.inTurn = false
 	if x.halted() || e.stop {
 		return nil
@@ -650,8 +671,8 @@ func (x *experimentRun) turn(ctx workflow.Context, e *ExplorerState) error {
 	switch {
 	case e.aborted != "" && !seen.Candidate:
 		e.Idle = 0
-		if e.Assignment == assignment {
-			e.Assignment = ""
+		if e.Assignment == assignment && e.ParentSHA == parentSHA {
+			e.Assignment, e.ParentSHA = "", ""
 		}
 		e.Note = "The orchestrator ended your last turn: " + author.OneLine(e.aborted)
 		return nil
@@ -677,14 +698,14 @@ func (x *experimentRun) turn(ctx workflow.Context, e *ExplorerState) error {
 	if x.halted() || x.evaluatorDone {
 		return nil
 	}
-	c := &submission{explorer: e, turn: turn}
+	c := &submission{explorer: e, turn: turn, pinnedParent: parent != nil}
 	if used.UsedUnits > e.UsedUnits {
 		c.spent = used.UsedUnits - e.UsedUnits
 	}
 	e.UsedUnits = used.UsedUnits
 	// A new direction that arrived during this turn belongs to the next one.
-	if e.Assignment == assignment {
-		e.Assignment = ""
+	if e.Assignment == assignment && e.ParentSHA == parentSHA {
+		e.Assignment, e.ParentSHA = "", ""
 	}
 	x.queue = append(x.queue, c)
 	return workflow.Await(ctx, func() bool { return c.done || x.evaluatorDone })
@@ -727,7 +748,7 @@ func (x *experimentRun) affordable(ctx workflow.Context, e *ExplorerState) (bool
 	}
 }
 
-func (x *experimentRun) explorerTurn(ctx workflow.Context, e *ExplorerState, best string, metrics map[string]float64, assignment string) (residentTurn, error) {
+func (x *experimentRun) explorerTurn(ctx workflow.Context, e *ExplorerState, best string, metrics map[string]float64, assignment string, scores []float64) (residentTurn, error) {
 	s := &x.state
 	topics, err := experiment.ExplorerTopics(s.IssueKey, s.Limits.TargetArea)
 	if err != nil {
@@ -757,7 +778,7 @@ func (x *experimentRun) explorerTurn(ctx workflow.Context, e *ExplorerState, bes
 	}, func(ctx workflow.Context, turnID string, request int) error {
 		return workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, featureApplyOptions), x.acts.StageExplorerInputs, experiment.StageExplorerInputsInput{
 			Ref: x.ref(), TurnID: turnID, Request: request, Explorer: e.ID, BestSHA: best, BestMetrics: metrics,
-			Notes: e.Note, Assignment: assignment,
+			Notes: e.Note, Assignment: assignment, ParentScores: scores,
 		}).Get(ctx, nil)
 	}, x.watch(func() bool { return e.stop }))
 }
@@ -838,6 +859,9 @@ func (x *experimentRun) trial(ctx workflow.Context, c *submission) {
 		Ref: x.ref(), ExplorerTurn: c.turn, EvaluatorTemplate: s.EvaluatorTemplate, Trial: s.Trials, Explorer: e.ID,
 		Microdollars: int64(c.spent), BestSHA: s.BestSHA, BestMetrics: s.BestMetrics,
 	}
+	if s.Pareto {
+		in.Archive, in.BaselineMetrics, in.PinnedParent = s.Archive, s.BaselineMetrics, c.pinnedParent
+	}
 	if s.Limits.BrokerReplay {
 		in.ReplayEvaluatorTemplate, in.BudgetPool = s.ReplayEvaluatorTemplate, s.BudgetPool
 	}
@@ -853,8 +877,25 @@ func (x *experimentRun) trial(ctx workflow.Context, c *submission) {
 		x.checkTrials()
 		return
 	}
+	if s.Pareto {
+		if out.Candidate != nil {
+			s.Archive = s.Archive.Add(*out.Candidate)
+			if !out.Candidate.Kept {
+				x.wake(fmt.Sprintf("Trial %d of %s added a parent to the Pareto archive.", s.Trials, e.ID))
+			}
+		}
+		if out.Decision == experiment.DecisionKept {
+			winner := s.Archive.Winner()
+			if winner == nil || winner.SHA != out.BestSHA {
+				x.halt(ExperimentEvaluatorFailed)
+				return
+			}
+			s.BestSHA, s.BestMetrics = winner.SHA, out.BestMetrics
+		}
+	} else {
+		s.BestSHA, s.BestMetrics = out.BestSHA, out.BestMetrics
+	}
 	s.EvaluationFails = 0
-	s.BestSHA, s.BestMetrics = out.BestSHA, out.BestMetrics
 	e.Note = fmt.Sprintf("Trial %d, your last change: %s. %s", s.Trials, out.Decision, out.Reason)
 
 	if out.Decision == experiment.DecisionKept {
@@ -958,7 +999,7 @@ func (x *experimentRun) coordinate(ctx workflow.Context, events []string) error 
 		return errors.New("the experiment has no free units for its orchestrator")
 	}
 	in := experiment.StageCoordinatorInputsInput{
-		Ref: x.ref(), BestSHA: s.BestSHA, BestMetrics: s.BestMetrics, Events: events, Units: pool.AvailableUnits,
+		Ref: x.ref(), Archive: s.Archive, BestSHA: s.BestSHA, BestMetrics: s.BestMetrics, Events: events, Units: pool.AvailableUnits,
 		InitialUnits: s.ExplorerUnits, TrialsLeft: s.Limits.MaxTrials - s.Trials,
 	}
 	for i := range s.Explorers {
@@ -1039,7 +1080,11 @@ func (x *experimentRun) applyIntent(ctx workflow.Context, turn author.Experiment
 	}
 	e := &s.Explorers[at]
 	if in.Kind == author.IntentAssignHypothesis {
-		e.Assignment = author.OneLine(in.Reason)
+		if in.ParentSHA != "" && (!s.Pareto || s.Archive.Find(in.ParentSHA) == nil) {
+			x.feedback(e.ID + " needs a parent SHA from the current Pareto archive.")
+			return nil
+		}
+		e.Assignment, e.ParentSHA = author.OneLine(in.Reason), in.ParentSHA
 		return nil
 	}
 	if in.Kind == author.IntentTransferBudget {
@@ -1162,6 +1207,11 @@ func (x *experimentRun) publish() (ExperimentResult, error) {
 	s, res := &x.state, x.result()
 	if s.BestSHA == "" || s.BestSHA == s.BaselineSHA {
 		return res, nil
+	}
+	if s.Pareto {
+		if winner := s.Archive.Winner(); winner == nil || winner.SHA != s.BestSHA {
+			return res, temporal.NewNonRetryableApplicationError("the best commit is not the confirmed archive winner", experiment.InvalidEvaluation, nil)
+		}
 	}
 	var pr author.PublishVerifiedBundleResult
 	err := applyThroughOutage(x.ctx, x.acts.PublishExperiment, experiment.PublishExperimentInput{

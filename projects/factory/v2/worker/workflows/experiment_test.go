@@ -26,6 +26,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author/featuretest"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/experiment"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/experiment/experimenttest"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/payloadguard"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
 )
@@ -919,6 +920,9 @@ func TestExperimentContinuesAsNewWithItsActors(t *testing.T) {
 	if err := converter.GetDefaultDataConverter().FromPayloads(next.Input, &in); err != nil {
 		t.Fatal(err)
 	}
+	if !in.Pareto || len(in.Archive) != 1 || in.Archive.Winner().SHA != in.BestSHA {
+		t.Fatalf("the continuation lost the archive: %+v", in.Archive)
+	}
 	if !in.Planned {
 		t.Fatal("the continuation lost the initial diagnosis")
 	}
@@ -1282,4 +1286,102 @@ func TestExperimentOfThePerfOrchestrator(t *testing.T) {
 		}
 		x.clean(t)
 	})
+}
+
+// The first trial trades recall for speed. A later turn restores recall on
+// that exact parent while a different commit holds the publication lead.
+func TestExperimentParetoParentAndWinner(t *testing.T) {
+	x := newExpWorld(t, "max_parallel_explorers: 2", "max_parallel_explorers: 1", "max_trials: 8", "max_trials: 4",
+		"cat projects/a/src/speed", "speed-and-recall",
+		"target_value: 10", "guard_metrics: [{metric: recall, direction: max, max_regression_pct: 0}]")
+	x.lab.Push(map[string]string{experimenttest.RecallFile: "100\n"})
+	var parent string
+	x.brain = func(nth int, prompt string) string {
+		if nth != 1 {
+			return ""
+		}
+		_, tail, found := strings.Cut(prompt, "Parent `")
+		parent, _, _ = strings.Cut(tail, "`")
+		if !found || len(parent) != 40 || !strings.Contains(prompt, "`recall`: 80") {
+			x.broken("coordinator lacks the measured parent: %s", prompt)
+		}
+		return fmt.Sprintf(`{"kind":"assign_hypothesis","explorer":"e1","reason":"restore recall","parent_sha":%q}`, parent)
+	}
+	x.play = func(explorer string, nth int, prompt string) *move {
+		switch nth {
+		case 1:
+			m := gain("60")
+			m.Files[experimenttest.RecallFile] = "80\n"
+			return m
+		case 2:
+			return gain("80")
+		case 3:
+			if parent == "" || !strings.Contains(prompt, "assigned commit `"+parent+"`") || !strings.Contains(prompt, "> restore recall") || !strings.Contains(prompt, "`speed`: 60") {
+				x.broken("explorer missed its parent: %s", prompt)
+			}
+			m := idea(explorer, nth)
+			m.Files[experimenttest.RecallFile] = "100\n"
+			return m
+		default:
+			m := gain("20")
+			m.Files[experimenttest.RecallFile] = "70\n"
+			return m
+		}
+	}
+	res := x.finish(t, expInput(), workflows.ExperimentMaxTrials)
+	log := x.lab.Log(res.ExpID)
+	if len(log) != 4 || log[0].CandidateSHA != parent || log[0].Decision != experiment.DecisionGuardRegression ||
+		log[1].Decision != experiment.DecisionKept || log[2].Decision != experiment.DecisionKept || log[3].Decision != experiment.DecisionGuardRegression {
+		t.Fatalf("unexpected decisions: %+v", log)
+	}
+	a := x.status().Archive
+	if len(a) != 2 || a[0].SHA != log[3].CandidateSHA || a.Winner().SHA != log[2].CandidateSHA ||
+		res.BestSHA != a.Winner().SHA || x.github.Speed != "60" || x.github.Pushes[0].HeadSHA != res.BestSHA {
+		t.Fatalf("archive = %+v, result = %+v, pushed speed = %s", a, res, x.github.Speed)
+	}
+}
+
+func TestExperimentRejectsNonArchiveParent(t *testing.T) {
+	x := newExpWorld(t, "max_trials: 8", "max_trials: 2", "plateau_limit: 4", "plateau_limit: 2")
+	x.brain = func(int, string) string {
+		return fmt.Sprintf(`{"kind":"assign_hypothesis","explorer":"e1","reason":"unverified parent","parent_sha":%q},
+			{"kind":"assign_hypothesis","explorer":"e2","reason":"valid assignment"}`, strings.Repeat("f", 40))
+	}
+	x.play = func(explorer string, nth int, prompt string) *move {
+		if strings.Contains(prompt, "unverified parent") || (explorer == "e2" && !strings.Contains(prompt, "> valid assignment")) {
+			x.broken("bad assignment for %s: %s", explorer, prompt)
+		}
+		return idea(explorer, nth)
+	}
+	res := x.finish(t, expInput(), workflows.ExperimentPlateau)
+	if res.Trials != 2 || res.BestSHA != res.BaselineSHA {
+		t.Fatalf("result = %+v", res)
+	}
+}
+
+func TestExperimentArchiveFitsTemporalPayloads(t *testing.T) {
+	in := expInput()
+	in.Pareto = true
+	in.BaselineSHA, in.BestSHA = strings.Repeat("a", 40), strings.Repeat("b", 40)
+	metrics := map[string]float64{}
+	var scores []float64
+	for i := range 17 { // primary and all 16 guards, at the metric name limit
+		metrics[fmt.Sprintf("m%063d", i)] = 1.2345678901234567e100
+		scores = append(scores, -1.2345678901234567e100)
+	}
+	in.BaselineMetrics, in.BestMetrics = metrics, metrics
+	for i := range experiment.ArchiveSize {
+		in.Archive = append(in.Archive, experiment.ArchiveEntry{SHA: fmt.Sprintf("%040x", i+1), Scores: scores, Kept: i == 0})
+	}
+	for i := range 8 {
+		in.Explorers = append(in.Explorers, workflows.ExplorerState{
+			ID: fmt.Sprintf("e%d", i+1), Status: "running", ParentSHA: in.Archive[i%4].SHA,
+			Assignment: strings.Repeat("x", 500), Resident: &workflows.ResidentActor{TurnID: strings.Repeat("t", 80), ActorName: strings.Repeat("a", 63), ActorUID: strings.Repeat("u", 36)},
+		})
+	}
+	for _, value := range []any{in, experiment.RunTrialInput{Archive: in.Archive, BestMetrics: metrics, BaselineMetrics: metrics}} {
+		if err := payloadguard.ValidateValues(nil, value); err != nil {
+			t.Fatalf("%T: %v", value, err)
+		}
+	}
 }
