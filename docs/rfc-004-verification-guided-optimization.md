@@ -132,8 +132,8 @@ execution:
 
 - **Always immutable:** `INVARIANTS.yaml` files, `specs/` directories, `.tla` files, the evaluator code and the contract file, also when the contract does not list them.
 - **Timeouts:** `correctness_gate.timeout_s` bounds all checks together. `benchmark_gate.timeout_s` bounds each run. All pairs of `confirm_runs` run in one actor of at most 55 minutes.
-- **Metric output.** The benchmark prints each metric once as `METRIC name=value`. A missing or repeated metric fails the run.
-- **Profile.** A benchmark can print one `PROFILE_JSON` line with a `cachegrind_profile_v1` sample. The sample explains cost. Only the contract metrics decide the result.
+- **Metric output.** The benchmark prints each metric once to stdout, at the end of a line, as `METRIC name=value`. A missing or repeated metric fails the run.
+- **Profile.** A benchmark can print one `PROFILE_JSON` line with a `cachegrind_profile_v1` sample. The gate logs a summary failure and the turn agent logs and skips an invalid profile. Only the contract metrics decide the result.
 - **Optional fields:** `benchmark_gate.target_value`, `direction` for a guard metric (default `min`), and `evaluator` for a [live replay](#broker-mediated-reviewer-replay).
 - **Confirmation:** The median change of the pairs decides. Each guard must also hold in the median.
 - **Errors:** A crash, a timeout or a bad digest of an evaluator turn gives no decision, so it never advances `best_sha` (`FACT-10`).
@@ -148,7 +148,9 @@ execution:
 
 For two or more explorers, `ExperimentWorkflow` requests one diagnosis after it measures the baseline.
 The orchestrator reads the editable code and any profile, then ranks changes by expected gain and guard risk.
-If the turn fails, the explorers start without assignments. `ContinueAsNew` carries `planned` so the workflow skips a second diagnosis.
+Only `assign_hypothesis` takes effect during diagnosis. The turn has at most ten minutes within the experiment's wall clock limit.
+If it fails or times out, the explorers start without assignments while time remains.
+`ContinueAsNew` carries `planned`. A run with previous turns also skips diagnosis, even if it predates that field.
 
 ```mermaid
 sequenceDiagram
@@ -187,7 +189,7 @@ sequenceDiagram
   3. A child exhausts its trial budget or hits consecutive Gate 1 failures (`plateau_limit / 2`).
 - **Proof of ownership:** The orchestrator commits `experiment_intents_v1`. `author-apply` reads the commit again for each cancel. The grant of the turn must have the `orchestrator` zone and the workflow ID of this experiment, and no person may hold the issue.
 - **Parent choices in `PurposeCoordinate`:**
-  - **Next turn.** Use `assign_hypothesis` once per explorer per turn. Its `reason` names the target, expected gain and guard risk. An assignment can accompany `abort_turn`.
+  - **Next turn.** Use `assign_hypothesis` once per explorer per turn. Its `reason` names the target, expected gain and guard risk. An assignment can accompany `abort_turn`. It survives turns without a candidate until the explorer submits one or the orchestrator replaces the assignment.
   - **Current turn.** Send a hint with `ate-mesh` `notify`.
   - **Fast turn reset (`cancel_work_item`, `mode: "abort_turn"`):** Abort the obsolete CLI turn on a resident Systrap explorer while keeping the actor alive. `author-apply` increments `abort_generation` on the active grant in `factory_v2`. `turn-agent`'s heartbeat loop detects the generation bump against its active turn, cancels the child CLI context, runs `stopLeftovers`, re-hydrates `best_sha` plus the latest `experiment_log.jsonl`, and starts a fresh hypothesis in seconds. `ate-mesh` remains 100% untrusted data with zero control privilege in mesh message headers.
   - **Hard stop (`cancel_work_item`, `mode: "hard_stop"`):** Raise the child's stop generation, revoke its `turn_grant` (`factory-broker` immediately returns `403 v2_grant_denied`), delete the actor, and call `broker-meter` `Reclaim` so freed microdollars return to `exp=<HOME-N>` for reallocation (`VAL-3`).
@@ -198,6 +200,7 @@ Only workers can access the ledger in `factory-artifacts` under `experiments/{ex
 `ExperimentWorkflow` appends trials to `log.jsonl`. The store rejects changes to earlier entries.
 It keeps the contract, baseline and best commit bundles immutable.
 When available, `profile-<sha>.json` stores one sample for the baseline and each kept commit.
+Profile writes follow the same `factory-artifacts` retry rules as the trial log.
 
 Each trial appends one JSON line:
 
@@ -403,7 +406,7 @@ Recorded on 2026-12-30 for v1.2 follow-on slices:
 7. **Bounded controller-owned Pareto archive ([HOME-2848](https://factory-plan.jomcgi.dev/factory/issue/HOME-2848#comment-42322)):** Replace single-SHA greedy ratcheting with a bounded Pareto frontier (`K=4`) over primary and guard metrics inside `ExperimentWorkflow` (`OPT-4`). Let `ExperimentOrchestrator` assign frontier parent SHAs to explorers while landing only the best guard-compliant commit (`OPT-6`).
 8. **Modular skills and hidden holdout split in `broker_replay` ([HOME-2849](https://factory-plan.jomcgi.dev/factory/issue/HOME-2849#comment-42324)):** Allow `broker_replay` contracts to evolve on-demand modular skills and deterministic pre-check scripts alongside Go prompt files (Harness2 pattern). Gate promotion on a hidden holdout split loaded from a private out-of-repo source (outside this public repository, such as a private Garage object or private Git input) into `/var/lib/review-replay-oracle` (`HOME-2829-2`).
 
-Recorded on 2026-12-31
+Recorded on 2026-12-31:
 
 9. **[Cachegrind attribution](https://factory-plan.jomcgi.dev/factory/issue/HOME-2894#comment-42602).** Show costs by origin in both actor prompts and the winning PR. Report the Amdahl ceiling for direct savings in editable code if other costs stay fixed.
 10. **[Initial diagnosis and explorer skills](https://factory-plan.jomcgi.dev/factory/issue/HOME-2895#comment-42605).** Give parallel explorers distinct hypotheses before launch. Use `assign_hypothesis` to redirect later turns. Embed the performance skills in the worker.

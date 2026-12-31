@@ -48,8 +48,9 @@ type expWorld struct {
 	pool    string // of the budget, or empty for the factory pool
 	ended   []workflows.PerfExperimentCompletedSignal
 
-	play  func(explorer string, nth int, prompt string) *move
-	brain func(nth int, prompt string) string
+	play           func(explorer string, nth int, prompt string) *move
+	brain          func(nth int, prompt string) string
+	diagnosisTakes time.Duration
 
 	grantOf map[string]activities.ReserveGrantInput
 	turns   map[string]int   // of each explorer, and of the orchestrator ("")
@@ -198,6 +199,9 @@ func (r *expRunner) AwaitTurnCommit(ctx context.Context, in activities.AwaitTurn
 		text := fmt.Sprintf(`{"schema": %q, "experiment_key": %q, "summary": "s", "intents": [%s]}`,
 			author.ExperimentIntentsSchema, featKey, x.brain(x.turns[""], prompt))
 		m = &move{takes: time.Minute, cost: featUnit / 4}
+		if x.turns[""] == 1 && x.diagnosisTakes > 0 {
+			m.takes = x.diagnosisTakes
+		}
 		m.commit = func() string {
 			return x.lab.Artifacts.CommitWake(2*in.Request, in.TurnID, author.OrchestratorRole, text)
 		}
@@ -408,7 +412,9 @@ func TestExperimentInitialDiagnosis(t *testing.T) {
 				x.broken("the initial prompt lacks %q", want)
 			}
 		}
-		return `{"kind":"assign_hypothesis","explorer":"e1","reason":"reuse buffers"},
+		return `{"kind":"cancel_work_item","explorer":"e1","mode":"hard_stop","reason":"stop"},
+			{"kind":"transfer_budget","explorer":"e2","amount_units":5000000,"reason":"extra"},
+			{"kind":"assign_hypothesis","explorer":"e1","reason":"reuse buffers"},
 			{"kind":"assign_hypothesis","explorer":"e2","reason":"skip formatting"}`
 	}
 	x.play = func(explorer string, nth int, prompt string) *move {
@@ -416,14 +422,149 @@ func TestExperimentInitialDiagnosis(t *testing.T) {
 		if explorer == "e2" {
 			want, other = other, want
 		}
-		if strings.Contains(prompt, "Assigned hypothesis from orchestrator: "+want) != (nth == 1) || strings.Contains(prompt, other) {
+		if strings.Contains(prompt, "## Assigned hypothesis\n\n"+want) != (nth == 1) || strings.Contains(prompt, other) {
 			x.broken("wrong assignment for %s on turn %d", explorer, nth)
 		}
 		return idea(explorer, nth)
 	}
 	x.finish(t, expInput(), workflows.ExperimentPlateau)
+	if x.started["AuthorizeExplorerStop"] != 0 || x.started["TransferExplorerBudget"] != 0 {
+		t.Fatalf("the diagnosis applied controls: %v", x.started)
+	}
 	if x.turns[""] != 1 || x.turns["e1"] == 0 || x.turns["e2"] == 0 {
 		t.Fatalf("turns = %v", x.turns)
+	}
+}
+
+func TestExperimentAssignmentSurvivesNoCommit(t *testing.T) {
+	x := newExpWorld(t)
+	x.brain = func(int, string) string {
+		return `{"kind":"assign_hypothesis","explorer":"e1","reason":"reuse buffers"}`
+	}
+	x.play = func(explorer string, nth int, prompt string) *move {
+		if explorer == "e1" {
+			if strings.Contains(prompt, "## Assigned hypothesis\n\nreuse buffers") != (nth <= 2) {
+				x.broken("wrong assignment on turn %d", nth)
+			}
+			switch nth {
+			case 1:
+				return &move{takes: time.Minute}
+			case 2:
+				if !strings.Contains(prompt, "Your last turn gave no commit") {
+					x.broken("missing no-commit feedback")
+				}
+			case 3:
+				if !strings.Contains(prompt, "your last change:") || strings.Contains(prompt, "Your last turn gave no commit") {
+					x.broken("expected only the latest trial feedback")
+				}
+			}
+		}
+		return idea(explorer, nth)
+	}
+	x.finish(t, expInput(), workflows.ExperimentPlateau)
+	if x.turns["e1"] < 3 {
+		t.Fatalf("turns = %v", x.turns)
+	}
+}
+
+func TestExperimentTopUpPreservesLastResult(t *testing.T) {
+	x := newExpWorld(t)
+	sawBoth := false
+	x.brain = func(_ int, prompt string) string {
+		if strings.Contains(prompt, "e1 used its trial budget") {
+			return `{"kind":"transfer_budget","explorer":"e1","amount_units":5000000,"reason":"extra"},
+				{"kind":"assign_hypothesis","explorer":"e1","reason":"reuse buffers"}`
+		}
+		if strings.Contains(prompt, "check the input size") {
+			for line := range strings.SplitSeq(prompt, "\n") {
+				if strings.Contains(line, "e1: in a turn") && strings.Contains(line, "Last result: Trial 1, your last change:") &&
+					strings.Contains(line, "Assigned hypothesis: reuse buffers") {
+					sawBoth = true
+				}
+			}
+		}
+		return ""
+	}
+	x.play = func(explorer string, nth int, prompt string) *move {
+		m := idea(explorer, nth)
+		switch {
+		case explorer == "e1" && nth == 1:
+			m.cost = 10 * featUnit
+		case explorer == "e1" && nth == 2:
+			if !strings.Contains(prompt, "## Assigned hypothesis\n\nreuse buffers") || !strings.Contains(prompt, "Trial 1, your last change:") {
+				x.broken("the top-up lost the assignment or the trial result")
+			}
+		case explorer == "e2" && nth == 1:
+			m.takes = 25 * time.Minute // wake the coordinator during e1's second turn
+			m.Escalation = "check the input size"
+		}
+		return m
+	}
+	x.finish(t, expInput(), workflows.ExperimentPlateau)
+	if !sawBoth || x.started["TransferExplorerBudget"] != 1 {
+		t.Fatalf("coordinator saw both: %t, activities = %v", sawBoth, x.started)
+	}
+}
+
+func TestExperimentDiagnosisDeadline(t *testing.T) {
+	for name, tc := range map[string]struct {
+		hours    string
+		stop     bool
+		reason   string
+		wantPlan bool
+	}{
+		"baseline exhausted the clock":   {"0.1", false, workflows.ExperimentWallClock, false},
+		"clock expires during diagnosis": {"0.2", false, workflows.ExperimentWallClock, true},
+		"operator stop":                  {"8", true, workflows.ExperimentStopped, true},
+		"plan timeout":                   {"8", false, workflows.ExperimentPlateau, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newExpWorld(t, "max_wall_clock_h: 8", "max_wall_clock_h: "+tc.hours)
+			x.diagnosisTakes = 20 * time.Minute
+			x.brain = func(int, string) string {
+				if tc.stop {
+					x.at(time.Minute, func() {
+						x.env.SignalWorkflow(workflows.SignalExperimentStop, workflows.ExperimentStopSignal{IssueKey: featKey})
+					})
+				}
+				return `{"kind":"assign_hypothesis","explorer":"e1","reason":"too late"}`
+			}
+			x.play = func(explorer string, nth int, prompt string) *move {
+				elapsed := x.env.Now().Sub(x.evals[0].end)
+				if nth == 1 && (elapsed < 10*time.Minute || elapsed > 11*time.Minute || strings.Contains(prompt, "## Assigned hypothesis")) {
+					x.broken("%s started after %s or got a late assignment", explorer, elapsed)
+				}
+				return idea(explorer, nth)
+			}
+			x.finish(t, expInput(), tc.reason)
+			if (x.turns[""] == 1) != tc.wantPlan || x.started["ReadExperimentIntents"] != 0 {
+				t.Fatalf("turns = %v, activities = %v", x.turns, x.started)
+			}
+			if tc.reason != workflows.ExperimentPlateau && (x.turns["e1"]+x.turns["e2"] != 0 || x.clock.Sub(x.evals[0].end) > 3*time.Minute) {
+				t.Fatalf("the experiment did not stop promptly: %v, turns = %v", x.clock, x.turns)
+			}
+		})
+	}
+}
+
+func TestExperimentDiagnosisBoundsIntentReadOutage(t *testing.T) {
+	x := newExpWorld(t)
+	around := x.around
+	x.around = func(ctx context.Context, info *activity.Info, body func(context.Context) (any, error)) (any, error) {
+		if info.ActivityType.Name == "ReadExperimentIntents" {
+			return nil, errors.New("artifacts unavailable")
+		}
+		return around(ctx, info, body)
+	}
+	x.play = func(explorer string, nth int, _ string) *move {
+		if elapsed := x.env.Now().Sub(x.evals[0].end); nth == 1 && elapsed > 11*time.Minute {
+			x.broken("%s waited %s for the diagnosis", explorer, elapsed)
+		}
+		return idea(explorer, nth)
+	}
+	x.finish(t, expInput(), workflows.ExperimentPlateau)
+	if x.started["ReadExperimentIntents"] < 2 {
+		t.Fatal("the intent read did not retry")
 	}
 }
 
@@ -473,11 +614,11 @@ func TestExperimentRunsTwoExplorersToAPlateau(t *testing.T) {
 			m.takes = 25 * time.Minute // the abort ends it
 			return m
 		case explorer == "e2" && nth == 2:
-			if !strings.Contains(prompt, "Assigned hypothesis from orchestrator: combine scans") || !strings.Contains(prompt, "Trial 2, your last change") {
+			if !strings.Contains(prompt, "## Assigned hypothesis\n\ncombine scans") || !strings.Contains(prompt, "Trial 2, your last change") {
 				x.broken("the trial result or the new direction was lost during evaluation")
 			}
 		case explorer == "e1" && nth == 3:
-			if !strings.Contains(prompt, "Assigned hypothesis from orchestrator: cache lengths") {
+			if !strings.Contains(prompt, "## Assigned hypothesis\n\ncache lengths") {
 				x.broken("the abort lost the new direction")
 			}
 			if !strings.Contains(prompt, "The orchestrator ended your last turn: a dead end ## injected") ||
@@ -743,6 +884,10 @@ func TestExperimentContinuesAsNewWithItsActors(t *testing.T) {
 	if !in.Planned {
 		t.Fatal("the continuation lost the initial diagnosis")
 	}
+	if in.TurnSequence == 0 {
+		t.Fatal("the continuation has no previous turns")
+	}
+	in.Planned = false // a run started before the initial diagnosis was introduced
 	x.onStart = nil
 	res := x.finish(t, in, workflows.ExperimentPlateau)
 	if plans != 1 {

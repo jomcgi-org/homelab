@@ -109,7 +109,7 @@ count_instructions() {
 		exit 1
 	}
 	scans=$(awk '$1 == "count:" { print $2 }' "$work/count")
-	python3 "$oracle/cg_summary.py" --cg-out "$work/cg.out" --count "$scans"
+	python3 -I "$oracle/cg_summary.py" --cg-out "$work/cg.out" --count "$scans" || echo "gate: profile summary skipped" >&2
 }
 
 case ${1-} in
