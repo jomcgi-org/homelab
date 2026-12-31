@@ -115,7 +115,7 @@ func TestPreBundleStopsAfterOneRepair(t *testing.T) {
 	log := installCheck(t, "ruff", `
 case "$*" in
   "check --no-cache --no-fix ./bad.py") echo "unresolved finding"; exit 1 ;;
-  "check --no-cache --fix --no-unsafe-fixes ./bad.py") exit 0 ;;
+  "check --no-cache --fix --no-unsafe-fixes ./bad.py") echo partial > "$5" ;;
   *) exit 2 ;;
 esac
 `)
@@ -139,35 +139,53 @@ git commit -qm 'feat: add python'
 	if result.Status != "failed" || result.ExitCode != m.ExitCode || !strings.Contains(result.Error, "unresolved finding") {
 		t.Fatalf("result = %+v", result)
 	}
+	if !strings.Contains(string(mock.blobs["wip.patch"]), "+partial") {
+		t.Error("a failed repair must stay out of the committed patch")
+	}
 }
 
-// The lint fix can change the input of a formatter that already passed.
-func TestPreBundleRechecksPassingTools(t *testing.T) {
-	installCheck(t, "ruff", `
+// Removing the only import leaves a leading blank line, even if the file
+// passed the first format check. A single repair pass must fix both issues.
+func TestPreBundleRepairsLintBeforeFormat(t *testing.T) {
+	for _, tc := range []struct {
+		checks, source, formatStatus string
+	}{
+		{"ruff-check,ruff-format", "value = 42", "passed"},
+		{"ruff-format,ruff-check", "value=42", "failed"},
+	} {
+		t.Run(tc.checks, func(t *testing.T) {
+			installCheck(t, "ruff", `
 case "$*" in
-  "format --no-cache --check ./source.py") grep -q original "$4" ;;
-  "check --no-cache --no-fix ./source.py") grep -q fixed "$4" ;;
-  "check --no-cache --fix --no-unsafe-fixes ./source.py") echo fixed > "$5" ;;
+  "check --no-cache --no-fix ./source.py") ! grep -qx 'import os' "$4" ;;
+  "format --no-cache --check ./source.py") test -n "$(head -n 1 "$4")" && grep -qx 'value = 42' "$4" ;;
+  "check --no-cache --fix --no-unsafe-fixes ./source.py") sed -i '/^import os$/d' "$5" ;;
+  "format --no-cache ./source.py") sed -i '1{ /^$/d; }; s/^value=42$/value = 42/' "$3" ;;
   *) exit 2 ;;
 esac
 `)
-	mock := preBundleTurn(t, "coder", "ruff-format,ruff-check", `
-echo original > source.py
+			mock := preBundleTurn(t, "coder", tc.checks, `
+printf 'import os\n\n`+tc.source+`\n' > source.py
 git add source.py
 git commit -qm 'feat: add source'
 `)
-	want := []PreBundleRun{
-		{"ruff-format", "check", 1, "passed"},
-		{"ruff-check", "check", 1, "failed"},
-		{"ruff-check", "repair", 1, "passed"},
-		{"ruff-format", "recheck", 1, "failed"},
-	}
-	m := mock.committed
-	if m.ExitCode == 0 || m.PreBundle == nil || !slices.Equal(m.PreBundle.Runs, want) {
-		t.Fatalf("exit %d, report %+v", m.ExitCode, m.PreBundle)
-	}
-	if !strings.Contains(string(mock.blobs["wip.patch"]), "+fixed") {
-		t.Error("a failed repair must stay out of the committed patch")
+			first, second, _ := strings.Cut(tc.checks, ",")
+			initial := map[string]string{"ruff-check": "failed", "ruff-format": tc.formatStatus}
+			want := []PreBundleRun{
+				{first, "check", 1, initial[first]},
+				{second, "check", 1, initial[second]},
+				{"ruff-check", "repair", 1, "passed"},
+				{"ruff-format", "repair", 1, "passed"},
+				{first, "recheck", 1, "passed"},
+				{second, "recheck", 1, "passed"},
+			}
+			m := mock.committed
+			if m.ExitCode != 0 || m.PreBundle == nil || m.PreBundle.Status != "repaired" || !slices.Equal(m.PreBundle.Runs, want) {
+				t.Fatalf("exit %d, report %+v, result %s", m.ExitCode, m.PreBundle, mock.blobs["result.json"])
+			}
+			if len(mock.blobs["patch.bundle"]) == 0 || len(mock.blobs["wip.patch"]) != 0 {
+				t.Fatal("expected a committed repair with no worktree edits")
+			}
+		})
 	}
 }
 

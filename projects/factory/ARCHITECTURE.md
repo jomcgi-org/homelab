@@ -222,11 +222,12 @@ ignores this setting for reviewers and all other roles
 
 After a successful CLI run, the tools check regular files changed from
 `base_sha` to `HEAD`. An uncommitted edit to a selected file fails the turn.
-The tools get one repair pass and a recheck. The entire step gets at most
-60 seconds of the remaining CLI budget. The agent commits verified fixes
-before it packs `patch.bundle`. The `pre_bundle` field in `manifest.json`
-records the results. A failure or timeout keeps the bundle for recovery and
-blocks publication.
+If a check fails, every selected tool with matching files gets one repair
+pass before the recheck. The agent runs `ruff-check` fixes before formatters.
+The entire step gets at most 60 seconds of the remaining CLI budget.
+The agent commits verified fixes before it packs `patch.bundle`. The
+`pre_bundle` field in `manifest.json` records the results. A failure or
+timeout keeps the bundle for recovery and blocks publication.
 
 ### Read tools for agents
 
