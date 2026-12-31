@@ -74,8 +74,9 @@ type Message struct {
 	// Reference and Snapshots mark a forwarded message.
 	Reference *Reference `json:"message_reference,omitempty"`
 	Snapshots []struct{} `json:"message_snapshots,omitempty"`
-	// Referenced is the message a reply (type 19) answers. Only a public
-	// turn reads it; the operator session never does.
+	// Referenced is the message a reply (type 19) answers. A public turn reads
+	// it, and so does the message that opens a ticket thread (ticket_threads.go).
+	// Any other operator turn does not.
 	Referenced *Referenced `json:"referenced_message,omitempty"`
 	// Member is the author's server member; it holds the author's nick.
 	Member *Member `json:"member,omitempty"`
@@ -99,6 +100,8 @@ type Referenced struct {
 	ID      string `json:"id"`
 	Author  User   `json:"author"`
 	Content string `json:"content"`
+	// WebhookID marks a webhook's message, whose author is not a member.
+	WebhookID string `json:"webhook_id,omitempty"`
 	// Components and Attachments hold a Components V2 message's text and
 	// images, such as Bosun's replies: its content is empty.
 	Components  []Component  `json:"components,omitempty"`

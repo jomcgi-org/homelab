@@ -134,7 +134,8 @@ func notifyAuthenticator(log *slog.Logger) (func(context.Context, string) (strin
 // reminderEvery is how often the bridge posts the reminders that are due.
 const reminderEvery = 15 * time.Second
 
-// usageWait bounds how long the start waits for the earlier spend (HOME-2799).
+// usageWait bounds how long the start waits for the ticket threads and the earlier
+// spend (HOME-2799, HOME-2862).
 const usageWait = 15 * time.Second
 
 type runOptions struct {
@@ -317,6 +318,7 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 		bridge.HistoryReader, bridge.Reminders = archiveStore, archiveStore
 		bridge.Stats = archiveStore // server_activity and bosun_usage (HOME-2808).
 		bridge.Notes = archiveStore // note_set, note_get, note_list and note_delete.
+		wireTickets(bridge, rest, archiver, archiveStore, backfill)
 	}
 	if err := wireApps(log, bridge, archiveStore); err != nil {
 		return err
@@ -524,9 +526,15 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 		"backfill", backfill != nil,
 		"archive", archiver != nil,
 	)
+	// Until the ticket threads are read, the bridge holds the messages of each
+	// thread. Give the database time first, as for the earlier spend.
+	began := time.Now()
+	if !bridge.Tickets.WaitLoaded(ctx, usageWait) && ctx.Err() == nil {
+		log.Warn("the ticket threads are not read yet; messages in threads wait until they are")
+	}
 	// Without the earlier spend, the limiter refuses each turn that has a cost
 	// limit. Give the database time first, so that a restart refuses nobody.
-	if !bridge.Costs.WaitLoaded(ctx, usageWait) && ctx.Err() == nil {
+	if !bridge.Costs.WaitLoaded(ctx, usageWait-time.Since(began)) && ctx.Err() == nil {
 		log.Warn("the earlier spend is not read yet; turns with a cost limit are refused until it is")
 	}
 	err = gateway.Run(ctx)

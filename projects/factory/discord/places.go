@@ -43,6 +43,10 @@ type Place struct {
 type Places struct {
 	// Keep reports whether to cache a server; nil keeps every server.
 	Keep func(guildID string) bool
+	// Hidden reports a channel that no list of open channels may name, such as an
+	// operator ticket thread (TicketThreads.Hides); nil hides none. Places calls it
+	// with its lock held.
+	Hidden func(Channel) bool
 
 	mu     sync.RWMutex
 	guilds map[string]*placeGuild
@@ -436,7 +440,7 @@ func (p *Places) turnScope(guildID, channelID string) (place turnplace.Place, sc
 	if place.Private {
 		scope.kind = scopePrivate
 	}
-	for _, id := range p.guilds[guildID].openChannels(guildID) {
+	for _, id := range p.openChannels(p.guilds[guildID], guildID) {
 		if id != "" && id != channelID {
 			scope.channels = append(scope.channels, id)
 		}
@@ -554,7 +558,7 @@ func (p *Places) OpenScope(guildID string) (scope RecallScope, unknown string) {
 	case pg.everyone == "":
 		return scope, unknownRoles
 	}
-	for _, id := range pg.openChannels(guildID) {
+	for _, id := range p.openChannels(pg, guildID) {
 		if id != "" {
 			scope.channels = append(scope.channels, id)
 		}
@@ -583,7 +587,7 @@ func (p *Places) OpenPostChannels(guildID string) (channels []Channel, unknown s
 		return nil, unknownRoles
 	}
 	for _, c := range pg.channels {
-		if c.ID != "" && historyChannelTypes[c.Type] && c.Type != privateThread && pg.open(guildID, c) {
+		if c.ID != "" && historyChannelTypes[c.Type] && c.Type != privateThread && !p.hidden(c) && pg.open(guildID, c) {
 			channels = append(channels, c.Channel)
 		}
 	}
@@ -635,7 +639,7 @@ func (p *Places) Snapshot() PlacesSnapshot {
 	for gid, pg := range p.guilds {
 		chans := make(map[string]string, len(pg.channels))
 		for cid, c := range pg.channels {
-			if c.Name == "" {
+			if c.Name == "" || p.hidden(c) {
 				continue
 			}
 			label := c.Name
@@ -648,19 +652,23 @@ func (p *Places) Snapshot() PlacesSnapshot {
 		}
 		names := GuildNames{Name: pg.server.Name, Channels: chans}
 		if p.live && pg.sent && pg.everyone != "" {
-			names.Open = pg.openChannels(gid)
+			names.Open = p.openChannels(pg, gid)
 		}
 		out.Guilds[gid] = names
 	}
 	return out
 }
 
+// hidden reports a channel that Hidden keeps out of the lists.
+// invariant: HOME-2862-1
+func (p *Places) hidden(c placeChannel) bool { return p.Hidden != nil && p.Hidden(c.Channel) }
+
 // openChannels lists the channels that every member can read, then the threads
-// in them, each from new to old. p.mu is held.
-func (pg *placeGuild) openChannels(guildID string) []string {
+// in them, each from new to old, without the hidden ones. p.mu is held.
+func (p *Places) openChannels(pg *placeGuild, guildID string) []string {
 	out := []string{}
 	for id, c := range pg.channels {
-		if pg.open(guildID, c) {
+		if !p.hidden(c) && pg.open(guildID, c) {
 			out = append(out, id)
 		}
 	}

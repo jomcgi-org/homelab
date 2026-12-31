@@ -263,8 +263,8 @@ func cleanText(name, raw string, limit int) (string, error) {
 // history or catch-up act on a message of Bosun that has one.
 var reservedMarkers = []string{unsafeMarker, liveMarker, ReplyBlocked, "🥊 Gloves off until ", ReplyGlovesOn}
 
-// operatorChannel reports whether a channel is one of the operator's, or a thread
-// under one. When the channel is in the operator's server and not yet cached, it
+// operatorChannel reports whether a channel is one of the operator's, a thread
+// under one or a ticket thread. When the channel is in the operator's server and not yet cached, it
 // resolves the parent through Discord REST and fails closed if lookup fails.
 // invariant: HOME-2681-2
 func (b *Bridge) operatorChannel(ctx context.Context, guildID, channelID string) bool {
@@ -275,6 +275,10 @@ func (b *Bridge) operatorChannel(ctx context.Context, guildID, channelID string)
 // checkOperatorChannel is operatorChannel with the reason why the bridge could not
 // tell. A caller must refuse the channel on an error.
 func (b *Bridge) checkOperatorChannel(ctx context.Context, guildID, channelID string) (bool, error) {
+	// invariant: HOME-2862-1
+	if b.Tickets.Has(channelID) {
+		return true, nil
+	}
 	o := b.Config.Operator
 	if !o.enabled() || guildID != o.Guild {
 		return false, nil

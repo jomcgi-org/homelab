@@ -100,7 +100,11 @@ func (b *Bridge) closeRequestRow(ctx context.Context, row archive.FeatureRequest
 	b.saveRequestState(ctx, row, "closed", "feature request close failed")
 }
 
+// addRequestTools lets a turn file and follow feature requests. While operator
+// sessions run, Joe's request_create opens a ticket thread instead
+// (ticket_threads.go).
 // invariant: HOME-2825-1
+// invariant: HOME-2862-1
 func (b *Bridge) addRequestTools(ctx context.Context, t *turnTools, turn toolTurn) {
 	f := b.FeatureRequests
 	if f == nil || turn.messageID == "" || turn.authorID == "" || turn.channelID == "" || b.operatorChannel(ctx, turn.guildID, turn.channelID) {
@@ -112,10 +116,19 @@ func (b *Bridge) addRequestTools(ctx context.Context, t *turnTools, turn toolTur
 		}
 		return f.Store.ListFeatureRequests(ctx, turn.guildID, turn.scope.allowedChannels(), 20)
 	})
-	t.add("request_create", "File a public Bosun feature request only when explicitly asked. Exclude private text, names, links to Discord and IDs.", json.RawMessage(`{"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":100},"description":{"type":"string","minLength":1,"maxLength":2000}},"required":["title","description"],"additionalProperties":false}`), func(ctx context.Context, args string) (any, error) {
+	create := "File a public Bosun feature request only when explicitly asked. Exclude private text, names, links to Discord and IDs."
+	ticket := turn.operator && b.Operator != nil
+	if ticket {
+		create = "Open a ticket thread for Joe's message, only when he explicitly asks to file a request, an issue or a ticket. " +
+			"The operator agent gets his whole message there, so call this once, also for several items. The title names the thread."
+	}
+	t.add("request_create", create, json.RawMessage(`{"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":100},"description":{"type":"string","minLength":1,"maxLength":2000}},"required":["title","description"],"additionalProperties":false}`), func(ctx context.Context, args string) (any, error) {
 		var a struct{ Title, Description string }
 		if err := decodeArgs(args, &a); err != nil {
 			return nil, err
+		}
+		if ticket { // Never an untrusted Backlog request with the model's summary.
+			return b.startTicketThread(ctx, turn, a.Title)
 		}
 		title, description, err := publicRequest(turn, a.Title, a.Description)
 		if err != nil {

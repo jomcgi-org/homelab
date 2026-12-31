@@ -58,7 +58,8 @@ type JoeReader struct {
 }
 
 // Migrate applies Schema and turns on row-level security on the table, and
-// applies FailureSchema (failures.go), UsageSchema (usage.go), ReminderSchema
+// applies FeatureRequestSchema, TicketThreadSchema (ticket_threads.go),
+// FailureSchema (failures.go), UsageSchema (usage.go), ReminderSchema
 // (reminders.go), AppSchema (apps.go) and NoteSchema (notes.go).
 // reader (a login role; empty for none) may read every row, for the fixed
 // history tools. sqlGroup (a NOLOGIN role; empty for none) is the group of
@@ -73,6 +74,9 @@ func Migrate(ctx context.Context, db *sql.DB, reader, sqlGroup string, joe JoeRe
 	}
 	if _, err := db.ExecContext(ctx, FeatureRequestSchema); err != nil {
 		return fmt.Errorf("archive feature request schema: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, TicketThreadSchema); err != nil {
+		return fmt.Errorf("archive ticket thread schema: %w", err)
 	}
 	if _, err := db.ExecContext(ctx, ProposalSchema); err != nil {
 		return fmt.Errorf("archive proposal schema: %w", err)
@@ -352,6 +356,9 @@ func (s *Store) Purge(ctx context.Context, guildID string) (int64, error) {
 		return 0, err
 	}
 	if _, err := s.DB.ExecContext(ctx, `DELETE FROM discord_feature_request WHERE guild_id=$1`, guildID); err != nil {
+		return 0, err
+	}
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM discord_ticket_thread WHERE guild_id = $1::bigint`, guildID); err != nil {
 		return 0, err
 	}
 	if _, err := s.DB.ExecContext(ctx, `DELETE FROM discord_reminder WHERE guild_id = $1::bigint`, guildID); err != nil {

@@ -210,14 +210,15 @@ func (b *Bridge) guildName(guildID string) string {
 }
 
 // peerScope is what a linked server may recall of a server: its open channels,
-// and no operator channel or thread of one. A channel that left the cache
+// and no operator channel, thread of one or ticket thread. A channel that left the cache
 // meanwhile is out too.
 // invariant: HOME-2791-2
+// invariant: HOME-2862-1
 func (b *Bridge) peerScope(guildID string) (RecallScope, string) {
 	scope, unknown := b.Places.OpenScope(guildID)
 	scope.channels = slices.DeleteFunc(scope.channels, func(id string) bool {
 		c, _, known := b.Places.channelIn(guildID, id)
-		return !known || b.Config.Operator.covers(guildID, id, c.ParentID)
+		return !known || b.Config.Operator.covers(guildID, id, c.ParentID) || b.Tickets.Hides(c)
 	})
 	return scope, unknown
 }
@@ -434,16 +435,17 @@ func compareSnowflakeDesc(a, b string) int {
 }
 
 // peerOpenChannels returns a server's open postable channels excluding operator
-// channels and their threads, ordered with top-level channels before threads,
+// channels, their threads and ticket threads, ordered with top-level channels before threads,
 // busiest (24h message count) first, then newest last_message_id, then newest ID.
 // invariant: HOME-2791-2
+// invariant: HOME-2862-1
 func (b *Bridge) peerOpenChannels(guildID string) ([]Channel, string) {
 	channels, unknown := b.Places.OpenPostChannels(guildID)
 	if unknown != "" {
 		return nil, unknown
 	}
 	channels = slices.DeleteFunc(channels, func(c Channel) bool {
-		return b.Config.Operator.covers(guildID, c.ID, c.ParentID)
+		return b.Config.Operator.covers(guildID, c.ID, c.ParentID) || b.Tickets.Hides(c)
 	})
 	now := b.now()
 	counts := make(map[string]int, len(channels))

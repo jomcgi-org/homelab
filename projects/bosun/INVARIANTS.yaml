@@ -273,7 +273,7 @@ invariants:
   test: //projects/factory/discord:discord_test
   state: live
 - id: HOME-2825-1
-  statement: Only ordinary OpenRouter turns can file requests. The bridge binds the Discord IDs and status scope to the turn. It edits or cancels only a request that this scope shows, for the member who filed it or Joe, while its top-level unassigned unarchived `bosun-fr` issue is in Backlog with no hold, security or deferred label and no triage status. An edit changes only the title and the quoted description, and a cancel only the column. Follow-ups go only to the original conversation, suppress mentions and include only the issue key, status and a marked factory-coordinator summary.
+  statement: Only ordinary OpenRouter turns can file requests. While operator sessions are on, a request of Joe files none and opens a ticket thread (HOME-2862-1). The bridge binds the Discord IDs and status scope to the turn. It edits or cancels only a request that this scope shows, for the member who filed it or Joe, while its top-level unassigned unarchived `bosun-fr` issue is in Backlog with no hold, security or deferred label and no triage status. An edit changes only the title and the quoted description, and a cancel only the column. Follow-ups go only to the original conversation, suppress mentions and include only the issue key, status and a marked factory-coordinator summary.
   mechanism:
   - projects/factory/discord/feature_requests.go
   - projects/factory/discord/feature_requests_followups.go
@@ -296,5 +296,23 @@ invariants:
   - projects/factory/discord/openrouter.go
   - projects/factory/discord/openrouter_tools.go
   - projects/factory/discord/reply_images.go
+  test: //projects/factory/discord:discord_test
+  state: live
+- id: HOME-2862-1
+  statement: While operator sessions are on, `request_create` in a turn of Joe opens at most one thread for his message and files no `bosun-fr` request. The bridge stores the thread before its first turn, and that turn gets Joe's message from the bridge, not from the model. It never takes over a thread that is there. In a ticket thread, in any allowlisted server, only Joe's own messages start a turn, on the operator runner. Another person's message that he replied to is an untrusted quote. Messages of a ticket thread reach neither Hindsight nor the message archive, live or through the history import, and the catch-up, the peer tools and the lists of open channels leave the thread out. Only the bridge's own login reads `discord_ticket_thread`. Until the bridge has read that table, it holds the messages of threads.
+  mechanism:
+  - projects/factory/discord/archive.go
+  - projects/factory/discord/archive/ticket_threads.go
+  - projects/factory/discord/catchup.go
+  - projects/factory/discord/cmd/discord-bridge/archive.go
+  - projects/factory/discord/cmd/discord-bridge/factory_tools.go
+  - projects/factory/discord/feature_requests.go
+  - projects/factory/discord/feature_requests_followups.go
+  - projects/factory/discord/history.go
+  - projects/factory/discord/operator.go
+  - projects/factory/discord/peers.go
+  - projects/factory/discord/places.go
+  - projects/factory/discord/reminders.go
+  - projects/factory/discord/ticket_threads.go
   test: //projects/factory/discord:discord_test
   state: live

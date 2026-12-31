@@ -46,6 +46,18 @@ func wireFactoryTools(ctx context.Context, log *slog.Logger, mux *http.ServeMux,
 	return nil
 }
 
+// wireTickets gives each part that keeps or lists messages the one set of ticket
+// threads (HOME-2862). It needs the archive's database, but not the request tools:
+// an earlier bridge can have opened threads.
+// invariant: HOME-2862-1
+func wireTickets(b *discord.Bridge, rest *discord.REST, archiver *discord.Archiver, store *lazyStore, backfill *discord.Backfill) {
+	tickets := discord.NewTicketThreads(store, rest)
+	b.Tickets, archiver.Tickets, b.Places.Hidden = tickets, tickets, tickets.Hides
+	if backfill != nil {
+		backfill.Importer.Tickets = tickets
+	}
+}
+
 func (l *lazyStore) CreateFeatureRequest(ctx context.Context, row archive.FeatureRequest, operator bool, create func(context.Context) (int64, string, error)) (archive.FeatureRequest, error) {
 	s, err := l.store()
 	if err != nil {
