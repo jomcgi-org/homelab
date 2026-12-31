@@ -58,7 +58,8 @@ const PAGES = [
   // The page of each dead link, at its own address. At another one the browser
   // logs the answer 404, which the check counts as a fault.
   { path: "/404", now: NOW },
-  // Two posts by name, so a new post does not change what this measures.
+  // Three posts by name, so a new post does not change what this measures.
+  { path: "/blog/perf-loop", now: NOW },
   { path: "/blog/homelab-walkthrough", now: NOW },
   chapter("service-map"),
   chapter("sandbox-boundaries"),

@@ -164,7 +164,7 @@ test("the summary of a post stands under its title on a wide page", async (t) =>
   assert.deepEqual(errors, []);
 });
 
-/** Posts that render their Markdown in one block. */
+/** The walkthrough has its own checks for wide figures and prose. */
 const INFERENCE = "/blog/125b-on-a-4090";
 const POSTS = posts
   .filter(({ slug }) => slug !== "homelab-walkthrough")
@@ -214,7 +214,7 @@ test("a line of text is short, and a figure is wider", async (t) => {
           (element) => element.getBoundingClientRect().width,
         );
       return {
-        text: Math.max(...width("#post-body > p")),
+        text: Math.max(...width("#post-body > p, .blog-passage > p")),
         wide: width("#post-body > figure, .blog-embed"),
       };
     });
@@ -380,6 +380,60 @@ test("the walkthrough scrolls as one post and Back returns to the section list",
     }
     await page.goForward();
     assert.equal(page.url(), origin + WALKTHROUGH + "#designed-solutions");
+    assert.deepEqual(errors, []);
+  }
+});
+
+test("the Envoy replay and evaluator work with keys and touch", async (t) => {
+  for (const size of [PHONE, WIDE]) {
+    const { page, errors } = await open(t, "/blog/perf-loop", size);
+    const step = page.getByRole("button", { name: "Next", exact: true });
+    await step.focus();
+    await page.keyboard.press("ArrowRight");
+    assert.match(
+      await page.locator(".perf-copy").first().innerText(),
+      /Gate 1/,
+    );
+    await page.keyboard.press("ArrowLeft");
+    assert.equal(await page.getByText("Step 1 of 5").count(), 1);
+    const select = async (name) => {
+      const control = page.getByRole("radio", { name });
+      if (size === PHONE) await control.tap();
+      else {
+        await control
+          .locator("..")
+          .getByRole("radio", { checked: true })
+          .press("ArrowRight");
+      }
+      assert.equal(await control.getAttribute("aria-checked"), "true");
+    };
+    await select("Cachegrind cycles");
+    const batch = page.getByRole("button", { name: /Batched getrandom/ });
+    if (size === PHONE) await batch.tap();
+    else await batch.press("Enter");
+    assert.equal(await batch.getAttribute("aria-pressed"), "true");
+    assert.ok(await page.getByText(/9252 ns/).isVisible());
+    await select("Live model replay");
+    assert.ok(await page.getByText(/0 added false blocks/).isVisible());
+    const faults = await page
+      .locator(".perf-figure button")
+      .evaluateAll((buttons) =>
+        buttons
+          .filter((button) => {
+            const { width, height } = button.getBoundingClientRect();
+            return (
+              Math.min(width, height) < 44 ||
+              button.scrollWidth > button.clientWidth
+            );
+          })
+          .map((button) => button.textContent),
+      );
+    assert.deepEqual(faults, []);
+    assert.ok(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
     assert.deepEqual(errors, []);
   }
 });

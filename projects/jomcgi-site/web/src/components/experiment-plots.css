@@ -1,0 +1,67 @@
+.experiment-drawing {
+  display: block;
+  fill: var(--color-text-primary);
+  font: 0.875rem var(--font-family-body);
+  font-variant-numeric: tabular-nums;
+}
+.experiment-drawing text {
+  paint-order: stroke;
+  stroke: var(--color-background-body);
+  stroke-width: 3;
+}
+.experiment-key {
+  font-weight: 600;
+}
+.experiment-tick {
+  fill: var(--color-text-secondary);
+}
+.experiment-grid {
+  stroke: var(--color-border);
+}
+.experiment-guide,
+.experiment-wall,
+.experiment-base {
+  stroke: var(--color-context);
+  stroke-width: 1.5;
+  fill: none;
+}
+.experiment-base {
+  fill: var(--color-background-body);
+}
+.experiment-wall[data-active="true"],
+.experiment-path {
+  stroke: var(--data-focal);
+  stroke-width: 2.5;
+  fill: none;
+}
+.experiment-dot {
+  fill: var(--data-focal);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .experiment-reveal {
+    transition: opacity var(--site-motion-base) var(--site-ease-out);
+  }
+  .experiment-wall {
+    transition:
+      stroke var(--site-motion-base) var(--site-ease-out),
+      stroke-width var(--site-motion-base) var(--site-ease-out);
+  }
+  .experiment-drawing circle {
+    transition: cx var(--site-motion-base) var(--site-ease-out);
+  }
+  .experiment-drawing path:not(.experiment-trace) {
+    transition: d var(--site-motion-base) var(--site-ease-out);
+  }
+  .experiment-trace {
+    stroke-dasharray: 1;
+    transition: stroke-dashoffset var(--site-motion-base) var(--site-ease-out);
+  }
+  .experiment-reveal[opacity="0"] .experiment-trace {
+    stroke-dashoffset: 1;
+  }
+  @starting-style {
+    .experiment-trace {
+      stroke-dashoffset: 1;
+    }
+  }
+}
