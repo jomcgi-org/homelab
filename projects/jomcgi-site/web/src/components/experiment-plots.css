@@ -37,6 +37,10 @@
 .experiment-dot {
   fill: var(--data-focal);
 }
+.experiment-cross {
+  stroke: var(--color-text-primary);
+  stroke-width: 2;
+}
 @media (prefers-reduced-motion: no-preference) {
   .experiment-reveal {
     transition: opacity var(--site-motion-base) var(--site-ease-out);
@@ -46,8 +50,10 @@
       stroke var(--site-motion-base) var(--site-ease-out),
       stroke-width var(--site-motion-base) var(--site-ease-out);
   }
-  .experiment-drawing circle {
-    transition: cx var(--site-motion-base) var(--site-ease-out);
+  .experiment-cursor {
+    transition:
+      cx var(--site-motion-base) var(--site-ease-out),
+      cy var(--site-motion-base) var(--site-ease-out);
   }
   .experiment-drawing path:not(.experiment-trace) {
     transition: d var(--site-motion-base) var(--site-ease-out);
