@@ -15,12 +15,15 @@ chmod -R u+w "$work/tree"
 cd "$work/tree"
 gate=$work/opt/factory-eval/gate
 
-for name in unit replay bench; do
-	echo "== $name"
-	"$gate" "$name" >"$work/$name.log" 2>&1 || {
-		tail -n 200 "$work/$name.log"
+passes() {
+	echo "== $1"
+	"$gate" "$1" >"$work/$1.log" 2>&1 || {
+		tail -n 200 "$work/$1.log"
 		exit 1
 	}
+}
+for name in unit replay bench; do
+	passes "$name"
 done
 for metric in review_prompt_tokens_per_pr review_prompt_bytes_per_pr review_stage_allocs; do
 	[[ $(grep -c "METRIC $metric=[0-9][0-9.]*\$" "$work/bench.log") == 1 ]]
@@ -31,7 +34,7 @@ diff "$work/bench.log" "$work/again.log"
 
 # stage-live writes one prompt for each pull request of the live replay. The runner
 # reads this file, and nothing of the image that the candidate sees has an answer.
-"$gate" stage-live >"$work/stage-live.log"
+passes stage-live
 grep -qx "stage-live: 14 prompts" "$work/stage-live.log"
 staged=.replay-stage/prompts.json
 mv "$staged" "$work/prompts.json"
@@ -63,6 +66,64 @@ patch() {
 	fi
 }
 restore() { cp "$work/saved" "$area/$1"; }
+
+# The holdout comes from the checkout. Only its changed path selects this skill.
+mkdir .replay-holdout
+cat >.replay-holdout/one.json <<'EOF'
+{"pr":1,"base":"base","head":"head","base_ref":"main","title":"Synthetic change","files":[{"path":"src/holdout.go","status":"added","patch":"+package sample"}]}
+EOF
+sum=$(sha256sum .replay-holdout/one.json)
+cat >.replay-holdout/manifest.json <<EOF
+{"schema":"reviewer_replay_fixture_v1","repository":"test/repo","cases":[{"file":"one.json","sha256":"${sum%% *}","pr":1,"base":"base","head":"head"}]}
+EOF
+cat >"$area/skills/gate.md" <<'EOF'
+---
+name: Gate sample
+description: Only for the synthetic file.
+paths: ["src/holdout.go"]
+---
+Synthetic skill body.
+EOF
+cat >"$area/precheck_gate.go" <<'EOF'
+package review
+
+func gateNote(files []PullRequestFile) []string {
+	return []string{"Synthetic note for " + files[0].Path}
+}
+EOF
+patch precheck_list.go '/^var prechecks = \[\]precheck{/a\	gateNote,'
+gates=(unit replay bench stage-live stage-holdout)
+echo "With new modules"
+for name in "${gates[@]}"; do
+	passes "$name"
+	if [[ $name == stage-live ]]; then
+		grep -q 'Synthetic note for' "$staged"
+		if grep -q 'Synthetic skill body' "$staged"; then
+			echo "an unrelated change selected the skill"
+			exit 1
+		fi
+	fi
+done
+grep -qx "stage-holdout: 1 prompts" "$work/stage-holdout.log"
+python3 - "$staged" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    case, = json.load(f)["cases"]
+assert case["pr"] == 1
+prompt = case["prompt"]
+assert "\n## Gate sample\n\nSynthetic skill body.\n" in prompt
+assert "\nBEGIN UNTRUSTED PR PRE-CHECKS\n> Synthetic note for src/holdout.go\n" in prompt
+PY
+restore precheck_list.go
+for pkg in os embed; do
+	printf 'package review\nimport _ "%s"\n' "$pkg" >"$area/precheck_gate.go"
+	fails stage-holdout "precheck_gate.go reaches outside of the review: import '$pkg'"
+done
+printf 'package review\nfunc init() {}\n' >"$area/precheck_gate.go"
+fails unit "precheck_gate.go reaches outside of the review: func init()"
+printf 'package review\n//go:linkname helper other.helper\n' >"$area/precheck_gate.go"
+fails replay "precheck_gate.go reaches outside of the review: //go:linkname"
+rm "$area/precheck_gate.go" "$area/skills/gate.md"
 
 # A patch that breaks the package, drops content or lets the change speak outside
 # of a quoted block does not pass.
@@ -103,7 +164,7 @@ restore prompt.go
 "$gate" replay >/dev/null
 
 refuses() { # each gate refuses a tree or an image with another judge
-	for name in unit replay bench stage-live; do
+	for name in "${gates[@]}"; do
 		status=0
 		"$gate" "$name" >"$work/fail.log" 2>&1 || status=$?
 		[[ $status == 70 ]] || {
@@ -112,6 +173,15 @@ refuses() { # each gate refuses a tree or an image with another judge
 		}
 	done
 }
+for file in skill.go precheck.go precheck_notes_test.go; do
+	echo >>"$area/$file"
+	refuses "another $file"
+	sed -i '$ d' "$area/$file"
+done
+if grep -E '/(skills/.*\.md|precheck_.*\.go)$' "$work/opt/factory-eval/oracle.sha256" | grep -v '_test\.go$'; then
+	echo "the oracle pins a module"
+	exit 1
+fi
 echo >>$area/policy.go
 refuses "another policy.go"
 sed -i '$ d' $area/policy.go
