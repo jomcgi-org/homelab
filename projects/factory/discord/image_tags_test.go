@@ -217,14 +217,47 @@ func TestImageTagFailuresDoNotLogContentOrLoseCharges(t *testing.T) {
 	}
 }
 
+func TestImageTagRejectionsUseTheLastTryWithoutBackoff(t *testing.T) {
+	const sensitive = "Secret caption Pier 9"
+	const moderated = `{"error":{"code":403,"metadata":{"reasons":["blocked"],"flagged_input":"` + sensitive + `"}}}`
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"bad image", 400, `{"error":{"code":400,"message":"` + sensitive + `"}}`},
+		{"moderation", 403, moderated},
+		{"too large", 413, sensitive},
+		{"unprocessable", 422, ""},
+		{"bad image in 200", 200, `{"error":{"code":"400"}}`},
+		{"moderation in 200", 200, moderated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _, store, logs := tagFixture(t)
+			store.claim.Attempt = 3
+			agent := openRouterFixture(t, deployedModel, answers(tc.status, tc.body))
+			if a.tagNextImage(t.Context(), store, agent) {
+				t.Error("a rejected image delayed unrelated claims")
+			}
+			if store.finishes != 1 || store.releases != 0 || store.result != nil || store.cost != 0 {
+				t.Errorf("expected one failed attempt with no charge: %+v", store)
+			}
+			if !strings.Contains(logs.String(), "stage=classify") || strings.Contains(logs.String(), sensitive) {
+				t.Error("unsafe or missing failure log")
+			}
+		})
+	}
+}
+
 func TestImageTagServiceFailuresReleaseTheClaimAndBackOff(t *testing.T) {
 	const sensitive = "Secret caption Pier 9"
 	for _, tc := range []struct {
 		name   string
 		status int
 	}{
-		{"garage", 0}, {"unsent", 0}, {"credits", 402}, {"limited", 429},
-		{"provider", 503}, {"error in 200", 200},
+		{"garage", 0}, {"unsent", 0}, {"key", 401}, {"credits", 402},
+		{"permission", 403}, {"timeout", 408}, {"limited", 429},
+		{"provider", 503}, {"gateway timeout", 504}, {"error in 200", 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, bucket, store, logs := tagFixture(t)

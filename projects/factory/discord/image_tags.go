@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"image/jpeg"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -87,26 +88,42 @@ func imageTagRequest(data []byte) openRouterRequest {
 	return r
 }
 
-// complete records zero only for a refused or unsent request. A sent
-// request with no answer or a missing bill keeps the full hold.
-func (a *OpenRouterAgent) classifyImage(ctx context.Context, key string, data []byte) (*archive.ImageTags, int64) {
+// A rejection can be specific to one image even when it costs nothing.
+// A plain 403 can mean the bridge lost access to the provider.
+func (r openRouterResponse) rejectedImage() bool {
+	status := r.httpStatus
+	if status == http.StatusOK && r.Error != nil {
+		status = r.Error.status(status)
+	}
+	switch status {
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+		return true
+	case http.StatusForbidden:
+		return r.Error != nil && len(r.Error.Metadata.Reasons) > 0
+	}
+	return false
+}
+
+// A potentially billable call always counts as an attempt. Keep the full
+// hold when the provider received the image but the bill is missing.
+func (a *OpenRouterAgent) classifyImage(ctx context.Context, key string, data []byte) (result *archive.ImageTags, cost int64, countAttempt bool) {
 	var record turnRecord
 	out, err := a.complete(ctx, key, imageTagRequest(data), &record)
 	if record.costMicros == 0 {
-		return nil, 0
+		return nil, 0, out.rejectedImage()
 	}
-	cost := imageTagHold()
+	cost = imageTagHold()
 	if err != nil {
-		return nil, cost
+		return nil, cost, true
 	}
 	if out.Usage != nil && out.Usage.Cost > 0 {
 		cost = record.costMicros
 	}
 	choice, err := out.choice()
 	if err != nil || choice.FinishReason != "stop" || len(choice.Message.ToolCalls) != 0 {
-		return nil, cost
+		return nil, cost, true
 	}
-	return parseImageTags(chatText(choice.Message.Content)), cost
+	return parseImageTags(chatText(choice.Message.Content)), cost, true
 }
 
 // ImageTagStore leases images and accounts for calls outside the chat quota.
@@ -238,8 +255,7 @@ func (a *Archiver) tagNextImage(ctx context.Context, store ImageTagStore, agent 
 	if !current || !open() {
 		return false
 	}
-	result, cost = agent.classifyImage(work, key, data)
-	countAttempt = cost > 0
+	result, cost, countAttempt = agent.classifyImage(work, key, data)
 	if result == nil {
 		fail("classify")
 	} else if !open() {

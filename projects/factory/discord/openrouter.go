@@ -287,6 +287,8 @@ type openRouterResponse struct {
 	Choices []openRouterChoice `json:"choices"`
 	Usage   *openRouterUsage   `json:"usage"`
 	Error   *openRouterError   `json:"error"`
+	// Keep the transport status separate from error codes in the body.
+	httpStatus int
 }
 
 type openRouterChoice struct {
@@ -533,13 +535,15 @@ func (a *OpenRouterAgent) complete(ctx context.Context, key string, r openRouter
 		return out, err
 	}
 	defer resp.Body.Close()
+	out.httpStatus = resp.StatusCode
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxOpenRouterBody+1))
 	if resp.StatusCode != http.StatusOK {
 		var refused openRouterResponse
 		if err == nil {
 			_ = json.Unmarshal(data, &refused) // The status is enough without it.
 		}
-		return out, refused.Error.failure(resp.StatusCode)
+		out.Error = refused.Error
+		return out, out.Error.failure(resp.StatusCode)
 	}
 	switch {
 	case err != nil:
@@ -668,6 +672,14 @@ func chatText(content json.RawMessage) string {
 	return strings.TrimSpace(b.String())
 }
 
+// status reads the numeric or quoted status of an OpenRouter error.
+func (e *openRouterError) status(fallback int) int {
+	if n, err := strconv.Atoi(strings.Trim(string(e.Code), `"`)); err == nil && n >= 400 && n < 600 {
+		return n
+	}
+	return fallback
+}
+
 // failure is a refused call as a reason code or an HTTP status, which
 // ClassifyFailure maps to a reply. An error inside a response with status 200
 // has its own code; status is for one without a code.
@@ -676,9 +688,7 @@ func (e *openRouterError) failure(status int) error {
 		if len(e.Metadata.Reasons) > 0 {
 			return &TurnFailure{State: kagent.StateFailed, Message: ReasonContentPolicy}
 		}
-		if n, err := strconv.Atoi(strings.Trim(string(e.Code), `"`)); err == nil && n >= 400 && n < 600 {
-			status = n
-		}
+		status = e.status(status)
 	}
 	switch status {
 	case http.StatusPaymentRequired:
