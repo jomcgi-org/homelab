@@ -4,24 +4,23 @@ _Prepared on 2026-12-31 for `HOME-2864` (unblocking `HOME-2865`, `HOME-2866`, `H
 
 ## Executive recommendation
 
-1. **Stop on live in-game advice.** Riot Games' Teamfight Tactics Developer Policy ([developer.riotgames.com/docs/tft](https://developer.riotgames.com/docs/tft)) explicitly prohibits real-time dynamic recommendations, live opponent-board scouting trackers, and tools that bypass player tracking skill tests during a match. This policy applies to gameplay integrity regardless of whether the tool reads game memory or only captures video ([support-leagueoflegends.riotgames.com](https://support-leagueoflegends.riotgames.com/hc/en-us/articles/225266848-Third-Party-Applications)).
-2. **Proceed with a Post-Game and VOD-Review Advisor PoC.** Riot's policy explicitly encourages pre-game best practices and post-game reflection tools ([developer.riotgames.com/docs/tft](https://developer.riotgames.com/docs/tft)). The same deterministic extraction, scouting timeline, opponent-weighted scoring, and local System 1 decision stack runs on recorded games and stream VODs without policy conflict.
-3. **Recommended local stack on `storage-1` (AMD Radeon RX 5700 XT 8 GB VRAM, Linux, ~3.9 GB free pod RAM):**
+1. **Proceed with a Live-Game Advisor PoC under Joe's game theory pilot authorization.** Riot Games' public Teamfight Tactics Developer Policy ([developer.riotgames.com/docs/tft](https://developer.riotgames.com/docs/tft)) prohibits real-time dynamic recommendations and live opponent-board scouting trackers for general third-party apps ([support-leagueoflegends.riotgames.com](https://support-leagueoflegends.riotgames.com/hc/en-us/articles/225266848-Third-Party-Applications)). Joe confirmed on 2026-12-31 ([HOME-2864#comment-42544](https://factory-plan.jomcgi.dev/factory/issue/HOME-2864#comment-42544)) that this work is a game theory pilot with permission to bypass that TFT policy restriction, while keeping video-only capture that never touches the game client.
+2. **Recommended local stack on `storage-1` (AMD Radeon RX 5700 XT 8 GB VRAM, Linux, ~3.9 GB free pod RAM):**
    - **Extraction (CPU):** Fixed 16:9 ROI crops with `RapidOCR` (ONNX Runtime CPU) for text and numbers, OpenCV `matchTemplate` against CommunityDragon icons for items and traits, and a small `YOLOv8n` or `YOLOv11n` ONNX detector on CPU for 3D board units and star levels. Total GPU VRAM: `0 GB` `(estimate)`; pod RAM: `0.5 to 0.8 GB` `(estimate)`.
    - **Decision model (RX 5700 XT via Vulkan RADV):** `perplexity-ai/pplx-decider-flash-v1.3` (`Qwen/Qwen3.5-4B`, Apache 2.0) served text-only (no vision projector) via the `vblanco20-1/llama.cpp` `pplx-decider-v4-macaq` branch compiled with `-DGGML_VULKAN=ON` ([vblanco/pplx-decider-flash-v1.3-GGUF](https://huggingface.co/vblanco/pplx-decider-flash-v1.3-GGUF)). Use `MACaQ-IQ4_XS` (`2.79 GB` weights `(published)`) to stay inside the `3.9 GB` pod RAM budget on `storage-1`, or raise pod RAM headroom to `6 GB` to run `Q6_K` (`3.99 GB` `(published)`) or `Q8_0` (`5.16 GB` `(published)`). **CPU fallback:** the same `llama-server` GGUF binary with `-ngl 0` on `storage-1`'s 12 CPU threads (`1.5 to 4.0 s` per decision `(estimate)`).
    - **Post-training fallback (`HOME-2870`):** `StrandsAgents/strands-decider-2B-qwen3.5-v1-2610` (`Qwen/Qwen3.5-2B-Base`, Apache 2.0, `~4.5 GB` BF16 `(published)`) using the official `strands-decider` `init_from` LoRA recipe on a single 24 GB spot GPU (`$0.34 to $0.89/hr` `(published)`), exported to quantized GGUF or ONNX for `storage-1` ([strands-labs/strands-decider](https://github.com/strands-labs/strands-decider)).
    - **Data sources (`HOME-2865`, `HOME-2872`):** **CommunityDragon** (`https://raw.communitydragon.org/latest/tft/`) for set mechanics and icons, paired with **Riot `tft-match-v1`** (board-strength value and combat surrogate data), **recorded VOD trajectories** (evaluation and action-choice labels), and **offline simulator rollouts** (`TFT_GOAT` / `tftsimulator`).
-   - **Input path (`HOME-2869`):** Local OBS recordings and Twitch VODs for the PoC; direct **OBS WHIP** push to self-hosted **MediaMTX** over a private tunnel if low-latency capture is needed for personal non-ranked testing (`0.5 to 1.0 s` transport delay `(published)`).
+   - **Input path (`HOME-2869`):** Direct **OBS WHIP** push to self-hosted **MediaMTX** over a private tunnel for live play (`0.5 to 1.0 s` transport delay `(published)`, `1.1 to 2.8 s` glass-to-advice `(estimate)`); local OBS recordings and Twitch VODs for offline PoC evaluation.
 
 ```mermaid
 flowchart LR
-  SRC["VOD / OBS WHIP stream"] -->|1 fps or change-gated frames| DEC["FFmpeg CPU decode"]
+  SRC["Live OBS WHIP / VOD stream"] -->|1 fps or change-gated frames| DEC["FFmpeg CPU decode"]
   DEC -->|1080p ROI crops| EXT["CPU extraction: RapidOCR + OpenCV + YOLOv8n ONNX"]
   EXT -->|structured state| TRK["Scouting state tracker + matchmaking P(opponent)"]
   DATA["CommunityDragon set JSON"] --> TRK
   TRK -->|state + candidate actions| DM["llama-server Vulkan (RX 5700 XT)<br/>pplx-decider-flash-v1.3 GGUF"]
   DM -->|calibrated action probabilities| EV["Expected-value combiner across opponents"]
-  EV -->|ranked post-game advice| OUT["Report / Discord review"]
+  EV -->|ranked live advice| OUT["Discord / UI output"]
 ```
 
 ---
@@ -89,7 +88,7 @@ System 1 decision models expose raw per-option probabilities and uncalibrated lo
 | --- | --- | --- | --- | --- | --- | --- |
 | **CommunityDragon (CDragon)** | Mechanics: champions, traits, items, augments, star scaling, raw ability values, standalone icons (`image.group`/`image.full`) | Unauthenticated HTTPS mirror (`raw.communitydragon.org/latest/tft/` and `/pbe/tft/`) | Same-day on live patches; daily or faster on PBE `(published)` | JSON + PNG/WebP assets (PBE strings can hold unresolved `@Variable@` templates) | Community mirror of unpacked client assets; subject to Riot Legal Jibber Jabber (no commercial IP misuse) | [explore.communitydragon.org/tft](https://explore.communitydragon.org/tft/) |
 | **Riot Data Dragon (DDragon)** | Mechanics: official champions, items, traits, queues, icons | Unauthenticated HTTPS via Riot CDN | Bi-weekly live patches; often lags patch drop by hours to days `(published)` | Versioned JSON + PNG | Official Riot developer asset source; requires legal boilerplate disclaimer | [developer.riotgames.com/policies/general](https://developer.riotgames.com/policies/general) |
-| **Riot TFT API (`tft-match-v1`, `tft-league-v1`)** | Statistics (self-computed): final boards, traits, items, placements by rank bracket | Registered key via Riot Developer Portal (`X-Riot-Token`) | Real-time after match completion | REST JSON | Personal key: `20 req/s`, `100 req/2 min`, 24h expiry; Production key: RSO/approval required, higher limits `(published)`. Aggregate stats allowed; live scouting prohibited | [developer.riotgames.com/docs/tft](https://developer.riotgames.com/docs/tft), [hextechdocs.dev/rate-limiting](https://hextechdocs.dev/rate-limiting/) |
+| **Riot TFT API (`tft-match-v1`, `tft-league-v1`)** | Statistics (self-computed): final boards, traits, items, placements by rank bracket | Registered key via Riot Developer Portal (`X-Riot-Token`) | Real-time after match completion | REST JSON | Development key: `20 req/s`, `100 req/2 min`, 24h expiry; registered Personal key: same rate limits without daily expiry; Production key: RSO/approval required, higher limits `(published)`. Aggregate stats allowed | [developer.riotgames.com/docs/tft](https://developer.riotgames.com/docs/tft), [hextechdocs.dev/rate-limiting](https://hextechdocs.dev/rate-limiting/) |
 | **MetaTFT / Tactics.tools** | Pre-aggregated comp/item/unit placement and pick rates | Web UI only (no public bulk export API documented) | Continuous / per-patch | HTML / private XHR | **Scraping prohibited** by site Terms of Service; Riot also bans displaying Legend/Augment win rates in live overlays | [developer.riotgames.com/docs/tft](https://developer.riotgames.com/docs/tft) |
 
 **Recommended set-data pipeline (`HOME-2865`):** Pull versioned mechanics and standalone icons from **CommunityDragon** (`latest/tft/`), fall back to **Data Dragon** if CDragon schema breaks, and compute aggregate comp/item placement priors directly from our own **Riot `tft-match-v1`** ingest rather than scraping MetaTFT or Tactics.tools.
@@ -131,7 +130,17 @@ One screenshot shows only the active viewport (either the player's board or one 
 - In an 8-player lobby, TFT's pool prevents facing any opponent fought in the **last 4 PvP combats** (leaving 3 eligible next opponents out of 7) ([teamfighttactics.leagueoflegends.com](https://teamfighttactics.leagueoflegends.com/en-us/news/game-updates/teamfight-tactics-patch-18-1/)).
 - With an **odd number of surviving players** (7, 5, or 3), one pairing uses a **ghost army** (a copy of a living player's board); fighting a ghost counts as a combat in the rotation.
 - **Elimination resets:** When a player is eliminated, matchmaking recency constraints reset partially or fully so remaining pools stay feasible.
-- **Estimator:** Track each player's combat history from combat-start frames (and sword indicators on the lobby HUD when visible). Let $E$ be the set of eligible opponents not faced in the last $\min(4, N_{\text{alive}} - 2)$ combats (resetting $E$ to all $N_{\text{alive}} - 1$ opponents on an elimination round). Assign uniform prior $P(o) = 1/|E|$ across $o \in E$ (typically `1/3` in an 8-player lobby, `1/2` in late stages), plus an explicit ghost-copy weight when $N_{\text{alive}}$ is odd.
+- **Estimator:** Track each player's combat history from combat-start frames (and sword indicators on the lobby HUD when visible). Exclude the last `k` PvP opponents using the table below (resetting `E` to all `N_alive - 1` living opponents on an elimination round), keeping at least two candidates while three or more players remain:
+
+| `N_alive` | Excluded recent combats `k` | Eligible candidates `\|E\|` | Uniform prior `P(o)` | Notes |
+| --- | --- | --- | --- | --- |
+| `8` | `4` `(published)` | `3` | `1/3` | Standard 8-player pool |
+| `7` | `3` `(estimate)` | `3` | `1/3` | Odd lobby: includes ghost-army slot |
+| `6` | `2` `(estimate)` | `3` | `1/3` | Keeps 3-way uncertainty |
+| `5` | `2` `(estimate)` | `2` | `1/2` | Odd lobby: includes ghost-army slot |
+| `4` | `1` `(estimate)` | `2` | `1/2` | Avoids fighting the immediate prior opponent |
+| `3` | `1` `(estimate)` | `2` (1 living + 1 ghost) | `1/2` | One living player excluded unless reset; ghost fills second slot |
+| `2` | `0` | `1` | `1.0` | Final 1v1 matchup |
 
 ---
 
@@ -176,7 +185,7 @@ Primary sources: [Riot TFT Developer Policy](https://developer.riotgames.com/doc
   - Riot also forbids displaying win rates for Legends or Legend-based Augments on any website, application, or overlay ([developer.riotgames.com/docs/tft](https://developer.riotgames.com/docs/tft)).
 - **Post-game / VOD analysis (EXPLICITLY ALLOWED):**
   - Riot's TFT policy states: *"Products that help players improve their skills over time are encouraged. Pre-game best practices or post-game analysis are great spaces for this."*
-  - Static pre-game reference sheets and post-match VOD coaching (reviewing past decisions, missed pivots, and opponent positioning after the game ends) fit squarely inside Riot's approved use cases.
+- **Pilot scope override (`HOME-2864#comment-42544`):** Joe confirmed on 2026-12-31 that this project is an authorized game theory pilot with permission to bypass the TFT live-advice restriction above. Downstream PoC work (`HOME-2866`, `HOME-2869`) therefore targets live-game advice over video-only capture without touching the game client.
 
 ---
 
@@ -193,8 +202,8 @@ Primary sources: [Riot TFT Developer Policy](https://developer.riotgames.com/doc
 | **Posted screenshots in Discord (`projects/factory/discord/images.go`)** | Downscaled to `1568 px` longest side by media proxy (existing Bosun code) | Manual (`5 to 15 s` user action `(estimate)`) | Recompressed PNG/WebP (`3.75 MB` max) | None (paste into Discord) | Yes (manual screenshot) | **Hurts OCR of small text** (HP, item icons) unless Bosun downloads the original unscaled `cdn.discordapp.com` attachment URL instead of the `1568 px` proxy resize. Allowed by Discord ToS. | `projects/factory/discord/images.go` (main branch) |
 
 **Recommended input paths:**
-- **For the PoC (post-game / evaluation):** Local OBS recordings and archived Twitch VODs (plus original unscaled PNG screenshots for single-frame tests).
-- **For low-latency personal streaming (if ever used on non-ranked/local review):** **Direct push via OBS WHIP to self-hosted MediaMTX** (optionally relaying RTMP onward to Twitch so OBS encodes once). Use Discord strictly for delivering the post-game/review text output, never for video ingest.
+- **For live play (authorized game theory pilot):** **Direct push via OBS WHIP to self-hosted MediaMTX** (`0.5 to 1.0 s` transport delay, optionally relaying RTMP onward to Twitch so OBS encodes once). Use Discord strictly for delivering advice output, never for video ingest.
+- **For the PoC and offline evaluation:** Local OBS recordings and archived Twitch VODs (plus original unscaled PNG screenshots for single-frame tests).
 
 ### 6.2 Latency budget vs. TFT planning phase
 
@@ -207,7 +216,7 @@ A standard TFT mid/late-game planning phase lasts **`30 to 45 seconds`** (Stage 
 | 3. CPU extraction (`RapidOCR` + template + `YOLOv8n`) | `0.15 to 0.40 s` `(estimate)` | `0.15 to 0.40 s` `(estimate)` | Parallelized across ROI crops |
 | 4. Decision inference (`pplx-decider-flash-v1.3` Vulkan, 3 opponents) | `0.15 to 0.60 s` `(estimate)` | `0.15 to 0.60 s` `(estimate)` | `3` forward passes on RX 5700 XT |
 | 5. Post advice (Discord / UI) | `0.2 to 0.5 s` `(estimate)` | `0.2 to 0.5 s` `(estimate)` | Webhook / bot REST POST |
-| **Total glass-to-advice latency** | **`1.1 to 2.8 s`** `(estimate)` | **`3.6 to 7.8 s`** `(estimate)` | Fits inside a `30 s` round (`<10%` with WHIP), though live use remains blocked by Riot policy |
+| **Total glass-to-advice latency** | **`1.1 to 2.8 s`** `(estimate)` | **`3.6 to 7.8 s`** `(estimate)` | Fits inside a `30 s` round (`<10%` of the planning window with WHIP) |
 
 ### 6.3 Multi-stream capacity on `storage-1`
 
@@ -228,7 +237,7 @@ Primary confirmation on Riot `tft-match-v1`: `ParticipantDto` stores **final-mat
 
 | Source | Exact fields | Detail level | Sets / patches | Volume & rank bracket | Access, keys & rate limits | Cost | Allowed use (eval / train / redistribute) | Source URL |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Riot `tft-match-v1` API** | `metadata` (`match_id`, `participants`), `info` (`game_version`, `tft_set_number`, `queue_id`), `ParticipantDto` (`placement`, `level`, `last_round`, `gold_left`, final `traits`, final `units` + `itemNames` + `tier`) | **Final result only** (no shops, rolls, hexes, or per-round states) | Current live set & recent patches | Millions of matches across all ranks (filter via `tft-league-v1` Challenger/GM/Master) | Personal key: `20 req/s`, `100 req/2 min` (24h expiry); Production key: ~`500 req/10 s` (requires approval) `(published)` | `$0` | Eval & internal board-strength modeling allowed under Developer Policy; **no live-advantage tooling**; respect player privacy/RSO rules on redistribution | [developer.riotgames.com/docs/tft](https://developer.riotgames.com/docs/tft), [hextechdocs.dev/rate-limiting](https://hextechdocs.dev/rate-limiting/) |
+| **Riot `tft-match-v1` API** | `metadata` (`match_id`, `participants`), `info` (`game_version`, `tft_set_number`, `queue_id`), `ParticipantDto` (`placement`, `level`, `last_round`, `gold_left`, final `traits`, final `units` + `itemNames` + `tier`) | **Final result only** (no shops, rolls, hexes, or per-round states) | Current live set & recent patches | Millions of matches across all ranks (filter via `tft-league-v1` Challenger/GM/Master) | Development key: `20 req/s`, `100 req/2 min` (24h expiry); registered Personal key: same limits without daily expiry; Production key: ~`500 req/10 s` (requires approval) `(published)` | `$0` | Eval & internal board-strength modeling allowed under Developer Policy; respect player privacy/RSO rules on redistribution | [developer.riotgames.com/docs/tft](https://developer.riotgames.com/docs/tft), [hextechdocs.dev/rate-limiting](https://hextechdocs.dev/rate-limiting/) |
 | **Published datasets (Kaggle / Hugging Face / GitHub)** | Parsed `tft-match-v1` JSON/Parquet/CSV (`placement`, `traits`, `units`, `items`, `level`) | **Final result only** | Mostly older sets (Set 3 to Set 12+ depending on upload) | `10k to 500k+` matches per dataset, often Diamond+ / Challenger `(published)` | Public download (Kaggle / HF CLI) | `$0` | Check per-dataset licence (often CC0/MIT on Kaggle/HF); good for schema prototyping, **stale for current-set meta** | [kaggle.com/datasets/jpamcb/teamfight-tactics-stats](https://www.kaggle.com/datasets/jpamcb/teamfight-tactics-stats), [huggingface.co/collections/Mr-Bridge/lol-and-tft-ranked-data](https://huggingface.co/collections/Mr-Bridge/lol-and-tft-ranked-data) |
 | **Community stats sites (MetaTFT, Tactics.tools)** | Aggregated comp win/top-4 rates, item deltas, augment stats | Aggregate summaries only | Current patch | High-elo & all-rank aggregates | No public bulk API documented | N/A | **Not usable for automated ingest**: site ToS prohibits scraping; Riot also restricts augment/legend win-rate display | [developer.riotgames.com/docs/tft](https://developer.riotgames.com/docs/tft) |
 | **Recorded games (Twitch VODs / YouTube / personal OBS)** | Extracted round-by-round board, bench, shop, gold, items, augments, scouted opponents, and player actions | **Round-by-round state + human player decisions** | Current set and patch | `50 to 500+` high-elo matches feasible to extract (`~1,500 to 15,000` planning rounds `(estimate)`) | Local OBS recordings (own games) or VOD archive download (`yt-dlp`) | `$0` (compute + storage) | Own recordings: full eval & training rights. Third-party VODs: personal research/eval only; **do not redistribute raw video or copyrighted broadcasts** | [github.com/yt-dlp/yt-dlp](https://github.com/yt-dlp/yt-dlp) |
@@ -244,7 +253,7 @@ Primary confirmation on Riot `tft-match-v1`: `ParticipantDto` stores **final-mat
   - **What transfers:** Structural decision patterns (economy thresholds like 30/50 gold interest, streak preservation, level intervals like 3-2 / 4-2, item-economy principles, and reading a structured state + CommunityDragon mechanics text). Passing current-patch unit/trait descriptions from CommunityDragon inside the prompt lets a System 1 model transfer across patches without retraining on every hotfix.
   - **What does not transfer:** Hardcoded unit-ID embeddings or memorized meta comps from older sets. Never train on old-set unit IDs without mapping them to role/stat descriptors.
 - **Mixing sources without evaluation leakage:**
-  1. Partition strictly by **`(match_id, player_puuid_or_streamer, patch_version)`** before generating any per-round decision rows, storing split keys in `keys.jsonl` as required by `strands-decider` ([data-format.md](https://raw.githubusercontent.com/strands-labs/strands-decider/main/skills/customize-decider/references/data-format.md)).
+  1. Keep each split key disjoint on its own: group all rows by **`match_id`** first so two players from one match never land on opposite sides of the split, and keep streamers/players and patches disjoint between training and evaluation, recording split keys in `keys.jsonl` as required by `strands-decider` ([data-format.md](https://raw.githubusercontent.com/strands-labs/strands-decider/main/skills/customize-decider/references/data-format.md)).
   2. Use a **temporal holdout**: keep the newest patch (or newest 20% of recorded matches) strictly in `eval/` so no same-game frames, same-streamer sessions, or future-patch leaks enter training.
   3. Keep `Riot tft-match-v1` board-strength rows and simulator rollouts strictly out of the human VOD evaluation split.
 
