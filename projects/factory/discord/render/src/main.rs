@@ -5,7 +5,7 @@ mod theme;
 
 use serde_json::Value;
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -308,8 +308,8 @@ fn merge_theme(target: &mut Value, house: Value) {
     }
 }
 
-// A request becomes an SVG drawing, then a PNG. Job.input is the file the
-// renderer writes.
+// A request becomes an SVG drawing, then a PNG, and a page becomes a PNG or a
+// GIF. Job.input is the file the renderer writes.
 #[derive(Debug)]
 struct Job {
     input: Vec<u8>,
@@ -322,10 +322,17 @@ enum Step {
     Draw(Command), // The command makes the SVG.
     Raster,        // The input is the SVG.
     Page(Command), // The command makes the PNG from its standard input.
+    // The first command draws the first moment as for Page, so it refuses what
+    // Page refuses. The second one makes the GIF. Both read the input.
+    Animation(Command, Command),
 }
 
-// The PNG that each request writes.
+// The file that each request writes. A GIF page writes OUTPUT too, as a check.
 const OUTPUT: &str = "output.png";
+const ANIMATION: &str = "output.gif";
+
+// Largest side of a GIF, in pixels (gif/main.rs).
+const MAX_GIF_SIDE: u16 = 1024;
 
 fn deadline(seconds: &str) -> Command {
     let mut process = Command::new("timeout");
@@ -389,16 +396,31 @@ fn worker(route: &str, body: &[u8], input: &Path, svg: &Path) -> Result<Job, Fai
                 step: Step::Raster,
             });
         }
-        "/html" => {
+        "/html" | "/gif" => {
             let source = std::str::from_utf8(body).map_err(|_| INVALID)?;
             if !html::allowed(source) {
                 return Err(INVALID);
             }
-            let mut process = deadline("5");
-            html::draw(&mut process, &input.with_file_name(OUTPUT))?;
+            let png = input.with_file_name(OUTPUT);
+            let mut page = source.to_string();
+            let step = if route == "/html" {
+                let mut process = deadline("5");
+                html::draw(&mut process, html::SCALE, &png)?;
+                Step::Page(process)
+            } else {
+                page = html::styles_first(source);
+                if !html::allowed(&page) {
+                    return Err(INVALID);
+                }
+                // Both end before the bridge stops waiting, after 15 seconds.
+                let (mut check, mut animation) = (deadline("3"), deadline("10"));
+                html::draw(&mut check, "1", &png)?;
+                html::animate(&mut animation, &input.with_file_name(ANIMATION))?;
+                Step::Animation(check, animation)
+            };
             return Ok(Job {
-                input: html::themed(source).into_bytes(),
-                step: Step::Page(process),
+                input: html::themed(&page).into_bytes(),
+                step,
             });
         }
         _ => return Err((404, "Unknown renderer")),
@@ -451,7 +473,42 @@ fn rasterize(drawing: &Path, output: &Path, seconds: &str) -> Result<(), Failure
     run(raster)
 }
 
-fn render(req: &mut Request, dir: &Path) -> Result<File, Failure> {
+// open_png returns a PNG whose sides are inside the bounds.
+fn open_png(output: &Path) -> Result<File, Failure> {
+    let mut header = [0u8; 24];
+    let mut png = File::open(output).map_err(|_| INTERNAL)?;
+    png.read_exact(&mut header).map_err(|_| INTERNAL)?;
+    if !header.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR") {
+        return Err(INTERNAL);
+    }
+    for bytes in header[16..].chunks_exact(4) {
+        if !(1..=4096).contains(&u32::from_be_bytes(bytes.try_into().unwrap())) {
+            return Err((422, "PNG exceeds output bounds"));
+        }
+    }
+    png.rewind().map_err(|_| INTERNAL)?;
+    Ok(png)
+}
+
+// open_gif is open_png for a GIF.
+fn open_gif(output: &Path) -> Result<File, Failure> {
+    let mut header = [0u8; 10];
+    let mut gif = File::open(output).map_err(|_| INTERNAL)?;
+    gif.read_exact(&mut header).map_err(|_| INTERNAL)?;
+    if !header.starts_with(b"GIF89a") {
+        return Err(INTERNAL);
+    }
+    for bytes in header[6..].chunks_exact(2) {
+        if !(1..=MAX_GIF_SIDE).contains(&u16::from_le_bytes(bytes.try_into().unwrap())) {
+            return Err((422, "GIF exceeds output bounds"));
+        }
+    }
+    gif.rewind().map_err(|_| INTERNAL)?;
+    Ok(gif)
+}
+
+// render returns the picture and its type.
+fn render(req: &mut Request, dir: &Path) -> Result<(File, &'static str), Failure> {
     if req.method() != &Method::Post {
         return Err((405, "POST required"));
     }
@@ -468,6 +525,7 @@ fn render(req: &mut Request, dir: &Path) -> Result<File, Failure> {
     let output = dir.join(OUTPUT);
     let job = worker(req.url(), &body, &input, &drawing)?;
     fs::write(&input, &job.input).map_err(|_| INTERNAL)?;
+    let page = || File::open(&input).map_err(|_| INTERNAL);
     match job.step {
         Step::Draw(process) => {
             run(process)?;
@@ -477,24 +535,18 @@ fn render(req: &mut Request, dir: &Path) -> Result<File, Failure> {
         // gets the whole deadline.
         Step::Raster => rasterize(&input, &output, "5")?,
         Step::Page(mut process) => {
-            process.stdin(File::open(&input).map_err(|_| INTERNAL)?);
+            process.stdin(page()?);
             run(process)?;
         }
-    }
-    let mut header = [0u8; 24];
-    let mut png = File::open(&output).map_err(|_| INTERNAL)?;
-    png.read_exact(&mut header).map_err(|_| INTERNAL)?;
-    if !header.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR") {
-        return Err(INTERNAL);
-    }
-    for bytes in header[16..].chunks_exact(4) {
-        if !(1..=4096).contains(&u32::from_be_bytes(bytes.try_into().unwrap())) {
-            return Err((422, "PNG exceeds output bounds"));
+        Step::Animation(mut check, mut animation) => {
+            check.stdin(page()?);
+            run(check)?;
+            animation.stdin(page()?);
+            run(animation)?;
+            return Ok((open_gif(&dir.join(ANIMATION))?, "image/gif"));
         }
     }
-    use std::io::Seek;
-    png.rewind().map_err(|_| INTERNAL)?;
-    Ok(png)
+    Ok((open_png(&output)?, "image/png"))
 }
 
 fn main() {
@@ -510,13 +562,13 @@ fn main() {
     fs::write(dir.join("mermaid.json"), theme::MERMAID.as_str()).expect("write Mermaid theme");
     for mut req in server.incoming_requests() {
         let result = render(&mut req, &dir);
-        for name in ["spec", "drawing.svg", OUTPUT] {
+        for name in ["spec", "drawing.svg", OUTPUT, ANIMATION] {
             let _ = fs::remove_file(dir.join(name));
         }
         match result {
-            Ok(png) => {
-                let content_type = Header::from_bytes("Content-Type", "image/png").unwrap();
-                let _ = req.respond(Response::from_file(png).with_header(content_type));
+            Ok((picture, content_type)) => {
+                let content_type = Header::from_bytes("Content-Type", content_type).unwrap();
+                let _ = req.respond(Response::from_file(picture).with_header(content_type));
             }
             Err((code, message)) => {
                 let _ = req.respond(Response::from_string(message).with_status_code(code));
@@ -552,6 +604,12 @@ mod tests {
             ),
             ("/svg", r#"<svg><style>@import url(x.css)</style></svg>"#),
             ("/html", r#"<img src="https://example.org/a.png">"#),
+            ("/gif", r#"<img src="https://example.org/a.png">"#),
+            ("/gif", "<scr<style></style>ipt>1</script>"),
+            (
+                "/gif",
+                r#"<style>@keyframes m{to{background:url(https://example.org/a.gif)}}</style>"#,
+            ),
             (
                 "/svg",
                 r#"<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/hostname">]><svg/>"#,
@@ -744,8 +802,25 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_has_the_type_and_the_bounds_of_its_route() {
+        let file = std::env::temp_dir().join(format!("picture-{}", std::process::id()));
+        let gif = |width: u16, height: u16| {
+            let sides = [width.to_le_bytes(), height.to_le_bytes()].concat();
+            fs::write(&file, [b"GIF89a".to_vec(), sides].concat()).unwrap();
+            open_gif(&file).map(|_| ()).map_err(|(code, _)| code)
+        };
+        assert_eq!(gif(760, MAX_GIF_SIDE), Ok(()));
+        assert_eq!(gif(760, MAX_GIF_SIDE + 1), Err(422));
+        assert_eq!(gif(0, 10), Err(422));
+        assert_eq!(open_png(&file).unwrap_err(), INTERNAL);
+        fs::write(&file, b"\x89PNG\r\n\x1a\n").unwrap();
+        assert_eq!(open_gif(&file).unwrap_err(), INTERNAL);
+        fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
     fn size_limit_applies_to_every_format() {
-        for route in ["/vega-lite", "/mermaid", "/svg", "/table", "/html"] {
+        for route in ["/vega-lite", "/mermaid", "/svg", "/table", "/html", "/gif"] {
             let result = worker(
                 route,
                 &vec![b' '; LIMIT + 1],

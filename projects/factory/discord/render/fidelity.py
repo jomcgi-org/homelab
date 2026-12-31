@@ -12,6 +12,8 @@ from urllib.parse import urlsplit
 
 BASE = urlsplit("http://localhost:8080")
 GOLDENS = Path(__file__).with_name("goldens")
+# A page that moves.
+MOVE = b"<style>@keyframes m{to{margin-left:90px}}b{animation:m 1s infinite}</style><b>x</b>"
 # How often a golden may meet the renderer's deadline (504) before it fails.
 ATTEMPTS = 1
 # Bazel keeps the files of this folder, so a changed image can be fetched.
@@ -19,7 +21,7 @@ OUTPUTS = os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR")
 
 
 def post(route, body):
-    connection = HTTPConnection(BASE.hostname, BASE.port, timeout=10)
+    connection = HTTPConnection(BASE.hostname, BASE.port, timeout=30)
     try:
         connection.request("POST", route, body)
         response = connection.getresponse()
@@ -87,6 +89,21 @@ class Renderer(unittest.TestCase):
             ("/html", b"<div>" * 600, 422),
             ("/html", b'<p style="height:1400px">x</p>', 422),
             ("/html", b'<p style="height:9999999px">x</p>', 422),
+            ("/gif", b" " * 65537, 413),
+            ("/gif", MOVE + b"<script>document.write(1)</script>", 422),
+            ("/gif", MOVE + b"<scr<style></style>ipt>1</script>", 422),
+            ("/gif", MOVE + b'<img src="https://example.org/a.gif">', 422),
+            (
+                "/gif",
+                b"<style>@keyframes m{to{background:url(https://example.org)}}</style>",
+                422,
+            ),
+            ("/gif", MOVE + b'<p style="background:u\\72l(/etc/hostname)">x</p>', 422),
+            ("/gif", MOVE + b'<p style="font-family:Inter">x</p>', 422),
+            ("/gif", MOVE + b"<div>" * 600, 422),
+            ("/gif", MOVE + b'<p style="height:1100px">x</p>', 422),
+            # It does not move.
+            ("/gif", b"<p>x</p>", 422),
         ]
         for route, body, expected in cases:
             with self.subTest(route=route, size=len(body)):

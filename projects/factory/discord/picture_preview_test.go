@@ -85,6 +85,53 @@ func TestAPictureWithoutAPreview(t *testing.T) {
 	}
 }
 
+// The model sees the start and the middle of a GIF, with each frame on top of the last.
+func TestAPreviewOfAGIFShowsTwoMoments(t *testing.T) {
+	red, blue := color.RGBA{255, 0, 0, 255}, color.RGBA{0, 0, 255, 255}
+	for _, c := range []struct {
+		width, height int
+		size          image.Point
+		middle        image.Point // The top left corner of the second moment.
+	}{
+		{100, 200, image.Pt(204, 200), image.Pt(104, 0)},
+		{200, 100, image.Pt(200, 204), image.Pt(0, 104)},
+		{760, 1024, image.Pt(768, 516), image.Pt(386, 0)},
+	} {
+		got, ok := picturePreview(gifOf(t, c.width, c.height, red, color.Black, blue, color.Black))
+		img, format, err := image.Decode(bytes.NewReader(got.Data))
+		if !ok || err != nil || got.MediaType != "image/"+format || format == "gif" || len(got.Data) > maxPreviewBytes {
+			t.Fatalf("%dx%d: %s, %v", c.width, c.height, got.MediaType, err)
+		}
+		if size := img.Bounds().Size(); size != c.size {
+			t.Errorf("%dx%d: preview of %v", c.width, c.height, size)
+		}
+		// Three quarters into the second moment, the red of the first frame is still there.
+		side := 3 * (c.size.X - c.middle.X) / 4
+		for at, want := range map[image.Point]color.RGBA{
+			image.Pt(5, 5): red, c.middle.Add(image.Pt(5, 5)): blue, c.middle.Add(image.Pt(side, 5)): red,
+		} {
+			r, g, b, _ := img.At(at.X, at.Y).RGBA()
+			for i, v := range []uint32{r, g, b} {
+				if d := int(v>>8) - int([]uint8{want.R, want.G, want.B}[i]); d < -9 || d > 9 {
+					t.Errorf("%dx%d: %v is %d %d %d, want %v", c.width, c.height, at, r>>8, g>>8, b>>8, want)
+					break
+				}
+			}
+		}
+	}
+	// What the decoder would need, and not only the canvas, has a bound.
+	if _, ok := gifMoments(nil, gifShape{1024, 1024, 60, 4*maxPreviewPixels + 1}); ok {
+		t.Error("a GIF of too many pixels has a preview")
+	}
+	broken := gifOf(t, 40, 30, red)
+	broken[len(broken)-4] ^= 0xff
+	if _, ok := completeGIF(broken); ok {
+		if got, ok := picturePreview(broken[:len(broken)-1]); ok {
+			t.Errorf("a cut-off GIF: %s", got.MediaType)
+		}
+	}
+}
+
 // Each pixel of the copy is the average of its area, on a white ground.
 func TestShrinkAveragesTheArea(t *testing.T) {
 	src := image.NewNRGBA(image.Rect(10, 20, 13, 22)) // 3x2, away from the origin
@@ -271,6 +318,52 @@ func TestAReplacementTakesNoPlaceOfItsOwn(t *testing.T) {
 	}
 }
 
+// A picture that becomes a GIF, or stops to be one, keeps its place and gets the extension
+// that fits. The old name is gone then.
+// invariant: HOME-2832-1
+func TestAReplacementOfTheOtherTypeChangesTheExtension(t *testing.T) {
+	f, r := newRenderCheck(t)
+	rep := &fakeReplies{}
+	f.b.Replies, r.gif = rep, gifOf(t, 50, 30, color.Black, color.White)
+	draw := func(args string) string { return callsTools("", [2]string{"render_image", args}) }
+	sent := f.turn(t, openA,
+		callsTools("", [2]string{"render_image", renderArgs("html", "a")}, [2]string{"render_image", renderArgs("svg", "b")}),
+		draw(replaceArgs("gif", "c", "html-1.png")),
+		draw(replaceArgs("gif", "d", "html-1.gif")),
+		draw(replaceArgs("html", "e", "html-1.png")),
+		says("done"))
+	if got := sent[2].result(t, 7); !strings.Contains(got, `"filename":"html-1.gif"`) || !strings.Contains(got, "This picture replaced html-1.png. "+renderImageNote) {
+		t.Errorf("to a GIF: %s", got)
+	}
+	texts, images := sent[2].previews(t)
+	if last := texts[len(texts)-1]; !strings.HasPrefix(last, "Preview of html-1.gif, ") || !strings.Contains(last, "A GIF shows its start, then its middle") || len(images) != 1 {
+		t.Errorf("the preview: %q, %d images", texts, len(images))
+	}
+	if first, _ := sent[1].previews(t); strings.Contains(first[0], "A GIF") {
+		t.Errorf("the preview of PNGs: %q", first)
+	}
+	if got := sent[4].result(t, 13); !strings.Contains(got, "are: html-1.gif, svg-2.png.") {
+		t.Errorf("the old name: %s", got)
+	}
+	if files := rep.sent[0].Files; len(files) != 2 || files[0].Name != "html-1.gif" || !bytes.Equal(files[0].Data, r.gif) || files[1].Name != "svg-2.png" {
+		t.Errorf("replies %+v", rep.sent)
+	}
+
+	pictures := &replyImages{}
+	for _, step := range []struct {
+		kind string
+		slot int
+		want string
+	}{{"gif", newPicture, "gif-1.gif"}, {"html", 0, "gif-1.png"}, {"gif", 0, "gif-1.gif"}} {
+		if out, err := pictures.render(t.Context(), r, step.kind, "x", step.slot); err != nil || out.Filename != step.want {
+			t.Errorf("%+v: %+v, %v", step, out, err)
+		}
+	}
+	if names := pictures.drawnNames(); len(names) != 1 || len(pictures.drawn) != 1 || len(pictures.takeUnseen()) != 1 {
+		t.Errorf("names %q of %v", names, pictures.drawn)
+	}
+}
+
 func TestAFailedReplacementKeepsThePicture(t *testing.T) {
 	for reason, err := range map[string]error{"refused": ErrRenderRefused, "timeout": ErrRenderTimeout} {
 		f, r, rep := newDrawInTurn(t)
@@ -344,8 +437,9 @@ func TestTheToolSaysWhichKindFitsText(t *testing.T) {
 		about: {
 			"html (the default for any picture with text: a meme, a caption", "CSS wraps its text", "an inline <svg> in the page",
 			"svg (only a drawing with little or no text", "wide margins", "feTurbulence", "replace set to its filename",
+			"gif (a short animation that loops", "for anything still, use html", "@keyframes hop{50%{", "set transform-origin to its joint",
 		},
-		codeGuide:           {"Use html for anything with text", "SVG text never wraps", "feTurbulence", "call render_image with replace"},
+		codeGuide:           {"Use html for anything with text", "SVG text never wraps", "feTurbulence", "Use gif only for something that must move", "call render_image with replace"},
 		renderAdvice["svg"]: {"use html with an inline <svg>"},
 	} {
 		for _, phrase := range phrases {

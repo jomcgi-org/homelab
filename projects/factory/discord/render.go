@@ -15,8 +15,8 @@ import (
 	"unicode/utf8"
 )
 
-// Renderer turns a diagram, chart or table source into a PNG
-// (factory-discord-render).
+// Renderer turns a source into a picture (factory-discord-render): a GIF for the kind
+// gif, else a PNG.
 type Renderer interface {
 	Render(ctx context.Context, kind string, spec []byte) ([]byte, error)
 }
@@ -485,9 +485,9 @@ type HTTPRenderer struct {
 // answer, so Visuals goes on with the next picture. After any other error, Visuals
 // stops asking the renderer.
 var (
-	// ErrRenderRefused is a renderer answer other than a PNG.
+	// ErrRenderRefused is a renderer answer other than a picture.
 	ErrRenderRefused = errors.New("discord: renderer refused the spec")
-	// ErrRenderTooLarge is a spec or a PNG over its size limit.
+	// ErrRenderTooLarge is a spec or a picture over its size limit.
 	ErrRenderTooLarge = fmt.Errorf("%w: too large", ErrRenderRefused)
 	// ErrRenderFailed is an answer that says nothing about the spec, such as HTTP 500.
 	ErrRenderFailed = fmt.Errorf("%w: no usable answer", ErrRenderRefused)
@@ -510,7 +510,7 @@ func renderCallError(ctx context.Context, err error) error {
 	return errRenderDown
 }
 
-// Render posts spec to the kind's route and returns the PNG. Its errors are the
+// Render posts spec to the kind's route and returns the picture. Its errors are the
 // fixed ones above, with an HTTP status at most.
 func (h *HTTPRenderer) Render(ctx context.Context, kind string, spec []byte) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(h.BaseURL, "/")+"/"+kind, bytes.NewReader(spec))
@@ -547,7 +547,7 @@ func (h *HTTPRenderer) Render(ctx context.Context, kind string, spec []byte) ([]
 	default:
 		return nil, fmt.Errorf("%w: HTTP %d", ErrRenderFailed, resp.StatusCode)
 	}
-	if resp.Header.Get("Content-Type") != "image/png" {
+	if resp.Header.Get("Content-Type") != "image/"+pictureExtension(kind) {
 		return nil, ErrRenderFailed
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxImageBytes+1))

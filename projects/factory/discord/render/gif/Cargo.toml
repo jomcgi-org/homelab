@@ -1,0 +1,20 @@
+[package]
+name = "page-gif"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "page-gif"
+path = "main.rs"
+
+[dependencies]
+color_quant = "1"
+gif = "0.14"
+
+# The library of the takumi command. Later versions need a newer Rust than
+# MODULE.bazel has. Without rayon, one thread keeps the address space small.
+[dependencies.takumi]
+version = "=2.23.2"
+default-features = false
+features = ["from-html", "png", "raster-backend", "svg-source"]

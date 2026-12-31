@@ -16,7 +16,7 @@ import (
 
 // Two tools draw a source with factory-discord-render, which has no egress:
 //
-//	turn         -> render_image(kind, source, replace) -> PNG -> replyImages -> the answer
+//	turn         -> render_image(kind, source, replace) -> PNG or GIF -> replyImages -> the answer
 //	research run -> render_check(kind, source) -> PNG, which nobody keeps
 //	  model <- its size, or a fixed reason and what to repair
 //
@@ -55,6 +55,18 @@ var renderAdvice = map[string]string{
 		"and let each href and url() name only a #id of the same page: no outside URL, image or font. " +
 		"Name only the fonts 'Source Sans 3', 'Source Serif 4' and 'DejaVu Sans Mono', in quotes, and no generic monospace. Check each CSS property and value. " +
 		"Keep the source under 64 KiB and the page under 1365 px high (4096 px in the picture), with few nested layers, blurs and shadows.",
+	"gif": "The renderer refused the GIF. Its source is a page of the kind html with the same rules, and something in it must move: " +
+		"put @keyframes in a <style>, and animation with a duration and infinite on the part that moves. " +
+		"Use no transform-box, no will-change, no <animate> and no <script>. Check each CSS property and value. " +
+		"Keep the page under 1024 px high, with few moving parts, blurs and shadows. For a picture that does not move, use html.",
+}
+
+// pictureExtension is the file extension of a drawn kind, and the end of its media type.
+func pictureExtension(kind string) string {
+	if kind == "gif" {
+		return "gif"
+	}
+	return "png"
 }
 
 // renderImageNote goes with each picture that render attached.
@@ -67,7 +79,7 @@ var (
 	errRenderArguments = &toolError{"bad_arguments", fmt.Sprintf(
 		"Invalid arguments: pass a JSON object with kind (vega-lite or mermaid) and source (1 to %d bytes, without a NUL byte).", maxRenderSource)}
 	errRenderImageArguments = &toolError{"bad_arguments", fmt.Sprintf(
-		"Invalid arguments: pass a JSON object with kind (svg, mermaid, vega-lite, table or html), source (a string of 1 to %d bytes, without a NUL byte) and, only to change a picture of this answer, replace (its filename).", maxRenderSource)}
+		"Invalid arguments: pass a JSON object with kind (svg, mermaid, vega-lite, table, html or gif), source (a string of 1 to %d bytes, without a NUL byte) and, only to change a picture of this answer, replace (its filename).", maxRenderSource)}
 )
 
 // renderSource reports whether the renderer can take source.
@@ -109,6 +121,9 @@ func refusedRender(ctx context.Context, kind string, err error) renderRefusal {
 		message := "The renderer timed out; simplify the diagram or chart."
 		if kind == "svg" || kind == "html" {
 			message = "The renderer timed out; simplify the picture. Use no feTurbulence, no displacement filter and no large blur."
+		}
+		if kind == "gif" {
+			message = "The renderer timed out; simplify the animation. Use fewer elements, a loop under 3 seconds, no blur and no large moving background."
 		}
 		return renderRefusal{Reason: "timeout", Message: message}
 	case errors.Is(err, ErrRenderRefused) && !errors.Is(err, ErrRenderFailed):
@@ -162,7 +177,79 @@ func completePNG(data []byte) bool {
 	return false
 }
 
-// drawPicture draws source once and returns a complete PNG and its size.
+// gifShape is what the blocks of a GIF say about it. Pixels adds up the areas of its
+// frames, so it bounds the memory that a decoder needs.
+type gifShape struct {
+	width, height, frames, pixels int
+}
+
+// completeGIF verifies that data is a complete GIF89a stream: its header, each block
+// up to the trailer, at least one frame, all frames inside the canvas, and no trailing
+// bytes. As completePNG, it allocates no pixel buffer.
+func completeGIF(data []byte) (shape gifShape, ok bool) {
+	const header = 13
+	if len(data) < header || string(data[:6]) != "GIF89a" {
+		return gifShape{}, false
+	}
+	le := binary.LittleEndian
+	shape.width, shape.height = int(le.Uint16(data[6:])), int(le.Uint16(data[8:]))
+	if shape.width == 0 || shape.height == 0 {
+		return gifShape{}, false
+	}
+	// colours is the size of the colour table that flags announce.
+	colours := func(flags byte) int {
+		if flags&0x80 == 0 {
+			return 0
+		}
+		return 3 << (flags&7 + 1)
+	}
+	// blocks is the place after the data blocks that start at off, or -1.
+	blocks := func(off int) int {
+		for off < len(data) {
+			n := int(data[off])
+			if off++; n == 0 {
+				return off
+			}
+			off += n
+		}
+		return -1
+	}
+	for off := header + colours(data[10]); off >= 0 && off < len(data); {
+		switch data[off] {
+		case 0x21: // An extension: a label, then data blocks.
+			off = blocks(off + 2)
+		case 0x2c: // A frame: its place, a colour table, a code size, then data blocks.
+			if len(data)-off < 10 {
+				return gifShape{}, false
+			}
+			left, top := int(le.Uint16(data[off+1:])), int(le.Uint16(data[off+3:]))
+			width, height := int(le.Uint16(data[off+5:])), int(le.Uint16(data[off+7:]))
+			if width == 0 || height == 0 || left+width > shape.width || top+height > shape.height {
+				return gifShape{}, false
+			}
+			shape.frames++
+			shape.pixels += width * height
+			off = blocks(off + 11 + colours(data[off+9]))
+		case 0x3b: // The trailer.
+			return shape, shape.frames > 0 && off == len(data)-1
+		default:
+			return gifShape{}, false
+		}
+	}
+	return gifShape{}, false
+}
+
+// pictureSize is the size of a complete picture of kind.
+func pictureSize(kind string, data []byte) (width, height int, ok bool) {
+	if pictureExtension(kind) == "gif" {
+		shape, ok := completeGIF(data)
+		return shape.width, shape.height, ok
+	}
+	size, err := png.DecodeConfig(bytes.NewReader(data)) // An empty picture is an error too.
+	return size.Width, size.Height, err == nil && size.Width > 0 && size.Height > 0 && completePNG(data)
+}
+
+// drawPicture draws source once and returns a complete PNG or GIF and its size.
 func drawPicture(ctx context.Context, r Renderer, kind, source string) ([]byte, renderChecked, error) {
 	data, err := r.Render(ctx, kind, []byte(source))
 	if err != nil {
@@ -171,15 +258,15 @@ func drawPicture(ctx context.Context, r Renderer, kind, source string) ([]byte, 
 	if len(data) > maxImageBytes {
 		return nil, renderChecked{}, ErrRenderTooLarge
 	}
-	size, err := png.DecodeConfig(bytes.NewReader(data)) // An empty picture is an error too.
-	if err != nil || size.Width <= 0 || size.Height <= 0 || !completePNG(data) {
+	width, height, ok := pictureSize(kind, data)
+	if !ok {
 		return nil, renderChecked{}, ErrRenderFailed
 	}
-	out := renderChecked{OK: true, Kind: kind, WidthPX: size.Width, HeightPX: size.Height, Bytes: len(data)}
+	out := renderChecked{OK: true, Kind: kind, WidthPX: width, HeightPX: height, Bytes: len(data)}
 	switch {
-	case size.Height > tallRender:
+	case height > tallRender:
 		out.Note = "This picture is very tall. Most people read it on a phone, so keep it compact."
-	case size.Width > wideRender:
+	case width > wideRender:
 		out.Note = "This picture is very wide. Most people read it on a phone, so keep it compact."
 	}
 	return data, out, nil
@@ -240,11 +327,15 @@ func addRenderImageTool(t *turnTools, r Renderer, pictures *replyImages) {
 			"mermaid (a diagram); vega-lite (a chart, a JSON spec with inline data only); "+
 			"table (JSON {\"columns\":[...],\"rows\":[[...]]}, each cell a string); "+
 			"svg (only a drawing with little or no text: one <svg> with xmlns and viewBox, a background rect first, no script, image or outside link. "+
-			"SVG <text> never wraps and is cut off at the edge of the viewBox, so keep it short with wide margins. feTurbulence and displacement filters are slow and time out). "+
+			"SVG <text> never wraps and is cut off at the edge of the viewBox, so keep it short with wide margins. feTurbulence and displacement filters are slow and time out); "+
+			"gif (a short animation that loops, when someone asks for a GIF or for motion; for anything still, use html. The source is a page as for html, with CSS @keyframes, such as "+
+			"<style>@keyframes hop{50%%{transform:translateY(-40px)}}</style><svg viewBox=\"0 0 300 200\"><g style=\"animation:hop 1s ease-in-out infinite\">...</g></svg>. "+
+			"Let each duration fit into one loop of 1 to 3 seconds, and end each motion where it starts. To turn a part, set transform-origin to its joint in viewBox px, such as 150px 90px. "+
+			"No transform-box, will-change, <animate> or script, and at most 1024 px high). "+
 			"You then get a preview of the picture. To repair a flaw in it, call again with the whole new source and replace set to its filename. "+
 			"At most %d pictures and %d calls for each answer.", maxImages, maxRenderCalls),
 		json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{`+
-			`"kind":{"type":"string","enum":["html","mermaid","vega-lite","table","svg"]},`+
+			`"kind":{"type":"string","enum":["html","mermaid","vega-lite","table","svg","gif"]},`+
 			`"source":{"type":"string","minLength":1,"maxLength":%d,"description":"The source as text, without a code fence."},`+
 			`"replace":{"type":"string","description":"Only to change a picture that you drew for this answer: its filename, such as html-1.png. The new picture takes its place."}},`+
 			`"required":["kind","source"],"additionalProperties":false}`, maxRenderSource)),

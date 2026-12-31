@@ -3,6 +3,7 @@ load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_test")
 load("//bazel/tools/oci:apko_image.bzl", "apko_image")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
+load(":opt.bzl", "opt_binary")
 
 # fidelity.py also runs by hand against a live renderer (README.md). Gazelle
 # would generate a py_venv_binary without main.
@@ -13,6 +14,8 @@ exports_files([
     "Cargo.lock",
     "Cargo.toml",
     "experiment.yaml",
+    "gif/Cargo.lock",
+    "gif/Cargo.toml",
 ])
 
 # The token source generates these files. src/theme.rs embeds them.
@@ -57,6 +60,10 @@ filegroup(
         "fidelity.py",
         "fidelity_test.py",
         "fonts.conf",
+        "gif/Cargo.lock",
+        "gif/Cargo.toml",
+        "gif/main.rs",
+        "opt.bzl",
         ":oracle_sources",
     ] + glob(
         ["goldens/*"],
@@ -87,10 +94,34 @@ rust_test(
     visibility = ["//projects/factory/discord/render/evaluator:__pkg__"],
 )
 
+rust_binary(
+    name = "gif",
+    srcs = ["gif/main.rs"],
+    crate_name = "page_gif",
+    edition = "2021",
+    deps = [
+        "@discord_gif_crates//:color_quant",
+        "@discord_gif_crates//:gif",
+        "@discord_gif_crates//:takumi",
+    ],
+)
+
+rust_test(
+    name = "gif_test",
+    crate = ":gif",
+)
+
+# Without optimisation, a GIF takes longer than its deadline.
+opt_binary(
+    name = "page-gif",
+    src = ":gif",
+)
+
 tar(
     name = "executables",
     srcs = [
         ":factory-discord-render",
+        ":page-gif",
         "@discord_render_mmdr//:mmdr",
         "@discord_render_takumi//:takumi",
         "@discord_render_vl_convert//:bin/vl-convert",
@@ -98,6 +129,7 @@ tar(
     mtree = [
         "./usr/local/bin/factory-discord-render type=file content=$(execpath :factory-discord-render) mode=0755 uid=0 gid=0 time=1672560000",
         "./usr/local/bin/mmdr type=file content=$(execpath @discord_render_mmdr//:mmdr) mode=0755 uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/page-gif type=file content=$(execpath :page-gif) mode=0755 uid=0 gid=0 time=1672560000",
         "./usr/local/bin/takumi type=file content=$(execpath @discord_render_takumi//:takumi) mode=0755 uid=0 gid=0 time=1672560000",
         "./usr/local/bin/vl-convert type=file content=$(execpath @discord_render_vl_convert//:bin/vl-convert) mode=0755 uid=0 gid=0 time=1672560000",
     ],
@@ -154,6 +186,7 @@ py_test(
         "@platforms//os:linux",
         "@platforms//cpu:x86_64",
     ],
+    deps = ["@pip//pillow"],
 )
 
 tar(

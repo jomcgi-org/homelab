@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
+	"image/gif"
 	"image/png"
 	"io"
 	"net/http"
@@ -26,15 +28,40 @@ func pngOf(t *testing.T, width, height int) []byte {
 	return b.Bytes()
 }
 
-// checkRenderer keeps each kind and source, and answers with png, or with err.
+// gifOf is a GIF of this size with one frame for each colour, for a tenth of a second
+// each. A frame after the first holds only its left half, as those of the renderer hold
+// only what changed.
+func gifOf(t *testing.T, width, height int, colours ...color.Color) []byte {
+	t.Helper()
+	movie := &gif.GIF{Config: image.Config{Width: width, Height: height}}
+	for i, c := range colours {
+		frame := image.Rect(0, 0, width, height)
+		if i > 0 {
+			frame.Max.X = width / 2
+		}
+		movie.Image = append(movie.Image, image.NewPaletted(frame, color.Palette{c}))
+		movie.Delay = append(movie.Delay, 10)
+	}
+	var b bytes.Buffer
+	if err := gif.EncodeAll(&b, movie); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// checkRenderer keeps each kind and source, and answers with png, or with err. For the
+// kind gif it answers with gif when that is set.
 type checkRenderer struct {
 	kinds, sources []string
-	png            []byte
+	png, gif       []byte
 	err            error
 }
 
 func (r *checkRenderer) Render(_ context.Context, kind string, spec []byte) ([]byte, error) {
 	r.kinds, r.sources = append(r.kinds, kind), append(r.sources, string(spec))
+	if kind == "gif" && r.gif != nil {
+		return r.gif, r.err
+	}
 	return r.png, r.err
 }
 
@@ -242,21 +269,26 @@ func TestATurnAttachesTheImageThatItDraws(t *testing.T) {
 		"vega-lite": `{"mark":"bar","title":"heron"}`,
 		"table":     `{"columns":["heron"],"rows":[["1"]]}`,
 		"html":      `<p tw="p-2">heron</p>`,
+		"gif":       `<p tw="animate-bounce">heron</p>`,
 	}
 	for kind, source := range sources {
 		f, r := newRenderCheck(t)
 		rep, mem := &fakeReplies{}, &fakeMemory{}
 		f.b.Replies, f.b.Memory = rep, mem
+		name, data := kind+"-1.png", r.png
+		if kind == "gif" {
+			r.gif = gifOf(t, 40, 30, color.Black, color.White)
+			name, data = "gif-1.gif", r.gif
+		}
 		sent := f.turn(t, closedA, callsTools("", [2]string{"render_image", renderArgs(kind, source)}), says("Here it is."))
-		name := kind + "-1.png"
-		want := fmt.Sprintf(`{"ok":true,"kind":%q,"filename":%q,"width_px":40,"height_px":30,"bytes":%d,"note":%q}`, kind, name, len(r.png), renderImageNote)
+		want := fmt.Sprintf(`{"ok":true,"kind":%q,"filename":%q,"width_px":40,"height_px":30,"bytes":%d,"note":%q}`, kind, name, len(data), renderImageNote)
 		if got := sent[1].result(t, 3); got != want {
 			t.Errorf("%s: %s, want %s", kind, got, want)
 		}
 		if len(r.kinds) != 1 || r.kinds[0] != kind || r.sources[0] != source {
 			t.Errorf("rendered %q %q", r.kinds, r.sources)
 		}
-		if len(rep.sent) != 1 || len(rep.sent[0].Files) != 1 || rep.sent[0].Files[0].Name != name || !bytes.Equal(rep.sent[0].Files[0].Data, r.png) {
+		if len(rep.sent) != 1 || len(rep.sent[0].Files) != 1 || rep.sent[0].Files[0].Name != name || !bytes.Equal(rep.sent[0].Files[0].Data, data) {
 			t.Fatalf("%s: replies %+v", kind, rep.sent)
 		}
 		if len(mem.retained) != 1 || !strings.HasSuffix(mem.retained[0], "Here it is.\n  [image: "+name+"]") {
@@ -274,6 +306,52 @@ func TestATurnAttachesTheImageThatItDraws(t *testing.T) {
 	}
 }
 
+// Only a complete GIF89a passes, and only for the kind gif.
+func TestOnlyACompleteGIFIsAnAnimation(t *testing.T) {
+	whole := gifOf(t, 40, 30, color.Black, color.White, color.Black)
+	shape, ok := completeGIF(whole)
+	if want := (gifShape{40, 30, 3, 40*30 + 2*20*30}); !ok || shape != want {
+		t.Errorf("%+v, %v, want %+v", shape, ok, want)
+	}
+	for i := range whole { // Each cut-off copy ends inside a block or before the trailer.
+		if _, ok := completeGIF(whole[:i]); ok {
+			t.Errorf("complete after %d of %d bytes", i, len(whole))
+		}
+	}
+	changed := func(at int, value byte) []byte {
+		data := bytes.Clone(whole)
+		data[at] = value
+		return data
+	}
+	for name, data := range map[string][]byte{
+		"no picture":             []byte("GIF89a, or not"),
+		"GIF87a":                 changed(4, '7'),
+		"no width":               changed(6, 0),
+		"a frame off the canvas": changed(6, 39),
+		"trailing bytes":         append(bytes.Clone(whole), 0),
+		"no frame":               append(bytes.Clone(whole[:10]), 0, 0, 0, 0x3b),
+		"a PNG":                  pngOf(t, 40, 30),
+	} {
+		f, r := newRenderCheck(t)
+		r.gif = data
+		if _, _, err := drawPicture(t.Context(), r, "gif", "x"); !errors.Is(err, ErrRenderFailed) {
+			t.Errorf("%s: %v, log %s", name, err, f.log)
+		}
+	}
+	_, r := newRenderCheck(t)
+	r.png = whole
+	if _, _, err := drawPicture(t.Context(), r, "html", "x"); !errors.Is(err, ErrRenderFailed) {
+		t.Errorf("a GIF for another kind: %v", err)
+	}
+	r.gif = make([]byte, maxImageBytes+1)
+	if _, _, err := drawPicture(t.Context(), r, "gif", "x"); !errors.Is(err, ErrRenderTooLarge) {
+		t.Errorf("a large GIF: %v", err)
+	}
+	if got := refusedRender(t.Context(), "gif", ErrRenderTimeout).Message; !strings.Contains(got, "simplify the animation") {
+		t.Errorf("a slow GIF: %s", got)
+	}
+}
+
 // Raw SVG never reaches Discord, also beside a picture.
 func TestAnSVGInTheAnswerStaysOutBesideItsPicture(t *testing.T) {
 	f, _ := newRenderCheck(t)
@@ -286,7 +364,7 @@ func TestAnSVGInTheAnswerStaysOutBesideItsPicture(t *testing.T) {
 }
 
 func TestARefusedImageIsNotAttached(t *testing.T) {
-	for _, kind := range []string{"svg", "mermaid", "vega-lite", "table", "html"} {
+	for _, kind := range []string{"svg", "mermaid", "vega-lite", "table", "html", "gif"} {
 		f, r := newRenderCheck(t)
 		rep := &fakeReplies{}
 		f.b.Replies, r.err = rep, ErrRenderRefused
@@ -306,6 +384,11 @@ func TestARefusedImageIsNotAttached(t *testing.T) {
 	for _, rule := range []string{"<script>", "outside URL", "image or font", "64 KiB", "4096"} {
 		if !strings.Contains(renderAdvice["html"], rule) {
 			t.Errorf("the advice on HTML has no %s", rule)
+		}
+	}
+	for _, rule := range []string{"must move", "@keyframes", "infinite", "transform-box", "<script>", "1024"} {
+		if !strings.Contains(renderAdvice["gif"], rule) {
+			t.Errorf("the advice on a GIF has no %s", rule)
 		}
 	}
 	f, r := newRenderCheck(t)

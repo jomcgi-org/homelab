@@ -1,15 +1,15 @@
-// HTML pictures: the check of a source, the house style and the command that
-// draws it. takumi runs no script, has no network code and reads no file for a
+// HTML pictures: the check of a source, the house style and the commands that
+// draw it. takumi runs no script, has no network code and reads no file for a
 // document from standard input. The check refuses such a source before that.
 
 use crate::{fragment_only, theme, INTERNAL};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 // The layout width and the scale of a picture: 1140 pixels stay sharp on a
 // phone, and MAX_SIDE then leaves 1365 px of height.
 const WIDTH: &str = "380";
-const SCALE: &str = "3";
+pub const SCALE: &str = "3";
 
 // The address space of one takumi process in KiB. A usual page maps under 64
 // MiB. The pod has 512 MiB, so a hostile page ends its own process and not
@@ -122,6 +122,27 @@ fn unescape(text: &str, marker: &str, radix: u32) -> String {
     out
 }
 
+// styles_first moves each style element before the rest, in their order. takumi
+// applies the rules of a style element inside an SVG to that SVG only, and its
+// keyframes to nothing.
+pub fn styles_first(source: &str) -> String {
+    // The bytes keep their places, because only ASCII letters change.
+    let lower = source.to_ascii_lowercase();
+    let (mut styles, mut rest, mut last) = (String::new(), String::new(), 0);
+    for (start, _) in lower.match_indices("<style") {
+        let named = lower[start + 6..].starts_with(|c: char| c == '>' || c.is_ascii_whitespace());
+        let Some(end) = lower[start..].find("</style>").filter(|_| named) else {
+            continue;
+        };
+        if start >= last {
+            rest.push_str(&source[last..start]);
+            last = start + end + "</style>".len();
+            styles.push_str(&source[start..last]);
+        }
+    }
+    styles + &rest + &source[last..]
+}
+
 // themed puts the house style before the source. Its rules have the lowest
 // specificity, so each rule of the source wins. The border reset is that of
 // Tailwind, whose border utilities set only a width.
@@ -159,18 +180,43 @@ pub fn themed(source: &str) -> String {
     )
 }
 
-// draw adds the command that reads the document from standard input and writes
-// the PNG. The image and fidelity_test have the fonts beside the server.
-pub fn draw(process: &mut Command, png: &Path) -> Result<(), crate::Failure> {
+// limited adds a program with its limit of memory.
+fn limited(process: &mut Command, program: &str) {
+    process.args([
+        "sh",
+        "-c",
+        "ulimit -v \"$0\" && exec \"$@\"",
+        MEMORY_KIB,
+        program,
+    ]);
+}
+
+// fonts are the font files. The image and fidelity_test have them beside the
+// server.
+fn fonts() -> Result<Vec<PathBuf>, crate::Failure> {
     let server = std::env::current_exe().map_err(|_| INTERNAL)?;
-    let fonts = server.with_file_name("../../share/fonts/truetype");
-    process.args(["sh", "-c", "ulimit -v \"$0\" && exec takumi \"$@\""]);
-    process.args([MEMORY_KIB, "--quiet", "--deny-warnings", "image", "-"]);
-    process.args(["--format", "png", "--width", WIDTH, "--dpr", SCALE]);
-    for font in FONTS {
-        process.arg("--font").arg(fonts.join(font));
+    let folder = server.with_file_name("../../share/fonts/truetype");
+    Ok(FONTS.iter().map(|font| folder.join(font)).collect())
+}
+
+// draw adds the command that reads the document from standard input and writes
+// the PNG.
+pub fn draw(process: &mut Command, scale: &str, png: &Path) -> Result<(), crate::Failure> {
+    limited(process, "takumi");
+    process.args(["--quiet", "--deny-warnings", "image", "-"]);
+    process.args(["--format", "png", "--width", WIDTH, "--dpr", scale]);
+    for font in fonts()? {
+        process.arg("--font").arg(font);
     }
     process.arg("-o").arg(png);
+    Ok(())
+}
+
+// animate adds the command that reads the document from standard input and
+// writes the GIF (../gif/main.rs).
+pub fn animate(process: &mut Command, gif: &Path) -> Result<(), crate::Failure> {
+    limited(process, "page-gif");
+    process.arg(gif).arg(WIDTH).args(fonts()?);
     Ok(())
 }
 
@@ -241,6 +287,25 @@ mod tests {
         ] {
             assert!(allowed(source), "{source}");
         }
+    }
+
+    #[test]
+    fn styles_move_before_the_rest() {
+        for (source, want) in [
+            ("<p>x</p>", "<p>x</p>"),
+            ("<style>a", "<style>a"),
+            ("<styled>a</style>", "<styled>a</style>"),
+            (
+                "<p>\u{e9}<svg><STYLE type='x'>a</Style><g/></svg><style>b</style>c",
+                "<STYLE type='x'>a</Style><style>b</style><p>\u{e9}<svg><g/></svg>c",
+            ),
+            ("<style>a<style>b</style>c", "<style>a<style>b</style>c"),
+        ] {
+            assert_eq!(styles_first(source), want);
+        }
+        // What the move joins needs the check too.
+        let split = "<scr<style></style>ipt>1</script>";
+        assert!(allowed(split) && !allowed(&styles_first(split)));
     }
 
     #[test]

@@ -125,6 +125,7 @@ func TestEmitKeepsItsLimits(t *testing.T) {
 		`emit("svg", "\udc00a")`: source,
 		`emit("svg", {})`:        source,
 		`emit("html", {})`:       source,
+		`emit("gif", {})`:        source,
 		`emit("table", null)`:    source,
 		`emit("table", 1)`:       source,
 		`for (let i = 0; i < 5; i++) emit("svg", "x")`:                              count,
@@ -133,6 +134,7 @@ func TestEmitKeepsItsLimits(t *testing.T) {
 		`emit("svg", "a".repeat(24000)); emit("mermaid", "a".repeat(24001))`:        size,
 		`emit("svg", "a".repeat(48000)); print("b".repeat(16383))`:                  "",
 		`emit("mermaid", "flowchart TD"); print(1)`:                                 "",
+		`emit("gif", "<p tw='animate-spin'>x</p>"); print(1)`:                       "",
 		`for (let i = 0; i < 4; i++) emit("vega-lite", "é".repeat(6000)); print(1)`: "",
 		`try { emit("png", "x") } catch (e) { print(e.message) }`:                   "",
 	} {
