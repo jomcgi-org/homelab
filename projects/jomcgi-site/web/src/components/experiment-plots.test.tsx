@@ -26,11 +26,46 @@ it("puts the endpoints on the same scale even when the patch is slower", () => {
   expect(screen.getByText("+20.0%")).toBeTruthy();
 });
 
-it("only describes the commits that the diagram already shows", () => {
-  const { rerender } = render(<BranchPlot step={0} />);
+it("does not lower the best line when a faster candidate fails a guard", () => {
+  const trials = [
+    {
+      explorer: "e1",
+      before: 71000,
+      measured: 42000,
+      best: 42000,
+      kept: true,
+      result: "Kept",
+    },
+    {
+      explorer: "e2",
+      before: 42000,
+      measured: 37000,
+      best: 42000,
+      kept: false,
+      result: "Wall time regressed",
+    },
+    {
+      explorer: "e1",
+      before: 42000,
+      measured: 31000,
+      best: 31000,
+      kept: true,
+      result: "Kept",
+    },
+  ];
+  const { rerender, container } = render(
+    <BranchPlot trials={trials} step={0} />,
+  );
   const plot = screen.getByRole("img");
-  expect(plot.getAttribute("aria-label")).not.toContain("rebase");
-  rerender(<BranchPlot step={3} />);
-  expect(plot.getAttribute("aria-label")).toContain("B rebases");
-  expect(plot.getAttribute("aria-label")).not.toContain("one PR");
+  const marker = () =>
+    container.querySelector("circle.experiment-cursor")!.getAttribute("cy");
+  const start = marker();
+  expect(plot.getAttribute("aria-label")).not.toContain("37000");
+  rerender(<BranchPlot trials={trials} step={1} />);
+  expect(plot.getAttribute("aria-label")).toContain(
+    "37000 cycles. Best so far 42000.",
+  );
+  expect(marker()).toBe(start);
+  rerender(<BranchPlot trials={trials} step={2} />);
+  expect(Number(marker())).toBeGreaterThan(Number(start));
 });

@@ -47,8 +47,47 @@ describe("the performance loop", () => {
     ).toContain("SREcon2026EU_PerformancePrompts.pdf");
   });
 
+  it("replays both explorers in order and keeps only five of nine patches", () => {
+    page();
+    const figure = within(screen.getAllByRole("figure")[0]!);
+    expect(mode("Cachegrind #11294").getAttribute("aria-checked")).toBe("true");
+    expect(
+      figure.getByRole("link", { name: "PR #11294" }).getAttribute("href"),
+    ).toBe("https://github.com/jomcgi-org/homelab/pull/11294");
+    const results = [
+      ["e1", "Kept", 42913.1, 42913.1, "39.96"],
+      ["e2", "Rebase conflict", null, 42913.1],
+      ["e1", "Kept", 40188.5, 40188.5, "6.35"],
+      ["e2", "Wall time regressed", 37344.2, 40188.5, "7.08"],
+      ["e1", "Kept", 35292.8, 35292.8, "12.18"],
+      ["e2", "Rebase conflict", null, 35292.8],
+      ["e2", "Kept", 32501.9, 32501.9, "7.91"],
+      ["e1", "Kept", 30443.3, 30443.3, "6.33"],
+      ["e1", "Failed Gate 1", null, 30443.3],
+    ] as const;
+    results.forEach(([agent, result, measured, best, percent], i) => {
+      if (i) next();
+      const plot = figure.getByRole("img").getAttribute("aria-label");
+      expect(plot).toContain("Baseline 71474.9.");
+      expect(plot).toContain(
+        `Trial ${i + 1}, ${agent}. ${result}${measured ? " at " + measured + " cycles" : ""}. Best so far ${best}.`,
+      );
+      if (percent)
+        expect(figure.getByText(new RegExp("−" + percent + "%"))).toBeTruthy();
+      if (i === 3) expect(figure.getByText("fast_path_ns")).toBeTruthy();
+      if (i === 6)
+        expect(figure.getByText(/built on top of trial 5/)).toBeTruthy();
+    });
+    expect(figure.getByText("conformance")).toBeTruthy();
+    expect(button("Next").getAttribute("aria-disabled")).toBe("true");
+    expect(figure.getByText("Trial 9 of 9")).toBeTruthy();
+    fireEvent.click(mode("Loopback p99 pilot"));
+    expect(figure.getByText("Step 1 of 5")).toBeTruthy();
+  });
+
   it("confirms trial 4 against the original in each pair and stops at the plateau", () => {
     const body = page();
+    fireEvent.click(mode("Loopback p99 pilot"));
     const figure = within(screen.getAllByRole("figure")[0]!);
     const readings = () => figure.getByRole("img").getAttribute("aria-label");
     expect(readings()).toMatch(/5198.*4854.*4505/);
@@ -60,8 +99,8 @@ describe("the performance loop", () => {
       true,
     );
     expect(fireEvent.keyDown(play, { key: "ArrowRight" })).toBe(false);
-    expect(figure.getByRole("heading").textContent).toMatch(
-      /four patches pass Gate 1/,
+    expect(figure.getAllByRole("heading")[0]!.textContent).toMatch(
+      /four patches passed Gate 1/,
     );
     for (const name of [
       "conformance",
@@ -76,9 +115,9 @@ describe("the performance loop", () => {
     expect(figure.getByText("−18.6%")).toBeTruthy();
     next();
     expect(readings()).toMatch(/5458.*5043.*4842.*5279.*5003.*5641/);
-    expect(figure.getByText(/median change was \+9.0%/)).toBeTruthy();
+    expect(figure.getByText(/9.0% slower at the median/)).toBeTruthy();
     next();
-    expect(figure.getByRole("heading").textContent).toContain("0 PRs");
+    expect(figure.getByText(/without opening a PR/)).toBeTruthy();
     expect(button("Next").getAttribute("aria-disabled")).toBe("true");
     fireEvent.keyDown(button("Replay"), { key: "ArrowLeft" });
     expect(figure.getByText("Step 4 of 5")).toBeTruthy();
@@ -90,15 +129,15 @@ describe("the performance loop", () => {
       page();
       const advance = () =>
         act(() => {
-          vi.advanceTimersByTime(5500);
+          vi.advanceTimersByTime(8500);
         });
       fireEvent.click(button("Play"));
       advance();
       fireEvent.click(button("Pause"));
       advance();
-      expect(screen.getByText("Step 2 of 5")).toBeTruthy();
+      expect(screen.getByText("Trial 2 of 9")).toBeTruthy();
       fireEvent.click(button("Play"));
-      fireEvent.click(mode("Cachegrind cycles"));
+      fireEvent.click(mode("Loopback p99 pilot"));
       advance();
       expect(screen.getByText("Step 1 of 5")).toBeTruthy();
       fireEvent.click(button("Play"));
@@ -113,12 +152,12 @@ describe("the performance loop", () => {
     }
   });
 
-  it("keeps the individual Cachegrind measurements separate from the example branch", () => {
+  it("keeps the individual Cachegrind measurements separate from the nine-trial run", () => {
     page();
     next();
-    fireEvent.click(mode("Cachegrind cycles"));
+    fireEvent.click(mode("Loopback p99 pilot"));
     const figure = within(screen.getAllByRole("figure")[0]!);
-    expect(figure.getByText(/Example only/)).toBeTruthy();
+    expect(figure.getByText(/separate baseline/)).toBeTruthy();
     const measurements = figure.getByRole("group", {
       name: /Measured changes/,
     });
@@ -137,12 +176,9 @@ describe("the performance loop", () => {
       next();
       expect(measurements.textContent).toBe(original);
     }
-    expect(figure.getByRole("img").getAttribute("aria-label")).toMatch(
-      /branch.*ate-mesh.*wins.*rebases.*one PR/,
-    );
-    fireEvent.click(mode("Loopback p99"));
-    expect(screen.queryByText(/Example only/)).toBeNull();
-    expect(figure.getByText("Step 1 of 5")).toBeTruthy();
+    fireEvent.click(mode("Cachegrind #11294"));
+    expect(screen.queryByText(/separate baseline/)).toBeNull();
+    expect(figure.getByText("Trial 1 of 9")).toBeTruthy();
   });
 
   it("separates replay prompts from the answers and checks both alternate views with axe", async () => {
@@ -157,9 +193,9 @@ describe("the performance loop", () => {
     ).toMatch(/\/var.*prompts.json.*Image runner.*Broker settles/);
     expect(evaluator.textContent).toContain("14 PRs");
     expect(evaluator.textContent).toMatch(
-      /0 missed known bugs.*no decision.*separate turn.*0 added false blocks/,
+      /misses a known bug.*no decision.*separate turn.*blocks no extra good PRs/,
     );
-    fireEvent.click(mode("Cachegrind cycles"));
+    fireEvent.click(mode("Loopback p99 pilot"));
     next();
     const results = await axe.run(container, {
       rules: { "color-contrast": { enabled: false } },

@@ -14,8 +14,8 @@ import {
 } from "./components/ExperimentPlots";
 import "./perf-loop.css";
 
-const run = "what-happened-on-the-first-run";
-const boundary = "who-gets-to-grade-the-patch";
+const run = "how-it-works";
+const boundary = "what-i-can-run-it-on";
 const source =
   "https://github.com/jomcgi-org/homelab/blob/main/docs/rfc-004-verification-guided-optimization.md";
 
@@ -58,89 +58,182 @@ const pairs = [
 
 const pilot = [
   [
-    "The baseline moves by 693 µs",
+    "How much does p99 move on its own?",
     <>
-      I ran the same code three times. The dashed line marks the middle reading,
-      4854 µs.
+      I ran the same code three times before changing anything and got a spread
+      of 693 µs. The dashed line is the middle reading, 4854 µs.
     </>,
   ],
   [
-    "All four patches pass Gate 1",
+    "All four patches passed Gate 1",
     <>
-      I ran <code>conformance</code>, <code>loom</code> and <code>envoy</code>.
-      I used <code>everystate</code> to check the <code>stream_cut</code> TLA+
-      spec.
+      Before I let the loop time anything, each patch had to pass{" "}
+      <code>conformance</code>, <code>loom</code> and <code>envoy</code> as well
+      as the <code>stream_cut</code> TLA+ spec I check with{" "}
+      <code>everystate</code>.
     </>,
   ],
   [
-    "Trial 4 looks 18.6% faster",
+    "I'd have taken 18.6% quite happily",
     <>
-      Gate 2 measured 3951 µs against the median of 4854 µs. That was enough to
-      ask for a second measurement.
+      Trial 4 came in at 3951 µs against the original 4854 µs. That was enough
+      of a difference for the evaluator to go back and run the two versions side
+      by side.
     </>,
   ],
   [
-    "Two of the three pairs favour the original",
+    "The patch only won the first pair",
     <>
-      I alternated which version ran first. The patch won the first pair, then
-      lost the next two. The median change was +9.0%.
+      I alternated which version went first so the patch didn't always get a
+      warm machine. By the end of the three pairs it was 9.0% slower at the
+      median.
     </>,
   ],
   [
-    "The loop stops with 0 PRs",
+    "Four patches and nothing to show for it",
     <>
-      The change in p99 went from −18.6% to +9.0%. The evaluator rejected trial
-      4. Four trials without a win hit the plateau limit.
-    </>,
-  ],
-] as const;
-const parallel = [
-  [
-    "Start from the same commit",
-    <>
-      Both explorers branch from <code>best_sha</code>. A tries to avoid a copy.
-      B looks for allocations in a loop.
-    </>,
-  ],
-  [
-    "Share a dead end",
-    <>
-      A rules out an idea and tells B over <code>ate-mesh</code>. Both can try
-      something else without waiting for a review.
-    </>,
-  ],
-  [
-    "Confirm the faster patch",
-    <>
-      A passes Gate 1, then cuts estimated cycles by at least 2%. If the paired
-      runs confirm it and the guards hold, A’s commit becomes{" "}
-      <code>best_sha</code>.
-    </>,
-  ],
-  [
-    "Measure B on top of A",
-    <>
-      The loop rebases B onto the new <code>best_sha</code> and runs both gates
-      again. If the patches conflict, B starts over.
-    </>,
-  ],
-  [
-    "Open one PR",
-    <>
-      If B still wins, it joins A. The loop opens one PR if the final branch
-      beats the original baseline. Review, CI and the merge queue still apply.
+      That apparent −18.6% had turned into +9.0% and we'd hit the limit of four
+      trials without a win. The loop stopped without opening a PR.
     </>,
   ],
 ] as const;
 
+const pr = 11294;
+const original = 71474.9;
+const trials = [
+  {
+    explorer: "e1",
+    result: "Kept",
+    cycles: 42913.1,
+    title: "How often do I see the same token?",
+    detail: (
+      <>
+        Often enough that caching the result of HMAC-SHA-256 saved nearly 40% on
+        its own. Each thread used a SipHash tag to recognise a bearer token it
+        had seen before and still checked the caller against the current policy.
+      </>
+    ),
+  },
+  {
+    explorer: "e2",
+    result: "Rebase conflict",
+    title: "Both agents had started from the same commit",
+    detail: (
+      <>
+        While e1 was working on bearer tokens, e2 was trying to get rid of a few
+        heap allocations. By the time that patch came back it no longer applied
+        on top of trial 1, so we never timed it.
+      </>
+    ),
+  },
+  {
+    explorer: "e1",
+    result: "Kept",
+    cycles: 40188.5,
+    title: "The same trick worked for session cookies",
+    detail: (
+      <>
+        With the verified claims cached against a SipHash tag, we could skip
+        decoding and parsing the same cookie on every request. We still checked
+        the signing key, issuer and expiry each time.
+      </>
+    ),
+  },
+  {
+    explorer: "e2",
+    result: "Wall time regressed",
+    cycles: 37344.2,
+    title: "Fewer cycles and a slower request",
+    detail: (
+      <>
+        Reworking the stream registry got us down to 37,344.2 cycles (the open
+        dot), but the wall clock measurement (<code>fast_path_ns</code>) got
+        worse. The next patch still had to beat 40,188.5.
+      </>
+    ),
+  },
+  {
+    explorer: "e1",
+    result: "Kept",
+    cycles: 35292.8,
+    title: "We were copying a principal we'd already cached",
+    detail: (
+      <>
+        I could just borrow it. Between that and writing{" "}
+        <code>traceparent</code> in place without <code>format!</code>, e1 found
+        about 11 heap allocations we could do without on each request.
+      </>
+    ),
+  },
+  {
+    explorer: "e2",
+    result: "Rebase conflict",
+    title: "Another patch arrived a commit too late",
+    detail: (
+      <>
+        The decision and the stream registry both needed the same identity. By
+        the time e2 tried sharing it with <code>Arc&lt;Identity&gt;</code>, e1
+        had changed the code underneath it again.
+      </>
+    ),
+  },
+  {
+    explorer: "e2",
+    result: "Kept",
+    cycles: 32501.9,
+    title: "This time e2 built on top of trial 5",
+    detail: (
+      <>
+        Rebuilding the change against the new best commit let the decision and
+        the registry share one <code>Arc&lt;Identity&gt;</code>. That saved
+        copying a whole set of strings, roughly nine allocations per request.
+      </>
+    ),
+  },
+  {
+    explorer: "e1",
+    result: "Kept",
+    cycles: 30443.3,
+    title: "All I wanted from the JSON was the issuer",
+    detail: (
+      <>
+        A Serde visitor picked out <code>iss</code> without allocating a JSON
+        tree. The same patch swapped two passes over the token for one keyed
+        polynomial hash.
+      </>
+    ),
+  },
+  {
+    explorer: "e1",
+    result: "Failed Gate 1",
+    title: "We never benchmarked the last patch",
+    detail: (
+      <>
+        A custom hash for the maps broke <code>conformance</code>, so Gate 1
+        caught it before we got to Cachegrind. We'd used up the trial budget by
+        then and the loop opened one PR with the five changes it kept.
+      </>
+    ),
+  },
+] as const;
+
+let best = original;
+const runLog = trials.map((trial) => {
+  const before = best;
+  const kept = trial.result === "Kept";
+  const measured = "cycles" in trial ? trial.cycles : undefined;
+  if (kept) best = trial.cycles;
+  return { ...trial, before, best, kept, measured };
+});
+
 function EnvoyRun() {
-  const [mode, setMode] = useState("loopback");
+  const [mode, setMode] = useState("cycles");
   const [step, setStep] = useState(0);
   const [playing, setPlaying] = useState(false);
   const cycles = mode === "cycles";
-  const steps = cycles ? parallel : pilot;
-  const [title, detail] = steps[step]!;
-  const last = steps.length - 1;
+  const trial = runLog[step]!;
+  const [title, detail] = cycles ? [trial.title, trial.detail] : pilot[step]!;
+  const last = (cycles ? runLog : pilot).length - 1;
   const paired = step >= 3;
 
   function go(index: number) {
@@ -153,7 +246,7 @@ function EnvoyRun() {
     const timer = window.setTimeout(() => {
       setStep(step + 1);
       if (step + 1 === last) setPlaying(false);
-    }, 5500);
+    }, 8500);
     return () => window.clearTimeout(timer);
   }, [step, playing, last]);
 
@@ -170,8 +263,8 @@ function EnvoyRun() {
               setMode(value);
             }}
           >
-            <SegmentedControlItem value="loopback" label="Loopback p99" />
-            <SegmentedControlItem value="cycles" label="Cachegrind cycles" />
+            <SegmentedControlItem value="cycles" label={`Cachegrind #${pr}`} />
+            <SegmentedControlItem value="loopback" label="Loopback p99 pilot" />
           </SegmentedControl>
           <HStack
             className="perf-controls"
@@ -187,7 +280,7 @@ function EnvoyRun() {
             }}
           >
             <span>
-              Step {step + 1} of {steps.length}
+              {cycles ? "Trial" : "Step"} {step + 1} of {last + 1}
             </span>
             <Button
               label="Previous"
@@ -217,14 +310,33 @@ function EnvoyRun() {
             aria-atomic="true"
           >
             <span className="perf-source">
-              {cycles ? "Parallel explorers · Example only" : "First live run"}
+              {cycles ? (
+                <>
+                  {trial.explorer} · {trial.result}
+                  {trial.measured && (
+                    <>
+                      {" "}
+                      · −
+                      {((1 - trial.measured / trial.before) * 100).toFixed(2)}%
+                    </>
+                  )}
+                </>
+              ) : (
+                "First pilot · Loopback p99"
+              )}
             </span>
             <h3>{title}</h3>
             <p>{detail}</p>
           </VStack>
           <VStack gap={2} className="perf-plot">
             {cycles ? (
-              <BranchPlot step={step} />
+              <>
+                <BranchPlot trials={runLog} step={step} />
+                <span className="perf-source">
+                  The line tracks the best result so far. In each agent’s row a
+                  dot means I kept the patch and a cross means I dropped it.
+                </span>
+              </>
             ) : (
               <PairedPlot
                 rows={
@@ -250,19 +362,31 @@ function EnvoyRun() {
             {!cycles && (
               <span className="perf-source">
                 {step < 2
-                  ? "Each dot is the p99 of one run. Lower is faster."
-                  : "Open dots show the original. Solid dots show trial 4."}
+                  ? "Each dot shows how long it took 99% of requests to finish."
+                  : "The open dots are the original and the solid ones are trial 4."}
               </span>
             )}
           </VStack>
         </HStack>
-        {cycles && <CycleComparison />}
-        <span className="perf-source">
-          <a href={source}>Envoy pilot measurements</a> ·{" "}
-          {cycles
-            ? "Cachegrind estimates per request · 30 December 2026"
-            : "Fast path p99 in µs · 29 December 2026"}
-        </span>
+        {cycles ? (
+          <span className="perf-source">
+            <a href={`https://github.com/jomcgi-org/homelab/pull/${pr}`}>
+              PR #{pr}
+            </a>{" "}
+            · {runLog.slice(0, step + 1).filter((t) => t.kept).length} of{" "}
+            {step + 1} kept · {trial.best.toLocaleString("en-US")} estimated
+            cycles per request ({((1 - trial.best / original) * 100).toFixed(1)}
+            % below baseline)
+          </span>
+        ) : (
+          <>
+            <span className="perf-source">
+              <a href={source}>Envoy pilot measurements</a> · Fast path p99 in
+              µs · 29 December 2026
+            </span>
+            <CycleComparison />
+          </>
+        )}
       </VStack>
     </figure>
   );
@@ -275,7 +399,9 @@ const changes = [
     delta: "6 runs",
     time: "9126 to 9454",
     allocs: "85.89",
-    note: <>All six runs gave the same estimate and allocation count.</>,
+    note: (
+      <>I got exactly the same estimate and allocation count on all six runs.</>
+    ),
   },
   {
     name: "Unused function",
@@ -311,8 +437,8 @@ const changes = [
     allocs: "85.89",
     note: (
       <>
-        One call served 85 requests. The wall clock measurement excludes the
-        time in <code>getrandom</code>.
+        I batched 85 requests into a single call, though the wall clock
+        measurement here leaves out the time spent in <code>getrandom</code>.
       </>
     ),
   },
@@ -324,10 +450,10 @@ function CycleComparison() {
   const max = Math.max(...changes.map((item) => item.cycles));
   return (
     <VStack gap={2} className="perf-measured">
-      <h3>Removing per-byte formatting cut estimated cycles by 8.2%</h3>
+      <h3>Would Cachegrind give me the same answer twice?</h3>
       <p>
-        I measured each change separately. Pick a bar to see wall time and
-        allocations.
+        On 30 December I tried three changes in isolation against a separate
+        baseline. Pick a bar to see how the wall time and allocations compared.
       </p>
       <VStack
         role="group"
@@ -390,39 +516,38 @@ function Evaluator() {
           >
             {live ? (
               <>
-                <h3>
-                  <code>reviewer/eval</code> scores 14 PRs
-                </h3>
+                <h3>Did the cheaper review still find every bug?</h3>
                 <p>
-                  Compartment A writes only <code>prompts.json</code> and exits.
-                  The image runner in B sends each PR to the live model in its
-                  own sandbox.
+                  In <code>reviewer/eval</code> I keep the rubric and answers
+                  out of the offline sandbox. All the candidate can pass to the
+                  image runner is a file of prompts, <code>prompts.json</code>.
                 </p>
                 <p>
-                  Gate 1 allows 0 missed known bugs. A miss in Gate 2 gives no
-                  decision.
+                  The runner calls the live model in a fresh sandbox for each of
+                  14 PRs. If it misses a known bug in Gate 1 I drop the patch,
+                  and a miss during Gate 2 means I get no decision.
                 </p>
                 <p>
-                  Each A/B arm gets a separate turn. Gate 2 compares the
-                  broker’s actual cost per PR and allows 0 added false blocks.
+                  I run each version in a separate turn so I can compare what
+                  the broker actually charged per PR. A cheaper review only wins
+                  if it blocks no extra good PRs.
                 </p>
               </>
             ) : (
               <>
-                <h3>Both gates run without a network</h3>
+                <h3>I can run both gates without a network</h3>
                 <p>
-                  Agents cannot edit the tests, TLA+ specs or evaluator. Gate 1
-                  checks <code>discord/render</code> against golden layouts and{" "}
-                  <code>egress-scan</code> against the Betterleaks corpus. Gate
-                  2 compares estimated cycles.
+                  For <code>discord/render</code> I check the layouts against
+                  saved examples, and for <code>egress-scan</code> I run the
+                  Betterleaks corpus. Only then do I compare estimated cycles.
                 </p>
                 <p>
-                  For <code>v2/worker/review</code>, Gate 1 checks prompts from
-                  20 PRs. Gate 2 counts tokens per PR.
+                  For <code>v2/worker/review</code> I build prompts from 20 PRs
+                  and check the diffs are still intact before I count tokens.
                 </p>
                 <p>
-                  Only passing patches reach Gate 2. All A/B pairs run in one
-                  turn on the same host.
+                  The agent can’t edit the tests, TLA+ specs or evaluator, and I
+                  run all the A/B pairs in one turn on the same host.
                 </p>
               </>
             )}
