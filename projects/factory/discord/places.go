@@ -75,8 +75,6 @@ type placeGuild struct {
 type placeChannel struct {
 	Channel
 	GuildID string `json:"guild_id"`
-	// NSFW is an age-restricted channel. Discord shows it to adults only.
-	NSFW bool `json:"nsfw"`
 	// Overwrites change what a role or a member may do in the channel. Nil is
 	// not known: Discord sends a list for each channel, and none for a thread.
 	Overwrites []overwrite `json:"permission_overwrites"`
@@ -303,8 +301,7 @@ func (pg *placeGuild) put(c placeChannel) {
 	}
 	delete(pg.deleted, c.ID)
 	pg.channels[c.ID] = placeChannel{
-		Channel:    Channel{ID: c.ID, Name: c.Name, Type: c.Type, ParentID: c.ParentID, LastMessageID: c.LastMessageID},
-		NSFW:       c.NSFW,
+		Channel:    c.Channel,
 		Overwrites: c.Overwrites,
 	}
 }
@@ -327,7 +324,7 @@ func (pg *placeGuild) readers(guildID string, c placeChannel) readers {
 		return readersUnknown
 	}
 	if threadTypes[c.Type] {
-		if c.Type == privateThread {
+		if c.Type == privateThread || c.NSFW {
 			return someMembers
 		}
 		// A public thread has the permissions of its channel.

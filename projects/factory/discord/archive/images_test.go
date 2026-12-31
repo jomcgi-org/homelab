@@ -164,7 +164,7 @@ func TestImageViewerReadsOnlyImages(t *testing.T) {
 	for _, table := range []string{
 		"discord_message", "discord_turn_failure", "discord_turn_usage", "discord_reminder",
 		"discord_feature_request", "discord_ticket_thread", "discord_decision_proposal",
-		"bosun_app", "discord_note",
+		"bosun_app", "discord_note", "discord_image_object",
 	} {
 		denied(db, "SELECT * FROM "+table)
 	}
@@ -174,5 +174,102 @@ func TestImageViewerReadsOnlyImages(t *testing.T) {
 	denied(db, "TRUNCATE discord_image")
 	for _, otherReader := range []*sql.DB{ro, r.SQLDB[guild], pgtest.AsRole(t, s.DB, joeRole)} {
 		denied(otherReader, "SELECT * FROM discord_image")
+	}
+}
+
+func TestIndexImagesOnceAndDeleteWithMessages(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	seed(t, s)
+	add := func(minute int, key string) ImageRecord {
+		t.Helper()
+		i := imageRow(key)
+		i.MessageID = id(minute)
+		if ok, err := s.ReserveImage(ctx, i); !ok || err != nil {
+			t.Fatalf("reserve %q: %v, %v", key, ok, err)
+		}
+		if ok, err := s.ReserveImage(ctx, i); ok || err != nil {
+			t.Fatalf("second in-flight upload %q: %v, %v", key, ok, err)
+		}
+		if ok, err := s.PublishImage(ctx, i); !ok || err != nil {
+			t.Fatalf("publish %q: %v, %v", key, ok, err)
+		}
+		return i
+	}
+	first := add(1, "a.jpg")
+	add(1, "b.jpg")
+	add(2, "c.jpg")
+	add(3, "d.jpg")
+	check := func(wantRows int, wantDeletes ...string) []ImageRecord {
+		t.Helper()
+		rows, err := s.SearchImages(ctx, ImageSearchArgs{GuildID: guild})
+		if err != nil || len(rows) != wantRows {
+			t.Fatalf("rows %+v, %v, want %d", rows, err, wantRows)
+		}
+		keys, err := s.ImageDeletes(ctx)
+		slices.Sort(keys)
+		if err != nil || !slices.Equal(keys, wantDeletes) {
+			t.Fatalf("delete keys %q, %v, want %q", keys, err, wantDeletes)
+		}
+		return rows
+	}
+	rows := check(4)
+	i := rows[3]
+	if i.Status != "pending" || i.ObjectKey != first.ObjectKey || i.Width != first.Width || i.Caption != first.Caption {
+		t.Fatalf("pending row %+v", i)
+	}
+	i.Status, i.Summary = "ready", "boat"
+	if _, err := s.UpdateImage(ctx, i); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.ReserveImage(ctx, first); ok || err != nil {
+		t.Fatalf("repeat reservation %v, %v", ok, err)
+	}
+	if ok, err := s.PublishImage(ctx, first); ok || err != nil {
+		t.Fatalf("repeat publish %v, %v", ok, err)
+	}
+	if got := check(4)[3]; got.Status != "ready" || got.Summary != "boat" {
+		t.Fatalf("replay lost classification: %+v", got)
+	}
+
+	if err := s.Delete(ctx, guild, general, []string{id(1)}); err != nil {
+		t.Fatal(err)
+	}
+	check(2, "a.jpg", "b.jpg")
+	if err := s.ConfirmImageDelete(ctx, first.ObjectKey); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.ReserveImage(ctx, first); ok || err != nil {
+		t.Fatalf("stale history restored a deleted image: %v, %v", ok, err)
+	}
+	if err := s.Clear(ctx, guild, []string{id(2)}); err != nil {
+		t.Fatal(err)
+	}
+	check(1, "b.jpg", "c.jpg")
+	if _, err := s.Reconcile(ctx, guild, general, id(3), id(3), nil); err != nil {
+		t.Fatal(err)
+	}
+	check(0, "b.jpg", "c.jpg", "d.jpg")
+}
+
+func TestImageDeleteDuringUpload(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	seed(t, s)
+	i := imageRow("interrupted.jpg")
+	if ok, err := s.ReserveImage(ctx, i); !ok || err != nil {
+		t.Fatalf("reserve: %v, %v", ok, err)
+	}
+	if err := s.Delete(ctx, guild, general, []string{i.MessageID}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.PublishImage(ctx, i); ok || err != nil {
+		t.Fatalf("published over a tombstone: %v, %v", ok, err)
+	}
+	if _, err := s.DB.ExecContext(ctx, "UPDATE discord_image_object SET delete_after = now() WHERE delete_after IS NOT NULL"); err != nil {
+		t.Fatal(err)
+	}
+	if keys, err := s.ImageDeletes(ctx); err != nil || !slices.Equal(keys, []string{i.ObjectKey}) {
+		t.Fatalf("abandoned upload missing from cleanup: %q, %v", keys, err)
 	}
 }

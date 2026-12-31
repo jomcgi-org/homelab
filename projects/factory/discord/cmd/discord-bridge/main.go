@@ -307,6 +307,9 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 	// does, so the last events are written.
 	bridge.TurnMetrics = discord.NewTurnMetrics(reg)
 	archiver, archiveStore := newArchive(log, policy, bridge.Places, reg)
+	if err := wireImageIndex(archiver, archiveStore, bridge.Images); err != nil {
+		return err
+	}
 	if proposals && archiveStore != nil {
 		bridge.Proposals = archiveStore
 	}

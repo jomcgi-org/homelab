@@ -2,6 +2,7 @@ package discord
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 
 // Channel is the subset of a Discord channel or thread the import reads.
 type Channel struct {
+	NSFW     bool   `json:"nsfw,omitempty"`
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Type     int    `json:"type"`
@@ -40,17 +42,17 @@ var threadParentTypes = map[int]bool{0: true, 5: true, 15: true, 16: true}
 // other system messages are left out.
 var conversationTypes = map[int]bool{0: true, 19: true}
 
-// Attachment is a message attachment. History and the archive keep only
-// its file name and whether it is an image; a turn also reads where to
-// download it and its sizes, to send its image or text to the model.
+// Attachment is a message attachment. The image index uses the stable ID
+// for the object key. The signed download URLs expire and stay in memory.
 type Attachment struct {
-	Filename    string `json:"filename"`
-	ContentType string `json:"content_type,omitempty"`
-	URL         string `json:"url,omitempty"`
-	ProxyURL    string `json:"proxy_url,omitempty"`
-	Size        int64  `json:"size,omitempty"`
-	Width       int    `json:"width,omitempty"`
-	Height      int    `json:"height,omitempty"`
+	ID          json.Number `json:"id,omitempty"` // A quoted snowflake from Discord or a numeric upload index.
+	Filename    string      `json:"filename"`
+	ContentType string      `json:"content_type,omitempty"`
+	URL         string      `json:"url,omitempty"`
+	ProxyURL    string      `json:"proxy_url,omitempty"`
+	Size        int64       `json:"size,omitempty"`
+	Width       int         `json:"width,omitempty"`
+	Height      int         `json:"height,omitempty"`
 }
 
 // Components V2 types that hold media or files: a thumbnail holds an image,

@@ -348,7 +348,7 @@ WHERE guild_id = $1::bigint AND channel_id = $2::bigint AND NOT deleted
 
 // Purge deletes every row of a server, its failed turns, turn usage, reminders,
 // apps, notes and image metadata included. It returns the message rows deleted.
-// It does not remove app routes from session-mesh or objects from Garage.
+// It queues image objects for deletion. It leaves app routes in session-mesh.
 func (s *Store) Purge(ctx context.Context, guildID string) (int64, error) {
 	if !snowflake(guildID) {
 		return 0, fmt.Errorf("archive: purge of %q: not a snowflake", guildID)

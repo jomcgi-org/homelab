@@ -17,6 +17,9 @@ streams from factory-artifacts (/v1/turns/{turn_id}/stream).
 {{- if and $fr.enabled (not $b.archive.enabled) }}
 {{- fail "bridge.requests.enabled needs bridge.archive.enabled" }}
 {{- end }}
+{{- if and $b.imageIndex.enabled (not $b.archive.enabled) }}
+{{- fail "bridge.imageIndex.enabled needs bridge.archive.enabled" }}
+{{- end }}
 {{- $peers := $b.peers | default dict }}
 {{- $peerPools := $peers.pools | default list }}
 {{- $peerAtespaces := list }}
@@ -275,6 +278,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/component: gateway
+        {{- if $b.imageIndex.enabled }}
+        factory.jomcgi.dev/garage-client: "true"
+        {{- end }}
         app.kubernetes.io/name: factory-discord-bridge
         app.kubernetes.io/part-of: bosun
       annotations:
@@ -430,6 +436,10 @@ spec:
             - name: FACTORY_RUN_EVAL_TOKEN_FILE
               value: /var/run/factory-run-eval/token
             {{- end }}
+            {{- if $b.imageIndex.enabled }}
+            - name: IMAGE_INDEX_S3_DIR
+              value: /var/run/secrets/bosun-images
+            {{- end }}
             {{- if $b.archive.enabled }}
             - name: ARCHIVE_DATABASE_URL_FILE
               value: /var/run/secrets/discord-archive/database-url
@@ -526,6 +536,11 @@ spec:
             {{- if $code.enabled }}
             - name: factory-run-eval-token
               mountPath: /var/run/factory-run-eval
+              readOnly: true
+            {{- end }}
+            {{- if $b.imageIndex.enabled }}
+            - name: image-index
+              mountPath: /var/run/secrets/bosun-images
               readOnly: true
             {{- end }}
             {{- if $b.archive.enabled }}
@@ -639,6 +654,11 @@ spec:
                   audience: {{ $code.tokenAudience | quote }}
                   expirationSeconds: 3600
                   path: token
+        {{- end }}
+        {{- if $b.imageIndex.enabled }}
+        - name: image-index
+          secret:
+            secretName: {{ required "bridge.imageIndex.secretName is empty" $b.imageIndex.secretName | quote }}
         {{- end }}
         {{- if $b.archive.enabled }}
         - name: archive
@@ -844,6 +864,16 @@ spec:
       toPorts:
         - ports:
             - port: "8080"
+              protocol: TCP
+    {{- end }}
+    {{- if $b.imageIndex.enabled }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: garage
+            app.kubernetes.io/name: garage
+      toPorts:
+        - ports:
+            - port: "3900"
               protocol: TCP
     {{- end }}
     {{- if $b.archive.enabled }}

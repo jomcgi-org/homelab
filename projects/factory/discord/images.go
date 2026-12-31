@@ -153,7 +153,7 @@ func (f *ImageFetcher) Fetch(ctx context.Context, as []Attachment) (images []Tur
 // larger than maxImageEdge, and from the original URL when the proxy fails.
 func (f *ImageFetcher) fetch(ctx context.Context, a Attachment) (TurnImage, error) {
 	var lastErr error
-	for _, u := range imageURLs(a) {
+	for _, u := range imageURLs(a, maxImageEdge, "") {
 		img, err := f.get(ctx, u)
 		if err == nil {
 			return img, nil
@@ -167,15 +167,18 @@ func (f *ImageFetcher) fetch(ctx context.Context, a Attachment) (TurnImage, erro
 }
 
 // imageURLs are the URLs to try for a, best first.
-func imageURLs(a Attachment) []string {
+func imageURLs(a Attachment, edge int, format string) []string {
 	var out []string
 	if p, ok := allowedImageURL(a.ProxyURL); ok {
-		if w, h := scaledSize(a.Width, a.Height); w > 0 {
-			q := p.Query()
+		q := p.Query()
+		if format != "" {
+			q.Set("format", format)
+		}
+		if w, h := scaledSize(a.Width, a.Height, edge); w > 0 {
 			q.Set("width", strconv.Itoa(w))
 			q.Set("height", strconv.Itoa(h))
-			p.RawQuery = q.Encode()
 		}
+		p.RawQuery = q.Encode()
 		out = append(out, p.String())
 	}
 	if u, ok := allowedImageURL(a.URL); ok && a.Size <= MaxImageBytes {
@@ -184,16 +187,16 @@ func imageURLs(a Attachment) []string {
 	return out
 }
 
-// scaledSize is w×h scaled so its longest side is maxImageEdge, or 0×0
+// scaledSize is w×h scaled so its longest side is edge, or 0×0
 // when it already fits or its size is unknown.
-func scaledSize(w, h int) (int, int) {
-	if w <= 0 || h <= 0 || (w <= maxImageEdge && h <= maxImageEdge) {
+func scaledSize(w, h, edge int) (int, int) {
+	if w <= 0 || h <= 0 || (w <= edge && h <= edge) {
 		return 0, 0
 	}
 	if w >= h {
-		return maxImageEdge, max(1, h*maxImageEdge/w)
+		return edge, max(1, h*edge/w)
 	}
-	return max(1, w*maxImageEdge/h), maxImageEdge
+	return max(1, w*edge/h), edge
 }
 
 func allowedImageURL(raw string) (*url.URL, bool) {
