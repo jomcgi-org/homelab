@@ -121,9 +121,9 @@ none of it on their own disks.
 Garage runs centralized on `storage-1` at RF=1. In [consistent
 mode](../home-cluster/platform/garage/resources/garage.toml#L13-L20), one node
 on `storage-1` holds the single copy of each object. While `storage-1` is down,
-S3 reads and writes wait for its return. A copy of the
-backups outside the cluster is `staged off` ([backup
-mirror](../home-cluster/platform/backup-mirror/README.md)).
+S3 reads and writes wait for its return. The [backup
+mirror](../home-cluster/platform/backup-mirror/README.md) sends an encrypted copy
+of the backups to Cloudflare R2 each day.
 
 ### Agent nodes
 

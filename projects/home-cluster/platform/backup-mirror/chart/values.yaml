@@ -1,6 +1,6 @@
-# Staged off until Joe creates private R2 bucket factory-offsite-backups and
-# 1Password item factory-r2-offsite-backups in vault k8s-homelab.
-suspend: true
+# The R2 bucket and the 1Password item must exist first (README.md, "Setup").
+# suspend: true stops the job, and the copies stay in R2.
+suspend: false
 schedule: "0 4 * * *"
 timeZone: "Etc/UTC"
 # The first run copies each backup, and each run reads the copies back.
@@ -20,7 +20,7 @@ r2:
   secretName: factory-r2-offsite-backups
 
 onepassword:
-  enabled: false
+  enabled: true
   vault: k8s-homelab
   item: factory-r2-offsite-backups
 

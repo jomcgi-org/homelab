@@ -84,7 +84,7 @@ Each server retains 20 etcd snapshots. Recovery of encrypted cluster state also 
 
 - **Objects.** Garage runs centralized on `storage-1` (`factory.jomcgi.dev/storage=true`) at `replication_factor = 1` in `consistent` mode with `metadata_fsync = true` and `data_fsync = true` (HOME-2588). While `storage-1` is down, S3 reads and writes (including database WAL archiving) wait until it returns.
 - **Databases.** CloudNativePG runs `factory-db`, `temporal-db` and `authentik-pg` with two instances, and [`grimoire`](../grimoire/data/resources/database.yaml) with one. Each database has its own Garage bucket, which keeps the archives of three days.
-- **Backup copy.** Losing the whole cluster can take both the databases and these archives. The daily copy to Cloudflare R2 is `staged off`, and it leaves out `grimoire` ([backup mirror](platform/backup-mirror/)).
+- **Backup copy.** Losing the whole cluster can take both the databases and these archives. A daily job sends an encrypted copy to Cloudflare R2. The [backup mirror](platform/backup-mirror/README.md) names the buckets that it copies.
 - **Substrate.** Its database has one volume on one node and no archive. If that volume is lost, its actors, templates and atespaces are lost too.
 
 Substrate's actor snapshots go to a second RF=1 Garage in the `garage-snapshots` namespace on `storage-1`, keeping heavy snapshot writes isolated from durable buckets and off the etcd server disks (HOME-136, HOME-2588). The Bazel runner pool writes almost all snapshots, and its tag refresh Job keeps the last two tags. The one-day lifecycle rule of factory v1 stays on two actor prefixes that no program writes now. The bucket also holds the gVisor fork build that some pools run. [Snapshot store](README.md#snapshot-store) · [Decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-136)
@@ -145,7 +145,7 @@ This table lists live controls only. **On** describes the checked-in configurati
 | --- | --- | --- |
 | Introduce factory promotion pipelines with their first Warehouse | [HOME-116](https://factory-plan.jomcgi.dev/factory/issue/HOME-116) | Designed |
 | Escrow Authentik secrets and drill an isolated restore | [HOME-87](https://factory-plan.jomcgi.dev/factory/issue/HOME-87) | Designed |
-| Keep a copy of the backups and of the server token outside the cluster | [HOME-129](https://factory-plan.jomcgi.dev/factory/issue/HOME-129), [HOME-2103](https://factory-plan.jomcgi.dev/factory/issue/HOME-2103) and CLUS-5 in the [cluster inventory](INVARIANTS.yaml) | [Mirror](platform/backup-mirror/chart/values.yaml) staged off. The token copy is designed |
+| Keep a copy of the backups and of the server token outside the cluster | [HOME-129](https://factory-plan.jomcgi.dev/factory/issue/HOME-129), [HOME-2103](https://factory-plan.jomcgi.dev/factory/issue/HOME-2103) and CLUS-5 in the [cluster inventory](INVARIANTS.yaml) | [Mirror](platform/backup-mirror/README.md) on. The copies of etcd and the token are designed |
 | Fork scanner actors from a per-worker gVisor seed, as the coder, reviewer and code runner pools do. Joe deferred this step on 2026-11-24 | [Decision 9](platform/substrate/egress-scan/ARCHITECTURE.md#decided) | Designed |
 
 ## Decision history
