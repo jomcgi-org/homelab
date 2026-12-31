@@ -25,7 +25,10 @@ tar(
 oci_image(
     name = "image",
     base = "@claude_harness_linux_amd64",
-    env = {"GOPROXY": "file:///opt/go-proxy"},
+    env = {
+        "CI_BASE_REF": "refs/factory/base",
+        "GOPROXY": "file:///opt/go-proxy",
+    },
     tars = [
         "@intsec_toolchain//:python.tar",
         "@intsec_toolchain//:go.tar",
