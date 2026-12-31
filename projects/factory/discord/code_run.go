@@ -82,7 +82,7 @@ type codeRunFailure struct {
 	Note  string `json:"note"`
 }
 
-func (codeRunFailure) failedTool() string { return "code_run" }
+func (codeRunFailure) failedTool(string) string { return "code_run" }
 
 // codeRunAnswer is the tool result of a script that ran. Artifacts says for each
 // picture whether it is attached.
@@ -93,10 +93,10 @@ type codeRunAnswer struct {
 	Note      string `json:"note,omitempty"`
 }
 
-func (r codeRunAnswer) failedTool() string {
+func (r codeRunAnswer) failedTool(string) string {
 	for _, a := range r.Artifacts {
-		if refused, ok := a.(renderRefusal); ok {
-			return refused.failedTool()
+		if _, ok := a.(renderRefusal); ok {
+			return "render_image"
 		}
 	}
 	return ""

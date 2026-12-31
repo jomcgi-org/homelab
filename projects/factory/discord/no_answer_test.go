@@ -194,15 +194,20 @@ func TestTheFailedToolIsTheLastOneThatDidNotWork(t *testing.T) {
 		calls []call
 		want  string
 	}{
-		"none":                   {nil, ""},
-		"worked":                 {[]call{{"web_search", "x", nil}}, ""},
-		"refused call":           {[]call{{"web_search", nil, errToolFailed}, {"memory_recall", "x", nil}}, "web_search"},
-		"refused picture":        {[]call{{"render_image", renderRefusal{}, nil}}, "render_image"},
-		"failed script":          {[]call{{"code_run", codeRunFailure{}, nil}}, "code_run"},
-		"refused emit":           {[]call{{"code_run", refused, nil}}, "render_image"},
-		"script without picture": {[]call{{"code_run", codeRunAnswer{}, nil}}, ""},
-		"worked later":           {[]call{{"web_search", nil, errToolFailed}, {"code_run", codeRunFailure{}, nil}, {"code_run", codeRunAnswer{}, nil}}, "web_search"},
-		"the latest":             {[]call{{"code_run", codeRunFailure{}, nil}, {"web_search", nil, errToolFailed}, {"code_run", codeRunFailure{}, nil}}, "code_run"},
+		"none":                          {nil, ""},
+		"worked":                        {[]call{{"web_search", "x", nil}}, ""},
+		"refused call":                  {[]call{{"web_search", nil, errToolFailed}, {"memory_recall", "x", nil}}, "web_search"},
+		"refused picture":               {[]call{{"render_image", renderRefusal{}, nil}}, "render_image"},
+		"failed script":                 {[]call{{"code_run", codeRunFailure{}, nil}}, "code_run"},
+		"refused emit":                  {[]call{{"code_run", refused, nil}}, "render_image"},
+		"script without picture":        {[]call{{"code_run", codeRunAnswer{}, nil}}, ""},
+		"worked later":                  {[]call{{"web_search", nil, errToolFailed}, {"code_run", codeRunFailure{}, nil}, {"code_run", codeRunAnswer{}, nil}}, "web_search"},
+		"the latest":                    {[]call{{"code_run", codeRunFailure{}, nil}, {"web_search", nil, errToolFailed}, {"code_run", codeRunFailure{}, nil}}, "code_run"},
+		"limit after success":           {[]call{{"web_search", "x", nil}, {"web_search", nil, &toolError{"limit", "at most 3"}}}, ""},
+		"already_started after success": {[]call{{"research_start", "ok", nil}, {"research_start", nil, errResearchRepeat}}, ""},
+		"render limit after success":    {[]call{{"render_image", renderChecked{OK: true}, nil}, {"render_image", renderRefusal{Reason: "limit"}, nil}}, ""},
+		"repaired render_check":         {[]call{{"render_check", renderRefusal{Reason: "refused"}, nil}, {"render_check", renderChecked{OK: true}, nil}}, ""},
+		"unrepaired render_check":       {[]call{{"render_check", renderRefusal{Reason: "refused"}, nil}}, "render_check"},
 	} {
 		var u toolUse
 		for _, call := range c.calls {
