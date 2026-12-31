@@ -165,7 +165,7 @@ func TestImageViewerReadsOnlyImages(t *testing.T) {
 	for _, table := range []string{
 		"discord_message", "discord_turn_failure", "discord_turn_usage", "discord_reminder",
 		"discord_feature_request", "discord_ticket_thread", "discord_decision_proposal",
-		"bosun_app", "discord_note", "discord_image_object",
+		"bosun_app", "discord_note", "discord_image_object", "discord_image_tag_budget",
 	} {
 		denied(db, "SELECT * FROM "+table)
 	}

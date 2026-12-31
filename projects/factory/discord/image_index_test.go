@@ -23,6 +23,8 @@ type testImageStore struct {
 	objects    map[string]TurnImage
 	stored     chan struct{}
 	putErr     error
+	getErr     error
+	gets       int
 	due        []string
 	deleted    []string
 	onDelete   func() error
@@ -74,6 +76,11 @@ func (s *testImageStore) Put(_ context.Context, key string, data []byte, media s
 	}
 	s.objects[key] = TurnImage{Data: data, MediaType: media}
 	return nil
+}
+
+func (s *testImageStore) Get(_ context.Context, key string) ([]byte, error) {
+	s.gets++
+	return s.objects[key].Data, s.getErr
 }
 
 func (s *testImageStore) Delete(_ context.Context, key string) error {

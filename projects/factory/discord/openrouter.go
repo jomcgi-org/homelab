@@ -171,14 +171,15 @@ type OpenRouterAgent struct {
 }
 
 type openRouterRequest struct {
-	Model      string               `json:"model"`
-	Messages   []openRouterMessage  `json:"messages"`
-	Tools      []openRouterTool     `json:"tools,omitempty"`
-	ToolChoice string               `json:"tool_choice,omitempty"`
-	MaxTokens  int                  `json:"max_tokens"`
-	Reasoning  *openRouterReasoning `json:"reasoning,omitempty"`
-	Provider   openRouterRouting    `json:"provider"`
-	Plugins    []openRouterPlugin   `json:"plugins,omitempty"`
+	Model          string               `json:"model"`
+	Messages       []openRouterMessage  `json:"messages"`
+	Tools          []openRouterTool     `json:"tools,omitempty"`
+	ToolChoice     string               `json:"tool_choice,omitempty"`
+	MaxTokens      int                  `json:"max_tokens"`
+	Reasoning      *openRouterReasoning `json:"reasoning,omitempty"`
+	Provider       openRouterRouting    `json:"provider"`
+	Plugins        []openRouterPlugin   `json:"plugins,omitempty"`
+	ResponseFormat json.RawMessage      `json:"response_format,omitempty"`
 }
 
 // openRouterPlugin turns on a plugin of OpenRouter. The bridge uses only "web",
@@ -253,9 +254,10 @@ type openRouterReasoning struct {
 }
 
 type openRouterRouting struct {
-	Only           []string `json:"only,omitempty"`
-	AllowFallbacks *bool    `json:"allow_fallbacks,omitempty"`
-	DataCollection string   `json:"data_collection"`
+	Only           []string           `json:"only,omitempty"`
+	AllowFallbacks *bool              `json:"allow_fallbacks,omitempty"`
+	DataCollection string             `json:"data_collection"`
+	MaxPrice       map[string]float64 `json:"max_price,omitempty"`
 }
 
 func (c OpenRouterConfig) request(prompt string, images ...TurnImage) openRouterRequest {

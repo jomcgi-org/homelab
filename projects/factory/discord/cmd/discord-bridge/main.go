@@ -369,7 +369,8 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 		stopArchive = cancel
 		go func() {
 			defer close(archiveDone)
-			runArchive(actx, log, archiver, archiveStore, policy)
+			router, _ := bridge.Agent.(*discord.OpenRouterAgent)
+			runArchive(actx, log, archiver, archiveStore, router)
 		}()
 	} else {
 		close(archiveDone)
