@@ -208,6 +208,24 @@ func TestGetPullRequestMatchesChecksWhenIsRequiredIsFalse(t *testing.T) {
 			change:   onHead(check("github-actions", "pr-checks", "FAILURE", "", "", "09:05:00")),
 			want:     PullRequestRecord{FailedChecks: checkFailed},
 		},
+		"spoofed required check from another App with isRequired=false": {
+			required: []string{"pr-checks"},
+			change:   onHead(check("other-app", "pr-checks", "FAILURE", "", "", "09:05:00")),
+			want:     PullRequestRecord{},
+		},
+		"spoofed newer passing check does not mask real failure with isRequired=false": {
+			required: []string{"pr-checks"},
+			change: onHead(
+				check("github-actions", "pr-checks", "FAILURE", "", "", "09:05:00"),
+				check("other-app", "pr-checks", "SUCCESS", "", "", "09:10:00"),
+			),
+			want: PullRequestRecord{FailedChecks: checkFailed},
+		},
+		"commit status required check with isRequired=false stays ignored": {
+			required: []string{"pr-checks"},
+			change:   onHead(`{"name": "pr-checks", "state": "FAILURE", "createdAt": "2026-12-20T09:05:00Z", "isRequired": false}`),
+			want:     PullRequestRecord{},
+		},
 		"unrequired check stays ignored": {
 			required: []string{"pr-checks"},
 			change:   onHead(check("github-actions", "Shadow PR checks", "FAILURE", "", "", "09:05:00")),

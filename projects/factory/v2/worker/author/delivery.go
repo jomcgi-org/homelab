@@ -139,11 +139,17 @@ func (c checkWire) at() time.Time {
 	return c.StartedAt
 }
 
+// requiredCheckApp is the GitHub App slug that creates configured CI checks
+// such as pr-checks. Matching both name and App prevents another App or a
+// commit status from spoofing a required check when isRequired is false.
+const requiredCheckApp = "github-actions"
+
 // failedChecks returns the required checks that failed, sorted by name. A
 // check that runs again did not fail. Another App can write a check with the
 // name of the reviewer's, which says nothing. GitHub returns isRequired=false
 // to an App token without Administration: read, so the trusted reviewer check
-// and configured required checks still count when isRequired is false.
+// and configured required checks from GitHub Actions still count when
+// isRequired is false.
 func (c checkedCommit) failedChecks(required []string, reviewName string) []checkWire {
 	last := map[string]checkWire{}
 	for _, run := range c.StatusCheckRollup.Contexts.Nodes {
@@ -151,7 +157,7 @@ func (c checkedCommit) failedChecks(required []string, reviewName string) []chec
 			if run.CheckSuite.App.Slug != review.DefaultCheckApp {
 				continue
 			}
-		} else if !run.IsRequired && !slices.Contains(required, run.Name) {
+		} else if !run.IsRequired && !(slices.Contains(required, run.Name) && run.CheckSuite.App.Slug == requiredCheckApp) {
 			continue
 		}
 		if prev, ok := last[run.Name]; !ok || (!prev.pending() && (run.pending() || run.at().After(prev.at()))) {
