@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -39,7 +41,7 @@ const deliveryQuery = `query($owner: String!, $repo: String!, $number: Int!) {
         nodes { state body author { login } commit { oid } comments(first: 50) { nodes { path line body } } }
       }
       timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
-        nodes { ... on RemovedFromMergeQueueEvent { reason createdAt beforeCommit { ...checks } } }
+        nodes { ... on RemovedFromMergeQueueEvent { reason createdAt beforeCommit { oid ...checks } } }
       }
     }
   }
@@ -49,7 +51,7 @@ fragment checks on Commit {
     contexts(last: 100) {
       nodes {
         ... on CheckRun {
-          name status conclusion title summary startedAt isRequired(pullRequestNumber: $number)
+          databaseId name status conclusion title summary startedAt isRequired(pullRequestNumber: $number)
           checkSuite { app { slug } }
         }
         ... on StatusContext { name: context state createdAt isRequired(pullRequestNumber: $number) }
@@ -101,6 +103,7 @@ type commentWire struct {
 }
 
 type checkedCommit struct {
+	OID               string `json:"oid"`
 	StatusCheckRollup struct {
 		Contexts graphNodes[checkWire] `json:"contexts"`
 	} `json:"statusCheckRollup"`
@@ -108,6 +111,7 @@ type checkedCommit struct {
 
 // checkWire is a check run, or a commit status, which has a State.
 type checkWire struct {
+	DatabaseID int64     `json:"databaseId"`
 	Name       string    `json:"name"`
 	Status     string    `json:"status"`
 	Conclusion string    `json:"conclusion"`
@@ -202,8 +206,89 @@ func (c *HTTPGitHubClient) readDelivery(ctx context.Context, owner, repo string,
 	if pr.HeadRefOID != rec.HeadSHA {
 		return fmt.Errorf("PR #%d moves from %s to %s", rec.Number, rec.HeadSHA, pr.HeadRefOID)
 	}
+	for i := range pr.Head.Nodes {
+		nodes := pr.Head.Nodes[i].Commit.StatusCheckRollup.Contexts.Nodes
+		if needsCheckRunApps(nodes) {
+			if err := c.fillCheckRunApps(ctx, owner, repo, rec.HeadSHA, nodes); err != nil {
+				return err
+			}
+		}
+	}
+	if n := len(pr.Removals.Nodes); n > 0 && pr.MergeQueueEntry == nil {
+		last := &pr.Removals.Nodes[n-1]
+		nodes := last.BeforeCommit.StatusCheckRollup.Contexts.Nodes
+		if last.BeforeCommit.OID != "" && needsCheckRunApps(nodes) {
+			if err := c.fillCheckRunApps(ctx, owner, repo, last.BeforeCommit.OID, nodes); err != nil {
+				return err
+			}
+		}
+	}
 	pr.apply(rec, c.RequiredChecks, c.ReviewCheckName)
+	if !rec.RequiredChecksGreen && rec.FailedChecks == "" && !rec.Held && !rec.Conflict && !rec.MergeUnknown && !rec.InMergeQueue {
+		slog.Info("author delivery waiting on non-green PR without detected failed checks",
+			"pr", rec.Number,
+			"head", shortSHA(rec.HeadSHA),
+			"merge_state", pr.MergeStateStatus,
+			"checks", summarizeCheckWires(pr.Head.Nodes),
+		)
+	}
 	return nil
+}
+
+func needsCheckRunApps(nodes []checkWire) bool {
+	for _, run := range nodes {
+		if run.State == "" && run.DatabaseID != 0 && run.CheckSuite.App.Slug == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// fillCheckRunApps populates CheckSuite.App.Slug from the REST check-runs API
+// when GraphQL redacted CheckSuite.app (for example, another private GitHub
+// App queried by an installation token).
+func (c *HTTPGitHubClient) fillCheckRunApps(ctx context.Context, owner, repo, headSHA string, nodes []checkWire) error {
+	var page struct {
+		CheckRuns []struct {
+			ID  int64 `json:"id"`
+			App struct {
+				Slug string `json:"slug"`
+			} `json:"app"`
+		} `json:"check_runs"`
+	}
+	p := fmt.Sprintf("/repos/%s/%s/commits/%s/check-runs?per_page=100",
+		url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(headSHA))
+	if err := c.doJSON(ctx, owner, repo, http.MethodGet, p, nil, &page); err != nil {
+		return err
+	}
+	slugs := make(map[int64]string, len(page.CheckRuns))
+	for _, run := range page.CheckRuns {
+		if run.ID != 0 && run.App.Slug != "" {
+			slugs[run.ID] = run.App.Slug
+		}
+	}
+	for i := range nodes {
+		if nodes[i].State == "" && nodes[i].CheckSuite.App.Slug == "" {
+			if slug := slugs[nodes[i].DatabaseID]; slug != "" {
+				nodes[i].CheckSuite.App.Slug = slug
+			}
+		}
+	}
+	return nil
+}
+
+func summarizeCheckWires(head []struct {
+	Commit checkedCommit `json:"commit"`
+},
+) []string {
+	var out []string
+	for _, n := range head {
+		for _, run := range n.Commit.StatusCheckRollup.Contexts.Nodes {
+			out = append(out, fmt.Sprintf("%s:status=%s,conclusion=%s,state=%s,req=%t,app=%s",
+				run.Name, run.Status, run.Conclusion, run.State, run.IsRequired, run.CheckSuite.App.Slug))
+		}
+	}
+	return out
 }
 
 func (w *deliveryWire) apply(rec *PullRequestRecord, required []string, reviewCheckName string) {

@@ -118,10 +118,14 @@
       "kind": "action",
       "file": "projects/factory/v2/worker/author/delivery.go",
       "symbol": "HTTPGitHubClient.readDelivery",
-      "body": "sha256:410a04b23a8ca49dcda4096b74e00c8921e9b3d6dd33e5dc02b7e092c581dabb",
-      "callee_slice": "sha256:f71bc82cec5289cecfe296a6b9b5966625ec748d9376f79c278c25452e95117f",
+      "body": "sha256:8da667fa851b598de0232af7f44e8cd715fcc9e5d356bc22afc9d47374f85ef8",
+      "callee_slice": "sha256:9bb05983ccaae83c754adb6a8344e27301377b54e3b4b2011ec738c223d28ea6",
       "callees": {
-        "HTTPGitHubClient.doJSON": "sha256:d10b8ca2d314ea5be69c8cb8e73ed686467d65beb6ec1b6521d60d87925edac2"
+        "HTTPGitHubClient.doJSON": "sha256:d10b8ca2d314ea5be69c8cb8e73ed686467d65beb6ec1b6521d60d87925edac2",
+        "HTTPGitHubClient.fillCheckRunApps": "sha256:35d7b3b132f74786b1f3470f458bcdf2061d49628c4a3599e13870f268384d24",
+        "needsCheckRunApps": "sha256:f61c640d9c91952ea81d59e578f627b946302f7361c59cf46df6ecc6a14ce7c2",
+        "shortSHA": "sha256:baa01e3a9f2adf3b7871973202ca63366fcf589bd9ebad516cf682358589403e",
+        "summarizeCheckWires": "sha256:42481508a6cbfdc1272ca76778aab3b67da10f626ecccf6b19a4796b07d4fa88"
       }
     },
     {
