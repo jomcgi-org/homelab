@@ -141,11 +141,17 @@ func (c checkWire) at() time.Time {
 
 // failedChecks returns the required checks that failed, sorted by name. A
 // check that runs again did not fail. Another App can write a check with the
-// name of the reviewer's, which says nothing.
-func (c checkedCommit) failedChecks() []checkWire {
+// name of the reviewer's, which says nothing. GitHub returns isRequired=false
+// to an App token without Administration: read, so the trusted reviewer check
+// and configured required checks still count when isRequired is false.
+func (c checkedCommit) failedChecks(required []string, reviewName string) []checkWire {
 	last := map[string]checkWire{}
 	for _, run := range c.StatusCheckRollup.Contexts.Nodes {
-		if !run.IsRequired || run.Name == review.DefaultCheckName && run.CheckSuite.App.Slug != review.DefaultCheckApp {
+		if run.Name == reviewName {
+			if run.CheckSuite.App.Slug != review.DefaultCheckApp {
+				continue
+			}
+		} else if !run.IsRequired && !slices.Contains(required, run.Name) {
 			continue
 		}
 		if prev, ok := last[run.Name]; !ok || (!prev.pending() && (run.pending() || run.at().After(prev.at()))) {
@@ -190,11 +196,12 @@ func (c *HTTPGitHubClient) readDelivery(ctx context.Context, owner, repo string,
 	if pr.HeadRefOID != rec.HeadSHA {
 		return fmt.Errorf("PR #%d moves from %s to %s", rec.Number, rec.HeadSHA, pr.HeadRefOID)
 	}
-	pr.apply(rec)
+	pr.apply(rec, c.RequiredChecks, c.ReviewCheckName)
 	return nil
 }
 
-func (w *deliveryWire) apply(rec *PullRequestRecord) {
+func (w *deliveryWire) apply(rec *PullRequestRecord, required []string, reviewCheckName string) {
+	reviewName := cmp.Or(strings.TrimSpace(reviewCheckName), review.DefaultCheckName)
 	rec.InMergeQueue = w.MergeQueueEntry != nil
 	rec.Held = w.IsDraft
 	switch w.MergeStateStatus {
@@ -213,11 +220,11 @@ func (w *deliveryWire) apply(rec *PullRequestRecord) {
 
 	var failed []string
 	for _, n := range w.Head.Nodes {
-		for _, run := range n.Commit.failedChecks() {
+		for _, run := range n.Commit.failedChecks(required, reviewName) {
 			// Only the text of the reviewer App reaches a prompt or the tracker
 			// ("What the agent sees" in projects/factory/REVIEW.md).
 			text := "The required check " + run.Name + " failed on this head. Reproduce the failure from your change, and fix it."
-			if run.Name == review.DefaultCheckName {
+			if run.Name == reviewName {
 				switch review.CheckVerdict(&review.CheckRun{
 					Conclusion: strings.ToLower(run.Conclusion), Title: run.Title, Summary: run.Summary,
 				}) {
@@ -252,8 +259,8 @@ func (w *deliveryWire) apply(rec *PullRequestRecord) {
 		rec.RemovalReason, rec.RemovalAt = last.Reason, last.CreatedAt
 		// The head passed the same review before the queue took it, so a
 		// failure of only that check says nothing about the head.
-		rec.RemovalCIFailure = slices.ContainsFunc(last.BeforeCommit.failedChecks(), func(run checkWire) bool {
-			return run.Name != review.DefaultCheckName
+		rec.RemovalCIFailure = slices.ContainsFunc(last.BeforeCommit.failedChecks(required, reviewName), func(run checkWire) bool {
+			return run.Name != reviewName
 		})
 	}
 }

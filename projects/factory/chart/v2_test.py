@@ -523,10 +523,13 @@ def test_v2_author_apply_asks_for_ci_before_the_push() -> None:
         ("Deployment", "author-apply"),
         ("CiliumNetworkPolicy", "author-apply"),
     }
-    # One basis_hash needs the same comments on both sides of the push.
+    # One basis_hash needs the same comments on both sides of the push, and
+    # delivery reads the same required checks and review check name.
     reviewer = config(docs, "review-apply")
     for key in ("trustedCommenters", "humanApprovers"):
         assert cfg[key] == reviewer[key] == ["jomcgi"]
+    assert cfg["requiredChecks"] == reviewer["requiredChecks"] == ["pr-checks"]
+    assert cfg["reviewCheckName"] == reviewer["reviewCheckName"] == "factory review"
 
     pod = _one(docs, "Deployment", "author-apply")["spec"]["template"]["spec"]
     (volume,) = [v for v in pod["volumes"] if v["name"] == "ci-attester-token"]

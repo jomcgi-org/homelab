@@ -105,7 +105,7 @@
       "kind": "action",
       "file": "projects/factory/v2/worker/author/delivery.go",
       "symbol": "deliveryWire.apply",
-      "body": "sha256:4ba8d609dfc54048f43551a1fe0c2e8b0d0bf47e778e323caf3acc88dd77e258",
+      "body": "sha256:733d83c7204a39e86ef488c72240d933b5469a3659bb28c03d70bc984c6bd66e",
       "callee_slice": "sha256:c3bc09e5e442645821226a95f210c563c85723cafb6a3da755a5a1c3ccbdb4c9",
       "callees": {
         "boundFeedback": "sha256:28c51533d7c05e4cd24a66855b6d845279887964f288864329039ad8eaa7dfe3",
@@ -118,7 +118,7 @@
       "kind": "action",
       "file": "projects/factory/v2/worker/author/delivery.go",
       "symbol": "HTTPGitHubClient.readDelivery",
-      "body": "sha256:2cb947b8a105aeef8d9288c9f3cd46823a3cc6edc862832f72a6b9df33f02547",
+      "body": "sha256:410a04b23a8ca49dcda4096b74e00c8921e9b3d6dd33e5dc02b7e092c581dabb",
       "callee_slice": "sha256:f71bc82cec5289cecfe296a6b9b5966625ec748d9376f79c278c25452e95117f",
       "callees": {
         "HTTPGitHubClient.doJSON": "sha256:d10b8ca2d314ea5be69c8cb8e73ed686467d65beb6ec1b6521d60d87925edac2"

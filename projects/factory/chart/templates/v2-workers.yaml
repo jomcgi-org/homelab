@@ -167,6 +167,8 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- /* As for review-apply: the reviews before and after a push read the same comments. */}}
 {{- $_ := set $workerCfg "humanApprovers" $rev.humanApprovers }}
 {{- $_ := set $workerCfg "trustedCommenters" $rev.trustedCommenters }}
+{{- $_ := set $workerCfg "requiredChecks" $rev.requiredChecks }}
+{{- $_ := set $workerCfg "reviewCheckName" $rev.checkName }}
 {{- if $prePushCI }}
 {{- $_ := set $workerCfg "ciAttesterUrl" (printf "http://factory-ci-attester.%s.svc:%d" $ns (int $attester.port)) }}
 {{- $_ := set $workerCfg "ciAttesterTokenFile" "/var/run/ci-attester/token" }}
