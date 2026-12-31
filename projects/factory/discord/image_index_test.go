@@ -17,14 +17,32 @@ import (
 )
 
 type testImageStore struct {
-	reserved map[string]bool
-	rows     []archive.ImageRecord
-	objects  map[string]TurnImage
-	stored   chan struct{}
-	putErr   error
-	due      []string
-	deleted  []string
-	onDelete func() error
+	reconciled []archive.MessageImages
+	reserved   map[string]bool
+	rows       []archive.ImageRecord
+	objects    map[string]TurnImage
+	stored     chan struct{}
+	putErr     error
+	due        []string
+	deleted    []string
+	onDelete   func() error
+}
+
+func (s *testImageStore) ReconcileImages(_ context.Context, guild, channel string, messages []archive.MessageImages) (int64, error) {
+	s.reconciled = append(s.reconciled, messages...)
+	var removed int64
+	for _, m := range messages {
+		s.rows = slices.DeleteFunc(s.rows, func(i archive.ImageRecord) bool {
+			if i.GuildID != guild || i.ChannelID != channel || i.MessageID != m.MessageID ||
+				m.Keys == nil || slices.Contains(m.Keys, i.ObjectKey) {
+				return false
+			}
+			s.due = append(s.due, i.ObjectKey)
+			removed++
+			return true
+		})
+	}
+	return removed, nil
 }
 
 func (s *testImageStore) ReserveImage(_ context.Context, i archive.ImageRecord) (bool, error) {
@@ -158,6 +176,71 @@ func TestIndexLiveImagesAndHistory(t *testing.T) {
 	}
 }
 
+func TestImageEditsAndBackfillReconcileAttachments(t *testing.T) {
+	for _, source := range []string{"live", "backfill"} {
+		t.Run(source, func(t *testing.T) {
+			a, s, cdn := testImageIndex(t)
+			m := imageMessage(openA)
+			second := m.Attachments[0]
+			second.ID = "1501965852042340012"
+			m.Attachments = append(m.Attachments, second)
+			a.Page(t.Context(), placeGuildA, Channel{ID: openA}, "", []HistoryMessage{m})
+			keep, remove := s.rows[0].ObjectKey, s.rows[1].ObjectKey
+			update := func() {
+				if source == "backfill" {
+					a.Page(t.Context(), placeGuildA, Channel{ID: openA}, "", []HistoryMessage{m})
+					return
+				}
+				a.Event("MESSAGE_UPDATE", archiveEvent(t, m))
+				a.apply(t.Context(), <-a.queue())
+				for len(a.ImageIndex.live) > 0 {
+					a.indexImage(t.Context(), <-a.ImageIndex.live, "live")
+				}
+			}
+			// Ignore any wake from the initial page.
+			select {
+			case <-a.ImageIndex.cleanup:
+			default:
+			}
+			at := time.Now().UTC()
+			m.Content, m.Attachments, m.Edited = "Cliffs", m.Attachments[:1], &at
+			update()
+			state := s.reconciled[len(s.reconciled)-1]
+			if state.MessageID != m.ID || state.EditedAt == nil || !state.EditedAt.Equal(at) ||
+				state.Caption == nil || *state.Caption != "Cliffs" || !slices.Equal(state.Keys, []string{keep}) ||
+				!slices.Equal(s.due, []string{remove}) || len(a.ImageIndex.cleanup) != 1 {
+				t.Fatalf("edit %+v, deletes %q", state, s.due)
+			}
+			next := at.Add(time.Second)
+			m.Content, m.Attachments, m.Edited = "", []Attachment{}, &next
+			update()
+			if len(s.rows) != 0 || !slices.Equal(s.due, []string{remove, keep}) || len(cdn.seen) != 2 {
+				t.Fatalf("rows %+v, deletes %q, requests %v", s.rows, s.due, cdn.seen)
+			}
+		})
+	}
+}
+
+func TestImageEditDistinguishesMissingAndEmptyFields(t *testing.T) {
+	a, s, _ := testImageIndex(t)
+	m := imageMessage(openA)
+	event := map[string]any{
+		"id": m.ID, "guild_id": placeGuildA, "channel_id": openA,
+		"edited_timestamp": time.Now().UTC(), "content": "",
+	}
+	a.Event("MESSAGE_UPDATE", archiveEvent(t, event))
+	a.apply(t.Context(), <-a.queue())
+	delete(event, "content")
+	event["attachments"] = []Attachment{}
+	a.Event("MESSAGE_UPDATE", archiveEvent(t, event))
+	a.apply(t.Context(), <-a.queue())
+	first, second := s.reconciled[0], s.reconciled[1]
+	if first.Caption == nil || *first.Caption != "" || first.Keys != nil ||
+		second.Caption != nil || second.Keys == nil || len(second.Keys) != 0 {
+		t.Fatalf("partial edits %+v", s.reconciled)
+	}
+}
+
 // invariant: HOME-2580-2
 // invariant: HOME-2526-1
 func TestIndexNeverReadsClosedImages(t *testing.T) {
@@ -166,7 +249,10 @@ func TestIndexNeverReadsClosedImages(t *testing.T) {
 		t.Helper()
 		m := imageMessage(channel)
 		a.Event("MESSAGE_CREATE", archiveEvent(t, m))
-		if len(a.queue()) > 0 {
+		at := time.Now()
+		m.Edited = &at
+		a.Event("MESSAGE_UPDATE", archiveEvent(t, m))
+		for len(a.queue()) > 0 {
 			a.apply(t.Context(), <-a.queue())
 		}
 		if len(a.ImageIndex.live) != 0 {
@@ -175,7 +261,7 @@ func TestIndexNeverReadsClosedImages(t *testing.T) {
 		c, _, _ := a.Places.channelIn(placeGuildA, channel)
 		c.ID = channel
 		a.Page(t.Context(), placeGuildA, c, "", []HistoryMessage{m})
-		if len(cdn.seen)+len(s.reserved)+len(s.objects)+len(s.rows) != 0 {
+		if len(cdn.seen)+len(s.reserved)+len(s.objects)+len(s.rows)+len(s.reconciled) != 0 {
 			t.Fatalf("processed a closed image in %s", channel)
 		}
 	}
