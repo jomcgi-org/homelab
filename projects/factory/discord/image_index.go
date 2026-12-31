@@ -20,9 +20,10 @@ type ImageStore interface {
 	ConfirmImageDelete(context.Context, string) error
 }
 
-// ImageBucket is the bridge's write access to bosun-images.
+// ImageBucket is the bridge's access to bosun-images.
 type ImageBucket interface {
 	Put(context.Context, string, []byte, string) error
+	Get(context.Context, string) ([]byte, error)
 	Delete(context.Context, string) error
 }
 
@@ -60,6 +61,11 @@ func (a *Archiver) openForImages(guildID, channelID string) bool {
 	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
+	return a.openForImagesLocked(guildID, channelID)
+}
+
+func (a *Archiver) openForImagesLocked(guildID, channelID string) bool {
+	p := a.Places
 	pg := p.guilds[guildID]
 	if !p.live || pg == nil {
 		return false

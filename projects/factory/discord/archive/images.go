@@ -79,7 +79,7 @@ END; $$;
 CREATE OR REPLACE TRIGGER discord_message_images
 	AFTER INSERT OR UPDATE OF deleted ON discord_message
 	FOR EACH ROW WHEN (NEW.deleted) EXECUTE FUNCTION discord_remove_message_images();
-`
+` + imageTagSchema
 
 // If CloudNativePG has yet to create the login, runArchive retries the
 // migration each minute. A successful migration includes the viewer grant.

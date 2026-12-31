@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -422,7 +423,7 @@ func connectArchive(ctx context.Context) (*sql.DB, error) {
 // The bridge learns its ticket threads before the first write and before any tool
 // can use the store, so no row of a ticket thread is written (HOME-2862).
 // invariant: HOME-2862-1
-func runArchive(ctx context.Context, log *slog.Logger, a *discord.Archiver, lazy *lazyStore, policy discord.Config) {
+func runArchive(ctx context.Context, log *slog.Logger, a *discord.Archiver, lazy *lazyStore, agent *discord.OpenRouterAgent) {
 	var db *sql.DB
 	for {
 		var err error
@@ -445,7 +446,7 @@ func runArchive(ctx context.Context, log *slog.Logger, a *discord.Archiver, lazy
 		if g = strings.TrimSpace(g); g == "" {
 			continue
 		}
-		if _, listed := policy.Guilds[g]; listed {
+		if _, listed := a.Config.Guilds[g]; listed {
 			log.Error("archive purge skipped: the server is still allowlisted", "guild", g)
 			continue
 		}
@@ -458,6 +459,11 @@ func runArchive(ctx context.Context, log *slog.Logger, a *discord.Archiver, lazy
 	}
 	lazy.s.Store(store)
 	log.Info("archive on")
+	if a.ImageIndex != nil && agent != nil {
+		var workers sync.WaitGroup
+		workers.Go(func() { a.RunImageTagger(ctx, store, agent) })
+		defer workers.Wait()
+	}
 	a.Run(ctx)
 }
 
@@ -483,6 +489,14 @@ func (dir imageBucket) Put(ctx context.Context, key string, data []byte, content
 		return err
 	}
 	return c.Put(ctx, key, data, contentType)
+}
+
+func (dir imageBucket) Get(ctx context.Context, key string) ([]byte, error) {
+	c, err := dir.client()
+	if err != nil {
+		return nil, err
+	}
+	return c.Get(ctx, key)
 }
 
 func (dir imageBucket) Delete(ctx context.Context, key string) error {

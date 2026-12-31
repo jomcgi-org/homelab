@@ -615,7 +615,7 @@ func NewArchiveMetrics(reg prometheus.Registerer) *ArchiveMetrics {
 	m := &ArchiveMetrics{
 		Rows: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_discord_archive_rows_total",
-			Help: "Archive rows written, by source (live, backfill) and op (upsert, edit, delete, reconcile, image).",
+			Help: "Archive rows written, by source (live, backfill, tagger) and op (upsert, edit, delete, reconcile, image, tagged).",
 		}, []string{"source", "op"}),
 		Failures: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_discord_archive_failures_total",

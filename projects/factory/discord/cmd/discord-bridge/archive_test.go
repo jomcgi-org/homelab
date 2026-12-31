@@ -88,7 +88,7 @@ func TestImageIndexUsesTheMountedBucket(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	seen := make(chan string, 2)
+	seen := make(chan string, 3)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/bosun-images/1/2/3/4.jpg" {
 			t.Errorf("object path %q", r.URL.Path)
@@ -97,6 +97,10 @@ func TestImageIndexUsesTheMountedBucket(t *testing.T) {
 			t.Errorf("content type %q", r.Header.Get("Content-Type"))
 		}
 		seen <- r.Method + " " + r.Header.Get("Authorization")
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte("copy"))
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer server.Close()
@@ -120,10 +124,13 @@ func TestImageIndexUsesTheMountedBucket(t *testing.T) {
 		t.Fatal(err)
 	}
 	write("AWS_ACCESS_KEY_ID", "second")
+	if data, err := bucket.Get(t.Context(), "1/2/3/4.jpg"); err != nil || string(data) != "copy" {
+		t.Fatalf("GET = %q, %v", data, err)
+	}
 	if err := bucket.Delete(t.Context(), "1/2/3/4.jpg"); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"PUT AWS4-HMAC-SHA256 Credential=first/", "DELETE AWS4-HMAC-SHA256 Credential=second/"} {
+	for _, want := range []string{"PUT AWS4-HMAC-SHA256 Credential=first/", "GET AWS4-HMAC-SHA256 Credential=second/", "DELETE AWS4-HMAC-SHA256 Credential=second/"} {
 		if got := <-seen; !strings.HasPrefix(got, want) {
 			t.Errorf("request %q, want prefix %q", got, want)
 		}
