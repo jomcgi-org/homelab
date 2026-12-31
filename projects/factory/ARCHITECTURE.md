@@ -111,7 +111,7 @@ none of it on their own disks.
 | --- | --- | --- |
 | CNPG `factory-db` | The databases in the [component list](#components) | Two instances, a WAL archive and a daily base backup, both for 3 days |
 | CNPG `temporal-db` | Workflow histories and visibility records | The same. Temporal deletes a history after 168 hours |
-| Garage `factory-bundles`, `factory-intsec-bundles` | Inputs and results of each turn | Without a limit. No rule deletes old files (HOME-2520) |
+| Garage `factory-bundles`, `factory-intsec-bundles` | Inputs and results of each turn | Garage expires files in both buckets after 14 days. The limit for `factory-bundles` is 80 GiB (HOME-2520) |
 | Garage `factory-itsaplan` | Attachments of the tracker | Without a limit |
 | 1Password | App keys, the Claude token and the webhook secret | Joe rotates them |
 | Secret `factory-broker-grant-codex-primary` | The only copy of the Codex refresh token | Until the next refresh or sign-in |

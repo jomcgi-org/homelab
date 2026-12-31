@@ -288,6 +288,9 @@ func (a *AuthorApplyActivities) StageAuthorInputs(ctx context.Context, in StageA
 			if err != nil {
 				return StageAuthorInputsResult{}, err
 			}
+			if item.name == "patch.bundle" && len(data) == 0 {
+				return StageAuthorInputsResult{}, fmt.Errorf("cannot resume turn %s: missing patch.bundle", priorTurn)
+			}
 			if len(data) > 0 {
 				pRef, putErr := a.Artifacts.PutInput(ctx, in.TurnID, item.name, data, item.contentType)
 				if putErr != nil {

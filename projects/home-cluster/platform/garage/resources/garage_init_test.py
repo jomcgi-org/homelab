@@ -1884,6 +1884,35 @@ def test_only_the_live_apps_namespace_may_claim_the_live_app_state():
     assert "live-app-state" not in INIT.LIFECYCLE
 
 
+def test_factory_bundles_expire_in_garage_without_a_sweep(monkeypatch):
+    import xml.etree.ElementTree as ET
+
+    assert INIT.LIMITS["factory-bundles"] == (80 * 2**30, 1_000_000)
+    expected = {
+        "factory-bundles": ["inputs/", "turns/", "experiments/"],
+        "factory-intsec-bundles": ["inputs/", "turns/"],
+    }
+    swept = []
+    _, rules = lifecycle_bootstrap(
+        monkeypatch,
+        [],
+        set(expected),
+        True,
+        sweep=lambda bid, name, days, prefixes, deadline: swept.append(name),
+    )
+    INIT.bootstrap()
+    assert set(rules) == set(expected)
+    assert swept == []
+    for bucket, prefixes in expected.items():
+        assert bucket not in INIT.LIFECYCLE_SWEEP
+        assert INIT.LIFECYCLE[bucket] == (14, prefixes)
+        xml = ET.fromstring(INIT.lifecycle_xml(*INIT.LIFECYCLE[bucket]))
+        assert [rule.findtext("Filter/Prefix") for rule in xml] == prefixes
+        for rule in xml:
+            assert rule.findtext("Status") == "Enabled"
+            assert rule.findtext("Expiration/Days") == "14"
+
+
 def test_bazel_and_go_pull_through_cache_buckets_have_limits_lifecycle_and_ingress(
     monkeypatch,
 ):

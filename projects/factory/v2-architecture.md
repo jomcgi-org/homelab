@@ -236,6 +236,8 @@ flowchart TD
 ## Bundles and native session resume
 
 `factory-artifacts` keeps the files of a turn in its bucket under two prefixes: `inputs/{turn_id}/` and `turns/{turn_id}/`.
+Garage expires these files after 14 days in both `factory-bundles` and `factory-intsec-bundles`.
+The 80 GiB limit on `factory-bundles` includes `experiments/`, which has the same expiry (HOME-2520).
 A file is written once: the same content returns the first receipt, and other content gets HTTP 409.
 
 | Direction | Files |
@@ -538,7 +540,6 @@ Delete a row when its work is live.
 | INTSEC passes | No pass imports security findings, so new ones get no triage. An audit records nothing | HOME-2507 |
 | Tools in a turn | No turn can read the tracker or GitHub. Coder and reviewer turns reach the code runner and the cluster reads of `factory-observe`, and only the coder gets the CI reads | HOME-2512 |
 | Shared memory | No turn reads or writes Hindsight | HOME-1717 |
-| Old turn files | No rule deletes the files of `factory-bundles` and `factory-intsec-bundles` | HOME-2520 |
 | Semgrep evidence | `staged off`: `semgrepAppId` is 0 | HOME-121 |
 | Status pages | `factory.jomcgi.dev` has no data source, and the storyboard shows data of v1 only | HOME-2510, HOME-2498 |
 | Tracker runs | Each delegation leaves a `pending` agent run, and the page Agent runs has no phase data | HOME-2521 |
