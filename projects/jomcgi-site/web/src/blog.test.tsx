@@ -13,6 +13,7 @@ import stargazer from "virtual:blog/stargazer";
 import trips from "virtual:blog/trips";
 import inference from "virtual:blog/125b-on-a-4090";
 import conformance from "virtual:blog/ember-conformance";
+import perfLoop from "virtual:blog/perf-loop";
 import walkthrough from "virtual:blog/homelab-walkthrough";
 import {
   fireEvent,
@@ -313,6 +314,10 @@ describe("a post", () => {
   // A post is never updated (docs/posts/README.md), so its words have one
   // digest. The tags of the HTML, and so its class names, are not in it.
   it.each([
+    [
+      perfLoop,
+      "e4f19052d5c04f495df86f2624467a233ca97bc4a678bc0eb989e8af463ca0ec",
+    ],
     [
       walkthrough,
       "ddd35b4fb2fca53e5c8b59ec274828b2464943cef3088385caf24ff2144f9517",
