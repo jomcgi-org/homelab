@@ -141,9 +141,11 @@ func (a *HTTPArtifactsAdapter) SaveReviewCandidate(ctx context.Context, cand rev
 // GraphQL APIs using short-lived repository-scoped Author App tokens minted by
 // factory-broker (/github/connector-token).
 type HTTPGitHubClient struct {
-	BaseURL    string
-	Tokens     TokenSource
-	HTTPClient *http.Client
+	BaseURL         string
+	Tokens          TokenSource
+	HTTPClient      *http.Client
+	RequiredChecks  []string
+	ReviewCheckName string
 }
 
 var _ AuthorGitHubClient = (*HTTPGitHubClient)(nil)

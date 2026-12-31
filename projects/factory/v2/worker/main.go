@@ -502,8 +502,10 @@ func buildAuthorApplyActivities(cfg roles.Config) (*author.AuthorApplyActivities
 		}
 	}
 	ghClient := &author.HTTPGitHubClient{
-		BaseURL: cfg.GitHubAPIBaseURL,
-		Tokens:  tokenSrc,
+		BaseURL:         cfg.GitHubAPIBaseURL,
+		Tokens:          tokenSrc,
+		RequiredChecks:  cfg.RequiredChecks,
+		ReviewCheckName: cfg.ReviewCheckName,
 	}
 	var rulesLoader func(ctx context.Context, req review.RulesRequest) (review.BaseRules, error)
 	if tokenSrc != nil {

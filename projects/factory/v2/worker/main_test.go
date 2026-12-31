@@ -211,6 +211,7 @@ func TestBuildAuthorApplyActivitiesWiring(t *testing.T) {
 		t.Fatalf("Comments = %T and CandidateCI = %T, want none until the config has them", acts.Comments, acts.CandidateCI)
 	}
 	cfg.TrustedCommenters, cfg.HumanApprovers = []string{"writer"}, []string{"approver"}
+	cfg.RequiredChecks, cfg.ReviewCheckName = []string{"pr-checks"}, "factory review"
 	applyOverrides(&cfg, overrideValues{ciAttesterURL: "http://factory-ci-attester.factory.svc:8080", ciAttesterTokenFile: "/var/run/ci-attester/token"})
 	if acts, err = buildAuthorApplyActivities(cfg); err != nil {
 		t.Fatal(err)
@@ -218,6 +219,10 @@ func TestBuildAuthorApplyActivitiesWiring(t *testing.T) {
 	policy := buildReviewApplyActivities(cfg).Policy
 	if acts.Comments == nil || !slices.Equal(acts.ReviewPolicy.TrustedCommenters, policy.TrustedCommenters) || !slices.Equal(acts.ReviewPolicy.HumanApprovers, policy.HumanApprovers) {
 		t.Fatalf("Comments = %T with the policy %+v, want the lists of review-apply %+v", acts.Comments, acts.ReviewPolicy, policy)
+	}
+	gh, ok = acts.GitHub.(*author.HTTPGitHubClient)
+	if !ok || !slices.Equal(gh.RequiredChecks, cfg.RequiredChecks) || gh.ReviewCheckName != cfg.ReviewCheckName {
+		t.Fatalf("GitHub checks = (%v, %q), want (%v, %q)", gh.RequiredChecks, gh.ReviewCheckName, cfg.RequiredChecks, cfg.ReviewCheckName)
 	}
 	if ci, ok := acts.CandidateCI.(*author.HTTPCandidateCI); !ok || ci.BaseURL != "http://factory-ci-attester.factory.svc:8080" || ci.TokenFile != "/var/run/ci-attester/token" {
 		t.Fatalf("CandidateCI = %+v", acts.CandidateCI)
