@@ -27,7 +27,7 @@ const (
 	QueryFactoryStatus             = "factory-orchestrator-status"
 
 	defaultFactoryHeartbeat = 60 * time.Minute
-	defaultFactoryMaxActive = 4
+	defaultFactoryMaxActive = 6
 	limitFactoryMaxActive   = 8
 
 	// maxFactoryTries is how many runs an issue gets before a person decides.
@@ -205,6 +205,7 @@ func FactoryOrchestratorWorkflow(ctx workflow.Context, in FactoryOrchestratorInp
 type factoryRun struct {
 	ctx        workflow.Context
 	state      FactoryOrchestratorInput
+	maxActive  int // resolved for this run, so ContinueAsNew carries only an explicit override
 	workflowID string
 	runner     *activities.RunnerActivities
 	apply      *author.AuthorApplyActivities
@@ -224,7 +225,14 @@ func (f *factoryRun) defaults() {
 	s.RunID = cmp.Or(s.RunID, info.WorkflowExecution.RunID)
 	s.Repository = cmp.Or(s.Repository, "jomcgi-org/homelab")
 	s.BaseRef = cmp.Or(s.BaseRef, "main")
-	s.MaxActive = min(cmp.Or(max(s.MaxActive, 0), defaultFactoryMaxActive), limitFactoryMaxActive)
+	f.maxActive = min(s.MaxActive, limitFactoryMaxActive)
+	if f.maxActive <= 0 {
+		// An older history can refuse a fifth start without scheduling an activity.
+		f.maxActive = 4
+		if workflow.GetVersion(f.ctx, "factory-orchestrator-max-active", workflow.DefaultVersion, 1) >= 1 {
+			f.maxActive = defaultFactoryMaxActive
+		}
+	}
 	s.Heartbeat = cmp.Or(max(s.Heartbeat, 0), defaultFactoryHeartbeat)
 	s.MaxHistoryEvents = cmp.Or(max(s.MaxHistoryEvents, 0), MaxHistoryLength)
 	s.MaxTurnSeconds = cmp.Or(max(s.MaxTurnSeconds, 0), defaultFeatureTurnSeconds)
@@ -569,7 +577,7 @@ func (f *factoryRun) portfolioInput(turnID string) author.PortfolioInput {
 	f.trim()
 	s := &f.state
 	in := author.PortfolioInput{
-		TurnID: turnID, Binding: s.Binding, Project: s.Project, Repository: s.Repository, BaseRef: s.BaseRef, MaxActive: s.MaxActive,
+		TurnID: turnID, Binding: s.Binding, Project: s.Project, Repository: s.Repository, BaseRef: s.BaseRef, MaxActive: f.maxActive,
 		Active: s.Active, Outcomes: author.SummarizeOutcomes(s.Days, workflow.Now(f.ctx)), PerfAsk: s.PerfAsk, Notes: s.Notes,
 		AdmittedToday: f.admittedToday(), Groups: s.Groups, Experiment: s.Experiment,
 	}
@@ -889,14 +897,14 @@ func (f *factoryRun) start(in author.FactoryIntentSummary, reserved uint64) (boo
 	if f.active(in.IssueKey) {
 		return false, errors.New("it has an open run")
 	}
-	if len(s.Active) >= s.MaxActive && !f.hasSlot() {
+	if len(s.Active) >= f.maxActive && !f.hasSlot() {
 		return false, fmt.Errorf("%d runs are open, and that is the limit", len(s.Active))
 	}
 	var res author.StartPortfolioIssueResult
 	if err := f.do(f.apply.StartPortfolioIssue, author.StartPortfolioIssueInput{
 		Kind: in.Kind, Binding: s.Binding, Project: s.Project, IssueKey: in.IssueKey, Areas: in.Areas, Repository: s.Repository, BaseRef: s.BaseRef,
 		FactoryWorkflowID: f.workflowID, RunKey: f.request(in.IssueKey), BudgetEnabled: s.BudgetEnabled, AmountUnits: in.AmountUnits, ReservedUnits: reserved,
-		AllowedOperators: s.AllowedOperators, Active: s.Active, MaxActive: s.MaxActive,
+		AllowedOperators: s.AllowedOperators, Active: s.Active, MaxActive: f.maxActive,
 	}, &res); err != nil {
 		return false, err
 	}
@@ -918,7 +926,7 @@ func (f *factoryRun) start(in author.FactoryIntentSummary, reserved uint64) (boo
 // hasSlot leaves the stalled features out of the limit. The apply worker can roll
 // out first, so an older history can refuse a start after a stalled feature.
 func (f *factoryRun) hasSlot() bool {
-	return !author.PortfolioFull(f.state.Active, f.state.MaxActive) &&
+	return !author.PortfolioFull(f.state.Active, f.maxActive) &&
 		workflow.GetVersion(f.ctx, "factory-orchestrator-stalled-slots", workflow.DefaultVersion, 1) >= 1
 }
 

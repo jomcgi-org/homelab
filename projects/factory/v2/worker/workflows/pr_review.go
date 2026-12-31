@@ -29,9 +29,9 @@ const (
 	defaultReviewMaxTurnDuration = 15 * time.Minute
 	defaultReviewStarveSeconds   = 600
 
-	// All review turns share two slots. A parked reviewer can hold a worker
+	// All review turns share four slots. A parked reviewer can hold a worker
 	// during its grace window without holding a slot.
-	defaultReviewMaxConcurrency = 2
+	defaultReviewMaxConcurrency = 4
 
 	// reviewLeaseMargin is the time that a turn holds its slot besides the time
 	// of the model.

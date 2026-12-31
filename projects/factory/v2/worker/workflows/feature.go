@@ -53,7 +53,7 @@ const (
 	childDone    = "done"
 
 	defaultFeatureAtespace      = "factory-r-homelab-orchestrator"
-	defaultFeatureMaxParallel   = 2
+	defaultFeatureMaxParallel   = 3
 	defaultFeatureChildAttempts = 3
 	defaultFeatureTurnSeconds   = 20 * 60
 	defaultFeaturePoll          = 5 * time.Minute
@@ -308,7 +308,11 @@ func (f *featureRun) defaults() {
 		s.ChildBudgetUnits = author.WorkItemBudgetMicros
 	}
 	if s.MaxParallel <= 0 {
-		s.MaxParallel = defaultFeatureMaxParallel
+		// A third start changes the order of activities in an older history.
+		s.MaxParallel = 2
+		if workflow.GetVersion(f.ctx, "feature-parallelism", workflow.DefaultVersion, 1) >= 1 {
+			s.MaxParallel = defaultFeatureMaxParallel
+		}
 	}
 	if s.MaxTurnSeconds <= 0 {
 		s.MaxTurnSeconds = defaultFeatureTurnSeconds

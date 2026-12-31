@@ -213,6 +213,33 @@ func escalation(units uint64) workflows.BudgetEscalationSignal {
 	}
 }
 
+func TestFactoryActiveLimit(t *testing.T) {
+	for name, tc := range map[string]struct {
+		older       string
+		limit, want int
+	}{
+		"default":        {"", 0, 6},
+		"older history":  {"factory-orchestrator-max-active", 0, 4},
+		"explicit limit": {"", 4, 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPortfolioWorld(t)
+			p.older, p.input.MaxActive = tc.older, tc.limit
+			var intents []string
+			for i := range 7 {
+				area := fmt.Sprintf("projects/area%d", i)
+				issue := p.tracker.Add(featuretest.Issue{Title: area, Description: "area:" + area})
+				intents = append(intents, startIntent("start_work_item", issue.Key(), area))
+			}
+			p.brain = func(int, string) string { return strings.Join(intents, ",") }
+			p.play(t, 30*time.Minute, nil)
+			if len(p.items) != tc.want || p.started["StartPortfolioIssue"] != tc.want {
+				t.Fatalf("started %d items in %d calls, want %d", len(p.items), p.started["StartPortfolioIssue"], tc.want)
+			}
+		})
+	}
+}
+
 func TestFactoryStartsAFeatureAndAFastPathItem(t *testing.T) {
 	p := newPortfolioWorld(t)
 	small := p.tracker.Add(featuretest.Issue{Title: "Small"})
@@ -918,6 +945,7 @@ func TestFactoryKeepsTheCommandsOfAnOlderHistory(t *testing.T) {
 		t.Fatalf("%d turns, %d triages, request = %+v", p.turns, p.started["TriageFeatureRequest"], got)
 	}
 }
+
 // A feature that asks a person gives its area and its slot back at once.
 func TestFactoryUsesTheAreaOfAWaitingFeature(t *testing.T) {
 	const waiting, slots = "factory-orchestrator-feature-waiting", "factory-orchestrator-stalled-slots"

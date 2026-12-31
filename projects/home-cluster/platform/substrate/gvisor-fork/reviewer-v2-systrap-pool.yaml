@@ -52,9 +52,8 @@ spec:
             - port: "8443"
               protocol: TCP
 ---
-# The HPA keeps one warm worker, so that a review does not wait for a node, and it
-# adds up to three on factory_worker_pool_workers_wanted. Two reviews run at a time,
-# and a reviewer in its grace window also holds a worker.
+# The HPA keeps one warm worker and scales up to six on factory_worker_pool_workers_wanted.
+# Four reviews can run at once. A reviewer in its grace window also holds a worker.
 # egress-scan/deploy/application.yaml ignores /spec/replicas for this pool.
 apiVersion: ate.dev/v1
 kind: WorkerPool
@@ -100,7 +99,7 @@ spec:
     kind: WorkerPool
     name: reviewer-v2-systrap
   minReplicas: 1
-  maxReplicas: 4
+  maxReplicas: 6
   metrics:
     - type: External
       external:

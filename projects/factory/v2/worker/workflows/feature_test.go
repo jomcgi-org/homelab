@@ -453,6 +453,31 @@ func TestFeatureAdoptsItsSubIssues(t *testing.T) {
 	}
 }
 
+func TestFeatureParallelLimit(t *testing.T) {
+	for name, tc := range map[string]struct {
+		older       string
+		limit, want int
+	}{
+		"default":        {"", 0, 3},
+		"older history":  {"feature-parallelism", 0, 2},
+		"explicit limit": {"", 1, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFeatureWorld(t)
+			f.older = tc.older
+			for _, area := range []string{"a", "b", "c", "d"} {
+				f.tracker.Add(featuretest.Issue{Title: area, Parent: featID, Description: "area:projects/" + area})
+			}
+			in := featureInput()
+			in.MaxParallel, in.BudgetUnits = tc.limit, 4*author.WorkItemBudgetMicros
+			f.finish(t, in, workflows.FeatureDone)
+			if f.most != tc.want || len(f.starts) != 4 {
+				t.Fatalf("peak = %d, want %d across four starts, order = %v", f.most, tc.want, f.order)
+			}
+		})
+	}
+}
+
 func TestFeatureRunsOverlappingAreasOneAtATime(t *testing.T) {
 	f := newFeatureWorld(t)
 	f.tracker.Add(featuretest.Issue{Title: "One", Parent: featID, Description: "area:projects/x"})
