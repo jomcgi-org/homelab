@@ -3,12 +3,8 @@ load("@rules_oci//oci:defs.bzl", "oci_image", "oci_push")
 load("//bazel/tools/oci:providers.bzl", "oci_image_info")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
-# Factory v2 static-config Codex seed image (pinned Codex 0.169.1, Go, Python,
-# goproxy). Layers the Codex catalog, factory-model, explorer tools, Go/Python
-# toolchains and /usr/local/bin symlinks, pure static turn-agent binary, offline
-# static config.toml, and /workspace + /work directories directly onto
-# @codex_harness_linux_amd64 (without the private mandoline layer; v2 runs
-# push-guard and Semgrep outside the sandbox).
+# The Codex seed shares offline checks with the other coder seed.
+# The push guard and Semgrep run outside the sandbox.
 # gazelle:ignore
 
 tar(
@@ -28,6 +24,7 @@ tar(
 oci_image(
     name = "image",
     base = "@codex_harness_linux_amd64",
+    env = {"GOPROXY": "file:///opt/go-proxy"},
     tars = [
         "//projects/factory/harness/codex:catalog_layer",
         "//projects/factory/harness/codex:model_layer",
@@ -35,6 +32,7 @@ oci_image(
         "@intsec_toolchain//:python.tar",
         "@intsec_toolchain//:go.tar",
         "@intsec_toolchain//:goproxy_layers",
+        "//projects/factory/v2/seeds:check_layers",
         ":seed_config_layer",
         "//projects/factory/v2/turn-agent:layer",
     ],
@@ -75,5 +73,8 @@ py_test(
         "@platforms//os:linux",
         "@platforms//cpu:x86_64",
     ],
-    deps = ["@pip//pytest"],
+    deps = [
+        "//projects/factory/v2/seeds:seed_checks",
+        "@pip//pytest",
+    ],
 )
