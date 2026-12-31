@@ -1154,7 +1154,7 @@ _FORK_OBJECTS = {
     ("Job", "ate-system", "code-runner-provision-13"),
     ("CiliumNetworkPolicy", "ate-system", "factory-v2-fork-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-factory-v2-fork-provision"),
-    ("Job", "ate-system", "factory-v2-fork-provision-46"),
+    ("Job", "ate-system", "factory-v2-fork-provision-47"),
 }
 _GVISOR_DEFAULT = "sandboxconfig.ate.dev/is-class-default"
 
@@ -1621,7 +1621,7 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
         ("gvisor-fork-conformance-9", _CONFORMANCE_CLI_TAG),
         ("code-runner-provision-14", _FORK_TAG),
         ("code-runner-provision-13", _FORK_TAG),
-        ("factory-v2-fork-provision-46", _FORK_TAG),
+        ("factory-v2-fork-provision-47", _FORK_TAG),
     ):
         job = _one(docs, "Job", job_name)
         (cli,) = [

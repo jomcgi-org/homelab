@@ -31,7 +31,7 @@ const (
 	ExperimentUnknown = "unknown"
 
 	defaultPerfHeartbeat    = 60 * time.Minute
-	defaultPerfEvaluator    = "evaluator-v2-r6"
+	defaultPerfEvaluator    = "evaluator-v2-r7"
 	defaultPerfOrchestrator = "orchestrator-v2-r5"
 	maxPerfTemplate         = 128 // bytes of the name of an actor template
 	maxPerfDetail           = 200

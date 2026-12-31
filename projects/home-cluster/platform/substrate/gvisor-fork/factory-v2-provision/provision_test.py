@@ -67,8 +67,8 @@ _CLAUDE_RESIDENT_SEED_IMAGE = (
 )
 _EVALUATOR_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/evaluator:"
-    "2026.12.30.16.56.20-5d2bf6a98"
-    "@sha256:873365fb360a3e151b8618127b836e5ec0654dbf163a201750647bdc06eb86db"
+    "2026.12.31.20.07.20-53cd6ed8c"
+    "@sha256:4f8d22ea03a19b87d2f1e98d1da4e0f47f981113c6f63aec1c359082560e39a8"
 )
 _REPLAY_EVALUATOR_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/replay-evaluator:"
@@ -89,7 +89,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-46"
+_PROVISION_JOB = "factory-v2-fork-provision-47"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -288,7 +288,7 @@ def _pool(filename: str, pool_name: str) -> dict:
         (
             "evaluator-v2",
             "factory-r-homelab-evaluator",
-            "evaluator-v2-r6",
+            "evaluator-v2-r7",
             "evaluator-v2",
             _EVALUATOR_SEED_IMAGE,
         ),
@@ -697,7 +697,7 @@ def test_replay_evaluator_uses_only_the_anthropic_broker_and_artifacts() -> None
 def test_server_template_checks_catch_edits_and_keep_the_cli_checks() -> None:
     mod = _load()
     assert [s.name for s in mod.TEMPLATES if s.expected_cli is None] == [
-        "evaluator-v2-r6",
+        "evaluator-v2-r7",
         "replay-evaluator-v2-r2",
         "live-app-r5",
         "bosun-app-r2",
