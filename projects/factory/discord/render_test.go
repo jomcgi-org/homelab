@@ -128,6 +128,30 @@ func TestSendUploadsFilesAsMultipart(t *testing.T) {
 	}
 }
 
+// Each kind has one media type, so a GIF never goes out as a PNG or the other way.
+func TestHTTPRendererTakesAGIFOnlyForItsKind(t *testing.T) {
+	var mediaType string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", mediaType)
+		_, _ = w.Write([]byte("picture"))
+	}))
+	defer srv.Close()
+	h := &HTTPRenderer{BaseURL: srv.URL}
+	for _, kind := range []string{"gif", "html"} {
+		for _, mediaType = range []string{"image/gif", "image/png"} {
+			_, err := h.Render(t.Context(), kind, nil)
+			if fits := (kind == "gif") == (mediaType == "image/gif"); fits != (err == nil) || !fits && !errors.Is(err, ErrRenderFailed) {
+				t.Errorf("%s as %s: %v", kind, mediaType, err)
+			}
+		}
+	}
+	for name, want := range map[string]string{"gif-1.gif": "image/gif", "html-1.png": "image/png"} {
+		if got := (File{Name: name}).mediaType(); got != want {
+			t.Errorf("%s goes out as %s", name, got)
+		}
+	}
+}
+
 func TestHTTPRendererAcceptsOnlyAPNG(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path == "/svg" {

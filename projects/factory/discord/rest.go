@@ -82,6 +82,8 @@ func (f File) mediaType() string {
 		return "image/jpeg"
 	case ".webp":
 		return "image/webp"
+	case ".gif":
+		return "image/gif"
 	}
 	return "image/png"
 }

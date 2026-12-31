@@ -2,10 +2,11 @@
 
 POST a raw Vega-Lite JSON document to `/vega-lite`, UTF-8 Mermaid source to
 `/mermaid`, an SVG document to `/svg`, a table to `/table` or an HTML page to
-`/html` on port 8080. A successful request
-returns `image/png`. Requests over 65,536 bytes receive HTTP 413. External
-inputs, unsupported specs and outputs over 4096 pixels on either side receive
-HTTP 422. A conversion killed at the five-second deadline receives HTTP 504.
+`/html` on port 8080. A successful request returns `image/png`. An HTML page that
+moves goes to `/gif`, which returns `image/gif`. Requests over 65,536 bytes receive
+HTTP 413. External inputs, unsupported specs and outputs over 4096 pixels on either
+side (1024 for a GIF) receive HTTP 422. A conversion killed at its deadline receives
+HTTP 504.
 
 ```mermaid
 flowchart LR
@@ -15,6 +16,8 @@ flowchart LR
   T[Table JSON] -->|src/table.rs| S
   S -->|vl-convert svg2png| P[PNG]
   H[HTML from the agent] -->|src/html.rs, takumi| P
+  A[HTML that moves] -->|src/html.rs, takumi as a check| G[page-gif]
+  G -->|gif/main.rs| I[GIF]
 ```
 
 A table is `{"columns": [...], "align": ["left"|"center"|"right", ...],
@@ -28,7 +31,8 @@ block. Memory keeps the table as Markdown.
 
 The drawing step has 3 seconds and the raster step has 2 seconds. A table
 or an agent's SVG has no drawing step, so its raster step has 5 seconds. An HTML
-page has one step of 5 seconds.
+page has one step of 5 seconds. A [GIF](#gif) has two steps, of 3 and 10 seconds. The
+bridge waits 15 seconds.
 
 ## HTML
 
@@ -58,6 +62,56 @@ These limits hold for a hostile page:
 | 256 MiB of address space. The pod has 512 MiB, so the page ends its own process and the server answers the next request | `ulimit -v` |
 | 512 levels of elements, and 64 megapixels | takumi |
 | 5 seconds, and 4096 pixels on each side | The server |
+
+## GIF
+
+The source is a page as for `/html`, with CSS `@keyframes` or the Tailwind utilities
+`animate-spin`, `animate-bounce` and `animate-pulse`. It needs no other setting:
+
+```html
+<style>@keyframes hop { 50% { transform: translateY(-40px) } }</style>
+<svg viewBox="0 0 300 200">
+  <circle cx="150" cy="150" r="30" fill="var(--color-focal)"
+    style="animation: hop 1s ease-in-out infinite"/>
+</svg>
+```
+
+```mermaid
+flowchart TD
+  S[Source] -->|same check as /html| F[style elements first]
+  F -->|same check again| C[takumi: first moment]
+  C -->|no refusal| L[page-gif: 150 small samples of 7.5 s]
+  L -->|shortest repeat| D[Images at scale 2, white ground]
+  D -->|only the pixels that changed| G[GIF89a, loops forever]
+```
+
+- **Length.** `page-gif` finds the loop itself: the shortest time after which the page
+  repeats, at most 6 seconds. A page whose animations run once plays from the start, and
+  its end stays for one second. A page that does not repeat in that time gives its first
+  3 seconds, with a jump at the end. A page where nothing moves is refused.
+- **Frames.** One for each 50 ms, and at most 60. A longer loop has fewer frames in each
+  second.
+- **Size.** The scale is 2, so a GIF is 760 pixels wide. It becomes smaller for a page
+  over 512 px high, for more than 30 million pixels in all frames and for a file over
+  8 MiB. A page over 1024 px high is refused.
+- **Colours.** A frame has at most 255 colours of its own and holds only the pixels that
+  changed. So still text does not shimmer, and a usual GIF has less than 200 KiB.
+- **Not supported by takumi.** `transform-box`, `will-change` and the SVG element
+  `<animate>`. Set `transform-origin` in the units of the `viewBox`. takumi applies the
+  keyframes of a `<style>` in an SVG to nothing, so the server moves each `<style>` to the
+  start of the page.
+
+The limits of the [HTML page](#html) hold, also the 256 MiB for each process. The takumi
+command draws one moment only, so `gif/main.rs` uses the library of takumi. It is release
+2.23.2, because later ones need a newer Rust than the 1.96 of this repository.
+
+| Page, on one core | Time | GIF |
+| --- | --- | --- |
+| Running pelican, 16 frames | 0.4 s | 161 KiB |
+| Three Tailwind animations, 40 frames | 0.1 s | 98 KiB |
+| Full-page moving gradient, 60 frames | 4.7 s | 5.2 MiB |
+| Moving blur, 60 frames | 8.3 s | 3.7 MiB |
+| 8000 moving elements | HTTP 504 after 10.3 s | none |
 
 ## Sizes
 
@@ -227,7 +281,8 @@ port, with the engines, the C library and the fonts of the image. It posts
 every `goldens/*.mmd`, `*.json` and `*.html` and compares the result byte for
 byte with the PNG of the same name. A failure names each PNG that differs. It
 also fails for a hex colour in `src/` outside the unit tests, and for a theme
-font that the image does not ship. Run it hosted:
+font that the image does not ship. A GIF has no golden: the test reads its size, frames,
+loop and motion instead. Run it hosted:
 
 ```bash
 ci test -- //projects/factory/discord/render/...

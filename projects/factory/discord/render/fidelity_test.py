@@ -2,6 +2,8 @@
 
 from collections import namedtuple
 from functools import cache
+from http.client import HTTPConnection
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -13,6 +15,8 @@ import tempfile
 import unittest
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
+
+from PIL import Image, ImageChops
 
 import fidelity
 from fidelity import Renderer  # noqa: F401 (the cases of this test)
@@ -480,6 +484,93 @@ class Html(unittest.TestCase):
         self.draw("<p>The server still answers</p>")
 
 
+# A bird that runs, as the model writes it: styles in the page and in the SVG.
+PELICAN = """<style>
+@keyframes run{from{transform:rotate(28deg)}to{transform:rotate(-28deg)}}
+@keyframes ground{to{transform:translateX(-60px)}}
+.leg{animation:run .4s ease-in-out infinite alternate;transform-origin:150px 170px}
+.ground{animation:ground .8s linear infinite}
+</style><div tw="p-4 bg-band"><h1>Run, pelican! \N{BIRD}</h1>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 260" width="100%">
+<style>.leg2{animation-delay:-.4s}
+@keyframes bob{50%{transform:translateY(-10px)}}
+.body{animation:bob .4s ease-in-out infinite}</style>
+<path class="ground" d="M0 235h460" stroke="green" stroke-width="6" stroke-dasharray="40 20"/>
+<g class="leg"><path d="M150 170v55h14" fill="none" stroke="orange" stroke-width="7"/></g>
+<g class="leg leg2"><path d="M150 170v55h14" fill="none" stroke="red" stroke-width="7"/></g>
+<g class="body"><ellipse cx="145" cy="140" rx="62" ry="40" fill="white" stroke="black"/>
+<path d="M190 120l20-60 90 10-80 14z" fill="orange"/></g></svg></div>"""
+
+
+class Gif(unittest.TestCase):
+    def draw(self, source):
+        """Returns the frames of a GIF and their delays in ms."""
+        status, result = fidelity.draw("/gif", source.encode())
+        self.assertEqual(status, 200, result[:80])
+        self.assertTrue(result.startswith(b"GIF89a") and result.endswith(b";"))
+        # A loop without an end.
+        self.assertIn(b"\x21\xff\x0bNETSCAPE2.0\x03\x01\0\0\0", result)
+        self.assertLessEqual(len(result), 8 << 20)
+        frames, delays = [], []
+        with Image.open(BytesIO(result)) as gif:
+            for n in range(gif.n_frames):
+                gif.seek(n)
+                delays.append(gif.info["duration"])
+                frames.append(gif.convert("RGB"))
+        self.assertGreaterEqual(len(frames), 2)
+        self.assertLessEqual(max(frames[0].size), 1024)
+        return frames, delays
+
+    def test_a_scene_moves_and_loops(self):
+        frames, delays = self.draw(PELICAN)
+        self.assertEqual(frames[0].width, 760)
+        # The loops of 0.8 s and 0.4 s end together, and no frame is missing.
+        self.assertEqual((sum(delays), len(frames)), (800, 16))
+        for one, two in zip(frames, frames[1:] + frames[:1]):
+            self.assertIsNotNone(ImageChops.difference(one, two).getbbox())
+        # The body moves up and leaves nothing behind: a style in the SVG counts.
+        body = (240, 280, 340, 480)
+        moved = ImageChops.difference(frames[0].crop(body), frames[4].crop(body))
+        self.assertIsNotNone(moved.getbbox())
+        # The title stands still.
+        title = (0, 0, 760, 120)
+        still = ImageChops.difference(frames[0].crop(title), frames[8].crop(title))
+        self.assertIsNone(still.getbbox())
+
+    def test_the_type_of_the_answer(self):
+        base = fidelity.BASE
+        connection = HTTPConnection(base.hostname, base.port, timeout=30)
+        self.addCleanup(connection.close)
+        for route, kind in (("/gif", "image/gif"), ("/html", "image/png")):
+            connection.request("POST", route, fidelity.MOVE)
+            response = connection.getresponse()
+            response.read()
+            self.assertEqual(response.getheader("Content-Type"), kind)
+
+    def test_a_transparent_page_leaves_no_trail(self):
+        page = """<style>html{background:transparent}@keyframes m{to{margin-left:200px}}
+        i{display:block;width:20px;height:20px;background:black;animation:m 1s infinite}
+        </style><i></i>"""
+        frames, _ = self.draw(page)
+        inked = [ImageChops.invert(frame).getbbox() for frame in frames]
+        self.assertLess(max(right - left for left, _, right, _ in inked), 60)
+
+    def test_an_animation_that_runs_once_keeps_its_end(self):
+        page = """<style>@keyframes g{from{width:0}}
+        p{width:200px;height:20px;background:red;animation:g 1s both}</style><p></p>"""
+        frames, delays = self.draw(page)
+        self.assertAlmostEqual(sum(delays), 2000, delta=100)
+        self.assertGreaterEqual(delays[-1], 800)
+
+    def test_a_heavy_page_leaves_the_server(self):
+        layer = (
+            '<div style="opacity:.9;height:900px;background:#eee;animation:pulse 3s">'
+        )
+        status, _ = fidelity.post("/gif", (layer * 60).encode())
+        self.assertIn(status, (422, 504))
+        self.draw(fidelity.MOVE.decode())
+
+
 class HouseTheme(unittest.TestCase):
     def setUp(self):
         files = map(Path, os.environ["HOUSE_THEME"].split())
@@ -545,8 +636,10 @@ def setUpModule():
         shim = shims / engine
         shim.write_text(SHIM.format(root=root, engine=engine, drawing=DRAWING))
         shim.chmod(0o755)
-    # takumi has no C library.
-    (shims / "takumi").symlink_to(root / "usr/local/bin/takumi")
+    # takumi has no C library, and page-gif takes that of the executor, as the
+    # server does.
+    for engine in ("takumi", "page-gif"):
+        (shims / engine).symlink_to(root / "usr/local/bin" / engine)
     # This is the whole environment. Without HOME, the engines find no font or
     # font cache of the executor.
     server = subprocess.Popen(

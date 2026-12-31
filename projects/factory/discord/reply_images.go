@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 )
@@ -11,10 +12,10 @@ import (
 // replyImages collects the pictures that the tools of one turn made, until
 // Bridge.Turn posts them with the answer:
 //
-//	render_image            -> factory-discord-render -> PNG -> replyImages
-//	code_run, emit(...)     -> factory-discord-render -> PNG -> replyImages
+//	render_image            -> factory-discord-render -> PNG or GIF -> replyImages
+//	code_run, emit(...)     -> factory-discord-render -> PNG or GIF -> replyImages
 //	image_generate          -> OpenRouter /images     -> picture -> replyImages
-//	render_image, replace   -> PNG in the place of an earlier one
+//	render_image, replace   -> PNG or GIF in the place of an earlier one
 //	Bridge.Turn: answer + replyImages -> one Discord message, at most maxImages files
 //
 // A turn that fails posts none of them. The tools of a turn run one after the
@@ -110,7 +111,8 @@ var (
 )
 
 // render draws source and attaches the picture: after the others for newPicture, else in
-// place of the one at slot, whose name it keeps. An error changes nothing.
+// place of the one at slot, whose name it keeps. Between a PNG and a GIF, only the
+// extension of the name changes. An error changes nothing.
 // invariant: HOME-2832-1
 func (g *replyImages) render(ctx context.Context, r Renderer, kind, source string, slot int) (renderChecked, error) {
 	switch {
@@ -127,12 +129,20 @@ func (g *replyImages) render(ctx context.Context, r Renderer, kind, source strin
 	if err != nil {
 		return renderChecked{}, err
 	}
-	note := renderImageNote
+	note, extension := renderImageNote, pictureExtension(kind)
 	if slot == newPicture {
-		out.Filename = g.add(kind, "png", data)
+		out.Filename = g.add(kind, extension, data)
 	} else {
-		g.files[slot].Data, out.Filename = data, g.files[slot].Name
-		note = renderReplaceNote + " " + note
+		// The number in a name is unique, so the new name is too.
+		old := g.files[slot].Name
+		out.Filename = strings.TrimSuffix(old, path.Ext(old)) + "." + extension
+		g.files[slot] = File{Name: out.Filename, Data: data}
+		if out.Filename == old {
+			note = renderReplaceNote + " " + note
+		} else {
+			delete(g.drawn, old)
+			note = "This picture replaced " + old + ". " + note
+		}
 	}
 	if g.drawn == nil {
 		g.drawn = map[string]bool{}
