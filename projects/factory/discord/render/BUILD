@@ -41,6 +41,7 @@ filegroup(
 filegroup(
     name = "oracle_sources",
     srcs = [
+        "src/figure.rs",
         "src/html.rs",
         "src/main.rs",
     ] + glob(["goldens/*.json"]) + HOUSE_THEME,
@@ -75,6 +76,7 @@ filegroup(
 rust_binary(
     name = "factory-discord-render",
     srcs = EDITABLE + [
+        "src/figure.rs",
         "src/html.rs",
         "src/main.rs",
     ],

@@ -1,0 +1,18 @@
+{
+  "claim": "Only *review* got slower: *5.2 hours* in week 51, from 2.1",
+  "form": "multiples",
+  "series": ["Queue", "Build", "Review", "Merge", "Rollout"],
+  "focal": "Review",
+  "unit": "hours",
+  "rows": [
+    { "label": "W44", "values": [1.8, 2.4, 2.1, 0.6, 0.9] },
+    { "label": "W45", "values": [1.6, 2.6, 2.0, 0.5, 1.1] },
+    { "label": "W46", "values": [1.7, 2.2, 2.4, 0.7, 0.8] },
+    { "label": "W47", "values": [1.4, 2.3, 2.9, 0.6, 0.9] },
+    { "label": "W48", "values": [1.5, 2.1, 3.4, null, 1.0] },
+    { "label": "W49", "values": [1.2, 2.0, 4.1, null, 0.8] },
+    { "label": "W50", "values": [1.1, 2.1, 4.8, 0.6, 0.9] },
+    { "label": "W51", "values": [1.2, 1.9, 5.2, 0.5, 0.8] }
+  ],
+  "source": "Factory runs, median hours in each stage by week, weeks 44 to 51 of 2026"
+}

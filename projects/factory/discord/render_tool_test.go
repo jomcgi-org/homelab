@@ -95,6 +95,7 @@ func TestARenderCheckGivesTheSizeOfThePicture(t *testing.T) {
 		note          string
 	}{
 		{"vega-lite", chart, 40, 30, ""},
+		{"figure", chart, 40, 30, ""},
 		{"mermaid", diagram, wideRender, tallRender, ""},
 		{"mermaid", diagram, 40, tallRender + 1, "very tall"},
 		{"vega-lite", chart, wideRender + 1, 30, "very wide"},
@@ -146,6 +147,7 @@ func TestARenderCheckSaysWhyThereIsNoPicture(t *testing.T) {
 		want   string
 	}{
 		"refused chart":     {"vega-lite", 422, []byte(secret), refused("vega-lite")},
+		"refused figure":    {"figure", 422, []byte(secret), refused("figure")},
 		"refused diagram":   {"mermaid", 422, []byte(secret), refused("mermaid")},
 		"large spec":        {"mermaid", 413, []byte(secret), tooLarge},
 		"large picture":     {"mermaid", 200, make([]byte, maxImageBytes+1), tooLarge},
@@ -264,6 +266,7 @@ func TestARunChecksAtMostFourPictures(t *testing.T) {
 // invariant: HOME-2832-1
 func TestATurnAttachesTheImageThatItDraws(t *testing.T) {
 	sources := map[string]string{
+		"figure":    `{"claim":"heron","form":"meter","value":1,"max":2,"label":"heron","source":"x"}`,
 		"svg":       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><text>heron</text></svg>`,
 		"mermaid":   "flowchart TD\n\tA[heron] --> B\n",
 		"vega-lite": `{"mark":"bar","title":"heron"}`,
@@ -364,7 +367,7 @@ func TestAnSVGInTheAnswerStaysOutBesideItsPicture(t *testing.T) {
 }
 
 func TestARefusedImageIsNotAttached(t *testing.T) {
-	for _, kind := range []string{"svg", "mermaid", "vega-lite", "table", "html", "gif"} {
+	for _, kind := range []string{"figure", "svg", "mermaid", "vega-lite", "table", "html", "gif"} {
 		f, r := newRenderCheck(t)
 		rep := &fakeReplies{}
 		f.b.Replies, r.err = rep, ErrRenderRefused
@@ -379,6 +382,15 @@ func TestARefusedImageIsNotAttached(t *testing.T) {
 	for _, rule := range []string{"viewBox", "4096", "<script>", "<image>", "<foreignObject>", "<!DOCTYPE>", "href", "url()"} {
 		if !strings.Contains(renderAdvice["svg"], rule) {
 			t.Errorf("the advice on an SVG has no %s", rule)
+		}
+	}
+	for _, rule := range []string{
+		"claim", "form", "source", "line, bars, hbars, paired, multiples, meter, table and flow", "start at zero", "12 nodes",
+		"null for a gap", "table, flow and stats alone do not", "In a table, write each cell as a string", "value is a string or a number, delta a string and lead true",
+		"stands in the data once", "an index from 0", "with a comma only before each three digits",
+	} {
+		if !strings.Contains(renderAdvice["figure"], rule) {
+			t.Errorf("the advice on a figure has no %s", rule)
 		}
 	}
 	for _, rule := range []string{"<script>", "outside URL", "image or font", "64 KiB", "4096"} {

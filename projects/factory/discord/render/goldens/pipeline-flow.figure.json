@@ -1,0 +1,37 @@
+{
+  "claim": "The renderer draws a figure with *no outside call*",
+  "form": "flow",
+  "items": [
+    {
+      "type": "node",
+      "name": "Bosun",
+      "note": "writes the claim and the data",
+      "no": 1
+    },
+    { "type": "edge", "verb": "sends the figure JSON" },
+    {
+      "type": "group",
+      "label": "Cluster, no egress",
+      "items": [
+        {
+          "type": "node",
+          "name": "factory-discord-render",
+          "note": "checks the data and lays out the page",
+          "role": "focal",
+          "no": 2
+        },
+        { "type": "edge", "verb": "passes HTML on standard input" },
+        { "type": "node", "name": "takumi", "note": "draws the PNG" }
+      ]
+    },
+    { "type": "edge", "verb": "returns a PNG 1140 px wide" },
+    { "type": "node", "name": "Discord message" },
+    { "type": "edge", "verb": "will open" },
+    { "type": "node", "name": "Live figure app", "role": "future", "no": 3 }
+  ],
+  "key": [
+    { "no": 2, "text": "The new route, /figure" },
+    { "no": 3, "text": "Planned, not built" }
+  ],
+  "source": "projects/factory/discord/render, December 2026"
+}

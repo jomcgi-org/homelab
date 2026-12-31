@@ -1,0 +1,17 @@
+{
+  "claim": "*#home-lab-and-self-hosting* has *38%* of all messages this month",
+  "form": "hbars",
+  "focal": "#home-lab-and-self-hosting",
+  "unit": "messages",
+  "rows": [
+    { "label": "#home-lab-and-self-hosting", "value": 1204 },
+    { "label": "#general", "value": 811 },
+    {
+      "label": "#weekend-walks-and-hill-conditions-for-the-west-highlands",
+      "value": 534
+    },
+    { "label": "#board-games", "value": 377 },
+    { "label": "#music", "value": 241 }
+  ],
+  "source": "server_activity, messages by channel, December 2026"
+}

@@ -167,7 +167,8 @@ class PhoneLayout(unittest.TestCase):
         named = {name: int(width) for name, width in rows}
         wide = {}
         for path, route in fidelity.goldens():
-            if route == "/html":  # It has no drawing, and its width is fixed.
+            # A page has no drawing, and its width is fixed.
+            if route in ("/html", "/figure"):
                 self.assertEqual(
                     png_size(path.with_suffix(".png").read_bytes())[0], 1140
                 )
@@ -482,6 +483,91 @@ class Html(unittest.TestCase):
         self.draw(layer + "x")
         self.assertEqual(fidelity.draw("/html", (layer * 30).encode())[0], 422)
         self.draw("<p>The server still answers</p>")
+
+
+class Figure(unittest.TestCase):
+    def draw(self, spec):
+        status, result = fidelity.draw("/figure", spec)
+        self.assertEqual(status, 200, (result[:80], spec[:200]))
+        self.assertEqual(png_size(result)[0], 1140)
+        return Image.open(BytesIO(result)).convert("RGB")
+
+    def test_the_widths_are_those_of_the_fonts(self):
+        source = Path(__file__).with_name("src") / "figure.rs"
+        for name, face in (("REGULAR", "Regular"), ("SEMIBOLD", "Semibold")):
+            numbers = source.read_text().split(f"const {name}: [u16; 95] = [")[1]
+            numbers = [int(n) for n in re.findall(r"\d+", numbers.split("]")[0])]
+            font = advances(f"SourceSans3-{face}")
+            real = [round(1000 * font[chr(32 + n)]) for n in range(95)]
+            self.assertEqual(numbers, real, name)
+
+    def test_every_form_has_a_golden(self):
+        paths = fidelity.GOLDENS.glob("*.figure.json")
+        forms = {json.loads(path.read_text())["form"] for path in paths}
+        self.assertEqual(
+            forms,
+            set("line bars hbars paired multiples meter table flow".split()),
+        )
+
+    def test_every_form_draws_its_limits(self):
+        def rows(count, values=None):
+            if values:
+                return [
+                    {"label": f"W{n}", "values": [n] * values} for n in range(count)
+                ]
+            return [{"label": f"W{n}", "value": n} for n in range(count)]
+
+        names = [f"#a-long-channel-{n}" for n in range(12)]
+        cells = [[f"Player {n}", "1,204", "$4.10"] for n in range(30)]
+        cases = [
+            ("line", {"rows": rows(100)}),
+            ("line", {"rows": rows(2, 2), "series": names[:2]}),
+            ("bars", {"rows": rows(31)}),
+            ("hbars", {"rows": rows(20), "unit": "messages"}),
+            ("paired", {"rows": rows(14, 2), "series": names[:2]}),
+            ("multiples", {"rows": rows(60, 12), "series": names}),
+            ("meter", {"value": 40, "max": 40, "label": "All"}),
+            ("meter", {"value": 0, "max": 0.5, "label": "None"}),
+            (
+                "table",
+                {"columns": ["Name", "Runs", "Cost"], "rows": cells, "bars": [1, 2]},
+            ),
+            ("flow", {"items": fidelity.path(12), "source": None}),
+        ]
+        for form, fields in cases:
+            with self.subTest(form=form):
+                self.draw(fidelity.figure(form, **fields))
+
+    def test_numbers_alone_are_a_figure(self):
+        stats = [{"label": "Messages", "value": 1204, "lead": True}]
+        self.draw(fidelity.figure(None, stats=stats))
+        self.assertEqual(fidelity.post("/figure", fidelity.figure(None))[0], 422)
+        source = fidelity.figure(None, stats=stats, source=None)
+        self.assertEqual(fidelity.post("/figure", source)[0], 422)
+
+    def test_text_is_only_text(self):
+        # The engine would refuse each of these as an element.
+        bad = "<script>x</script><img src=x> &amp; </svg>"
+        fields = {
+            "claim": f"*{bad}* {bad}",
+            "comment": bad,
+            "source": bad,
+            "stats": [{"label": bad, "value": "<b>4</b>", "delta": bad}],
+        }
+        rows = [{"label": bad, "value": 4}, {"label": "b", "value": 2}]
+        self.draw(fidelity.figure(rows=rows, **fields))
+        self.draw(fidelity.figure("hbars", rows=rows, unit="<i>", **fields))
+
+    def test_a_claim_has_the_house_marker(self):
+        theme = [Path(p) for p in os.environ["HOUSE_THEME"].split()]
+        (flat,) = (p for p in theme if p.name == "tokens.flat.json")
+        found = re.search(r'"highlight"[^#]*(#[0-9a-fA-F]{6})', flat.read_text())
+        colour = tuple(bytes.fromhex(found[1][1:]))
+        for claim, marked in (("One *key* number", True), ("One key number", False)):
+            image = self.draw(fidelity.figure(claim=claim))
+            # The claim is over the frame.
+            pixels = set(image.crop((0, 0, 1140, 130)).getdata())
+            self.assertEqual(colour in pixels, marked, claim)
 
 
 # A bird that runs, as the model writes it: styles in the page and in the SVG.

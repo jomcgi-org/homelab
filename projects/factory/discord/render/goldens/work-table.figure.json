@@ -1,0 +1,15 @@
+{
+  "claim": "The *reviewer* costs *$41.20* a week, more than all other roles together",
+  "form": "table",
+  "columns": ["Role", "Runs", "Cost", "Main cause"],
+  "rows": [
+    ["Reviewer", "1,284", "$41.20", "Reads the whole diff again"],
+    ["Implementer", "312", "$18.75", "Long test logs"],
+    ["Planner", "96", "$6.40", "Large tickets"],
+    ["Triage", "2,011", "$3.05", "None"]
+  ],
+  "bars": ["Cost"],
+  "focal_row": "Reviewer",
+  "align": ["left", "right", "right", "left"],
+  "source": "Factory usage by role, US dollars, week 51 of 2026"
+}

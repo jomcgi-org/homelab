@@ -30,10 +30,10 @@ const (
 
 // visualBlock is a fenced code block that the renderer draws. The language
 // tag names the renderer route.
-var visualBlock = regexp.MustCompile("(?s)```[ \\t]*(mermaid|vega-lite|vegalite)[ \\t]*\\r?\\n(.*?)```")
+var visualBlock = regexp.MustCompile("(?s)```[ \\t]*(figure|mermaid|vega-lite|vegalite)[ \\t]*\\r?\\n(.*?)```")
 
 // routes maps a block's language tag to the renderer's route.
-var routes = map[string]string{"mermaid": "mermaid", "vega-lite": "vega-lite", "vegalite": "vega-lite"}
+var routes = map[string]string{"figure": "figure", "mermaid": "mermaid", "vega-lite": "vega-lite", "vegalite": "vega-lite"}
 
 // imageMark holds a rendered image's place in Visuals' text. Visuals removes
 // it from the answer first, so each one in its text is an image.

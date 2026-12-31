@@ -10,7 +10,7 @@ const (
 )
 
 // Artifact is the source of a picture that a script gave to emit(kind, source).
-// The kind is svg, mermaid, vega-lite, table, html or gif.
+// The kind is figure, svg, mermaid, vega-lite, table, html or gif.
 type Artifact struct {
 	Kind   string `json:"kind"`
 	Source string `json:"source"`

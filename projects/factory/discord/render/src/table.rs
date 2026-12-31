@@ -99,7 +99,7 @@ fn parse(body: &[u8]) -> Option<Table> {
 
 // width estimates a character's advance in Source Sans 3 at SIZE px, from the
 // wider of its weights 400 and 600. It errs wide, so text stays inside its cell.
-fn width(c: char) -> f64 {
+pub fn width(c: char) -> f64 {
     #[cfg(test)]
     tests::MEASURED.with(|count| count.set(count.get() + 1));
     let em = match c {
@@ -132,7 +132,7 @@ pub fn text_width(text: &str) -> f64 {
 // is_number tells whether at least half of a word is digits, with no letter
 // between them, as in 12,431, 40% and 2026-12-25. The T of a time such as
 // 2026-12-25T07:02:11Z is no such letter.
-fn is_number(word: &str) -> bool {
+pub fn is_number(word: &str) -> bool {
     let is_digit = |c: char| c.is_ascii_digit();
     let (Some(first), Some(last)) = (word.find(is_digit), word.rfind(is_digit)) else {
         return false;
@@ -315,7 +315,7 @@ fn limits(table: &Table) -> Option<Vec<f64>> {
     Some(limits)
 }
 
-fn escape(text: &str) -> String {
+pub fn escape(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_control())
         .map(|c| match c {

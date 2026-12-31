@@ -1,4 +1,5 @@
 mod chart;
+mod figure;
 mod html;
 mod table;
 mod theme;
@@ -394,6 +395,15 @@ fn worker(route: &str, body: &[u8], input: &Path, svg: &Path) -> Result<Job, Fai
             return Ok(Job {
                 input: drawing.into_bytes(),
                 step: Step::Raster,
+            });
+        }
+        "/figure" => {
+            let page = figure::page(body).ok_or(INVALID)?;
+            let mut process = deadline("5");
+            html::draw(&mut process, html::SCALE, &input.with_file_name(OUTPUT))?;
+            return Ok(Job {
+                input: html::themed(&page).into_bytes(),
+                step: Step::Page(process),
             });
         }
         "/html" | "/gif" => {
@@ -820,7 +830,15 @@ mod tests {
 
     #[test]
     fn size_limit_applies_to_every_format() {
-        for route in ["/vega-lite", "/mermaid", "/svg", "/table", "/html", "/gif"] {
+        for route in [
+            "/vega-lite",
+            "/mermaid",
+            "/svg",
+            "/table",
+            "/html",
+            "/gif",
+            "/figure",
+        ] {
             let result = worker(
                 route,
                 &vec![b' '; LIMIT + 1],

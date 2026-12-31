@@ -36,14 +36,14 @@ func TestEmitReturnsPicturesBesideTheOutput(t *testing.T) {
 emit("svg", '<svg viewBox="0 0 1 1">\n<text>private é😀</text></svg>');
 console.log("between");
 emit("vega-lite", {mark: "bar", data: {values: [1]}});
-emit("table", '{"columns":["a"],"rows":[]}');
+emit("figure", {claim: "private *4*", form: "bars", rows: [{label: "é", value: 4}], source: "x"});
 emit("html", "<p tw='p-2'>private</p>");
 print("after");
 return;`)
 	want := []evalapi.Artifact{
 		{Kind: "svg", Source: "<svg viewBox=\"0 0 1 1\">\n<text>private é😀</text></svg>"},
 		{Kind: "vega-lite", Source: `{"mark":"bar","data":{"values":[1]}}`},
-		{Kind: "table", Source: `{"columns":["a"],"rows":[]}`},
+		{Kind: "figure", Source: `{"claim":"private *4*","form":"bars","rows":[{"label":"é","value":4}],"source":"x"}`},
 		{Kind: "html", Source: "<p tw='p-2'>private</p>"},
 	}
 	if out.Output != "before\nbetween\nafter\n" || out.Truncated || !reflect.DeepEqual(out.Artifacts, want) {
@@ -127,6 +127,7 @@ func TestEmitKeepsItsLimits(t *testing.T) {
 		`emit("html", {})`:       source,
 		`emit("gif", {})`:        source,
 		`emit("table", null)`:    source,
+		`emit("figure", null)`:   source,
 		`emit("table", 1)`:       source,
 		`for (let i = 0; i < 5; i++) emit("svg", "x")`:                              count,
 		`emit("svg", "a".repeat(48001))`:                                            size,
@@ -134,6 +135,7 @@ func TestEmitKeepsItsLimits(t *testing.T) {
 		`emit("svg", "a".repeat(24000)); emit("mermaid", "a".repeat(24001))`:        size,
 		`emit("svg", "a".repeat(48000)); print("b".repeat(16383))`:                  "",
 		`emit("mermaid", "flowchart TD"); print(1)`:                                 "",
+		`emit("figure", '{"claim":"x"}'); emit("table", {rows: []}); print(1)`:      "",
 		`emit("gif", "<p tw='animate-spin'>x</p>"); print(1)`:                       "",
 		`for (let i = 0; i < 4; i++) emit("vega-lite", "é".repeat(6000)); print(1)`: "",
 		`try { emit("png", "x") } catch (e) { print(e.message) }`:                   "",

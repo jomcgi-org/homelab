@@ -164,6 +164,11 @@ pub fn themed(source: &str) -> String {
         ("tint-focal", "tintFocal"),
         ("tint-comparison", "tintComparison"),
         ("tint-third", "tintThird"),
+        ("ground", "ground"),
+        ("line", "line"),
+        ("context", "context"),
+        ("highlight", "highlight"),
+        ("overprint", "overprint"),
     ]
     .iter()
     .map(|(name, role)| format!("--color-{name}:{};", theme::colour(role)))

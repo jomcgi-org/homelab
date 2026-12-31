@@ -38,9 +38,29 @@ const (
 	wideRender = 2400
 )
 
+// figureGuide tells a model which form of a figure fits, and how to write its source, as
+// render/src/figure.rs reads it. Both tools have it, so the first source draws. Each turn
+// pays for it (TestATurnStartsWithTheCoreTools).
+const figureGuide = `figure is JSON {claim, form, its keys, source}. claim: one sentence, 1 or 2 key numbers in *...*. source: where the data is from, with dates. ` +
+	`Optional: comment, stats (1 to 4 totals {label,value:text or number,delta?:text,lead?:true}). ` +
+	`Over time: line {rows:[{label,value}],target?:{value,label?},note?:{at:row label,text}}; two series as in paired. ` +
+	`Ranked names: hbars {rows:[{label,value}],focal?:row label}. Weekdays, hours: bars, same keys. ` +
+	`Two series for each bucket: paired {series:[a,b],rows:[{label,values:[1,2]}],focal?:series}. 3 to 12 series over time: multiples, same keys. ` +
+	`Part of a whole or quota: meter {value,max,label}. These six take unit? ($, % or a word), and null in rows is a gap. ` +
+	`Exact columns: table {columns,rows:[[text]],bars?:[column],focal_row?:first cell}. ` +
+	`Process, at most 12 nodes: flow {items:[{type:node,name,note?,role?:focal},{type:edge,verb},{type:group,label,items}]}, an edge between two nodes`
+
 // renderAdvice says for each kind what to repair after a refusal, as the renderer
-// checks it (render/src/main.rs and render/src/html.rs).
+// checks it (render/src/main.rs, render/src/html.rs and render/src/figure.rs).
 var renderAdvice = map[string]string{
+	"figure": "The renderer refused the figure. Check that it is a JSON object with claim (at most 240 characters), form and source, and only the keys of that form. " +
+		"The forms are line, bars, hbars, paired, multiples, meter, table and flow. Only a flow needs no source, and only stats can stand without a form. " +
+		"In line, bars, hbars, paired and multiples, write each value as a number, or null for a gap, and give each row one value for each series. They and meter take unit; table, flow and stats alone do not. " +
+		"In a table, write each cell as a string, also a number. In stats, value is a string or a number, delta a string and lead true for one item at most. " +
+		"All forms but line start at zero, so they take no negative value, and value is at most max in a meter. " +
+		"focal, focal_at, focal_row and note.at repeat a name of the data exactly, and that name stands in the data once. For bars and focal_row, a table also takes an index from 0. at is a date of the calendar, such as 2026-12-31 or 2026-12-31T09:30Z. " +
+		"Values that are too small or too near to each other have no scale: use another unit, or show the difference. Limits: 2 to 100 rows in line, 31 in bars, 20 in hbars, 14 in paired, 60 in multiples, 30 in table with 8 columns, 12 series, 4 stats and 12 nodes. " +
+		"A flow starts and ends with a node, with one edge between two nodes. A bar column of a table holds numbers of one unit, such as $1,234.50, with a comma only before each three digits. When the figure is too tall, use fewer rows.",
 	"vega-lite": "The renderer refused the chart. Check that it is valid JSON and a valid Vega-Lite spec, with inline data only: " +
 		"no url or href key and no image mark, and width and height at most 4096.",
 	"mermaid": "The renderer refused the diagram. Check the Mermaid syntax. Use no %%{ init, no YAML frontmatter (---), " +
@@ -77,9 +97,9 @@ const renderReplaceNote = "This picture replaced the earlier one with this filen
 
 var (
 	errRenderArguments = &toolError{"bad_arguments", fmt.Sprintf(
-		"Invalid arguments: pass a JSON object with kind (vega-lite or mermaid) and source (1 to %d bytes, without a NUL byte).", maxRenderSource)}
+		"Invalid arguments: pass a JSON object with kind (figure, vega-lite or mermaid) and source (1 to %d bytes, without a NUL byte).", maxRenderSource)}
 	errRenderImageArguments = &toolError{"bad_arguments", fmt.Sprintf(
-		"Invalid arguments: pass a JSON object with kind (svg, mermaid, vega-lite, table, html or gif), source (a string of 1 to %d bytes, without a NUL byte) and, only to change a picture of this answer, replace (its filename).", maxRenderSource)}
+		"Invalid arguments: pass a JSON object with kind (figure, svg, mermaid, vega-lite, table, html or gif), source (a string of 1 to %d bytes, without a NUL byte) and, only to change a picture of this answer, replace (its filename).", maxRenderSource)}
 )
 
 // renderSource reports whether the renderer can take source.
@@ -320,24 +340,24 @@ func addRenderImageTool(t *turnTools, r Renderer, pictures *replyImages) {
 	var used atomic.Int64
 	log := t.log.With("tool", "render_image")
 	t.addWithin(renderTimeout, "render_image",
-		fmt.Sprintf("Draw a picture and attach it to your answer. On a refusal, it says what to repair. "+
-			"Kinds: html (the default for any picture with text: a meme, a caption, a card, a calendar or a layout. "+
-			"The page is 380 px wide and CSS wraps its text. Draw an illustration as an inline <svg> in the page, and put the words in HTML elements. CSS with flexbox, grid, gradients and shadows, Tailwind utilities in tw=\"...\" and not in class, inline SVG; no script, image, font file or outside URL. "+
-			"Fonts: var(--font-sans) is the default, var(--font-serif) for titles, var(--font-mono). House colours: var(--color-ink), ink2, surface, band, hairline, focal, comparison, tint-focal, tint-comparison, also as tw=\"text-ink2\"); "+
-			"mermaid (a diagram); vega-lite (a chart, a JSON spec with inline data only); "+
-			"table (JSON {\"columns\":[...],\"rows\":[[...]]}, each cell a string); "+
-			"svg (only a drawing with little or no text: one <svg> with xmlns and viewBox, a background rect first, no script, image or outside link. "+
-			"SVG <text> never wraps and is cut off at the edge of the viewBox, so keep it short with wide margins. feTurbulence and displacement filters are slow and time out); "+
-			"gif (a short animation that loops, when someone asks for a GIF or for motion; for anything still, use html. The source is a page as for html, with CSS @keyframes, such as "+
-			"<style>@keyframes hop{50%%{transform:translateY(-40px)}}</style><svg viewBox=\"0 0 300 200\"><g style=\"animation:hop 1s ease-in-out infinite\">...</g></svg>. "+
-			"Let each duration fit into one loop of 1 to 3 seconds, and end each motion where it starts. To turn a part, set transform-origin to its joint in viewBox px, such as 150px 90px. "+
-			"No transform-box, will-change, <animate> or script, and at most 1024 px high). "+
-			"You then get a preview of the picture. To repair a flaw in it, call again with the whole new source and replace set to its filename. "+
-			"At most %d pictures and %d calls for each answer.", maxImages, maxRenderCalls),
+		fmt.Sprintf("Draw a picture and attach it to your answer. "+
+			"Kinds: figure (first choice for data, charts and flows. For 5 numbers or fewer with no trend or ranking, use prose. "+
+			"Put totals and chart into one figure; a second only for a story of two parts. Use the apps pack for filters or live data. %s); "+
+			"vega-lite (only a plot that no form shows, such as a scatter plot; inline data); "+
+			"mermaid (only a sequence, gantt or class diagram on request); "+
+			"html (any other picture with text: a meme, a caption. "+
+			"The page is 380 px wide; CSS wraps its text. Draw with an inline <svg> in the page. Tailwind in tw=\"text-ink2\", not class; no script, image or outside URL. "+
+			"Fonts: var(--font-sans), --font-serif, --font-mono. Colours: var(--color-ink), ink2, surface, band, hairline, focal, comparison); "+
+			"table (plain words: JSON {columns,rows}); "+
+			"svg (only a drawing with little or no text: xmlns, viewBox and a background rect. "+
+			"Its text never wraps, so keep wide margins. No feTurbulence); "+
+			"gif (only when someone asks for motion: html at most 1024 px high, with CSS @keyframes that loop in 1 to 3 seconds, infinite; transform-origin in viewBox px). "+
+			"To repair a flaw in its preview, send the whole new source with replace set to its filename. "+
+			"At most %d pictures and %d calls for each answer.", figureGuide, maxImages, maxRenderCalls),
 		json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{`+
-			`"kind":{"type":"string","enum":["html","mermaid","vega-lite","table","svg","gif"]},`+
-			`"source":{"type":"string","minLength":1,"maxLength":%d,"description":"The source as text, without a code fence."},`+
-			`"replace":{"type":"string","description":"Only to change a picture that you drew for this answer: its filename, such as html-1.png. The new picture takes its place."}},`+
+			`"kind":{"type":"string","enum":["figure","html","mermaid","vega-lite","table","svg","gif"]},`+
+			`"source":{"type":"string","minLength":1,"maxLength":%d,"description":"Without a code fence."},`+
+			`"replace":{"type":"string","description":"Filename of a drawn picture to change, such as figure-1.png."}},`+
 			`"required":["kind","source"],"additionalProperties":false}`, maxRenderSource)),
 		func(ctx context.Context, args string) (any, error) {
 			var replace string
@@ -384,15 +404,16 @@ func addRenderCheckTool(t *turnTools, r Renderer, limit int64) {
 	var used atomic.Int64
 	log := t.log.With("tool", "render_check")
 	t.addWithin(renderTimeout, "render_check",
-		fmt.Sprintf("Check that a vega-lite chart or a mermaid diagram draws, before you put it in your answer. It returns the size of the picture, or why there is none and what to repair. "+
-			"It posts nothing: put the source that passed in your answer, unchanged, in a code block tagged with its kind. At most %d calls.", limit),
+		fmt.Sprintf("Check that a figure, a vega-lite chart or a mermaid diagram draws, before you put it in your answer. It returns the size of the picture, or why there is none and what to repair. "+
+			"It posts nothing: put the source that passed in your answer, unchanged, in a code block tagged with its kind. "+
+			"Prefer figure for a chart or a flow. %s. At most %d calls.", figureGuide, limit),
 		json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{`+
-			`"kind":{"type":"string","enum":["vega-lite","mermaid"]},`+
-			`"source":{"type":"string","minLength":1,"maxLength":%d,"description":"The Vega-Lite spec as JSON text, or the Mermaid diagram, without the code fence."}},`+
+			`"kind":{"type":"string","enum":["figure","vega-lite","mermaid"]},`+
+			`"source":{"type":"string","minLength":1,"maxLength":%d,"description":"The figure or the Vega-Lite spec as JSON text, or the Mermaid diagram, without the code fence."}},`+
 			`"required":["kind","source"],"additionalProperties":false}`, maxRenderSource)),
 		func(ctx context.Context, args string) (any, error) {
 			kind, source, ok := decodeRenderArgs(args, nil)
-			if !ok || kind != "vega-lite" && kind != "mermaid" || !renderSource(source) {
+			if !ok || kind != "figure" && kind != "vega-lite" && kind != "mermaid" || !renderSource(source) {
 				return nil, errRenderArguments
 			}
 			if used.Add(1) > limit {
