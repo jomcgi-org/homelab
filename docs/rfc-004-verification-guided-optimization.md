@@ -132,7 +132,8 @@ execution:
 
 - **Always immutable:** `INVARIANTS.yaml` files, `specs/` directories, `.tla` files, the evaluator code and the contract file, also when the contract does not list them.
 - **Timeouts:** `correctness_gate.timeout_s` bounds all checks together. `benchmark_gate.timeout_s` bounds each run. All pairs of `confirm_runs` run in one actor of at most 55 minutes.
-- **Metric output:** The benchmark prints each metric one time to stdout, at the end of a line, as `METRIC name=value`. A missing or repeated metric is an error.
+- **Metric output.** The benchmark prints each metric once as `METRIC name=value`. A missing or repeated metric fails the run.
+- **Profile.** A benchmark can print one `PROFILE_JSON` line with a `cachegrind_profile_v1` sample. The sample explains cost. Only the contract metrics decide the result.
 - **Optional fields:** `benchmark_gate.target_value`, `direction` for a guard metric (default `min`), and `evaluator` for a [live replay](#broker-mediated-reviewer-replay).
 - **Confirmation:** The median change of the pairs decides. Each guard must also hold in the median.
 - **Errors:** A crash, a timeout or a bad digest of an evaluator turn gives no decision, so it never advances `best_sha` (`FACT-10`).
@@ -145,8 +146,9 @@ execution:
 
 ## 5. Dual-plane coordination and eager cancellation
 
-Parallel explorers waste budget if they chase the same dead end or keep working on a stale baseline after a peer lands a breakthrough or discovers a blocking invariant.
-`ExperimentWorkflow` reuses RFC 2 resident actors and RFC 3 `VAL-7` asymmetric control to solve both without giving peers kill power over each other.
+For two or more explorers, `ExperimentWorkflow` requests one diagnosis after it measures the baseline.
+The orchestrator reads the editable code and any profile, then ranks changes by expected gain and guard risk.
+If the turn fails, the explorers start without assignments. `ContinueAsNew` carries `planned` so the workflow skips a second diagnosis.
 
 ```mermaid
 sequenceDiagram
@@ -156,16 +158,17 @@ sequenceDiagram
   participant EO as ExperimentOrchestrator
   participant AA as author-apply and Temporal
 
-  E1->>SM: notify exp topic (dead end or profile clue)
-  SM->>E2: PostToolUse inbox hook (within 5 s)
-  Note over E2: Soft pivot mid-turn, prompt cache stays warm
-
-  E1->>SM: notify parent (invariant blocker or 30% speedup)
-  SM->>EO: Wake into PurposeCoordinate turn
-  EO->>AA: commit cancel_work_item (E2, mode=abort_turn, best_sha)
-  AA->>AA: verify experiment ownership (VAL-7)
-  AA->>E2: abort active CLI turn and stage new best_sha
-  Note over E2: Warm resident actor resets cleanly in seconds
+  AA->>EO: Stage the baseline, contract and available profile
+  EO->>AA: Assign disjoint hypotheses with assign_hypothesis
+  AA->>E1: Start with the first hypothesis
+  AA->>E2: Start with the second hypothesis
+  E1->>SM: Report a dead end
+  SM->>E2: Deliver the hint in the current turn
+  E1->>AA: Submit a candidate
+  AA->>EO: Report a confirmed gain above the step threshold
+  EO->>AA: Assign a new hypothesis and request abort_turn for E2
+  AA->>AA: Verify experiment ownership (VAL-7)
+  AA->>E2: Abort the turn and stage the new best commit and hypothesis
 ```
 
 ### Horizontal plane (Explorer to Explorer): soft informs only
@@ -184,15 +187,17 @@ sequenceDiagram
   3. A child exhausts its trial budget or hits consecutive Gate 1 failures (`plateau_limit / 2`).
 - **Proof of ownership:** The orchestrator commits `experiment_intents_v1`. `author-apply` reads the commit again for each cancel. The grant of the turn must have the `orchestrator` zone and the workflow ID of this experiment, and no person may hold the issue.
 - **Parent choices in `PurposeCoordinate`:**
-  - **Soft steer:** Send an `ate-mesh` `notify` to siblings with the updated `best_sha` or narrowed search guidance.
+  - **Next turn.** Use `assign_hypothesis` once per explorer per turn. Its `reason` names the target, expected gain and guard risk. An assignment can accompany `abort_turn`.
+  - **Current turn.** Send a hint with `ate-mesh` `notify`.
   - **Fast turn reset (`cancel_work_item`, `mode: "abort_turn"`):** Abort the obsolete CLI turn on a resident Systrap explorer while keeping the actor alive. `author-apply` increments `abort_generation` on the active grant in `factory_v2`. `turn-agent`'s heartbeat loop detects the generation bump against its active turn, cancels the child CLI context, runs `stopLeftovers`, re-hydrates `best_sha` plus the latest `experiment_log.jsonl`, and starts a fresh hypothesis in seconds. `ate-mesh` remains 100% untrusted data with zero control privilege in mesh message headers.
   - **Hard stop (`cancel_work_item`, `mode: "hard_stop"`):** Raise the child's stop generation, revoke its `turn_grant` (`factory-broker` immediately returns `403 v2_grant_denied`), delete the actor, and call `broker-meter` `Reclaim` so freed microdollars return to `exp=<HOME-N>` for reallocation (`VAL-3`).
 
 ## 6. Durable experiment ledger and stop conditions
 
-Conversation transcripts never carry experiment history across iterations.
-`ExperimentWorkflow` stores a compact, append-only `experiment_log.jsonl` in `factory-artifacts` under `experiments/{exp_id}/log.jsonl`.
-Only the workers can use this route, and no actor can. `factory-artifacts` accepts a new log only when it starts with the stored one. The contract, the baseline and the bundles of each best commit are next to the log and never change.
+Only workers can access the ledger in `factory-artifacts` under `experiments/{exp_id}/`.
+`ExperimentWorkflow` appends trials to `log.jsonl`. The store rejects changes to earlier entries.
+It keeps the contract, baseline and best commit bundles immutable.
+When available, `profile-<sha>.json` stores one sample for the baseline and each kept commit.
 
 Each trial appends one JSON line:
 
@@ -213,7 +218,8 @@ Each trial appends one JSON line:
 }
 ```
 
-- Every new explorer turn receives the contract, the current `best_sha`, and the full `experiment_log.jsonl` summary (bounded to 32 KiB) so explorers build on winners and skip failed ideas.
+- Each explorer gets the contract, `best_sha` and one [embedded skill](../projects/factory/v2/worker/experiment/skills). The metric, benchmark command, editable paths and evaluator select Go or Rust Cachegrind guidance, prompt evaluation or general performance guidance.
+- The profile and trial summary share 32 KiB. The worker shortens the log to keep the explorer prompt within 40 KiB. It keeps winning trials first.
 - `ExperimentWorkflow` ends cleanly under four deterministic stop conditions:
   1. **Target met:** `best_metric` reaches an explicit `target_value` in the contract.
   2. **Plateau:** `plateau_limit` consecutive trials produce no kept improvement.
@@ -396,3 +402,8 @@ Recorded on 2026-12-30 for v1.2 follow-on slices:
 6. **Read-only trial history filesystem ([HOME-2847](https://factory-plan.jomcgi.dev/factory/issue/HOME-2847#comment-42320)):** Stage prior trial diffs, `outcome.json`, and sanitized failure traces under read-only `/work/history/trial-N/` in explorer turns (Meta-Harness pattern). Keep `broker_replay` oracle labels and rubric answers excluded to preserve `OPT-2`.
 7. **Bounded controller-owned Pareto archive ([HOME-2848](https://factory-plan.jomcgi.dev/factory/issue/HOME-2848#comment-42322)):** Replace single-SHA greedy ratcheting with a bounded Pareto frontier (`K=4`) over primary and guard metrics inside `ExperimentWorkflow` (`OPT-4`). Let `ExperimentOrchestrator` assign frontier parent SHAs to explorers while landing only the best guard-compliant commit (`OPT-6`).
 8. **Modular skills and hidden holdout split in `broker_replay` ([HOME-2849](https://factory-plan.jomcgi.dev/factory/issue/HOME-2849#comment-42324)):** Allow `broker_replay` contracts to evolve on-demand modular skills and deterministic pre-check scripts alongside Go prompt files (Harness2 pattern). Gate promotion on a hidden holdout split loaded from a private out-of-repo source (outside this public repository, such as a private Garage object or private Git input) into `/var/lib/review-replay-oracle` (`HOME-2829-2`).
+
+Recorded on 2026-12-31
+
+9. **[Cachegrind attribution](https://factory-plan.jomcgi.dev/factory/issue/HOME-2894#comment-42602).** Show costs by origin in both actor prompts and the winning PR. Report the Amdahl ceiling for direct savings in editable code if other costs stay fixed.
+10. **[Initial diagnosis and explorer skills](https://factory-plan.jomcgi.dev/factory/issue/HOME-2895#comment-42605).** Give parallel explorers distinct hypotheses before launch. Use `assign_hypothesis` to redirect later turns. Embed the performance skills in the worker.

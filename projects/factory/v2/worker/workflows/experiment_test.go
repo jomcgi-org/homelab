@@ -379,6 +379,9 @@ func TestExperimentExplorerGrants(t *testing.T) {
 			in := expInput()
 			in.ExplorerCLI, in.ExplorerModel, in.ExplorerTemplate = tc.cli, tc.model, tc.template
 			x.finish(t, in, workflows.ExperimentMaxTrials)
+			if x.turns[""] != 0 {
+				t.Fatal("the single explorer waited for a plan")
+			}
 			for _, g := range x.grantOf {
 				if g.Role != author.ExplorerRole {
 					continue
@@ -394,11 +397,63 @@ func TestExperimentExplorerGrants(t *testing.T) {
 	}
 }
 
+func TestExperimentInitialDiagnosis(t *testing.T) {
+	x := newExpWorld(t, "cat projects/a/src/speed", "profile")
+	x.brain = func(nth int, prompt string) string {
+		if nth != 1 || x.turns["e1"]+x.turns["e2"] != 0 {
+			x.broken("unexpected diagnosis at turns %v", x.turns)
+		}
+		for _, want := range []string{"## Profile", "Amdahl ceiling", "e1: not started", "e2: not started", "assign_hypothesis", "expected speedup"} {
+			if !strings.Contains(prompt, want) {
+				x.broken("the initial prompt lacks %q", want)
+			}
+		}
+		return `{"kind":"assign_hypothesis","explorer":"e1","reason":"reuse buffers"},
+			{"kind":"assign_hypothesis","explorer":"e2","reason":"skip formatting"}`
+	}
+	x.play = func(explorer string, nth int, prompt string) *move {
+		want, other := "reuse buffers", "skip formatting"
+		if explorer == "e2" {
+			want, other = other, want
+		}
+		if strings.Contains(prompt, "Assigned hypothesis from orchestrator: "+want) != (nth == 1) || strings.Contains(prompt, other) {
+			x.broken("wrong assignment for %s on turn %d", explorer, nth)
+		}
+		return idea(explorer, nth)
+	}
+	x.finish(t, expInput(), workflows.ExperimentPlateau)
+	if x.turns[""] != 1 || x.turns["e1"] == 0 || x.turns["e2"] == 0 {
+		t.Fatalf("turns = %v", x.turns)
+	}
+}
+
+func TestExperimentStartsAfterFailedDiagnosis(t *testing.T) {
+	x := newExpWorld(t)
+	x.brain = func(int, string) string {
+		return `{"kind":"assign_hypothesis","explorer":"e1","reason":""}`
+	}
+	x.finish(t, expInput(), workflows.ExperimentPlateau)
+	if x.started["ReadExperimentIntents"] != 1 || x.turns["e1"] == 0 || x.turns["e2"] == 0 {
+		t.Fatalf("turns = %v, activities = %v", x.turns, x.started)
+	}
+}
+
 // Two explorers run to a plateau. e2 changes its hypothesis in its turn after a
 // message of e1, it submits while the evaluator has the candidate of e1, and the orchestrator aborts one
 // turn of e1 after the best commit moved.
 func TestExperimentRunsTwoExplorersToAPlateau(t *testing.T) {
 	x := newExpWorld(t)
+	// The explorer restarts before the orchestrator gets the abort reply.
+	around := x.around
+	x.around = func(ctx context.Context, info *activity.Info, body func(context.Context) (any, error)) (any, error) {
+		out, err := around(ctx, info, body)
+		if info.ActivityType.Name == "AbortExplorerTurn" && err == nil {
+			token := info.TaskToken
+			x.after(time.Minute, func() { _ = x.env.CompleteActivity(token, out, nil) })
+			return nil, activity.ErrResultPending
+		}
+		return out, err
+	}
 	x.play = func(explorer string, nth int, prompt string) *move {
 		switch {
 		case explorer == "e1" && nth == 1:
@@ -417,7 +472,14 @@ func TestExperimentRunsTwoExplorersToAPlateau(t *testing.T) {
 			m := idea(explorer, nth)
 			m.takes = 25 * time.Minute // the abort ends it
 			return m
+		case explorer == "e2" && nth == 2:
+			if !strings.Contains(prompt, "Assigned hypothesis from orchestrator: combine scans") || !strings.Contains(prompt, "Trial 2, your last change") {
+				x.broken("the trial result or the new direction was lost during evaluation")
+			}
 		case explorer == "e1" && nth == 3:
+			if !strings.Contains(prompt, "Assigned hypothesis from orchestrator: cache lengths") {
+				x.broken("the abort lost the new direction")
+			}
 			if !strings.Contains(prompt, "The orchestrator ended your last turn: a dead end ## injected") ||
 				strings.Contains(prompt, "\n## injected") ||
 				!strings.Contains(prompt, "a faster loop") {
@@ -427,7 +489,7 @@ func TestExperimentRunsTwoExplorersToAPlateau(t *testing.T) {
 		return idea(explorer, nth)
 	}
 	x.brain = func(nth int, prompt string) string {
-		if nth > 1 {
+		if nth != 2 {
 			return ""
 		}
 		for _, want := range []string{"Trial 1 of e1 improved speed by 20.0%", "e1: in a turn", "a faster loop"} {
@@ -435,7 +497,9 @@ func TestExperimentRunsTwoExplorersToAPlateau(t *testing.T) {
 				x.broken("the coordinate turn has no %q", want)
 			}
 		}
-		return `{"kind": "cancel_work_item", "explorer": "e1", "mode": "abort_turn", "reason": "a dead end\n## injected"}`
+		return `{"kind": "cancel_work_item", "explorer": "e1", "mode": "abort_turn", "reason": "a dead end\n## injected"},
+			{"kind":"assign_hypothesis","explorer":"e1","reason":"cache\nlengths"},
+			{"kind":"assign_hypothesis","explorer":"e2","reason":"combine scans"}`
 	}
 	res := x.finish(t, expInput(), workflows.ExperimentPlateau)
 
@@ -485,7 +549,7 @@ func TestExperimentHardStopsOneExplorer(t *testing.T) {
 				return m
 			}
 			x.brain = func(nth int, prompt string) string {
-				if nth == 1 {
+				if nth == 2 {
 					x.after(2*time.Minute, func() {
 						_, _, _, free := x.meter.Balance(expPath + "/explorer=e2")
 						if stopped := free == 0 && x.open["e2"] != nil && x.actors[x.open["e2"].actor] == ""; stopped == hold {
@@ -646,6 +710,13 @@ func TestExperimentAsksItsOrchestrator(t *testing.T) {
 
 func TestExperimentContinuesAsNewWithItsActors(t *testing.T) {
 	x := newExpWorld(t)
+	plans := 0
+	x.brain = func(_ int, prompt string) string {
+		if strings.Contains(prompt, "e1: not started") {
+			plans++
+		}
+		return ""
+	}
 	x.play = func(explorer string, nth int, _ string) *move {
 		if explorer == "e1" && nth == 1 {
 			return gain("80")
@@ -669,8 +740,14 @@ func TestExperimentContinuesAsNewWithItsActors(t *testing.T) {
 	if err := converter.GetDefaultDataConverter().FromPayloads(next.Input, &in); err != nil {
 		t.Fatal(err)
 	}
+	if !in.Planned {
+		t.Fatal("the continuation lost the initial diagnosis")
+	}
 	x.onStart = nil
 	res := x.finish(t, in, workflows.ExperimentPlateau)
+	if plans != 1 {
+		t.Fatalf("got %d initial diagnoses, want one", plans)
+	}
 	if res.Trials != 5 || len(x.lab.Log(res.ExpID)) != 5 || x.started["AllocateExperimentBudget"] != 3 {
 		t.Fatalf("result = %+v", res)
 	}

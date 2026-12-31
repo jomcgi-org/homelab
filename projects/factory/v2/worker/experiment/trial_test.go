@@ -313,13 +313,30 @@ func TestExplorerPromptIsBounded(t *testing.T) {
 	l.Objects[l.ref.ExpID+"/log.jsonl"] = log
 	l.explore("t1", 1, experimenttest.Speed("80", "h"))
 	prompt := string(l.Artifacts.Inputs["t1/"+activities.RequestDir(1)+"prompt.md"])
-	for _, want := range []string{l.best, "schema: experiment_contract_v1", summary, `{"kind":"exp","key":"HOME-100"},{"kind":"area","key":"projects/a"}`} {
+	for _, want := range []string{l.best, "schema: experiment_contract_v1", "## Performance skill (general_perf)", summary, `{"kind":"exp","key":"HOME-100"},{"kind":"area","key":"projects/a"}`} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the prompt has no %.80q", want)
 		}
 	}
 	if len(prompt) > 32<<10+8<<10 {
 		t.Errorf("the prompt has %d bytes", len(prompt))
+	}
+
+	// A full contract leaves less space for the log. Keep the profile, the
+	// instructions and both the first kept trial and the latest trial.
+	full := strings.Replace(experimenttest.Contract, "cat projects/a/src/speed", "profile", 1)
+	full += "#" + strings.Repeat("x", (8<<10)-len(full)-2) + "\n"
+	large := newLoop(t, experimenttest.Contract, full)
+	large.Objects[large.ref.ExpID+"/log.jsonl"] = log
+	large.explore("t2", 1, experimenttest.Speed("80", "h"))
+	prompt = string(large.Artifacts.Inputs["t2/"+activities.RequestDir(1)+"prompt.md"])
+	for _, want := range []string{strings.TrimSpace(full), "## Profile", "- Trial 1 ", "- Trial 500 ", "## Performance skill (general_perf)", "## Output"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("the large prompt has no %.80q", want)
+		}
+	}
+	if len(prompt) > 40<<10 {
+		t.Errorf("the large prompt has %d bytes", len(prompt))
 	}
 }
 

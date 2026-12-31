@@ -23,6 +23,7 @@ func TestDiscordRenderContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkSkill(t, c, "cachegrind_rust")
 	if c.IssueKey != "HOME-2827" || c.TargetArea+"/" != area {
 		t.Fatalf("issue %s, area %s", c.IssueKey, c.TargetArea)
 	}
@@ -76,6 +77,7 @@ func TestReviewReplayContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkSkill(t, c, "prompt_eval")
 	if c.IssueKey != "HOME-2831" || c.TargetArea+"/" != reviewModule {
 		t.Fatalf("issue %s, area %s", c.IssueKey, c.TargetArea)
 	}
@@ -125,6 +127,7 @@ func TestReviewerReplayLiveContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkSkill(t, c, "prompt_eval")
 	if c.IssueKey != "HOME-2829" || c.TargetArea+"/" != reviewModule {
 		t.Fatalf("issue %s, area %s", c.IssueKey, c.TargetArea)
 	}
@@ -186,6 +189,7 @@ func TestEgressScanContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkSkill(t, c, "cachegrind_go")
 	if c.IssueKey != "HOME-2828" || c.TargetArea+"/" != egressScan {
 		t.Fatalf("issue %s, area %s", c.IssueKey, c.TargetArea)
 	}

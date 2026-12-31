@@ -67,6 +67,37 @@ func TestExperimentIntentsHaveOneShape(t *testing.T) {
 	}
 }
 
+func TestAssignHypothesis(t *testing.T) {
+	f := newFeature(t)
+	read := func(intents string) (author.ReadExperimentIntentsResult, error) {
+		return f.ReadExperimentIntents(t.Context(), f.decide(author.OrchestratorRole, author.ExperimentOrchestratorID(expWorkflow), intents))
+	}
+	assign := func(explorer, reason, extra string) string {
+		return fmt.Sprintf(`{"kind":"assign_hypothesis","explorer":%q,"reason":%q%s}`, explorer, reason, extra)
+	}
+	full := strings.Repeat("x", 500)
+	first := assign("e1", full, "")
+	got, err := read(strings.Join([]string{first, cancelExplorer("e1", "abort_turn"), assign("e2", "skip @joe", "")}, ","))
+	if err != nil || len(got.Intents) != 3 || got.Intents[0].Kind != author.IntentAssignHypothesis ||
+		got.Intents[0].Reason != full || got.Intents[2].Reason != "skip ＠joe" {
+		t.Fatalf("intents = %+v, %v", got, err)
+	}
+	for name, intents := range map[string]string{
+		"duplicate":        first + "," + assign("e1", "another idea", ""),
+		"invalid explorer": assign("e0", "r", ""),
+		"mode":             assign("e1", "r", `,"mode":"abort_turn"`),
+		"amount":           assign("e1", "r", `,"amount_units":1`),
+		"blank":            assign("e1", "  ", ""),
+		"control only":     `{"kind":"assign_hypothesis","explorer":"e1","reason":"\u007f"}`,
+		"oversized":        assign("e1", full+"x", ""),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := read(intents)
+			refused(t, err, author.RefusedTurn)
+		})
+	}
+}
+
 // Only the orchestrator of the experiment cancels its explorers (VAL-7).
 func TestExplorerCancelNeedsItsOwnOrchestrator(t *testing.T) {
 	owner := author.ExperimentOrchestratorID(expWorkflow)
