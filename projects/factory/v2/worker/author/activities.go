@@ -49,6 +49,7 @@ type AuthorApplyActivities struct {
 	Features  FeatureRunner   // only the factory orchestrator starts features
 	Quota     QuotaReader     // the provider windows of factory-broker (VAL-4)
 	Peers     PeerLister      // nil without a session-mesh client
+	Perf      PerfWaker       // nil wakes nothing
 	Outcomes  *OutcomeMetrics // nil counts nothing
 	// Runs, Experiments and Contracts are what the perf orchestrator needs.
 	Runs        RunLister

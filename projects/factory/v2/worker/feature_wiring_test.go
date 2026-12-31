@@ -289,3 +289,102 @@ func TestLiveWorkItemRunnerStartsOneRunForEachRequest(t *testing.T) {
 		t.Fatal("started without a Temporal client")
 	}
 }
+
+// fakeUpdater is a singleton that answers its status and takes updates.
+type fakeUpdater struct {
+	fakeRunReader
+	status  workflows.FactoryOrchestratorStatus
+	updates []client.UpdateWorkflowOptions
+	older   int // updates that the worker of the last version still refuses
+}
+
+func (f *fakeUpdater) QueryWorkflow(ctx context.Context, id, _, queryType string, _ ...any) (converter.EncodedValue, error) {
+	if _, ok := ctx.Deadline(); !ok || id != workflows.FactoryOrchestratorWorkflowID("homelab") || queryType != workflows.QueryFactoryStatus {
+		return nil, serviceerror.NewInvalidArgument("another query, or no deadline")
+	}
+	if f.info == nil {
+		return nil, serviceerror.NewNotFound("no run")
+	}
+	payloads, err := converter.GetDefaultDataConverter().ToPayloads(f.status)
+	return client.NewValue(payloads), err
+}
+
+func (f *fakeUpdater) UpdateWorkflow(_ context.Context, opts client.UpdateWorkflowOptions) (client.WorkflowUpdateHandle, error) {
+	if f.info == nil {
+		return nil, serviceerror.NewNotFound("no run")
+	}
+	f.updates = append(f.updates, opts)
+	if len(f.updates) <= f.older {
+		return refusedUpdate{}, nil
+	}
+	if req, ok := opts.Args[0].(workflows.FactoryConfigUpdate); ok {
+		f.status.MaxActive = req.MaxActive
+		f.status.Revision++
+	}
+	return fakeUpdate{ack: workflows.FeatureUpdateAck{Accepted: true}}, nil
+}
+
+type refusedUpdate struct{ client.WorkflowUpdateHandle }
+
+func (refusedUpdate) Get(context.Context, any) error { return errors.New("unknown update") }
+
+func TestSyncFactoryConfig(t *testing.T) {
+	on := roles.Config{Role: roles.RoleAuthorRunner, FactoryOrchestratorEnabled: true}
+	for name, tc := range map[string]struct {
+		cfg    roles.Config
+		status workflows.FactoryOrchestratorStatus
+		closed bool
+		older  int
+		want   int // updates
+	}{
+		"an old limit":               {cfg: on, status: workflows.FactoryOrchestratorStatus{MaxActive: 4, Revision: 9}, want: 1},
+		"the worker is still old":    {cfg: on, status: workflows.FactoryOrchestratorStatus{Revision: 9}, older: 2, want: 3},
+		"the default":                {cfg: on, status: workflows.FactoryOrchestratorStatus{MaxActive: workflows.DefaultFactoryMaxActive}},
+		"a pin of an operator":       {cfg: on, status: workflows.FactoryOrchestratorStatus{MaxActive: 3, MaxActivePinned: true}},
+		"no run":                     {cfg: on, closed: true},
+		"the orchestrator is off":    {cfg: roles.Config{Role: roles.RoleAuthorRunner}, status: workflows.FactoryOrchestratorStatus{MaxActive: 4}},
+		"another role":               {cfg: roles.Config{Role: roles.RoleAuthorApply, FactoryOrchestratorEnabled: true}, status: workflows.FactoryOrchestratorStatus{MaxActive: 4}},
+		"an update that never works": {cfg: on, status: workflows.FactoryOrchestratorStatus{MaxActive: 4}, older: 1000, want: factoryConfigTries},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeUpdater{status: tc.status, older: tc.older}
+			if !tc.closed {
+				f.info = run(t, enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING, "")
+			}
+			keepFactoryConfig(t.Context(), f, tc.cfg, 0)
+			if len(f.updates) != tc.want {
+				t.Fatalf("%d updates, want %d", len(f.updates), tc.want)
+			}
+			if tc.want == 0 {
+				return
+			}
+			got := f.updates[0]
+			req := got.Args[0].(workflows.FactoryConfigUpdate)
+			if got.WorkflowID != workflows.FactoryOrchestratorWorkflowID("homelab") || got.UpdateName != workflows.UpdateFactoryConfig || got.UpdateID != req.IdempotencyKey ||
+				req.Operator != workflows.FactoryConfigReconciler || req.MaxActive != workflows.DefaultFactoryMaxActive || *req.ExpectedRevision != tc.status.Revision {
+				t.Fatalf("update = %+v with %+v", got, req)
+			}
+		})
+	}
+}
+
+func TestLivePerfWaker(t *testing.T) {
+	f := &fakeUpdater{}
+	waker := &livePerfWaker{Temporal: f}
+	if err := waker.WakePerf(t.Context(), "homelab", "HOME", "run-1"); err == nil {
+		t.Fatal("woke a perf orchestrator that does not run")
+	}
+	f.info = run(t, enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING, "")
+	if err := waker.WakePerf(t.Context(), "homelab", "HOME", "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	const key = "author-apply-perf-pool-run-1"
+	want := workflows.HumanSteerUpdate{Operator: "jomcgi", IdempotencyKey: key, Action: "wake"}
+	if got := f.updates[0]; got.WorkflowID != "perf-orchestrator/homelab/HOME" || got.UpdateName != workflows.UpdatePerfSteer || got.UpdateID != key || got.Args[0] != want {
+		t.Fatalf("update = %+v", got)
+	}
+	f.older = 5
+	if err := waker.WakePerf(t.Context(), "homelab", "HOME", "run-2"); err == nil {
+		t.Fatal("a refused wake is no error")
+	}
+}
