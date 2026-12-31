@@ -171,7 +171,7 @@ invariants:
   test: //projects/factory/discord:discord_test
   state: live
 - id: HOME-2799-1
-  statement: Each model request that the bridge sends to OpenRouter, including web searches, research, page inspections, picture generation and image classification, denies data collection by the model provider, whatever the policy says.
+  statement: Each model request that the bridge sends to OpenRouter, web searches, research, page inspections and generated pictures included, denies data collection by the model provider, whatever the policy says.
   mechanism:
   - projects/factory/discord/external_inspect.go
   - projects/factory/discord/image_gen.go

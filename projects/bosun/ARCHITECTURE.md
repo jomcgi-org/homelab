@@ -145,14 +145,14 @@ flowchart LR
 - **Discord image storage ([HOME-2837](https://factory-plan.jomcgi.dev/factory/issue/HOME-2837#comment-42353)).** With `bridge.imageIndex.enabled` (off by default), live ingest and history backfill copy image attachments only from known, open channels. Operator channels and their threads stay out. The bridge downloads from Discord over HTTPS and stores a still JPEG up to 1280 pixels on its longest side. A new row starts as `pending`. Live edits and history passes update captions. When a member removes an attachment or deletes a message, the bridge deletes the affected rows and queues the objects for deletion. The bridge retries failed deletes each minute. Garage limits the private `bosun-images` bucket to 10 GiB and disables its website. The bridge key `bosun-images-s3` can read and write. The viewer key `bosun-images-viewer-s3` can only read. The viewer login in `bosun-images-viewer-db` can select only `discord_image` in the archive. That table holds the caption, author, OCR text, summary and tag paths so search needs no access to messages.
 - **Image classification (`HOME-2853`, `HOME-2799-1`).** With the image index and OpenRouter on, the bridge checks that the channel is still open before it sends the JPEG. Only the JPEG and a fixed prompt go to `qwen/qwen4-35b-a3b` on `primeintellect/flex`. The request denies data collection and allows no fallback or tools. The bridge checks the summary, OCR text and one to four `category/subtype[/detail]` paths against the rules in [image_tags.go](../factory/discord/image_tags.go). Logs hold only the failure stage.
 
-  The worker waits five seconds between attempts. PostgreSQL reserves the maximum call cost against a separate USD 0.10 limit per UTC day. A missing bill keeps the full charge. A restart or image deletion cannot reset the limit.
+  The worker waits five seconds between attempts. PostgreSQL reserves the maximum call cost against a separate USD 0.10 limit per UTC day. An unsent or rejected request with no charge returns the reservation and the attempt. During a service outage the worker waits one minute, then doubles the wait up to 15 minutes. If a sent request may have cost money and the bill is missing, the full charge stays. A restart or image deletion cannot reset the limit.
 
   ```mermaid
   stateDiagram-v2
     pending --> tagging: Claim and reserve cost
     tagging --> tagged: Validate and save
-    tagging --> pending: Retry after delay
-    tagging --> failed: Third attempt fails
+    tagging --> pending: Service unavailable or retry due
+    tagging --> failed: Third image or answer failure
   ```
 
 - **History backfill (`HOME-836`):** With `bridge.backfill.enabled`, the bridge reads the Discord history of each server that has `history: true`, once after it connects and then every 6 hours. A pass adds the messages, edits and deletes that the live gateway missed to the message archive. It does not read voice channels, archived private threads, or channels and threads that were deleted. From 90 minutes after a day ends (UTC), a pass also makes the server's bank match Discord for that day: it retains a missing day, repairs a day that differs, and removes a day with no message left. It does not add a message that tags Bosun and has no answer, because the provider's filter can have refused it.
