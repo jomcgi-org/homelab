@@ -256,18 +256,63 @@ func (r *liveFeatureRunner) FeatureStatus(ctx context.Context, binding, project,
 	return out, nil
 }
 
-func queryFeature(ctx context.Context, temporal workflowStarter, id string) (status workflows.FeatureStatus, err error) {
+func queryFeature(ctx context.Context, temporal workflowStarter, id string) (workflows.FeatureStatus, error) {
+	return queryStatus[workflows.FeatureStatus](ctx, temporal, id, workflows.QueryFeatureStatus)
+}
+
+func queryStatus[T any](ctx context.Context, temporal workflowStarter, id, queryType string) (status T, err error) {
 	querier, can := temporal.(workflowQuerier)
 	if !can {
 		return status, errors.New("the Temporal client cannot query a workflow")
 	}
 	ctx, cancel := context.WithTimeout(ctx, featureQueryTimeout)
 	defer cancel()
-	value, err := querier.QueryWorkflow(ctx, id, "", workflows.QueryFeatureStatus)
+	value, err := querier.QueryWorkflow(ctx, id, "", queryType)
 	if err != nil {
 		return status, err
 	}
 	return status, value.Get(&status)
+}
+
+type workflowUpdater interface {
+	UpdateWorkflow(ctx context.Context, options client.UpdateWorkflowOptions) (client.WorkflowUpdateHandle, error)
+}
+
+// updateOpen sends an update to the open run of a workflow and waits for its
+// answer. Temporal gives the first answer again for a key that the run accepted.
+func updateOpen(ctx context.Context, temporal workflowStarter, id, name, key string, req any) error {
+	updater, can := temporal.(workflowUpdater)
+	if !can {
+		return errors.New("the Temporal client cannot update a workflow")
+	}
+	handle, err := updater.UpdateWorkflow(ctx, client.UpdateWorkflowOptions{
+		WorkflowID: id, UpdateID: key, UpdateName: name, Args: []any{req}, WaitForStage: client.WorkflowUpdateStageCompleted,
+	})
+	if err == nil {
+		var ack workflows.FeatureUpdateAck
+		err = handle.Get(ctx, &ack)
+	}
+	if err != nil {
+		return fmt.Errorf("update %s: %w", id, err)
+	}
+	return nil
+}
+
+// livePerfWaker wakes the perf orchestrator for author-apply.
+type livePerfWaker struct {
+	Temporal workflowStarter
+}
+
+var _ author.PerfWaker = (*livePerfWaker)(nil)
+
+// WakePerf sends the wake that `worker perf steer --wake` sends. No signal of the
+// perf orchestrator takes a snapshot, and its open run accepts an update only from
+// its AllowedOperators. So the wake has the login that perfStart gives them. It has
+// no instructions, and its key names the sender.
+func (w *livePerfWaker) WakePerf(ctx context.Context, binding, project, request string) error {
+	key := "author-apply-perf-pool-" + request
+	return updateOpen(ctx, w.Temporal, workflows.PerfOrchestratorWorkflowID(binding, project), workflows.UpdatePerfSteer, key,
+		workflows.HumanSteerUpdate{Operator: "jomcgi", IdempotencyKey: key, Action: "wake"})
 }
 
 // QuotaPressure reads the windows of all providers. No answer is an error, so
@@ -305,4 +350,61 @@ func reconcileFactoryOrchestrator(ctx context.Context, temporal workflowStarter,
 	return signalOpen(ctx, temporal, id, workflows.SignalFactoryStop, workflows.FactoryStopSignal{
 		RequestedBy: "author-runner", Reason: "factoryOrchestratorEnabled is off",
 	})
+}
+
+// syncFactoryConfig gives the default limit of open runs to the singleton that
+// already runs, because its state keeps the limit of its start through each
+// ContinueAsNew. The pin of an operator stays.
+func syncFactoryConfig(ctx context.Context, temporal workflowStarter, cfg roles.Config) error {
+	if cfg.Role != roles.RoleAuthorRunner || !cfg.FactoryOrchestratorEnabled {
+		return nil
+	}
+	id := workflows.FactoryOrchestratorWorkflowID("homelab")
+	status, err := queryStatus[workflows.FactoryOrchestratorStatus](ctx, temporal, id, workflows.QueryFactoryStatus)
+	var notFound *serviceerror.NotFound
+	if errors.As(err, &notFound) {
+		return nil // reconcileFactoryOrchestrator starts it with the default
+	}
+	if err != nil {
+		return fmt.Errorf("query %s: %w", id, err)
+	}
+	const want = workflows.DefaultFactoryMaxActive
+	if status.MaxActivePinned || status.MaxActive == want {
+		return nil
+	}
+	// The revision refuses this update when an operator was first.
+	key := fmt.Sprintf("%s-max-active-%d-r%d", workflows.FactoryConfigReconciler, want, status.Revision)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	err = updateOpen(ctx, temporal, id, workflows.UpdateFactoryConfig, key, workflows.FactoryConfigUpdate{
+		Operator: workflows.FactoryConfigReconciler, ExpectedRevision: &status.Revision, IdempotencyKey: key, MaxActive: want,
+	})
+	if errors.As(err, &notFound) {
+		return nil // an operator stopped it
+	}
+	return err
+}
+
+// factoryConfigTries is enough for the time in which the worker of the last
+// version still answers during a rollout. That worker refuses the update.
+const factoryConfigTries = 20
+
+// keepFactoryConfig tries syncFactoryConfig until it works.
+func keepFactoryConfig(ctx context.Context, temporal workflowStarter, cfg roles.Config, pause time.Duration) {
+	for try := 1; ; try++ {
+		err := syncFactoryConfig(ctx, temporal, cfg)
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		if try == factoryConfigTries {
+			slog.ErrorContext(ctx, "the factory orchestrator keeps its old limit of open runs until the next start of a worker", "error", err)
+			return
+		}
+		slog.WarnContext(ctx, "the factory orchestrator did not take its settings yet", "try", try, "error", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(pause):
+		}
+	}
 }

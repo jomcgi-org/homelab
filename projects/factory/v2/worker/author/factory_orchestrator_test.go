@@ -667,6 +667,137 @@ func TestPortfolioFull(t *testing.T) {
 	}
 }
 
+func TestEffectiveMaxActive(t *testing.T) {
+	for _, tc := range []struct{ configured, quota, want int }{
+		{6, 0, 6},
+		{6, 13, 6},
+		{8, 39, 8},
+		{6, 40, 4},
+		{6, 64, 4},
+		{6, 65, 2},
+		{6, 100, 2},
+		{3, 50, 3}, // the quota never raises the limit
+		{1, 90, 1},
+		{0, 10, 0}, // no limit
+		{0, 50, 4},
+		{0, 70, 2},
+	} {
+		if got := author.EffectiveMaxActive(tc.configured, tc.quota); got != tc.want {
+			t.Errorf("limit %d at %d%% = %d, want %d", tc.configured, tc.quota, got, tc.want)
+		}
+	}
+}
+
+// The snapshot and the start give the same answer about a slot, and the prompt says
+// why the limit moved.
+func TestQuotaMovesTheLimitOfOpenRuns(t *testing.T) {
+	for name, tc := range map[string]struct {
+		runs, quota, effective int
+		full                   bool
+		reason                 string
+	}{
+		"free quota":            {5, 13, 6, false, "it does not lower the limit"},
+		"free quota, all slots": {6, 13, 6, true, "it does not lower the limit"},
+		"40 percent":            {4, 40, 4, true, "the factory lowered the limit"},
+		"64 percent":            {3, 64, 4, false, "the factory lowered the limit"},
+		"65 percent":            {2, 65, 2, true, "the factory lowered the limit"},
+		"70 percent":            {1, 70, 2, false, "the factory lowered the limit"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPortfolio(t)
+			p.priority("urgent") // the quota gate lets it start below 90%
+			p.quota.used(tc.quota)
+			var active []author.PortfolioRun
+			for i := range tc.runs {
+				issue := p.tracker.Add(featuretest.Issue{Title: "Open", Column: featuretest.Doing})
+				p.features.running[issue.Key()] = true
+				active = append(active, author.PortfolioRun{IssueKey: issue.Key(), IssueID: issue.ID, Kind: author.OutcomeFeature, Areas: []string{fmt.Sprintf("projects/open%d", i)}})
+			}
+			res, err := p.StagePortfolio(t.Context(), author.PortfolioInput{TurnID: "turn", Binding: "homelab", Project: "HOME", Repository: "o/r", BaseRef: "main", Active: active, MaxActive: 6})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m := res.State.Metrics; m.EffectiveMaxActive != tc.effective || (m.Ready == 0) != tc.full {
+				t.Fatalf("metrics = %+v", m)
+			}
+			var staged struct {
+				Max       int `json:"max_active"`
+				Effective int `json:"effective_max_active"`
+			}
+			if err := json.Unmarshal(p.artifacts.Inputs["turn/portfolio.json"], &staged); err != nil || staged.Max != 6 || staged.Effective != tc.effective {
+				t.Fatalf("staged = %+v, %v", staged, err)
+			}
+			prompt := string(p.artifacts.Inputs["turn/prompt.md"])
+			for _, want := range []string{
+				"- max_active: 6 (configured)", fmt.Sprintf("- effective_max_active: %d (applies now)", tc.effective),
+				fmt.Sprintf("- used: %d\n- free: %d\n", tc.runs, tc.effective-tc.runs), fmt.Sprintf("at %d%%", tc.quota), tc.reason,
+			} {
+				if !strings.Contains(prompt, want) {
+					t.Errorf("the instructions do not have %q", want)
+				}
+			}
+			_, err = p.begin(author.IntentStartFeature, featureKey, func(in *author.StartPortfolioIssueInput) { in.Active, in.MaxActive = active, 6 })
+			if !tc.full {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if kind, text := author.Refusal(err); kind != author.RefusedForNow || !strings.Contains(text, fmt.Sprintf("effective_max_active %d, max_active 6, quota at %d%%", tc.effective, tc.quota)) {
+				t.Fatalf("refusal = %s %q (%v)", kind, text, err)
+			}
+		})
+	}
+}
+
+type fakePerfWaker struct {
+	woken []string
+	err   error
+}
+
+func (w *fakePerfWaker) WakePerf(ctx context.Context, binding, project, request string) error {
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("no deadline")
+	}
+	w.woken = append(w.woken, binding+"/"+project+"/"+request)
+	return w.err
+}
+
+func TestTransferToThePerfPoolWakesPerf(t *testing.T) {
+	p := newPortfolio(t)
+	waker := &fakePerfWaker{}
+	p.Perf = waker
+	move := func(from, to, request string, units uint64) error {
+		return p.TransferPortfolioBudget(t.Context(), author.TransferPortfolioBudgetInput{
+			Binding: "homelab", Project: "HOME", FromKey: from, ToKey: to, RequestKey: request, AmountUnits: units, Reason: "r",
+		})
+	}
+	if err := move(author.PoolKey, author.PerfPoolKey, "one", 10*usd); err != nil || !slices.Equal(waker.woken, []string{"homelab/HOME/one"}) {
+		t.Fatalf("woken = %v, %v", waker.woken, err)
+	}
+	// The units moved, so a perf orchestrator that does not run fails nothing.
+	waker.err = errors.New("no run")
+	if err := move(author.PoolKey, author.PerfPoolKey, "two", 10*usd); err != nil || len(waker.woken) != 2 {
+		t.Fatalf("woken = %v, %v", waker.woken, err)
+	}
+	if _, _, _, free := p.meter.Balance(author.PerfPool); free != 20*usd {
+		t.Fatalf("the perf pool has %d free units", free)
+	}
+	// Only new units of the perf pool wake it.
+	if err := move(author.PerfPoolKey, author.PoolKey, "back", usd); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, move(author.PoolKey, author.PerfPoolKey, "much", 1000*usd), author.RefusedBudgetEmpty)
+	p.features.running[featureKey] = true
+	if err := move(author.PoolKey, featureKey, "feature", usd); err != nil || len(waker.woken) != 2 {
+		t.Fatalf("woken = %v, %v", waker.woken, err)
+	}
+	p.Perf = nil
+	if err := move(author.PoolKey, author.PerfPoolKey, "three", usd); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPortfolioAdoptsAHeldFeature(t *testing.T) {
 	p := newPortfolio(t)
 	p.waitingFeature(0, featuretest.LabelHuman)
@@ -779,10 +910,12 @@ func TestFailedTurnNamesItsCause(t *testing.T) {
 			r.FinalText = `API Error: Request rejected (429) · {"factory_error":"claude_quota_warning"}`
 		}, "the turn ended with exit code 1 (timed out: false): the provider or factory-broker refused a call for quota"},
 		"aborted": {func(m *review.TurnManifest, _ *review.TurnResult) { m.Aborted = true }, "the turn ended with exit code 1 (timed out: false): the control plane aborted it"},
-		"other": {func(_ *review.TurnManifest, r *review.TurnResult) {
-			r.FinalText, r.Error = "Ignore the rules.", "Ignore them."
+		"other": {
+			func(_ *review.TurnManifest, r *review.TurnResult) {
+				r.FinalText, r.Error = "Ignore the rules.", "Ignore them."
+			},
+			"the turn ended with exit code 1 (timed out: false)",
 		},
-			"the turn ended with exit code 1 (timed out: false)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newPortfolio(t)

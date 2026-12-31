@@ -24,10 +24,17 @@ const (
 	SignalFactoryBudgetEscalation  = "factory-orchestrator-budget-escalation"
 	SignalFactoryStop              = "factory-orchestrator-stop"
 	UpdateFactorySteer             = "factory-orchestrator-human-steer"
+	UpdateFactoryConfig            = "factory-orchestrator-config"
 	QueryFactoryStatus             = "factory-orchestrator-status"
 
+	// DefaultFactoryMaxActive is the limit of open runs without a pin.
+	// author-runner gives a new default to the singleton that already runs.
+	DefaultFactoryMaxActive = 6
+	// FactoryConfigReconciler is the name that author-runner uses in a
+	// FactoryConfigUpdate. It cannot change a limit that an operator pinned.
+	FactoryConfigReconciler = "author-runner"
+
 	defaultFactoryHeartbeat = 60 * time.Minute
-	defaultFactoryMaxActive = 6
 	limitFactoryMaxActive   = 8
 
 	// maxFactoryTries is how many runs an issue gets before a person decides.
@@ -89,6 +96,18 @@ type HumanSteerUpdate struct {
 	Instructions     string `json:"instructions,omitempty"`
 }
 
+// FactoryConfigUpdate changes the settings of the singleton that runs. An empty
+// field changes nothing.
+type FactoryConfigUpdate struct {
+	Operator         string        `json:"operator"`                    // or FactoryConfigReconciler
+	ExpectedRevision *int          `json:"expected_revision,omitempty"` // no check when nil
+	IdempotencyKey   string        `json:"idempotency_key"`
+	MaxActive        int           `json:"max_active,omitempty"` // from an operator, it is a pin
+	Heartbeat        time.Duration `json:"heartbeat_interval,omitempty"`
+	// UnpinMaxActive ends the pin of an operator, and the default applies again.
+	UnpinMaxActive bool `json:"unpin_max_active,omitempty"`
+}
+
 // FactoryAttempts counts the runs of an issue that the factory started.
 type FactoryAttempts struct {
 	IssueKey string `json:"issue_key"`
@@ -116,6 +135,8 @@ type FactoryOrchestratorInput struct {
 	MaxActive        int           `json:"max_active,omitempty"`
 	Heartbeat        time.Duration `json:"heartbeat_interval,omitempty"`
 	MaxHistoryEvents int           `json:"max_history_events,omitempty"` // MaxHistoryLength when zero
+	// MaxActivePinned keeps MaxActive when a rollout has another default.
+	MaxActivePinned bool `json:"max_active_pinned,omitempty"`
 
 	OrchestratorAtespace string `json:"orchestrator_atespace,omitempty"`
 	OrchestratorTemplate string `json:"orchestrator_template,omitempty"`
@@ -131,6 +152,7 @@ type FactoryOrchestratorInput struct {
 	RequestSeq   int                     `json:"request_seq,omitempty"`
 	Revision     int                     `json:"revision,omitempty"`
 	LastSteerKey string                  `json:"last_steer_key,omitempty"`
+	LastConfig   string                  `json:"last_config_key,omitempty"`
 	Notes        string                  `json:"notes,omitempty"`    // for the next turn
 	Steered      bool                    `json:"steered,omitempty"`  // an operator instruction waits for a turn
 	Due          bool                    `json:"due,omitempty"`      // an event waits for a wake
@@ -171,6 +193,11 @@ type FactoryOrchestratorStatus struct {
 	Metrics      author.PortfolioMetrics `json:"metrics"`
 	Outcomes     author.OutcomeSummary   `json:"outcomes"`
 	Groups       []author.WorkGroup      `json:"groups,omitempty"` // t3-ate-bridge reads them
+
+	// MaxActive is the configured limit. Metrics has the one that the quota allows.
+	MaxActive       int           `json:"max_active"`
+	MaxActivePinned bool          `json:"max_active_pinned,omitempty"`
+	Heartbeat       time.Duration `json:"heartbeat_interval"`
 }
 
 // FactoryOrchestratorResult is the receipt of an operator stop.
@@ -205,7 +232,7 @@ func FactoryOrchestratorWorkflow(ctx workflow.Context, in FactoryOrchestratorInp
 type factoryRun struct {
 	ctx        workflow.Context
 	state      FactoryOrchestratorInput
-	maxActive  int // resolved for this run, so ContinueAsNew carries only an explicit override
+	maxActive  int // resolved for this run, so ContinueAsNew carries only an explicit value
 	workflowID string
 	runner     *activities.RunnerActivities
 	apply      *author.AuthorApplyActivities
@@ -214,6 +241,8 @@ type factoryRun struct {
 	steerCh                                     workflow.Channel // an accepted update wakes the selector
 
 	activeUpdates int
+	steers        int // in this run. A steer makes the result of an open turn old
+	renew         bool
 	stopped       bool
 	stopReason    string
 }
@@ -230,7 +259,7 @@ func (f *factoryRun) defaults() {
 		// An older history can refuse a fifth start without scheduling an activity.
 		f.maxActive = 4
 		if workflow.GetVersion(f.ctx, "factory-orchestrator-max-active", workflow.DefaultVersion, 1) >= 1 {
-			f.maxActive = defaultFactoryMaxActive
+			f.maxActive = DefaultFactoryMaxActive
 		}
 	}
 	s.Heartbeat = cmp.Or(max(s.Heartbeat, 0), defaultFactoryHeartbeat)
@@ -256,8 +285,16 @@ func (f *factoryRun) handlers() error {
 			Wakes: s.Wakes, TurnSequence: s.TurnSequence, Revision: s.Revision, NextWake: s.NextWake, Failures: s.Failures,
 			Active: s.Active, Attempts: s.Attempts, Escalations: s.Escalations, LastDecision: s.LastDecision, Metrics: s.Metrics,
 			Outcomes: author.SummarizeOutcomes(s.Days, workflow.Now(f.ctx)), Groups: s.Groups,
+			MaxActive: f.maxActive, MaxActivePinned: s.MaxActivePinned, Heartbeat: s.Heartbeat,
 		}, nil
 	}); err != nil {
+		return err
+	}
+	if err := workflow.SetUpdateHandlerWithOptions(f.ctx, UpdateFactoryConfig, f.configure,
+		workflow.UpdateHandlerOptions{Validator: func(_ workflow.Context, req FactoryConfigUpdate) error {
+			return req.validate(f.state)
+		}},
+	); err != nil {
 		return err
 	}
 	return workflow.SetUpdateHandlerWithOptions(f.ctx, UpdateFactorySteer, f.steer,
@@ -296,6 +333,7 @@ func (f *factoryRun) steer(_ workflow.Context, req HumanSteerUpdate) (FeatureUpd
 		return FeatureUpdateAck{Accepted: true, IdempotencyKey: req.IdempotencyKey, Revision: s.Revision, Replayed: true}, nil
 	}
 	s.Revision++
+	f.steers++
 	s.LastSteerKey = req.IdempotencyKey
 	if strings.EqualFold(strings.TrimSpace(req.Action), "stop") {
 		f.stopped, f.stopReason = true, author.CutText(cmp.Or(strings.TrimSpace(req.Instructions), "operator stop"), 500)
@@ -310,6 +348,71 @@ func (f *factoryRun) steer(_ workflow.Context, req HumanSteerUpdate) (FeatureUpd
 		}
 	}
 	f.steerCh.SendAsync(true)
+	return FeatureUpdateAck{Accepted: true, IdempotencyKey: req.IdempotencyKey, Revision: s.Revision}, nil
+}
+
+func (req FactoryConfigUpdate) reconciles() bool {
+	return strings.EqualFold(strings.TrimSpace(req.Operator), FactoryConfigReconciler)
+}
+
+func (req FactoryConfigUpdate) validate(s FactoryOrchestratorInput) error {
+	switch {
+	case req.MaxActive == 0 && req.Heartbeat == 0 && !req.UnpinMaxActive:
+		return errors.New("a limit of open runs, an unpin or a heartbeat is required")
+	case req.MaxActive < 0 || req.MaxActive > limitFactoryMaxActive:
+		return fmt.Errorf("the limit of open runs must be 1 to %d", limitFactoryMaxActive)
+	case req.UnpinMaxActive && (req.MaxActive != 0 || req.reconciles()):
+		return errors.New("an unpin comes from an operator and has no limit of open runs")
+	case req.Heartbeat != 0 && req.Heartbeat < time.Minute:
+		return errors.New("the heartbeat must be one minute or more")
+	}
+	operators := s.AllowedOperators
+	if req.reconciles() {
+		operators = []string{FactoryConfigReconciler}
+	}
+	expected := s.Revision
+	if req.ExpectedRevision != nil && req.IdempotencyKey != s.LastConfig {
+		expected = *req.ExpectedRevision
+	}
+	return author.ValidateOperatorUpdate(author.OperatorUpdateValidationInput{
+		Operator: req.Operator, AllowedOperators: operators, IdempotencyKey: req.IdempotencyKey,
+		ExpectedRevision: expected, CurrentRevision: s.Revision,
+	})
+}
+
+// configure takes valid settings. Open runs go on when the limit is lower, and an
+// open turn keeps its result, because each start checks the limit. It does not block.
+// An older worker cannot replay a history with this update. So the run continues as
+// new after the open wake, and a rollback of the worker stays possible.
+func (f *factoryRun) configure(_ workflow.Context, req FactoryConfigUpdate) (FeatureUpdateAck, error) {
+	f.activeUpdates++
+	defer func() { f.activeUpdates-- }()
+	f.renew = true
+	f.steerCh.SendAsync(true)
+	s := &f.state
+	if req.IdempotencyKey == s.LastConfig {
+		return FeatureUpdateAck{Accepted: true, IdempotencyKey: req.IdempotencyKey, Revision: s.Revision, Replayed: true}, nil
+	}
+	s.Revision++
+	s.LastConfig = req.IdempotencyKey
+	old := f.maxActive
+	switch {
+	case req.UnpinMaxActive:
+		s.MaxActive, s.MaxActivePinned = DefaultFactoryMaxActive, false
+		f.maxActive = s.MaxActive
+	case req.MaxActive != 0 && (!req.reconciles() || !s.MaxActivePinned):
+		s.MaxActive, s.MaxActivePinned = req.MaxActive, !req.reconciles()
+		f.maxActive = s.MaxActive
+	}
+	if f.maxActive > old {
+		s.Due = true // a candidate can have a slot now
+	}
+	if req.Heartbeat != 0 {
+		s.Heartbeat = req.Heartbeat
+		if at := workflow.Now(f.ctx).Add(s.Heartbeat); at.Before(s.NextWake) {
+			s.NextWake = at
+		}
+	}
 	return FeatureUpdateAck{Accepted: true, IdempotencyKey: req.IdempotencyKey, Revision: s.Revision}, nil
 }
 
@@ -508,7 +611,7 @@ func (f *factoryRun) run() (FactoryOrchestratorResult, error) {
 			f.handOver()
 			return FactoryOrchestratorResult{Wakes: s.Wakes, Reason: f.stopReason}, nil
 		}
-		if ShouldContinueAsNew(f.ctx) || workflow.GetInfo(f.ctx).GetCurrentHistoryLength() >= s.MaxHistoryEvents {
+		if f.renew || ShouldContinueAsNew(f.ctx) || workflow.GetInfo(f.ctx).GetCurrentHistoryLength() >= s.MaxHistoryEvents {
 			if err := DrainHandlersAndSignals(f.ctx, &f.activeUpdates); err != nil {
 				return FactoryOrchestratorResult{}, err
 			}
@@ -766,7 +869,7 @@ func (f *factoryRun) turn(fingerprint string) error {
 	s.LastFingerprint = ""
 	s.TurnSequence++
 	ref := author.FactoryTurnRef{TurnID: FactoryTurnID(s.Project, s.RunID, s.TurnSequence)}
-	revision, notes, perfAsk := s.Revision, s.Notes, s.PerfAsk
+	steers, notes, perfAsk := f.steers, s.Notes, s.PerfAsk
 	cli, model := orchestratorCLI(s.OrchestratorCLI, s.OrchestratorModel)
 	pool := cmp.Or(s.OrchestratorPool, "orchestrator-v2")
 	in := f.portfolioInput(ref.TurnID)
@@ -814,7 +917,7 @@ func (f *factoryRun) turn(fingerprint string) error {
 		}
 		return err
 	}
-	if s.Revision != revision {
+	if f.steers != steers {
 		// The operator steered the turn after its start. Run it again with that.
 		s.Due = true
 		return nil

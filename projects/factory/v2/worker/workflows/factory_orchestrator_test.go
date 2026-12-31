@@ -38,6 +38,7 @@ type portfolioWorld struct {
 	items    map[string]author.WorkItemStart
 	grants   []workflows.FeatureBudgetGrant
 	stopped  []string
+	updates  int
 }
 
 type portfolioRunner struct {
@@ -225,18 +226,189 @@ func TestFactoryActiveLimit(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := newPortfolioWorld(t)
 			p.older, p.input.MaxActive = tc.older, tc.limit
-			var intents []string
-			for i := range 7 {
-				area := fmt.Sprintf("projects/area%d", i)
-				issue := p.tracker.Add(featuretest.Issue{Title: area, Description: "area:" + area})
-				intents = append(intents, startIntent("start_work_item", issue.Key(), area))
-			}
-			p.brain = func(int, string) string { return strings.Join(intents, ",") }
+			intents := p.addItems(7)
+			p.brain = func(int, string) string { return intents }
 			p.play(t, 30*time.Minute, nil)
 			if len(p.items) != tc.want || p.started["StartPortfolioIssue"] != tc.want {
 				t.Fatalf("started %d items in %d calls, want %d", len(p.items), p.started["StartPortfolioIssue"], tc.want)
 			}
 		})
+	}
+}
+
+// configure gives each call its own update ID, so only the workflow can find a
+// repeated key.
+func (p *portfolioWorld) configure(in workflows.FactoryConfigUpdate) *updateAnswer {
+	u := &updateAnswer{}
+	p.updates++
+	p.env.UpdateWorkflow(workflows.UpdateFactoryConfig, fmt.Sprint("config-", p.updates), u, in)
+	return u
+}
+
+// addItems puts n more issues into Todo and gives the intents that start them.
+func (p *portfolioWorld) addItems(n int) string {
+	var intents []string
+	for i := range n {
+		area := fmt.Sprintf("projects/area%d", i)
+		issue := p.tracker.Add(featuretest.Issue{Title: area, Description: "area:" + area})
+		intents = append(intents, startIntent("start_work_item", issue.Key(), area))
+	}
+	return strings.Join(intents, ",")
+}
+
+// renew runs the singleton until it continues as new, and gives its next input.
+func (p *portfolioWorld) renew(t *testing.T, in workflows.FactoryOrchestratorInput, setup func()) workflows.FactoryOrchestratorInput {
+	t.Helper()
+	defer p.check(t)
+	old, first := p.onStart, true
+	defer func() { p.onStart = old }()
+	p.onStart = func(string, int, int) {
+		if first {
+			first = false
+			setup()
+		}
+	}
+	err := p.start(in)
+	var next *workflow.ContinueAsNewError
+	if !errors.As(err, &next) {
+		t.Fatalf("error = %v, want ContinueAsNew", err)
+	}
+	var out workflows.FactoryOrchestratorInput
+	if err := json.Unmarshal(next.Input.Payloads[0].Data, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// A singleton with the stored limit 4 gets the default of a new worker, and starts
+// more work at once.
+func TestFactoryTakesANewLimitWhileItRuns(t *testing.T) {
+	p := newPortfolioWorld(t)
+	intents := p.addItems(8)
+	p.brain = func(int, string) string { return intents }
+	p.input = p.renew(t, workflows.FactoryOrchestratorInput{MaxActive: 4}, func() {
+		p.at(10*time.Minute, func() {
+			s := p.status()
+			if len(p.items) != 4 || s.MaxActive != 4 || s.MaxActivePinned || s.Metrics.EffectiveMaxActive != 4 {
+				p.broken("%d items, status = %+v", len(p.items), s)
+			}
+			p.configure(workflows.FactoryConfigUpdate{
+				Operator: workflows.FactoryConfigReconciler, IdempotencyKey: "sync", ExpectedRevision: &s.Revision, MaxActive: workflows.DefaultFactoryMaxActive,
+			})
+		})
+	})
+	if in := p.input; in.MaxActive != 6 || in.MaxActivePinned || in.Revision != 1 || !in.Due {
+		t.Fatalf("next input = %+v", in)
+	}
+	p.play(t, 10*time.Minute, func() {
+		p.at(5*time.Minute, func() {
+			if s := p.status(); len(p.items) != 6 || s.MaxActive != 6 || s.Metrics.EffectiveMaxActive != 6 {
+				p.broken("%d items after the update, status = %+v", len(p.items), s)
+			}
+		})
+	})
+}
+
+func TestFactoryConfigUpdate(t *testing.T) {
+	p := newPortfolioWorld(t)
+	stale := 7
+	var denied []*updateAnswer
+	config := func(operator, key string, limit int) workflows.FactoryConfigUpdate {
+		return workflows.FactoryConfigUpdate{Operator: operator, IdempotencyKey: key, MaxActive: limit}
+	}
+	state := workflows.FactoryOrchestratorInput{Heartbeat: 10 * time.Hour}
+	// Each accepted update ends the run, and the next run has its settings.
+	step := func(update workflows.FactoryConfigUpdate, limit int, pinned bool, revision int) workflows.FeatureUpdateAck {
+		t.Helper()
+		var answer *updateAnswer
+		state = p.renew(t, state, func() {
+			p.at(10*time.Minute, func() { answer = p.configure(update) })
+		})
+		if state.MaxActive != limit || state.MaxActivePinned != pinned || state.Revision != revision {
+			t.Fatalf("limit %d, pinned %t, revision %d after %+v", state.MaxActive, state.MaxActivePinned, state.Revision, update)
+		}
+		ack, ok := answer.ack.(workflows.FeatureUpdateAck)
+		if !ok || !ack.Accepted || ack.Revision != revision {
+			t.Fatalf("answer = %+v", answer)
+		}
+		return ack
+	}
+	state = p.renew(t, state, func() {
+		p.at(10*time.Minute, func() {
+			for _, in := range []workflows.FactoryConfigUpdate{
+				config("mallory", "a", 5),
+				config("", "b", 5),
+				config("jomcgi", "", 5),
+				config("jomcgi", "c", 0),
+				config("jomcgi", "d", -1),
+				config("jomcgi", "e", 9),
+				{Operator: "jomcgi", IdempotencyKey: "f", Heartbeat: time.Second},
+				{Operator: "jomcgi", IdempotencyKey: "g", Heartbeat: -time.Hour},
+				{Operator: "jomcgi", IdempotencyKey: "h", MaxActive: 5, ExpectedRevision: &stale},
+				{Operator: "jomcgi", IdempotencyKey: "i", MaxActive: 5, UnpinMaxActive: true},
+				{Operator: workflows.FactoryConfigReconciler, IdempotencyKey: "j", UnpinMaxActive: true},
+			} {
+				denied = append(denied, p.configure(in))
+			}
+		})
+		p.at(20*time.Minute, func() {
+			if s := p.status(); s.MaxActive != 6 || s.MaxActivePinned || s.Revision != 0 || s.Heartbeat != 10*time.Hour {
+				p.broken("a refused update changed the status: %+v", s)
+			}
+			p.configure(config("jomcgi", "pin", 3))
+		})
+	})
+	for i, u := range denied {
+		if u.refused == nil {
+			t.Errorf("update %d passed", i)
+		}
+	}
+	if state.MaxActive != 3 || !state.MaxActivePinned || state.Revision != 1 || state.Due {
+		t.Fatalf("state = %+v", state)
+	}
+	if ack := step(config("jomcgi", "pin", 8), 3, true, 1); !ack.Replayed {
+		t.Fatalf("a second call with the same key gives %+v", ack)
+	}
+	step(config(workflows.FactoryConfigReconciler, "sync", 6), 3, true, 2) // the pin stays
+	step(workflows.FactoryConfigUpdate{Operator: "jomcgi", IdempotencyKey: "unpin", UnpinMaxActive: true, Heartbeat: 30 * time.Minute}, 6, false, 3)
+	if state.Heartbeat != 30*time.Minute || state.NextWake.Sub(p.env.Now()) > 30*time.Minute || !state.Due {
+		t.Fatalf("state = %+v at %s", state, p.env.Now())
+	}
+	step(config(workflows.FactoryConfigReconciler, "sync-2", 5), 5, false, 4)
+}
+
+// A new limit during a turn does not discard the result of the turn, but the lower
+// limit holds for its starts.
+func TestFactoryConfigUpdateKeepsAnOpenTurn(t *testing.T) {
+	p := newPortfolioWorld(t)
+	intents := p.addItems(5)
+	p.brain = func(int, string) string {
+		p.configure(workflows.FactoryConfigUpdate{Operator: "jomcgi", IdempotencyKey: "pin", MaxActive: 2})
+		return intents
+	}
+	state := p.renew(t, workflows.FactoryOrchestratorInput{}, func() {})
+	if p.turns != 1 || len(p.items) != 2 || state.MaxActive != 2 || len(state.Active) != 2 || state.Resident == nil {
+		t.Fatalf("%d turns, %d items, state = %+v", p.turns, len(p.items), state)
+	}
+}
+
+// The limit follows the quota in the two directions, with no change of the
+// configured one.
+func TestFactoryLimitFollowsTheQuota(t *testing.T) {
+	p := newPortfolioWorld(t)
+	p.quota = 50
+	intents := p.addItems(8)
+	p.brain = func(int, string) string { return intents }
+	p.play(t, 90*time.Minute, func() {
+		p.at(30*time.Minute, func() {
+			if s := p.status(); len(p.items) != 4 || s.MaxActive != 6 || s.Metrics.EffectiveMaxActive != 4 {
+				p.broken("%d items at 50%%, status = %+v", len(p.items), s)
+			}
+			p.quota = 13
+		})
+	})
+	if len(p.items) != 6 {
+		t.Fatalf("%d items at 13%%, want 6", len(p.items))
 	}
 }
 

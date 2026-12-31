@@ -322,6 +322,8 @@ func main() {
 	go func() {
 		errCh <- w.Run(worker.InterruptCh())
 	}()
+	// The singleton answers only through a worker, so this cannot come before Run.
+	go keepFactoryConfig(ctx, temporalClient, cfg, 30*time.Second)
 
 	select {
 	case <-ctx.Done():
@@ -396,6 +398,7 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 		authorActs.WorkItems = &liveWorkItemRunner{Temporal: temporalClient, GitHub: authorActs.GitHub}
 		authorActs.Features = &liveFeatureRunner{Temporal: temporalClient}
 		authorActs.Runs = &liveRunLister{Temporal: temporalClient}
+		authorActs.Perf = &livePerfWaker{Temporal: temporalClient}
 		authorActs.Experiments, authorActs.Contracts = &liveExperimentRunner{Temporal: temporalClient}, parsePerfContract
 		authorActs.Outcomes = author.NewOutcomeMetrics(reg)
 		authorActs.MaxQuotaPercent = cfg.CodexCoderMaxUsedPercent
