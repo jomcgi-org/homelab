@@ -61,39 +61,37 @@ const pilot = [
     "How much does p99 move on its own?",
     <>
       I ran the same code three times before changing anything and got a spread
-      of 693 µs. The dashed line is the middle reading, 4854 µs.
+      of 693 µs. The dashed line marks the median, 4854 µs.
     </>,
   ],
   [
     "All four patches passed Gate 1",
     <>
-      Before I let the loop time anything, each patch had to pass{" "}
-      <code>conformance</code>, <code>loom</code> and <code>envoy</code> as well
-      as the <code>stream_cut</code> TLA+ spec I check with{" "}
-      <code>everystate</code>.
+      Before benchmarking anything, each patch had to pass{" "}
+      <code>conformance</code>, <code>loom</code>, and <code>envoy</code>, plus
+      the <code>stream_cut</code> TLA+ spec checked with <code>everystate</code>
+      .
     </>,
   ],
   [
-    "I'd have taken 18.6% quite happily",
+    "An 18.6% drop on the first pass",
     <>
-      Trial 4 came in at 3951 µs against the original 4854 µs. That was enough
-      of a difference for the evaluator to go back and run the two versions side
-      by side.
+      Trial 4 measured 3951 µs against the 4854 µs baseline. That crossed the
+      confirmation threshold, triggering paired runs of both versions.
     </>,
   ],
   [
     "The patch only won the first pair",
     <>
-      I alternated which version went first so the patch didn't always get a
-      warm machine. By the end of the three pairs it was 9.0% slower at the
-      median.
+      Alternating which version ran first removes warm-cache bias. Across all
+      three pairs, the patch came out 9.0% slower at the median.
     </>,
   ],
   [
-    "Four patches and nothing to show for it",
+    "Plateau after four trials",
     <>
-      That apparent −18.6% had turned into +9.0% and we'd hit the limit of four
-      trials without a win. The loop stopped without opening a PR.
+      The initial −18.6% turned into +9.0%, hitting the four-trial plateau
+      limit. The loop stopped without opening a PR.
     </>,
   ],
 ] as const;
@@ -105,24 +103,24 @@ const trials = [
     explorer: "e1",
     result: "Kept",
     cycles: 42913.1,
-    title: "How often do I see the same token?",
+    title: "Caching verified bearer tokens",
     detail: (
       <>
-        Often enough that caching the result of HMAC-SHA-256 saved nearly 40% on
-        its own. Each thread used a SipHash tag to recognise a bearer token it
-        had seen before and still checked the caller against the current policy.
+        Caching HMAC-SHA-256 verification saved nearly 40% on its own. Each
+        thread keys the cache by a SipHash tag on the bearer token and still
+        checks the caller against current policy on every request.
       </>
     ),
   },
   {
     explorer: "e2",
     result: "Rebase conflict",
-    title: "Both agents had started from the same commit",
+    title: "Rebase conflict after trial 1 landed",
     detail: (
       <>
-        While e1 was working on bearer tokens, e2 was trying to get rid of a few
-        heap allocations. By the time that patch came back it no longer applied
-        on top of trial 1, so we never timed it.
+        While e1 worked on bearer tokens, e2 started from the same base commit
+        to trim heap allocations. Its patch no longer applied on top of trial 1,
+        so the loop dropped it before benchmarking.
       </>
     ),
   },
@@ -130,12 +128,12 @@ const trials = [
     explorer: "e1",
     result: "Kept",
     cycles: 40188.5,
-    title: "The same trick worked for session cookies",
+    title: "Same cache strategy for session cookies",
     detail: (
       <>
-        With the verified claims cached against a SipHash tag, we could skip
-        decoding and parsing the same cookie on every request. We still checked
-        the signing key, issuer and expiry each time.
+        Caching verified claims behind a SipHash tag skipped repeated cookie
+        decoding and parsing on every request, while still checking the signing
+        key, issuer, and expiry.
       </>
     ),
   },
@@ -143,12 +141,12 @@ const trials = [
     explorer: "e2",
     result: "Wall time regressed",
     cycles: 37344.2,
-    title: "Fewer cycles and a slower request",
+    title: "Fewer cycles, slower wall time",
     detail: (
       <>
-        Reworking the stream registry got us down to 37,344.2 cycles (the open
-        dot), but the wall clock measurement (<code>fast_path_ns</code>) got
-        worse. The next patch still had to beat 40,188.5.
+        Reworking the stream registry cut estimated cycles to 37,344.2 (the open
+        dot), but the wall-clock guard (<code>fast_path_ns</code>) regressed.
+        The loop discarded it and kept 40,188.5 as the baseline to beat.
       </>
     ),
   },
@@ -156,24 +154,24 @@ const trials = [
     explorer: "e1",
     result: "Kept",
     cycles: 35292.8,
-    title: "We were copying a principal we'd already cached",
+    title: "Borrowing the cached principal",
     detail: (
       <>
-        I could just borrow it. Between that and writing{" "}
-        <code>traceparent</code> in place without <code>format!</code>, e1 found
-        about 11 heap allocations we could do without on each request.
+        Borrowing the cached principal instead of cloning it, and writing{" "}
+        <code>traceparent</code> in place without <code>format!</code>, removed
+        about 11 heap allocations per request.
       </>
     ),
   },
   {
     explorer: "e2",
     result: "Rebase conflict",
-    title: "Another patch arrived a commit too late",
+    title: "Second patch outpaced by e1",
     detail: (
       <>
-        The decision and the stream registry both needed the same identity. By
-        the time e2 tried sharing it with <code>Arc&lt;Identity&gt;</code>, e1
-        had changed the code underneath it again.
+        Both the auth decision and the stream registry needed the same identity
+        struct. By the time e2 shared it with <code>Arc&lt;Identity&gt;</code>,
+        trial 5 had changed the surrounding code underneath it.
       </>
     ),
   },
@@ -181,12 +179,12 @@ const trials = [
     explorer: "e2",
     result: "Kept",
     cycles: 32501.9,
-    title: "This time e2 built on top of trial 5",
+    title: "Sharing the identity struct",
     detail: (
       <>
-        Rebuilding the change against the new best commit let the decision and
-        the registry share one <code>Arc&lt;Identity&gt;</code>. That saved
-        copying a whole set of strings, roughly nine allocations per request.
+        Once e2 built on top of trial 5, the decision and stream registry shared
+        one <code>Arc&lt;Identity&gt;</code>, cutting roughly nine string
+        allocations per request.
       </>
     ),
   },
@@ -194,24 +192,24 @@ const trials = [
     explorer: "e1",
     result: "Kept",
     cycles: 30443.3,
-    title: "All I wanted from the JSON was the issuer",
+    title: "Extracting only the issuer from JSON",
     detail: (
       <>
-        A Serde visitor picked out <code>iss</code> without allocating a JSON
-        tree. The same patch swapped two passes over the token for one keyed
-        polynomial hash.
+        A custom Serde visitor pulled out <code>iss</code> without allocating a
+        JSON tree, and the same patch replaced two passes over the token with
+        one keyed polynomial hash.
       </>
     ),
   },
   {
     explorer: "e1",
     result: "Failed Gate 1",
-    title: "We never benchmarked the last patch",
+    title: "Custom hash stopped at Gate 1",
     detail: (
       <>
-        A custom hash for the maps broke <code>conformance</code>, so Gate 1
-        caught it before we got to Cachegrind. We'd used up the trial budget by
-        then and the loop opened one PR with the five changes it kept.
+        A custom map hash broke <code>conformance</code>, so Gate 1 rejected the
+        patch before Cachegrind ran. That spent the nine-trial budget, and the
+        loop opened one PR with the five kept changes.
       </>
     ),
   },
@@ -333,8 +331,8 @@ function EnvoyRun() {
               <>
                 <BranchPlot trials={runLog} step={step} />
                 <span className="perf-source">
-                  The line tracks the best result so far. In each agent’s row a
-                  dot means I kept the patch and a cross means I dropped it.
+                  The line tracks the best commit so far. In each explorer’s
+                  row, a dot is a kept patch and a cross is a dropped one.
                 </span>
               </>
             ) : (
@@ -362,8 +360,8 @@ function EnvoyRun() {
             {!cycles && (
               <span className="perf-source">
                 {step < 2
-                  ? "Each dot shows how long it took 99% of requests to finish."
-                  : "The open dots are the original and the solid ones are trial 4."}
+                  ? "Each dot is the p99 request latency for one run."
+                  : "Open dots are the baseline; solid dots are trial 4."}
               </span>
             )}
           </VStack>
@@ -400,7 +398,10 @@ const changes = [
     time: "9126 to 9454",
     allocs: "85.89",
     note: (
-      <>I got exactly the same estimate and allocation count on all six runs.</>
+      <>
+        All six baseline runs returned the exact same cycle estimate and
+        allocation count.
+      </>
     ),
   },
   {
@@ -409,12 +410,7 @@ const changes = [
     delta: "+0.09%",
     time: "9146",
     allocs: "85.89",
-    note: (
-      <>
-        Adding a function that nothing called shifted the estimate by less than
-        a tenth of a percent.
-      </>
-    ),
+    note: <>Adding an uncalled function shifted the cycle estimate by 0.09%.</>,
   },
   {
     name: "hex()",
@@ -424,7 +420,7 @@ const changes = [
     allocs: "60.89",
     note: (
       <>
-        Removing <code>format!</code> for each byte saved 25 allocations per
+        Replacing per-byte <code>format!</code> calls saved 25 allocations per
         request.
       </>
     ),
@@ -437,8 +433,8 @@ const changes = [
     allocs: "85.89",
     note: (
       <>
-        I batched 85 requests into a single call, though the wall clock
-        measurement here leaves out the time spent in <code>getrandom</code>.
+        Batching 85 requests into a single call cut estimated cycles, though the
+        wall-clock timing here excludes <code>getrandom</code>.
       </>
     ),
   },
@@ -450,10 +446,10 @@ function CycleComparison() {
   const max = Math.max(...changes.map((item) => item.cycles));
   return (
     <VStack gap={2} className="perf-measured">
-      <h3>Would Cachegrind give me the same answer twice?</h3>
+      <h3>How repeatable is Cachegrind?</h3>
       <p>
-        On 30 December I tried three changes in isolation against a separate
-        baseline. Pick a bar to see how the wall time and allocations compared.
+        On 30 December I benchmarked three isolated changes against a separate
+        baseline. Select a bar to compare wall time and allocations.
       </p>
       <VStack
         role="group"
@@ -516,38 +512,40 @@ function Evaluator() {
           >
             {live ? (
               <>
-                <h3>Did the cheaper review still find every bug?</h3>
+                <h3>Does the cheaper review still catch every bug?</h3>
                 <p>
-                  In <code>reviewer/eval</code> I keep the rubric and answers
-                  out of the offline sandbox. All the candidate can pass to the
-                  image runner is a file of prompts, <code>prompts.json</code>.
+                  In <code>reviewer/eval</code>, the rubric and answers stay
+                  outside the offline sandbox. The candidate code can only pass
+                  a prompt file, <code>prompts.json</code>, to the image runner.
                 </p>
                 <p>
-                  The runner calls the live model in a fresh sandbox for each of
-                  14 PRs. If it misses a known bug in Gate 1 I drop the patch,
-                  and a miss during Gate 2 means I get no decision.
+                  The runner invokes the live model in a fresh sandbox for each
+                  of the 14 PRs. If it misses a known bug at Gate 1 the patch is
+                  dropped, and a miss at Gate 2 yields no decision.
                 </p>
                 <p>
-                  I run each version in a separate turn so I can compare what
-                  the broker actually charged per PR. A cheaper review only wins
-                  if it blocks no extra good PRs.
+                  Each version runs in a separate turn so the controller can
+                  compare actual broker charges per PR. A cheaper review only
+                  wins if it blocks no extra good PRs.
                 </p>
               </>
             ) : (
               <>
-                <h3>I can run both gates without a network</h3>
+                <h3>Both gates run without a network</h3>
                 <p>
-                  For <code>discord/render</code> I check the layouts against
-                  saved examples, and for <code>egress-scan</code> I run the
-                  Betterleaks corpus. Only then do I compare estimated cycles.
+                  <code>discord/render</code> checks rendered layouts against
+                  golden examples, and <code>egress-scan</code> runs the
+                  Betterleaks secret corpus. Cachegrind cycle counts only run
+                  after those pass.
                 </p>
                 <p>
-                  For <code>v2/worker/review</code> I build prompts from 20 PRs
-                  and check the diffs are still intact before I count tokens.
+                  <code>v2/worker/review</code> builds prompts from 20 PRs and
+                  verifies that diffs and rules stay intact before counting
+                  tokens.
                 </p>
                 <p>
-                  The agent can’t edit the tests, TLA+ specs or evaluator, and I
-                  run all the A/B pairs in one turn on the same host.
+                  Explorers cannot edit tests, TLA+ specs, or the evaluator, and
+                  all A/B confirmation pairs run in one turn on the same host.
                 </p>
               </>
             )}
