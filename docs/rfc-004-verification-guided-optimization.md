@@ -2,6 +2,7 @@
 
 Status: Draft v1.2 (decisions locked in [HOME-2806](https://factory-plan.jomcgi.dev/factory/issue/HOME-2806#comment-40974) and [section 9](#9-decisions))
 Builds on: [RFC 1: Live Session Mesh](rfc-001-live-session-mesh.md), [RFC 2: Wakeable Self-Parking Agents](rfc-002-wakeable-agents.md), [RFC 3: Value Delivery Orchestration](rfc-003-value-delivery-orchestration.md), [Factory evolution](agents/evolution.md)
+Shipped overview: [perf-experimentation-loop.md](../projects/factory/perf-experimentation-loop.md)
 
 ## 1. Problem and goals
 
