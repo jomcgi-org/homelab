@@ -449,6 +449,12 @@ export const allProjects: Project[] = [
     path: "projects/personal-mcp",
   },
   {
+    name: "temporal-policy",
+    what: "Uses Dogwood rules and recent events to decide whether to allow a request.",
+    status: "not-deployed",
+    path: "projects/temporal-policy",
+  },
+  {
     name: "sextant",
     what: "Generates type-safe Go state machines for Kubernetes operators, so an invalid transition is a compile error.",
     status: "retired",
