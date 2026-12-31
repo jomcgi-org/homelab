@@ -119,6 +119,18 @@ stringData:
 apiVersion: v1
 kind: Secret
 metadata:
+  name: factory-db-discord-image-viewer-login
+  namespace: factory-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+type: kubernetes.io/basic-auth
+stringData:
+  username: factory_discord_image_viewer
+---
+apiVersion: v1
+kind: Secret
+metadata:
   name: factory-db-bosun-requests-login
   namespace: factory-db
   annotations:
@@ -383,6 +395,7 @@ rules:
       - factory-db-webhook-login
       - factory-db-discord-archive-login
       - factory-db-discord-archive-reader-login
+      - factory-db-discord-image-viewer-login
       - factory-db-bosun-requests-login
       - factory-db-observe-login
       - factory-db-bosun-reader-login

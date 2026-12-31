@@ -444,6 +444,46 @@ def test_the_artifact_share_key_is_read_only(monkeypatch):
     assert {a for a in access.values()} == {"read", "readwrite"}
 
 
+def test_bosun_images_are_private_with_separate_writer_and_viewer_keys(monkeypatch):
+    import json
+
+    import yaml
+
+    bucket = "bosun-images"
+    assert bucket in INIT.BUCKETS
+    assert bucket not in INIT.WEBSITES
+    owners = json.loads(Path(__file__).with_name("bucket-owners.json").read_text())
+    assert owners[bucket] == {}
+    manifest = Path(__file__).parents[4] / "factory/buckets/resources/discord.yaml"
+    docs = [
+        doc
+        for doc in yaml.safe_load_all(manifest.read_text())
+        if doc["metadata"]["namespace"] == "factory-discord"
+    ]
+    secrets = {doc["metadata"]["name"] for doc in docs if doc["kind"] == "Secret"}
+    role = next(doc for doc in docs if doc["kind"] == "Role")
+    assert role["metadata"]["name"] == "garage-init"
+    [rule] = role["rules"]
+    assert rule["resources"] == ["secrets"] and rule["verbs"] == ["get", "update"]
+    keys = {"bosun-images-s3", "bosun-images-viewer-s3"}
+    assert keys <= secrets & set(rule["resourceNames"])
+
+    store = Store()
+    store.websites.add("id-bosun-images")
+    monkeypatch.setattr(INIT, "garage", store.garage)
+    monkeypatch.setattr(INIT, "k8s", store.k8s)
+    INIT.ensure_website("id-bosun-images", bucket)
+    assert not store.websites
+    assert store.limits["id-bosun-images"]["maxSize"] == 10 * 2**30
+    for grant in INIT.GRANTS:
+        if grant[0] == bucket or grant[2] in keys:
+            INIT.ensure_grant("id-" + grant[0], *grant)
+    assert store.rights() == {
+        "factory-discord/bosun-images-s3": {"id-bosun-images": {"read", "write"}},
+        "factory-discord/bosun-images-viewer-s3": {"id-bosun-images": {"read"}},
+    }
+
+
 def test_s3_signature_matches_the_garage_verified_go_signer():
     # projects/factory/discord/artifacts/sigv4_test.go: Garage v2.5.0
     # accepted this request; the Python signer must sign it the same way.

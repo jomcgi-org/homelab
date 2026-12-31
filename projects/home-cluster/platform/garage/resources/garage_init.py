@@ -61,6 +61,7 @@ BUCKETS = [
     "temporal-db-backups",
     "authentik-pg-backups",
     "bosun-artifacts",
+    "bosun-images",
     "bosun-libs",
     "bosun-notes",
     "home-assistant-backups",
@@ -89,6 +90,9 @@ GRANTS = [
     # discord bridge holds, to sign presigned GETs after Joe confirms.
     # Rotating it revokes every link (README).
     ("bosun-artifacts", "factory-discord", "bosun-artifacts-share-s3", "read"),
+    # Discord images stay private. Only the bridge can write them.
+    ("bosun-images", "factory-discord", "bosun-images-s3"),
+    ("bosun-images", "factory-discord", "bosun-images-viewer-s3", "read"),
     # The pinned libraries artifact pages load from /_lib/: only the
     # bosun-libs Job holds a key, so the artifact tools cannot write them.
     ("bosun-libs", "factory-discord", "bosun-libs-s3"),

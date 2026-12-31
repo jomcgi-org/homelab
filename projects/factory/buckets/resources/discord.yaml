@@ -12,6 +12,26 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 type: Opaque
 ---
+# Private Discord images. The bridge writes with its own key.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: bosun-images-s3
+  namespace: factory-discord
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+type: Opaque
+---
+# The image viewer can only read objects.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: bosun-images-viewer-s3
+  namespace: factory-discord
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+type: Opaque
+---
 # The key of the bosun-libs bucket (artifact.jomcgi.dev/_lib/), for the
 # bosun-libs upload Job only.
 apiVersion: v1
@@ -67,6 +87,8 @@ rules:
     resources: [secrets]
     resourceNames:
       - bosun-artifacts-s3
+      - bosun-images-s3
+      - bosun-images-viewer-s3
       - bosun-libs-s3
       - bosun-artifacts-share-s3
       - bosun-notes-s3

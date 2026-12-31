@@ -2,6 +2,7 @@
   "ate-snapshots": {},
   "authentik-pg-backups": {},
   "bosun-artifacts": {},
+  "bosun-images": {},
   "bosun-libs": {},
   "bosun-notes": {},
   "discord-media": { "hindsight-discord": "readwrite" },
