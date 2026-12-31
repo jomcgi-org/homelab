@@ -189,6 +189,9 @@ func TestARenderCheckSaysWhyThereIsNoPicture(t *testing.T) {
 	if got := f.check(t.Context(), renderArgs("mermaid", "heron")); got != unavailable || strings.Contains(f.log.String(), secret) {
 		t.Errorf("another error: %s, log %s", got, f.log)
 	}
+	if advice := renderAdvice["figure"]; !strings.Contains(advice, "claim") || !strings.Contains(advice, "CJK") {
+		t.Errorf("advice on a figure: %s", advice)
+	}
 	if advice := renderAdvice["vega-lite"]; !strings.Contains(advice, "inline data only") || !strings.Contains(advice, "4096") || strings.Contains(advice, "Mermaid") {
 		t.Errorf("advice on a chart: %s", advice)
 	}

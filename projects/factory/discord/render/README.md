@@ -86,8 +86,9 @@ In this table, `?` marks a field that can stay away, and so do `focal`, `focal_a
 | `flow` | A process | `items` of `{type: "node", name, note?, role?, no?}`, `{type: "edge", verb}` and `{type: "group", label, items}`, with 2 to 12 nodes and one edge between two of them. A group holds nodes and edges, and no other group. `role` is `focal` or `future`. `key` of `{no, text}`, where each `no` stands on a node |
 
 - **Refusals.** HTTP 422 for an unknown field, a wrong type, a name that the data does
-  not have or has twice, and a page over 1365 px high. An empty text is refused too, but
-  a cell of a table can be empty.
+  not have or has twice, a page over 1365 px high, and a glyph that the shipped fonts
+  do not hold (such as CJK). An empty text is refused too, but a cell of a table can be
+  empty.
 - **Negative values.** Only a `line` and the `value` of a stat take them. The marks of
   `bars`, `hbars`, `paired`, `multiples`, `meter` and a `table` column in `bars` start at
   zero, so these refuse a value under zero. A `table` column with no bars holds any text.
