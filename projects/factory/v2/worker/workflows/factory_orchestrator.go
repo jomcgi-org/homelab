@@ -42,6 +42,7 @@ const (
 	maxFactoryNotes       = 1500
 	maxFactoryEscalations = 8
 	maxFactoryAttempts    = 24
+	maxFactoryGroups      = 32
 )
 
 // FeatureCompletedSignal reports the end of a FeatureWorkflow. ReviewRounds has
@@ -143,6 +144,8 @@ type FactoryOrchestratorInput struct {
 	PerfAsk      *author.PerfBudgetAsk   `json:"perf_ask,omitempty"` // for the next turn
 	Metrics      author.PortfolioMetrics `json:"metrics,omitzero"`
 	Resident     *ResidentActor          `json:"resident,omitempty"` // the orchestrator, parked between turns
+	Groups       []author.WorkGroup      `json:"groups,omitempty"`   // of issues that are open or watched, the oldest first
+	Experiment   string                  `json:"experiment,omitempty"`
 
 	// FRAdmittedCount is how many feature requests the factory admitted in the UTC
 	// day FRAdmittedDay.
@@ -167,6 +170,7 @@ type FactoryOrchestratorStatus struct {
 	LastDecision string                  `json:"last_decision,omitempty"`
 	Metrics      author.PortfolioMetrics `json:"metrics"`
 	Outcomes     author.OutcomeSummary   `json:"outcomes"`
+	Groups       []author.WorkGroup      `json:"groups,omitempty"` // t3-ate-bridge reads them
 }
 
 // FactoryOrchestratorResult is the receipt of an operator stop.
@@ -243,7 +247,7 @@ func (f *factoryRun) handlers() error {
 		return FactoryOrchestratorStatus{
 			Wakes: s.Wakes, TurnSequence: s.TurnSequence, Revision: s.Revision, NextWake: s.NextWake, Failures: s.Failures,
 			Active: s.Active, Attempts: s.Attempts, Escalations: s.Escalations, LastDecision: s.LastDecision, Metrics: s.Metrics,
-			Outcomes: author.SummarizeOutcomes(s.Days, workflow.Now(f.ctx)),
+			Outcomes: author.SummarizeOutcomes(s.Days, workflow.Now(f.ctx)), Groups: s.Groups,
 		}, nil
 	}); err != nil {
 		return err
@@ -537,18 +541,27 @@ func (f *factoryRun) run() (FactoryOrchestratorResult, error) {
 // again from the tracker.
 func (f *factoryRun) trim() {
 	s := &f.state
-	size := func() int {
-		raw, _ := json.Marshal(s)
-		return len(raw)
-	}
-	for i := 0; i < len(s.Active) && size() > maxFactoryState; i++ {
+	for i := 0; i < len(s.Active) && f.size() > maxFactoryState; i++ {
 		s.Active[i].WaitReason = ""
 	}
-	for i := 0; i < len(s.Active) && size() > maxFactoryState; i++ {
+	f.trimGroups()
+	for i := 0; i < len(s.Active) && f.size() > maxFactoryState; i++ {
 		s.Active[i].Areas = nil
 	}
-	if size() > maxFactoryState {
+	if f.size() > maxFactoryState {
 		s.Notes = strings.ToValidUTF8(s.Notes[len(s.Notes)/2:], "")
+	}
+}
+
+func (f *factoryRun) size() int {
+	raw, _ := json.Marshal(f.state)
+	return len(raw)
+}
+
+// trimGroups drops names first, because no decision needs them.
+func (f *factoryRun) trimGroups() {
+	for len(f.state.Groups) > 0 && f.size() > maxFactoryState {
+		f.dropGroup()
 	}
 }
 
@@ -558,7 +571,7 @@ func (f *factoryRun) portfolioInput(turnID string) author.PortfolioInput {
 	in := author.PortfolioInput{
 		TurnID: turnID, Binding: s.Binding, Project: s.Project, Repository: s.Repository, BaseRef: s.BaseRef, MaxActive: s.MaxActive,
 		Active: s.Active, Outcomes: author.SummarizeOutcomes(s.Days, workflow.Now(f.ctx)), PerfAsk: s.PerfAsk, Notes: s.Notes,
-		AdmittedToday: f.admittedToday(),
+		AdmittedToday: f.admittedToday(), Groups: s.Groups, Experiment: s.Experiment,
 	}
 	for _, a := range s.Attempts {
 		in.Watch = append(in.Watch, a.IssueKey)
@@ -575,11 +588,50 @@ func (f *factoryRun) portfolioInput(turnID string) author.PortfolioInput {
 // observe takes over what a snapshot found.
 func (f *factoryRun) observe(st author.PortfolioState) {
 	s := &f.state
-	s.Active, s.Metrics = st.Active, st.Metrics
+	s.Active, s.Metrics, s.Experiment = st.Active, st.Metrics, st.Experiment
 	for _, key := range st.Gone {
 		f.forget(key)
 	}
 	s.Escalations = slices.DeleteFunc(s.Escalations, func(e FactoryEscalation) bool { return !f.active(e.FeatureKey) })
+	s.Groups = slices.DeleteFunc(s.Groups, func(g author.WorkGroup) bool { return !f.open(g.IssueKey) && f.attempts(g.IssueKey) == nil })
+}
+
+// open reports an open run or the open experiment.
+func (f *factoryRun) open(key string) bool {
+	return f.active(key) || key != "" && key == f.state.Experiment
+}
+
+// setGroup names the folder of an issue, and reports false when it has that name.
+// The newest title is the title of each issue in the group.
+func (f *factoryRun) setGroup(in author.FactoryIntentSummary) (changed bool) {
+	s := &f.state
+	found := false
+	for i := range s.Groups {
+		g := &s.Groups[i]
+		old := *g
+		if g.IssueKey == in.IssueKey {
+			found, g.GroupKey = true, in.GroupKey
+		}
+		if g.GroupKey == in.GroupKey {
+			g.GroupTitle = in.GroupTitle
+		}
+		changed = changed || *g != old
+	}
+	if !found {
+		if len(s.Groups) >= maxFactoryGroups {
+			f.dropGroup()
+		}
+		s.Groups = append(s.Groups, author.WorkGroup{IssueKey: in.IssueKey, GroupKey: in.GroupKey, GroupTitle: in.GroupTitle})
+		changed = true
+	}
+	f.trimGroups() // the answer to the status query has the same limit
+	return changed
+}
+
+// dropGroup drops the oldest group of an issue without an open run, else the oldest.
+func (f *factoryRun) dropGroup() {
+	at := max(slices.IndexFunc(f.state.Groups, func(g author.WorkGroup) bool { return !f.open(g.IssueKey) }), 0)
+	f.state.Groups = slices.Delete(f.state.Groups, at, at+1)
 }
 
 // wake is one pass of the pipeline.
@@ -789,6 +841,9 @@ func (f *factoryRun) applyIntents(ref author.FactoryTurnRef, turn author.ReadFac
 			if started, err = f.start(in, reserved); started && in.Kind == author.IntentStartFeature {
 				reserved += cmp.Or(in.AmountUnits, author.FeatureBudgetMicros)
 			}
+			if started && in.GroupKey != "" {
+				f.setGroup(in)
+			}
 		case author.IntentTransferBudget:
 			err = f.transfer(in, reserved)
 		case author.IntentCancelWorkItem:
@@ -797,6 +852,12 @@ func (f *factoryRun) applyIntents(ref author.FactoryTurnRef, turn author.ReadFac
 			err = f.ask(ref, in)
 		case author.IntentTriageFeatureRequest:
 			err = f.triage(ref, in)
+		case author.IntentSetGroup:
+			if !f.open(in.IssueKey) {
+				err = errors.New("it has no open run and no open experiment")
+			} else if !f.setGroup(in) && f.skipsSameGroup() {
+				continue
+			}
 		}
 		if err == nil {
 			applied++
@@ -811,6 +872,13 @@ func (f *factoryRun) applyIntents(ref author.FactoryTurnRef, turn author.ReadFac
 	}
 	s.LastDecision = author.CutText(fmt.Sprintf("%d of %d intents applied. %s", applied, len(turn.Intents), turn.Summary), 500)
 	return applied
+}
+
+// skipsSameGroup reports that a set_group without a change does not count, so it
+// does not ask for one more turn. Older code counts it, because the apply worker can
+// roll out first, and a history of that code keeps its commands.
+func (f *factoryRun) skipsSameGroup() bool {
+	return workflow.GetVersion(f.ctx, "factory-orchestrator-same-group", workflow.DefaultVersion, 1) >= 1
 }
 
 func (f *factoryRun) start(in author.FactoryIntentSummary, reserved uint64) (bool, error) {

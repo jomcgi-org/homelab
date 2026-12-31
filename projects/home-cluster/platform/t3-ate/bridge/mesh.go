@@ -14,7 +14,9 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
@@ -220,6 +222,107 @@ func turnFeature(a *protocol.ActorSummary) string {
 	return ""
 }
 
+var (
+	// An experiment names its issue in each turn: exp-<issue>-<digest>-<actor>-t<n>,
+	// and then its envelope.
+	expWorkflow = regexp.MustCompile(`^exp/[^/]+/[^/]+/(HOME-[0-9]+)(?:/|$)`)
+	expTurn     = regexp.MustCompile(`^exp-(HOME-[0-9]+)-`)
+	expEnvelope = regexp.MustCompile(`\.exp\.(HOME-[0-9]+)(?:\.|$)`)
+
+	itemWorkflow = regexp.MustCompile(`^wi/[^/]+/[^/]+/(HOME-[0-9]+)$`)
+	itemTurn     = regexp.MustCompile(`^(?:wi|prepush)-[A-Z][A-Z0-9]*-(HOME-[0-9]+)-`)
+	itemEnvelope = regexp.MustCompile(`\.wi\.(HOME-[0-9]+)$`)
+)
+
+// issueOf returns the issue of the first pattern that matches, or "".
+func issueOf(matches ...[]string) string {
+	for _, m := range matches {
+		if m != nil && protocol.ValidFeatureKey(m[1]) {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+// topicIssues lists the issues in the topics of one kind.
+func (p *meshPeer) topicIssues(kind string) (keys []string) {
+	for _, topic := range p.Topics {
+		if topic.Kind == kind && protocol.ValidFeatureKey(topic.Key) {
+			keys = append(keys, topic.Key)
+		}
+	}
+	return keys
+}
+
+// setGroup finds the folder of an actor from its work: the name of the factory
+// orchestrator, else its feature, else its experiment. The caller sets the feature.
+func setGroup(a *protocol.ActorSummary, peer *meshPeer, named map[string]protocol.WorkGroup) {
+	if factoryOrchestrator(a) {
+		return
+	}
+	var experiments, tasks []string
+	if !perfOrchestrator(a) { // it has no work of its own
+		experiments = append(peer.topicIssues("exp"), issueOf(
+			expWorkflow.FindStringSubmatch(a.WorkflowID), expTurn.FindStringSubmatch(a.TurnID), expEnvelope.FindStringSubmatch(a.TurnID)))
+		tasks = append(peer.topicIssues("task"), issueOf(
+			itemWorkflow.FindStringSubmatch(a.WorkflowID), itemTurn.FindStringSubmatch(a.TurnID), itemEnvelope.FindStringSubmatch(a.TurnID)))
+	}
+	for _, key := range slices.Concat([]string{a.FeatureKey}, experiments, tasks) {
+		if g, ok := named[key]; ok {
+			a.GroupKey, a.GroupTitle = protocol.NamedGroup+g.GroupKey, g.GroupTitle
+			return
+		}
+	}
+	if a.FeatureKey != "" {
+		a.GroupKey, a.GroupTitle = protocol.FeatureGroup+a.FeatureKey, a.FeatureTitle
+		return
+	}
+	for _, key := range experiments {
+		if key != "" {
+			a.GroupKey, a.GroupTitle = protocol.ExperimentGroup+key, "Perf · "+key
+			return
+		}
+	}
+}
+
+// factoryGroupsTTL is how long the bridge uses one answer of the factory
+// orchestrator, or waits after a failed query.
+const factoryGroupsTTL = 15 * time.Second
+
+// factoryGroups keeps the last names of the factory orchestrator.
+type factoryGroups struct {
+	mu    sync.Mutex
+	named map[string]protocol.WorkGroup // nil before the first answer
+	next  time.Time                     // of the next query
+}
+
+// factoryGroups returns the names of the factory orchestrator by issue. An outage
+// keeps the last answer, and known is false without one.
+func (s *Service) factoryGroups(ctx context.Context) (named map[string]protocol.WorkGroup, known bool) {
+	if s.temporal == nil {
+		return nil, false
+	}
+	c := &s.groups
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if now := time.Now(); !now.Before(c.next) {
+		// The answer is for each caller, so the end of this one does not stop the query.
+		named, err := s.temporal.FactoryGroups(context.WithoutCancel(ctx))
+		if err == nil {
+			c.named = named
+		} else if s.logger != nil {
+			s.logger.Warn("read the groups of the factory orchestrator failed", "error", err)
+		}
+		c.next = time.Now().Add(factoryGroupsTTL)
+	}
+	return c.named, c.named != nil
+}
+
+func perfOrchestrator(a *protocol.ActorSummary) bool {
+	return a.Role == "perf_orchestrator" || a.Atespace == protocol.OrchestratorSpace &&
+		(strings.HasPrefix(a.WorkflowID, "perf-orchestrator/") || strings.HasPrefix(a.TurnID, "perf-"))
+}
+
 func factoryOrchestrator(a *protocol.ActorSummary) bool {
 	const role = "factory_orchestrator"
 	return a.Atespace == protocol.FactoryOrchestratorSpace || a.Role == role || a.Zone == role
@@ -238,6 +341,13 @@ func (s *Service) enrichActors(ctx context.Context, actors []protocol.ActorSumma
 			}
 		}
 	}
+	var named map[string]protocol.WorkGroup
+	var namesKnown bool
+	if slices.ContainsFunc(actors, func(a protocol.ActorSummary) bool {
+		return !a.OwnedByBridge && protocol.MeshActor(a.Atespace, a.Name)
+	}) {
+		named, namesKnown = s.factoryGroups(ctx)
+	}
 	for i := range actors {
 		a := &actors[i]
 		zone := protocol.FactoryZone(a.Atespace)
@@ -246,8 +356,9 @@ func (s *Service) enrichActors(ctx context.Context, actors []protocol.ActorSumma
 		}
 		a.Parked = a.Parked || a.State == "SUSPENDED" || a.State == "PARKED"
 		a.Zone = zone
-		if peer, ok := peers[a.UID]; ok {
-			a.FeatureKnown = true
+		peer, ok := peers[a.UID]
+		if ok {
+			a.FeatureKnown, a.GroupKnown = true, namesKnown
 			a.Zone = peer.Zone
 			for _, topic := range peer.Topics {
 				if !factoryOrchestrator(a) && topic.Kind == "feature" && protocol.ValidFeatureKey(topic.Key) {
@@ -264,6 +375,7 @@ func (s *Service) enrichActors(ctx context.Context, actors []protocol.ActorSumma
 		if title := titles[a.FeatureKey]; title != "" {
 			a.FeatureTitle = title
 		}
+		setGroup(a, &peer, named)
 		if a.Role == "" {
 			a.Role = a.Zone
 		}

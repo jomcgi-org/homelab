@@ -171,6 +171,15 @@ type fakeTemporal struct {
 	described []string
 	steers    []protocol.WorkflowSteerRequest
 	decides   []protocol.WorkflowDecideRequest
+
+	groups     map[string]protocol.WorkGroup
+	groupsErr  error
+	groupReads int
+}
+
+func (f *fakeTemporal) FactoryGroups(context.Context) (map[string]protocol.WorkGroup, error) {
+	f.groupReads++
+	return f.groups, f.groupsErr
 }
 
 func (f *fakeTemporal) DescribeWorkflow(_ context.Context, workflowID, runID string) (*protocol.WorkflowStatusResponse, error) {

@@ -61,7 +61,8 @@ type SyncStats struct {
 }
 
 type turnFeature struct {
-	key, title string
+	key, title           string
+	groupKey, groupTitle string
 }
 
 // Syncer polls t3-ate-bridge and imports/reconciles matching sessions in T3 Code.
@@ -77,7 +78,8 @@ type Syncer struct {
 	enrichedLinks      map[string]struct{}
 	lastSyncedMsgCount map[string]int
 	turnIDs            map[string]string                // of the actors in the last list, by <atespace>/<name>
-	turnFeatures       map[string]turnFeature           // feature of those turns, so an ended turn keeps its folder
+	turnFeatures       map[string]turnFeature           // feature and folder of those turns, so an ended turn keeps its folder
+	featureTitles      map[string]string                // by feature, from the prompts of the orchestrators
 	lastHistory        map[string]protocol.ActorSummary // gone actors whose thread lacks the transcript, by thread
 }
 
@@ -109,6 +111,7 @@ func New(cfg Config) (*Syncer, error) {
 		metaCache:          make(map[string]SessionMetadata),
 		enrichedLinks:      make(map[string]struct{}),
 		lastSyncedMsgCount: make(map[string]int),
+		featureTitles:      make(map[string]string),
 		lastHistory:        make(map[string]protocol.ActorSummary),
 	}, nil
 }
@@ -181,7 +184,12 @@ func (s *Syncer) SyncOnce(ctx context.Context) (SyncStats, error) {
 		var initialMsgCount int
 		if s.cfg.SmartTitles && cand.IsActor {
 			meta, initialMsgCount = s.resolveSessionMetadata(ctx, cand.Actor)
-			title = FormatCompactActorTitle(cand.ActorState, meta.Label)
+			cand.Group = s.actorGroup(cand.Actor) // The prompt can give the title of the folder.
+			folder := cand.Group
+			if !hasGrouper {
+				folder = nil
+			}
+			title = FormatCompactActorTitle(threadState(cand.Actor, cand.ActorState), actorLabel(cand.Actor, folder, meta))
 		}
 
 		res, impErr := s.cfg.Importer.ImportSession(ctx, ImportSessionInput{
@@ -299,6 +307,9 @@ func (s *Syncer) resolveSessionMetadata(ctx context.Context, actor protocol.Acto
 	if sid != "" && len(msgs) > 0 {
 		s.mu.Lock()
 		s.metaCache[sid] = meta
+		if meta.role == roleFeature && meta.IssueTitle != "" {
+			s.featureTitles[meta.IssueKey] = meta.IssueTitle
+		}
 		s.mu.Unlock()
 	}
 	return meta, len(msgs)
@@ -388,6 +399,8 @@ func (s *Syncer) reconcileExistingThreads(
 
 		var desiredState, desiredTitle string
 		var meta SessionMetadata
+		var group *ThreadGroup
+		var move bool
 		if exists {
 			desiredState = strings.ToUpper(strings.TrimSpace(actor.State))
 			if desiredState == "" {
@@ -395,7 +408,16 @@ func (s *Syncer) reconcileExistingThreads(
 			}
 			if s.cfg.SmartTitles {
 				meta, _ = s.resolveSessionMetadata(ctx, actor)
-				desiredTitle = FormatCompactActorTitle(desiredState, meta.Label)
+			}
+			folder := th.Group
+			if hasGrouper {
+				group = s.actorGroup(actor)
+				if move = s.changeGroup(actor, th.Group, group); move {
+					folder = group
+				}
+			}
+			if s.cfg.SmartTitles {
+				desiredTitle = FormatCompactActorTitle(threadState(actor, desiredState), actorLabel(actor, folder, meta))
 			} else {
 				desiredTitle = acp.FormatActorSessionTitle(actor)
 			}
@@ -440,13 +462,8 @@ func (s *Syncer) reconcileExistingThreads(
 			s.enrichThread(ctx, enricher, th, actor, meta, stats)
 		}
 
-		if hasGrouper && exists {
-			group := s.actorGroup(actor)
-			if s.changeGroup(actor, th.Group, group) {
-				if s.check(stats, "group "+th.ID, grouper.SetThreadGroup(ctx, th.ID, group)) {
-					stats.Enriched++
-				}
-			}
+		if move && s.check(stats, "group "+th.ID, grouper.SetThreadGroup(ctx, th.ID, group)) {
+			stats.Enriched++
 		}
 
 		if s.cfg.LiveHistorySync && exists && th.LatestRunID == nil {
@@ -769,18 +786,24 @@ func (s *Syncer) readBridge(ctx context.Context, stats *SyncStats) (*bridgeView,
 		if a.TurnID == "" {
 			if prevTurn := s.turnIDs[ref]; prevTurn != "" {
 				a.TurnID = prevTurn
+				prev := s.turnFeatures[ref]
+				hadFeature := a.FeatureKey != ""
 				if a.FeatureKey == "" {
-					if prevFeat, ok := s.turnFeatures[ref]; ok {
-						a.FeatureKey, a.FeatureTitle = prevFeat.key, prevFeat.title
+					a.FeatureKey, a.FeatureTitle = prev.key, prev.title
+				}
+				if groupRank(&ThreadGroup{ID: a.GroupKey}) < groupRank(&ThreadGroup{ID: prev.groupKey}) {
+					prevNamed := strings.HasPrefix(prev.groupKey, protocol.NamedGroup)
+					// Honor an authoritative removal of a Factory Orchestrator group
+					// when the actor's issue identity is still known.
+					if !prevNamed || !a.GroupKnown || !hadFeature {
+						a.GroupKey, a.GroupTitle = prev.groupKey, prev.groupTitle
 					}
 				}
 			}
 		}
 		if a.TurnID != "" {
 			turnIDs[ref] = a.TurnID
-			if a.FeatureKey != "" {
-				turnFeatures[ref] = turnFeature{key: a.FeatureKey, title: a.FeatureTitle}
-			}
+			turnFeatures[ref] = turnFeature{key: a.FeatureKey, title: a.FeatureTitle, groupKey: a.GroupKey, groupTitle: a.GroupTitle}
 		}
 		view.byRef[ref] = *a
 	}

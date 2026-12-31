@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	meshv1 "github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"google.golang.org/grpc/codes"
@@ -30,6 +32,9 @@ const (
 	FactoryOrchestratorRole = "factory_orchestrator"
 
 	IntentStartFeature = "start_feature"
+	// IntentSetGroup names the folder of an open run or of the open experiment. It
+	// changes only the state of the workflow.
+	IntentSetGroup = "set_group"
 
 	// PoolKey names the factory pool as the source of a transfer.
 	PoolKey = "factory-pool"
@@ -48,6 +53,7 @@ const (
 	maxPortfolioActive     = 16
 	maxCandidateText       = 2000
 	maxWaitReason          = 160 // of one open run
+	maxGroupTitle          = 60  // runes
 )
 
 // --- What the worker binary gives to author-apply. ----------------------------
@@ -122,12 +128,54 @@ type FactoryTurnRef struct {
 	ManifestSHA256 string `json:"manifest_sha256"`
 }
 
+// WorkGroup is the name that the factory orchestrator gives to the folder of an
+// issue. Issues of one initiative share a GroupKey. It only sorts what a person
+// sees, so no decision depends on it.
+type WorkGroup struct {
+	IssueKey   string `json:"issue_key"`
+	GroupKey   string `json:"group_key"`
+	GroupTitle string `json:"group_title"` // text of a model
+}
+
+var groupKey = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$`)
+
+// checkGroup checks a group and removes the space around its title.
+func checkGroup(key string, title *string) error {
+	*title = strings.TrimSpace(*title)
+	switch {
+	case !groupKey.MatchString(key):
+		return errors.New("a group_key has 1 to 48 letters, digits, - or _, and starts with a letter or a digit")
+	case *title == "" || utf8.RuneCountInString(*title) > maxGroupTitle:
+		return fmt.Errorf("a group_title has 1 to %d characters", maxGroupTitle)
+	case strings.ContainsFunc(*title, func(r rune) bool { return !unicode.IsPrint(r) }):
+		return errors.New("a group_title is one line without control characters")
+	}
+	return nil
+}
+
 type portfolioStartIntent struct {
 	Kind        string   `json:"kind"`
 	IssueKey    string   `json:"issue_key"`
 	Areas       []string `json:"areas"`
 	AmountUnits uint64   `json:"amount_units,omitempty"` // only for start_feature
 	Reason      string   `json:"reason"`
+	GroupKey    string   `json:"group_key,omitempty"` // with GroupTitle, or both empty
+	GroupTitle  string   `json:"group_title,omitempty"`
+}
+
+type setGroupIntent struct {
+	Kind       string `json:"kind"`
+	IssueKey   string `json:"issue_key"`
+	GroupKey   string `json:"group_key"`
+	GroupTitle string `json:"group_title"`
+	Reason     string `json:"reason,omitempty"`
+}
+
+func (in *setGroupIntent) validate() error {
+	if !homeIssue.MatchString(in.IssueKey) {
+		return errors.New("needs a HOME key")
+	}
+	return checkGroup(in.GroupKey, &in.GroupTitle)
 }
 
 type portfolioTransferIntent struct {
@@ -160,7 +208,10 @@ func (in *portfolioStartIntent) validate() error {
 			return errors.New("an area is not valid")
 		}
 	}
-	return nil
+	if in.GroupKey == "" && in.GroupTitle == "" {
+		return nil
+	}
+	return checkGroup(in.GroupKey, &in.GroupTitle)
 }
 
 // betweenPools reports a move between the factory pool and the perf pool.
@@ -235,6 +286,8 @@ func parseFactoryIntents(text string) (summary string, intents []any, err error)
 			intent = &portfolioChoiceIntent{}
 		case IntentTriageFeatureRequest:
 			intent = &featureRequestIntent{}
+		case IntentSetGroup:
+			intent = &setGroupIntent{}
 		default:
 			return "", nil, fmt.Errorf("intent %d: the factory orchestrator cannot use %q", i, CutText(head.Kind, 64))
 		}
@@ -254,6 +307,11 @@ func parseFactoryIntents(text string) (summary string, intents []any, err error)
 			key = in.IssueKey
 		case *featureRequestIntent:
 			key = in.IssueKey
+		case *setGroupIntent:
+			// A name goes with each other intent, but an issue has one name.
+			if key = in.IssueKey + " group"; used[key] {
+				return "", nil, fmt.Errorf("%s has two set_group intents", in.IssueKey)
+			}
 		}
 		if key != "" && used[key] {
 			return "", nil, fmt.Errorf("%s has two intents that start it, cancel it, triage it or ask about it", key)
@@ -278,6 +336,8 @@ type FactoryIntentSummary struct {
 	Decision    string   `json:"decision,omitempty"` // of a feature request
 	Priority    string   `json:"priority,omitempty"`
 	Reason      string   `json:"reason,omitempty"`
+	GroupKey    string   `json:"group_key,omitempty"` // of a start or a set_group
+	GroupTitle  string   `json:"group_title,omitempty"`
 }
 
 // ReadFactoryIntentsResult lists the valid intents of a turn in order.
@@ -299,6 +359,9 @@ func (a *AuthorApplyActivities) ReadFactoryIntents(ctx context.Context, ref Fact
 		switch in := intent.(type) {
 		case *portfolioStartIntent:
 			s.Kind, s.IssueKey, s.Areas, s.AmountUnits, s.Reason = in.Kind, in.IssueKey, in.Areas, in.AmountUnits, in.Reason
+			s.GroupKey, s.GroupTitle = in.GroupKey, in.GroupTitle
+		case *setGroupIntent:
+			s.Kind, s.IssueKey, s.GroupKey, s.GroupTitle = in.Kind, in.IssueKey, in.GroupKey, in.GroupTitle
 		case *portfolioTransferIntent:
 			s.Kind, s.IssueKey, s.FromKey, s.ChildKey, s.AmountUnits, s.Reason = in.Kind, in.ToKey, in.FromKey, in.ChildKey, in.AmountUnits, in.Reason
 		case *cancelWorkItemIntent:
@@ -311,6 +374,20 @@ func (a *AuthorApplyActivities) ReadFactoryIntents(ctx context.Context, ref Fact
 		}
 		s.Reason = CutText(oneLine(s.Reason), 300)
 		out.Intents = append(out.Intents, s)
+	}
+	// Keep the activity result safely below Temporal's 16 KiB payload guard even
+	// when JSON escapes expand characters such as '<' sixfold.
+	const maxIntentsPayload = 12 << 10
+	if raw, err := json.Marshal(out); err == nil && len(raw) > maxIntentsPayload {
+		for i := range out.Intents {
+			if out.Intents[i].Kind == IntentRequestHumanChoice || out.Intents[i].Reason == "" {
+				continue
+			}
+			out.Intents[i].Reason = ""
+			if raw, err = json.Marshal(out); err != nil || len(raw) <= maxIntentsPayload {
+				break
+			}
+		}
 	}
 	return out, nil
 }
@@ -448,6 +525,9 @@ type PortfolioInput struct {
 	// AdmittedToday counts the feature requests that the factory admitted in this
 	// UTC day.
 	AdmittedToday int `json:"admitted_today,omitempty"`
+
+	Groups     []WorkGroup `json:"groups,omitempty"`
+	Experiment string      `json:"experiment,omitempty"` // the open one in the last snapshot
 }
 
 // PerfBudgetAsk is an open ask of the perf orchestrator for units of the pool.
@@ -480,6 +560,8 @@ type PortfolioState struct {
 	Active  []PortfolioRun   `json:"active,omitempty"` // the runs that are open now
 	// Gone has the watched issues that left Todo and have no open run.
 	Gone []string `json:"gone,omitempty"`
+	// Experiment is the issue of the open experiment.
+	Experiment string `json:"experiment,omitempty"`
 	// Fingerprint is the digest of what a turn decides on. The workflow starts no
 	// turn for a portfolio that the last turn left as it was.
 	Fingerprint string `json:"fingerprint,omitempty"`
@@ -525,6 +607,9 @@ type portfolio struct {
 	Outcomes    OutcomeSummary           `json:"outcomes"`
 
 	FeatureRequests []portfolioIssue `json:"feature_requests,omitempty"`
+
+	Groups     []WorkGroup `json:"groups,omitempty"` // of the open runs and the experiment
+	Experiment string      `json:"experiment,omitempty"`
 
 	state PortfolioState
 }
@@ -730,6 +815,24 @@ func (a *AuthorApplyActivities) openPortfolio(ctx context.Context, b *board, bin
 	return open, nil
 }
 
+// openExperiment names the issue of the open experiment. Only the name of a folder
+// needs it, so a failed read keeps the last answer and does not stop the snapshot.
+func (a *AuthorApplyActivities) openExperiment(ctx context.Context, in PortfolioInput) string {
+	if a.Experiments == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	run, err := a.Experiments.LatestExperiment(ctx, in.Binding)
+	switch {
+	case err != nil:
+		return in.Experiment
+	case run == nil || !run.Open || !homeIssue.MatchString(run.IssueKey):
+		return ""
+	}
+	return run.IssueKey
+}
+
 func (a *AuthorApplyActivities) portfolio(ctx context.Context, in PortfolioInput) (*portfolio, error) {
 	b, err := a.board(ctx, in.Project)
 	if err != nil {
@@ -764,6 +867,13 @@ func (a *AuthorApplyActivities) portfolio(ctx context.Context, in PortfolioInput
 	}
 	isActive := func(key string) bool {
 		return slices.ContainsFunc(p.Active, func(r PortfolioRun) bool { return r.IssueKey == key })
+	}
+	p.Experiment = a.openExperiment(ctx, in)
+	p.state.Experiment = p.Experiment
+	for _, g := range in.Groups {
+		if isActive(g.IssueKey) || g.IssueKey == p.Experiment {
+			p.Groups = append(p.Groups, g)
+		}
 	}
 	for _, key := range in.Watch {
 		inTodo := slices.ContainsFunc(b.todo, func(i TrackerIssue) bool { return i.Identifier == key })
@@ -877,6 +987,8 @@ func (p *portfolio) fingerprint(busy []AreaPeer) (string, error) {
 		Pending     int
 		Quota       map[string]QuotaPressure
 		PoolTier    uint64
+		// Empty for a portfolio without a name, so its digest stays the same.
+		Groups []WorkGroup `json:",omitempty"`
 	}
 	for _, run := range p.Active {
 		run.WaitReason, run.Areas = "", slices.Sorted(slices.Values(run.Areas))
@@ -892,7 +1004,7 @@ func (p *portfolio) fingerprint(busy []AreaPeer) (string, error) {
 	for _, i := range p.FeatureRequests {
 		doc.Requests = append(doc.Requests, i.Key+":"+i.TextSHA256)
 	}
-	doc.Busy = slices.Clone(busy)
+	doc.Busy, doc.Groups = slices.Clone(busy), slices.Clone(p.Groups)
 	doc.Escalations, doc.PerfAsk, doc.Pending = slices.Clone(p.Escalations), p.PerfAsk, p.state.Metrics.PendingRequests
 	doc.Quota = map[string]QuotaPressure{}
 	for name, q := range p.Quota {
@@ -909,6 +1021,7 @@ func (p *portfolio) fingerprint(busy []AreaPeer) (string, error) {
 	slices.Sort(doc.Requests)
 	slices.SortFunc(doc.Busy, comparePeers)
 	slices.SortFunc(doc.Escalations, func(x, y PortfolioEscalation) int { return strings.Compare(x.FeatureKey, y.FeatureKey) })
+	slices.SortFunc(doc.Groups, func(x, y WorkGroup) int { return strings.Compare(x.IssueKey, y.IssueKey) })
 	raw, err := json.Marshal(doc)
 	if err != nil {
 		return "", err
@@ -955,14 +1068,18 @@ const factoryTask = "Decide what the factory starts next. You have no credential
 	"- The perf pool pays for the experiments of the perf orchestrator, and only you fill it. Features and work items come first. Move units to `perf-pool` for its ask when the pool can spare them, and move them back when features need them.\n" +
 	"- A feature under Open Runs that is `waiting on human` with 0 active sub-issues waits for Joe. It holds none of its areas and no run slot, so start other work there. Do not ask Joe again.\n" +
 	"- Stop an open run whose work is now useless with `cancel_work_item`.\n" +
+	"- Joe sees the runs in folders. Give each start a `group_key` and a short `group_title` that says what the work is for, such as \"Done-when review gate\", \"PR check timeouts\" or \"Envoy fast-path perf\". Runs of one initiative share one `group_key` and its title. " +
+	"Name each open run and open experiment that has `group: none` with `set_group`. Keep a good name.\n" +
 	"- An empty list of intents is a valid answer."
 
 const factoryGateRules = "- Plan for one approval for each outcome. Keep the gated edits of an issue in one pull request, and do not size an issue as a feature only to split them.\n" +
 	"- When an issue has a large part that needs no gated path, start it as a feature. Its orchestrator puts the gated edits in one sub-issue.\n" +
 	"- Start gated issues whose areas do not overlap in parallel, so that Joe can approve them in one sitting."
 
-const factoryIntentHelp = "- `{\"kind\": \"start_feature\", \"issue_key\": \"HOME-N\", \"areas\": [\"projects/x\"], \"amount_units\": 30000000, \"reason\": \"...\"}`\n" +
-	"- `{\"kind\": \"start_work_item\", \"issue_key\": \"HOME-N\", \"areas\": [\"projects/x\"], \"reason\": \"...\"}`\n" +
+const factoryIntentHelp = "- `{\"kind\": \"start_feature\", \"issue_key\": \"HOME-N\", \"areas\": [\"projects/x\"], \"amount_units\": 30000000, \"reason\": \"...\", \"group_key\": \"short-slug\", \"group_title\": \"Short folder title\"}`\n" +
+	"- `{\"kind\": \"start_work_item\", \"issue_key\": \"HOME-N\", \"areas\": [\"projects/x\"], \"reason\": \"...\", \"group_key\": \"short-slug\", \"group_title\": \"Short folder title\"}`\n" +
+	"- `{\"kind\": \"set_group\", \"issue_key\": \"HOME-N\", \"group_key\": \"short-slug\", \"group_title\": \"Short folder title\"}`\n" +
+	"  Only for an issue under Open Runs or Open Experiment. A `group_key` has at most 48 letters, digits, `-` and `_`. A `group_title` is one line of at most 60 characters.\n" +
 	"- `{\"kind\": \"transfer_budget\", \"from_key\": \"factory-pool\", \"to_key\": \"HOME-N\", \"child_key\": \"HOME-M\", \"amount_units\": 10000000, \"reason\": \"...\"}`\n" +
 	"  `from_key` is `factory-pool` or a feature. To move units between the two pools, use `factory-pool` and `perf-pool` as `from_key` and `to_key`. Set `child_key` only when the escalation names a sub-issue. One million units are $1.\n" +
 	"- `{\"kind\": \"cancel_work_item\", \"issue_key\": \"HOME-N\", \"mode\": \"hard_stop\", \"reason\": \"...\"}`\n" +
@@ -1072,6 +1189,14 @@ func (a *AuthorApplyActivities) portfolioText(in PortfolioInput, p *portfolio) s
 	for _, i := range p.InProgress {
 		line(i)
 	}
+	group := func(key string) {
+		at := slices.IndexFunc(p.Groups, func(g WorkGroup) bool { return g.IssueKey == key })
+		if at < 0 {
+			b.WriteString("  - group: none\n")
+			return
+		}
+		fmt.Fprintf(&b, "  - group: %s\n%s\n", p.Groups[at].GroupKey, quoted(p.Groups[at].GroupTitle))
+	}
 	section("Open Runs", len(p.Active))
 	for _, r := range p.Active {
 		kind := r.Kind
@@ -1082,6 +1207,12 @@ func (a *AuthorApplyActivities) portfolioText(in PortfolioInput, p *portfolio) s
 		if r.WaitingForHuman && r.WaitReason != "" {
 			b.WriteString(quoted(r.WaitReason) + "\n") // it can have the text of an error or a model
 		}
+		group(r.IssueKey)
+	}
+	if p.Experiment != "" {
+		section("Open Experiment", 1)
+		fmt.Fprintf(&b, "- %s\n", p.Experiment)
+		group(p.Experiment)
 	}
 	section("Busy Areas", len(p.Peers))
 	for _, peer := range p.Peers {

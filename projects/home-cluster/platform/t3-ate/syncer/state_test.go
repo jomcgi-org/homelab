@@ -518,7 +518,7 @@ func TestOldOrchestratorThreadHeals(t *testing.T) {
 			bridge.actors = []protocol.ActorSummary{row}
 			s := newTestSyncer(t, bridge, mgr, func(c *Config) { c.StatePath, c.SmartTitles = path, true })
 			syncOnce(t, s)
-			if th.Title != "⏸ Factory Orchestrator" || *th.SettledOverride != "active" {
+			if th.Title != "💤 Factory Orchestrator" || *th.SettledOverride != "active" {
 				t.Fatalf("the thread is %s with the title %q", *th.SettledOverride, th.Title)
 			}
 			// It heals once. The user can settle it after that, or name it.

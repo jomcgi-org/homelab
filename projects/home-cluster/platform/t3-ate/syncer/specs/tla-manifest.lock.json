@@ -8,10 +8,11 @@
       "kind": "action",
       "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
       "symbol": "Syncer.readBridge",
-      "body": "sha256:7bd5cc2a758a9e0848b3e5b21201cad0a81c956bd43aeb76b76cf3441cb72966",
-      "callee_slice": "sha256:1662583acfea9958986e88af8ea4d0ba057d86fab59a5ab27907a798de08b9f5",
+      "body": "sha256:63aa7de4ea2008c79b813d0e5d68fceb9c0d366ce63b280b0143cad486271a75",
+      "callee_slice": "sha256:655baa7b388b8859314c309c41f1f58da5a2759fec4c4139566a419a03cf27cb",
       "callees": {
-        "Syncer.check": "sha256:7ce1c57675310a53f602589292b8ba87c3a27b5f38b1272bc478f3f09f29eca9"
+        "Syncer.check": "sha256:7ce1c57675310a53f602589292b8ba87c3a27b5f38b1272bc478f3f09f29eca9",
+        "groupRank": "sha256:7f05a3ede37ca3fb82eb11ada8b5c5c2b5d1b4dda87d64f5336116693ef948a9"
       }
     },
     {
@@ -19,10 +20,11 @@
       "kind": "action",
       "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
       "symbol": "Syncer.readBridge",
-      "body": "sha256:7bd5cc2a758a9e0848b3e5b21201cad0a81c956bd43aeb76b76cf3441cb72966",
-      "callee_slice": "sha256:1662583acfea9958986e88af8ea4d0ba057d86fab59a5ab27907a798de08b9f5",
+      "body": "sha256:63aa7de4ea2008c79b813d0e5d68fceb9c0d366ce63b280b0143cad486271a75",
+      "callee_slice": "sha256:655baa7b388b8859314c309c41f1f58da5a2759fec4c4139566a419a03cf27cb",
       "callees": {
-        "Syncer.check": "sha256:7ce1c57675310a53f602589292b8ba87c3a27b5f38b1272bc478f3f09f29eca9"
+        "Syncer.check": "sha256:7ce1c57675310a53f602589292b8ba87c3a27b5f38b1272bc478f3f09f29eca9",
+        "groupRank": "sha256:7f05a3ede37ca3fb82eb11ada8b5c5c2b5d1b4dda87d64f5336116693ef948a9"
       }
     },
     {
@@ -30,14 +32,14 @@
       "kind": "action",
       "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
       "symbol": "Syncer.reconcileExistingThreads",
-      "body": "sha256:f9f7de5ff3001cb6157dbf38daee4c5eb2b4c510f88d28b90110f768ea5b25e7",
-      "callee_slice": "sha256:0bfde2ce9fef06fc5367bc2b67dae00f6a16e0a96a7c4547a48b72539c4c3524",
+      "body": "sha256:aee22188f7e63df41ec4a19540d42df00c3246e2777fd8969da9670290589473",
+      "callee_slice": "sha256:c97db12ed4d231192b228b8a179b655948adedb8be0f70e43805791196967db8",
       "callees": {
         "FormatCompactActorTitle": "sha256:45f10f7e3eddea55fb54b5dfc3843bad5c434c591b2cb903699ab7050af5dbf1",
-        "ParseManagedCompactTitle": "sha256:9922bab0ce599869a26da38327a667342a0d73709b3d6b7c3939791100eaceb7",
-        "Syncer.actorGroup": "sha256:105ea07594c264cff722b9be9f8d59536815afdcb0834197040a8de1a4d952a0",
+        "ParseManagedCompactTitle": "sha256:9849b64f4de6fb71f9b18c31813e00a64a1c6d5be4f24fc6f6fd242ab0622bc0",
+        "Syncer.actorGroup": "sha256:3feafb99887f4b13defe1891d6b33ce2ceae288dde3799719022ff0cbad9865b",
         "Syncer.applyState": "sha256:b943903d6d9d013d6d017383a315fc9aff485b0eea2fcd8286e6e0e27d20a05a",
-        "Syncer.changeGroup": "sha256:44d1542aa8430dfd0868039d86cfc7ded45c4381853d217d86f55447d1a04a64",
+        "Syncer.changeGroup": "sha256:255bc7b13069ba7404aa98edf8388918c64b3798ef9df9e0ef144b8bf91825cc",
         "Syncer.check": "sha256:7ce1c57675310a53f602589292b8ba87c3a27b5f38b1272bc478f3f09f29eca9",
         "Syncer.enrichThread": "sha256:b699271f86d6f783271bbb21459363341848cbc0fc03611cb821583482744e56",
         "Syncer.findActor": "sha256:1d5a8ef8e03f3913865071c4d3fde8d470a513624df976474046aff314a25fda",
@@ -45,7 +47,8 @@
         "Syncer.listManagedThreads": "sha256:fba58350b8230407c5222350063139ca74140dfb5f40f5f9616b4f5cb95b7304",
         "Syncer.postponed": "sha256:e0e42a1c631addc1ca1cb25d3bb993fdc5b0fdc035cc226ea1fa4fae2c1d4369",
         "Syncer.refreshLiveThreadHistory": "sha256:ab4c04c85471cdd4863ec73f0c2883d845cd89e72aececc744f95a9c72717d2c",
-        "Syncer.resolveSessionMetadata": "sha256:0903b5160870e8585b3f2e250963bcd036e7558d2c126248a50fff7899eca90f",
+        "Syncer.resolveSessionMetadata": "sha256:93bc76a05f45ad73f17f44004a60799a7576c9eec8903ed4bd5ff7566d8d21a4",
+        "actorLabel": "sha256:ef5d911d0fe336d2a5c4cd5d7a6482ba271a1e2790cef6ef17205cec6c2c3ebf",
         "importedSessionID": "sha256:58e23f4dcc92108d51a4fb501a98e3d268bbb640e756d39ccff835931b0ad8d6",
         "section": "sha256:ccb6419eebfc40649dc012eb627a592ee4c6664ab882548fa4b5e0438c102bba",
         "threadState": "sha256:d6d53bb678d24fb578e6c956db6b55c63a98ae870238bd6ddf6f8efa09747fa0"
@@ -115,14 +118,14 @@
       "kind": "action",
       "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
       "symbol": "Syncer.reconcileExistingThreads",
-      "body": "sha256:f9f7de5ff3001cb6157dbf38daee4c5eb2b4c510f88d28b90110f768ea5b25e7",
-      "callee_slice": "sha256:0bfde2ce9fef06fc5367bc2b67dae00f6a16e0a96a7c4547a48b72539c4c3524",
+      "body": "sha256:aee22188f7e63df41ec4a19540d42df00c3246e2777fd8969da9670290589473",
+      "callee_slice": "sha256:c97db12ed4d231192b228b8a179b655948adedb8be0f70e43805791196967db8",
       "callees": {
         "FormatCompactActorTitle": "sha256:45f10f7e3eddea55fb54b5dfc3843bad5c434c591b2cb903699ab7050af5dbf1",
-        "ParseManagedCompactTitle": "sha256:9922bab0ce599869a26da38327a667342a0d73709b3d6b7c3939791100eaceb7",
-        "Syncer.actorGroup": "sha256:105ea07594c264cff722b9be9f8d59536815afdcb0834197040a8de1a4d952a0",
+        "ParseManagedCompactTitle": "sha256:9849b64f4de6fb71f9b18c31813e00a64a1c6d5be4f24fc6f6fd242ab0622bc0",
+        "Syncer.actorGroup": "sha256:3feafb99887f4b13defe1891d6b33ce2ceae288dde3799719022ff0cbad9865b",
         "Syncer.applyState": "sha256:b943903d6d9d013d6d017383a315fc9aff485b0eea2fcd8286e6e0e27d20a05a",
-        "Syncer.changeGroup": "sha256:44d1542aa8430dfd0868039d86cfc7ded45c4381853d217d86f55447d1a04a64",
+        "Syncer.changeGroup": "sha256:255bc7b13069ba7404aa98edf8388918c64b3798ef9df9e0ef144b8bf91825cc",
         "Syncer.check": "sha256:7ce1c57675310a53f602589292b8ba87c3a27b5f38b1272bc478f3f09f29eca9",
         "Syncer.enrichThread": "sha256:b699271f86d6f783271bbb21459363341848cbc0fc03611cb821583482744e56",
         "Syncer.findActor": "sha256:1d5a8ef8e03f3913865071c4d3fde8d470a513624df976474046aff314a25fda",
@@ -130,7 +133,8 @@
         "Syncer.listManagedThreads": "sha256:fba58350b8230407c5222350063139ca74140dfb5f40f5f9616b4f5cb95b7304",
         "Syncer.postponed": "sha256:e0e42a1c631addc1ca1cb25d3bb993fdc5b0fdc035cc226ea1fa4fae2c1d4369",
         "Syncer.refreshLiveThreadHistory": "sha256:ab4c04c85471cdd4863ec73f0c2883d845cd89e72aececc744f95a9c72717d2c",
-        "Syncer.resolveSessionMetadata": "sha256:0903b5160870e8585b3f2e250963bcd036e7558d2c126248a50fff7899eca90f",
+        "Syncer.resolveSessionMetadata": "sha256:93bc76a05f45ad73f17f44004a60799a7576c9eec8903ed4bd5ff7566d8d21a4",
+        "actorLabel": "sha256:ef5d911d0fe336d2a5c4cd5d7a6482ba271a1e2790cef6ef17205cec6c2c3ebf",
         "importedSessionID": "sha256:58e23f4dcc92108d51a4fb501a98e3d268bbb640e756d39ccff835931b0ad8d6",
         "section": "sha256:ccb6419eebfc40649dc012eb627a592ee4c6664ab882548fa4b5e0438c102bba",
         "threadState": "sha256:d6d53bb678d24fb578e6c956db6b55c63a98ae870238bd6ddf6f8efa09747fa0"
@@ -142,11 +146,11 @@
       "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
       "symbol": "Syncer.collectCandidates",
       "body": "sha256:51d54496a0be9f122b983308b9bc871a2b64c8c9f1e5b862baeb07c1083e78a6",
-      "callee_slice": "sha256:c88606128344801396186bb370a13b75efd2c8501d562dc8cef06beb860e0a86",
+      "callee_slice": "sha256:e2d15b88ce935d3094954dbe93f74aba455d370025125a8772c0900300de532f",
       "callees": {
         "ResolveGroup": "sha256:8925d97a8c231bef9ce655ab9932c7d1df4bc1d60178b44c8ee6538b5aefdcc2",
         "ResolveProjectID": "sha256:6b4beef0e4b691e49bb5ab12042dff1c55ed665ad7db68535047a36ab0796040",
-        "Syncer.actorGroup": "sha256:105ea07594c264cff722b9be9f8d59536815afdcb0834197040a8de1a4d952a0",
+        "Syncer.actorGroup": "sha256:3feafb99887f4b13defe1891d6b33ce2ceae288dde3799719022ff0cbad9865b",
         "threadState": "sha256:d6d53bb678d24fb578e6c956db6b55c63a98ae870238bd6ddf6f8efa09747fa0"
       }
     },
@@ -155,10 +159,11 @@
       "kind": "action",
       "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
       "symbol": "Syncer.SyncOnce",
-      "body": "sha256:c2a5f897a071df2aafe6a4c1c22df68d5acc5604800c2ba9c3f85101fad20f5b",
-      "callee_slice": "sha256:05b42906dc1a3ca5c44a021b1cc9ce2f414d1df3a2b6b2af906003ae33f3a16e",
+      "body": "sha256:c8386f37d933b34e02de48fc60aac9229a2c72c49b97963ad7e8e5e905ff5432",
+      "callee_slice": "sha256:c85d8b9b3e5b6162eee096e241eaecdec168e84f5c4fc00674719a935f84497c",
       "callees": {
         "FormatCompactActorTitle": "sha256:45f10f7e3eddea55fb54b5dfc3843bad5c434c591b2cb903699ab7050af5dbf1",
+        "Syncer.actorGroup": "sha256:3feafb99887f4b13defe1891d6b33ce2ceae288dde3799719022ff0cbad9865b",
         "Syncer.applyState": "sha256:b943903d6d9d013d6d017383a315fc9aff485b0eea2fcd8286e6e0e27d20a05a",
         "Syncer.check": "sha256:7ce1c57675310a53f602589292b8ba87c3a27b5f38b1272bc478f3f09f29eca9",
         "Syncer.collectCandidates": "sha256:51d54496a0be9f122b983308b9bc871a2b64c8c9f1e5b862baeb07c1083e78a6",
@@ -168,11 +173,12 @@
         "Syncer.limitImports": "sha256:3e0136e2e257d69d507ef02781605a4068d5f4d6eadc19357e95ef2c6ee102b5",
         "Syncer.nextTry": "sha256:c33a29da8777edcfc22d2b09578eee6324ac951b031d505addef78132ee58ba8",
         "Syncer.postponed": "sha256:e0e42a1c631addc1ca1cb25d3bb993fdc5b0fdc035cc226ea1fa4fae2c1d4369",
-        "Syncer.readBridge": "sha256:7bd5cc2a758a9e0848b3e5b21201cad0a81c956bd43aeb76b76cf3441cb72966",
-        "Syncer.reconcileExistingThreads": "sha256:f9f7de5ff3001cb6157dbf38daee4c5eb2b4c510f88d28b90110f768ea5b25e7",
+        "Syncer.readBridge": "sha256:63aa7de4ea2008c79b813d0e5d68fceb9c0d366ce63b280b0143cad486271a75",
+        "Syncer.reconcileExistingThreads": "sha256:aee22188f7e63df41ec4a19540d42df00c3246e2777fd8969da9670290589473",
         "Syncer.remember": "sha256:53aca4ed6daf24bd4c1fda717a68d1a14ba1f4ee035a8616637687b14c9f5da4",
-        "Syncer.resolveSessionMetadata": "sha256:0903b5160870e8585b3f2e250963bcd036e7558d2c126248a50fff7899eca90f",
+        "Syncer.resolveSessionMetadata": "sha256:93bc76a05f45ad73f17f44004a60799a7576c9eec8903ed4bd5ff7566d8d21a4",
         "Syncer.saveState": "sha256:d0366d7e21c8d4d7691bcc9881d0f58c706455f273ef9087205620cc78252e4c",
+        "actorLabel": "sha256:ef5d911d0fe336d2a5c4cd5d7a6482ba271a1e2790cef6ef17205cec6c2c3ebf",
         "threadState": "sha256:d6d53bb678d24fb578e6c956db6b55c63a98ae870238bd6ddf6f8efa09747fa0"
       }
     },
@@ -181,10 +187,11 @@
       "kind": "action",
       "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
       "symbol": "Syncer.SyncOnce",
-      "body": "sha256:c2a5f897a071df2aafe6a4c1c22df68d5acc5604800c2ba9c3f85101fad20f5b",
-      "callee_slice": "sha256:05b42906dc1a3ca5c44a021b1cc9ce2f414d1df3a2b6b2af906003ae33f3a16e",
+      "body": "sha256:c8386f37d933b34e02de48fc60aac9229a2c72c49b97963ad7e8e5e905ff5432",
+      "callee_slice": "sha256:c85d8b9b3e5b6162eee096e241eaecdec168e84f5c4fc00674719a935f84497c",
       "callees": {
         "FormatCompactActorTitle": "sha256:45f10f7e3eddea55fb54b5dfc3843bad5c434c591b2cb903699ab7050af5dbf1",
+        "Syncer.actorGroup": "sha256:3feafb99887f4b13defe1891d6b33ce2ceae288dde3799719022ff0cbad9865b",
         "Syncer.applyState": "sha256:b943903d6d9d013d6d017383a315fc9aff485b0eea2fcd8286e6e0e27d20a05a",
         "Syncer.check": "sha256:7ce1c57675310a53f602589292b8ba87c3a27b5f38b1272bc478f3f09f29eca9",
         "Syncer.collectCandidates": "sha256:51d54496a0be9f122b983308b9bc871a2b64c8c9f1e5b862baeb07c1083e78a6",
@@ -194,11 +201,12 @@
         "Syncer.limitImports": "sha256:3e0136e2e257d69d507ef02781605a4068d5f4d6eadc19357e95ef2c6ee102b5",
         "Syncer.nextTry": "sha256:c33a29da8777edcfc22d2b09578eee6324ac951b031d505addef78132ee58ba8",
         "Syncer.postponed": "sha256:e0e42a1c631addc1ca1cb25d3bb993fdc5b0fdc035cc226ea1fa4fae2c1d4369",
-        "Syncer.readBridge": "sha256:7bd5cc2a758a9e0848b3e5b21201cad0a81c956bd43aeb76b76cf3441cb72966",
-        "Syncer.reconcileExistingThreads": "sha256:f9f7de5ff3001cb6157dbf38daee4c5eb2b4c510f88d28b90110f768ea5b25e7",
+        "Syncer.readBridge": "sha256:63aa7de4ea2008c79b813d0e5d68fceb9c0d366ce63b280b0143cad486271a75",
+        "Syncer.reconcileExistingThreads": "sha256:aee22188f7e63df41ec4a19540d42df00c3246e2777fd8969da9670290589473",
         "Syncer.remember": "sha256:53aca4ed6daf24bd4c1fda717a68d1a14ba1f4ee035a8616637687b14c9f5da4",
-        "Syncer.resolveSessionMetadata": "sha256:0903b5160870e8585b3f2e250963bcd036e7558d2c126248a50fff7899eca90f",
+        "Syncer.resolveSessionMetadata": "sha256:93bc76a05f45ad73f17f44004a60799a7576c9eec8903ed4bd5ff7566d8d21a4",
         "Syncer.saveState": "sha256:d0366d7e21c8d4d7691bcc9881d0f58c706455f273ef9087205620cc78252e4c",
+        "actorLabel": "sha256:ef5d911d0fe336d2a5c4cd5d7a6482ba271a1e2790cef6ef17205cec6c2c3ebf",
         "threadState": "sha256:d6d53bb678d24fb578e6c956db6b55c63a98ae870238bd6ddf6f8efa09747fa0"
       }
     },
@@ -207,10 +215,11 @@
       "kind": "action",
       "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
       "symbol": "Syncer.SyncOnce",
-      "body": "sha256:c2a5f897a071df2aafe6a4c1c22df68d5acc5604800c2ba9c3f85101fad20f5b",
-      "callee_slice": "sha256:05b42906dc1a3ca5c44a021b1cc9ce2f414d1df3a2b6b2af906003ae33f3a16e",
+      "body": "sha256:c8386f37d933b34e02de48fc60aac9229a2c72c49b97963ad7e8e5e905ff5432",
+      "callee_slice": "sha256:c85d8b9b3e5b6162eee096e241eaecdec168e84f5c4fc00674719a935f84497c",
       "callees": {
         "FormatCompactActorTitle": "sha256:45f10f7e3eddea55fb54b5dfc3843bad5c434c591b2cb903699ab7050af5dbf1",
+        "Syncer.actorGroup": "sha256:3feafb99887f4b13defe1891d6b33ce2ceae288dde3799719022ff0cbad9865b",
         "Syncer.applyState": "sha256:b943903d6d9d013d6d017383a315fc9aff485b0eea2fcd8286e6e0e27d20a05a",
         "Syncer.check": "sha256:7ce1c57675310a53f602589292b8ba87c3a27b5f38b1272bc478f3f09f29eca9",
         "Syncer.collectCandidates": "sha256:51d54496a0be9f122b983308b9bc871a2b64c8c9f1e5b862baeb07c1083e78a6",
@@ -220,11 +229,12 @@
         "Syncer.limitImports": "sha256:3e0136e2e257d69d507ef02781605a4068d5f4d6eadc19357e95ef2c6ee102b5",
         "Syncer.nextTry": "sha256:c33a29da8777edcfc22d2b09578eee6324ac951b031d505addef78132ee58ba8",
         "Syncer.postponed": "sha256:e0e42a1c631addc1ca1cb25d3bb993fdc5b0fdc035cc226ea1fa4fae2c1d4369",
-        "Syncer.readBridge": "sha256:7bd5cc2a758a9e0848b3e5b21201cad0a81c956bd43aeb76b76cf3441cb72966",
-        "Syncer.reconcileExistingThreads": "sha256:f9f7de5ff3001cb6157dbf38daee4c5eb2b4c510f88d28b90110f768ea5b25e7",
+        "Syncer.readBridge": "sha256:63aa7de4ea2008c79b813d0e5d68fceb9c0d366ce63b280b0143cad486271a75",
+        "Syncer.reconcileExistingThreads": "sha256:aee22188f7e63df41ec4a19540d42df00c3246e2777fd8969da9670290589473",
         "Syncer.remember": "sha256:53aca4ed6daf24bd4c1fda717a68d1a14ba1f4ee035a8616637687b14c9f5da4",
-        "Syncer.resolveSessionMetadata": "sha256:0903b5160870e8585b3f2e250963bcd036e7558d2c126248a50fff7899eca90f",
+        "Syncer.resolveSessionMetadata": "sha256:93bc76a05f45ad73f17f44004a60799a7576c9eec8903ed4bd5ff7566d8d21a4",
         "Syncer.saveState": "sha256:d0366d7e21c8d4d7691bcc9881d0f58c706455f273ef9087205620cc78252e4c",
+        "actorLabel": "sha256:ef5d911d0fe336d2a5c4cd5d7a6482ba271a1e2790cef6ef17205cec6c2c3ebf",
         "threadState": "sha256:d6d53bb678d24fb578e6c956db6b55c63a98ae870238bd6ddf6f8efa09747fa0"
       }
     },
@@ -260,14 +270,14 @@
       "kind": "assumption",
       "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
       "symbol": "Syncer.reconcileExistingThreads",
-      "body": "sha256:f9f7de5ff3001cb6157dbf38daee4c5eb2b4c510f88d28b90110f768ea5b25e7",
-      "callee_slice": "sha256:0bfde2ce9fef06fc5367bc2b67dae00f6a16e0a96a7c4547a48b72539c4c3524",
+      "body": "sha256:aee22188f7e63df41ec4a19540d42df00c3246e2777fd8969da9670290589473",
+      "callee_slice": "sha256:c97db12ed4d231192b228b8a179b655948adedb8be0f70e43805791196967db8",
       "callees": {
         "FormatCompactActorTitle": "sha256:45f10f7e3eddea55fb54b5dfc3843bad5c434c591b2cb903699ab7050af5dbf1",
-        "ParseManagedCompactTitle": "sha256:9922bab0ce599869a26da38327a667342a0d73709b3d6b7c3939791100eaceb7",
-        "Syncer.actorGroup": "sha256:105ea07594c264cff722b9be9f8d59536815afdcb0834197040a8de1a4d952a0",
+        "ParseManagedCompactTitle": "sha256:9849b64f4de6fb71f9b18c31813e00a64a1c6d5be4f24fc6f6fd242ab0622bc0",
+        "Syncer.actorGroup": "sha256:3feafb99887f4b13defe1891d6b33ce2ceae288dde3799719022ff0cbad9865b",
         "Syncer.applyState": "sha256:b943903d6d9d013d6d017383a315fc9aff485b0eea2fcd8286e6e0e27d20a05a",
-        "Syncer.changeGroup": "sha256:44d1542aa8430dfd0868039d86cfc7ded45c4381853d217d86f55447d1a04a64",
+        "Syncer.changeGroup": "sha256:255bc7b13069ba7404aa98edf8388918c64b3798ef9df9e0ef144b8bf91825cc",
         "Syncer.check": "sha256:7ce1c57675310a53f602589292b8ba87c3a27b5f38b1272bc478f3f09f29eca9",
         "Syncer.enrichThread": "sha256:b699271f86d6f783271bbb21459363341848cbc0fc03611cb821583482744e56",
         "Syncer.findActor": "sha256:1d5a8ef8e03f3913865071c4d3fde8d470a513624df976474046aff314a25fda",
@@ -275,7 +285,8 @@
         "Syncer.listManagedThreads": "sha256:fba58350b8230407c5222350063139ca74140dfb5f40f5f9616b4f5cb95b7304",
         "Syncer.postponed": "sha256:e0e42a1c631addc1ca1cb25d3bb993fdc5b0fdc035cc226ea1fa4fae2c1d4369",
         "Syncer.refreshLiveThreadHistory": "sha256:ab4c04c85471cdd4863ec73f0c2883d845cd89e72aececc744f95a9c72717d2c",
-        "Syncer.resolveSessionMetadata": "sha256:0903b5160870e8585b3f2e250963bcd036e7558d2c126248a50fff7899eca90f",
+        "Syncer.resolveSessionMetadata": "sha256:93bc76a05f45ad73f17f44004a60799a7576c9eec8903ed4bd5ff7566d8d21a4",
+        "actorLabel": "sha256:ef5d911d0fe336d2a5c4cd5d7a6482ba271a1e2790cef6ef17205cec6c2c3ebf",
         "importedSessionID": "sha256:58e23f4dcc92108d51a4fb501a98e3d268bbb640e756d39ccff835931b0ad8d6",
         "section": "sha256:ccb6419eebfc40649dc012eb627a592ee4c6664ab882548fa4b5e0438c102bba",
         "threadState": "sha256:d6d53bb678d24fb578e6c956db6b55c63a98ae870238bd6ddf6f8efa09747fa0"
@@ -316,11 +327,11 @@
       "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
       "symbol": "Syncer.collectCandidates",
       "body": "sha256:51d54496a0be9f122b983308b9bc871a2b64c8c9f1e5b862baeb07c1083e78a6",
-      "callee_slice": "sha256:c88606128344801396186bb370a13b75efd2c8501d562dc8cef06beb860e0a86",
+      "callee_slice": "sha256:e2d15b88ce935d3094954dbe93f74aba455d370025125a8772c0900300de532f",
       "callees": {
         "ResolveGroup": "sha256:8925d97a8c231bef9ce655ab9932c7d1df4bc1d60178b44c8ee6538b5aefdcc2",
         "ResolveProjectID": "sha256:6b4beef0e4b691e49bb5ab12042dff1c55ed665ad7db68535047a36ab0796040",
-        "Syncer.actorGroup": "sha256:105ea07594c264cff722b9be9f8d59536815afdcb0834197040a8de1a4d952a0",
+        "Syncer.actorGroup": "sha256:3feafb99887f4b13defe1891d6b33ce2ceae288dde3799719022ff0cbad9865b",
         "threadState": "sha256:d6d53bb678d24fb578e6c956db6b55c63a98ae870238bd6ddf6f8efa09747fa0"
       }
     }
