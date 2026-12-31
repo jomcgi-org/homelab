@@ -155,6 +155,9 @@ func (c *ArtifactsClient) download(ctx context.Context, path string, dst io.Writ
 		if strings.HasPrefix(path, "/v1/inputs/") && strings.HasSuffix(path, "/"+evaluation.HistoryInput) {
 			body = io.LimitReader(body, evaluation.MaxHistoryBytes+1)
 		}
+		if path == "/v1/inputs/"+evaluation.HoldoutInput {
+			body = io.LimitReader(body, evaluation.MaxHoldoutBytes+1)
+		}
 		var readErr error
 		data, readErr = io.ReadAll(body)
 		return readErr

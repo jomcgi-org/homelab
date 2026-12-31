@@ -5,6 +5,7 @@ turn-agent runs this file from the root-owned oracle directory of the replay
 evaluator, after the candidate wrote its prompts and each of its processes ended:
 
     runner --mode gate1|gate2 --prompts FILE --work DIR --bundle FILE
+    runner --mode gate1 --prompts FILE --work DIR --split holdout --max-prs N
 
 REPLAY_MODEL names the model. The reviewer reaches it through factory-broker, and
 broker-meter counts the cost, so this file prints no cost.
@@ -17,6 +18,7 @@ decision (FACT-10).
 # invariant: HOME-2829-2
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -87,14 +89,46 @@ def load_fixtures(directory, scored):
         raise Incomplete("the fixtures have another schema")
     fixtures = {}
     for entry in manifest["cases"]:
-        raw = (directory / Path(entry["file"]).name).read_bytes()
+        if type(entry["pr"]) is not int or entry["file"] != f"{entry['pr']}.json":
+            raise Incomplete("the fixture name does not match its PR")
+        raw = (directory / entry["file"]).read_bytes()
         if hashlib.sha256(raw).hexdigest() != entry["sha256"]:
             raise Incomplete(f"{entry['file']} is not the file of the manifest")
         fixture = json.loads(raw)
+        if fixture["head"] in fixtures or any(
+            entry[k] != fixture[k] for k in ("pr", "base", "head")
+        ):
+            raise Incomplete("the fixture does not match the manifest")
         fixtures[fixture["head"]] = fixture
     if {head: f["base"] for head, f in fixtures.items()} != scored:
         raise Incomplete("the fixtures do not belong to cases.json")
     return fixtures
+
+
+def holdout_inputs(args):
+    # score.py belongs to the image, beside the runner. Never import code from
+    # the package or let a package select a scoring program.
+    import score as scorer
+
+    private = args.holdout_dir or args.oracle / "holdout"
+    package = json.loads((private / "package.json").read_text())
+    cases = json.loads((private / "cases.json").read_text())
+    public = json.loads((args.oracle / "cases.json").read_text())
+    rubrics = scorer.load_rubrics(private / "rubrics.json")
+    limit = scorer.check_holdout(cases, rubrics, package, public)
+    scored = {c["head"]: c["base"] for c in cases}
+    if args.mode != "gate1" or not args.max_prs or len(scored) > args.max_prs:
+        raise Incomplete("invalid gate or PR limit")
+    fixtures = load_fixtures(private / "fixtures", scored)
+    for case in cases:
+        fixture = fixtures[case["head"]]
+        if fixture["pr"] != case["pr"] or not fixture["files"]:
+            raise Incomplete("missing or mismatched PR")
+    names = {"manifest.json"} | {f"{c['pr']}.json" for c in cases}
+    if names != {p.name for p in (private / "fixtures").iterdir()}:
+        raise Incomplete("unexpected fixtures")
+    args.bundle = private / "replay-cases.bundle"
+    return private, limit, scored, fixtures
 
 
 def load_prompts(path, scored):
@@ -180,6 +214,7 @@ def git(repository, *args, **env):
     return subprocess.check_output(
         ["git", f"--git-dir={repository}", *args],
         stdin=subprocess.DEVNULL,
+        stderr=sys.stderr,
         text=True,
         env=os.environ
         | {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
@@ -532,28 +567,50 @@ def replay(args, fixtures, prompts):
     return results
 
 
-def score(oracle, results, work):
-    """Print the metrics of score.py. A missed defect rejects the candidate."""
+def score(oracle, results, work, private=None, limit=None):
+    """Only the visible split publishes metrics."""
     path = work / "results.json"
     path.write_text(json.dumps(results), encoding="utf-8")
+    cmd = [sys.executable, oracle / "score.py", "--gate", "--match-mode=rubric"]
+    if private:
+        cmd.extend(
+            [
+                "--split",
+                "holdout",
+                "--cases",
+                private / "cases.json",
+                "--rubrics",
+                private / "rubrics.json",
+            ]
+        )
     run = subprocess.run(
-        [sys.executable, oracle / "score.py", "--gate", "--match-mode=rubric", path],
+        [*cmd, path],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
+        stderr=sys.stderr,
         text=True,
     )
     missed = re.search(r"^METRIC false_accepts=(\d+)$", run.stdout, re.MULTILINE)
-    if missed is None or (run.returncode == 0) != (missed[1] == "0"):
+    if missed is None or run.returncode != (0 if missed[1] == "0" else 1):
         raise Incomplete("score.py gave no decision")
+    if private:
+        blocks = re.search(
+            r"^METRIC control_false_blocks=(\d+)$", run.stdout, re.MULTILINE
+        )
+        if blocks is None:
+            raise Incomplete("score.py gave no control count")
+        return REJECTED if run.returncode or int(blocks[1]) > limit else PASSED
     print(run.stdout, end="")
     print(f"METRIC replay_completed_prs={len(results)}")
     return PASSED if run.returncode == 0 else REJECTED
 
 
-def main(argv=None):
+def run(argv):
     here = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        allow_abbrev=False,
     )
     parser.add_argument(
         "--mode",
@@ -564,6 +621,9 @@ def main(argv=None):
     parser.add_argument("--prompts", type=Path, required=True)
     parser.add_argument("--work", type=Path, required=True, help="an empty directory")
     parser.add_argument("--bundle", type=Path, help="a Git bundle with each head")
+    parser.add_argument("--split", choices=("dev", "holdout"), default="dev")
+    parser.add_argument("--max-prs", type=int)
+    parser.add_argument("--holdout-dir", type=Path, help="the extracted private package")
     parser.add_argument(
         "--fixtures",
         type=Path,
@@ -578,6 +638,11 @@ def main(argv=None):
     if not args.model:
         parser.error("REPLAY_MODEL is not set")
     args.work = args.work.resolve()
+    if args.split == "holdout":
+        private, limit, scored, fixtures = holdout_inputs(args)
+        prompts = load_prompts(args.prompts, scored)
+        results = replay(args, fixtures, prompts)
+        return score(args.oracle, results, args.work, private, limit)
     try:
         scored = scored_cases(args.oracle)
         fixtures = load_fixtures(args.fixtures, scored)
@@ -589,6 +654,28 @@ def main(argv=None):
     except Incomplete as err:
         print(f"replay: incomplete, no decision: {err}", file=sys.stderr)
         return INCOMPLETE
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    # Suppress diagnostics before parsing, including argparse errors, warnings,
+    # Git and the scorer. No exception from the private input reaches the log.
+    if "--split=holdout" not in argv and not any(
+        a == "--split" and b == "holdout" for a, b in zip(argv, argv[1:])
+    ):
+        return run(argv)
+    with (
+        open(os.devnull, "w") as sink,
+        contextlib.redirect_stdout(sink),
+        contextlib.redirect_stderr(sink),
+    ):
+        try:
+            result = run(argv)
+        except (Exception, SystemExit):
+            result = INCOMPLETE
+    status = {PASSED: "passed", REJECTED: "rejected", INCOMPLETE: "incomplete"}
+    print(f"holdout {status[result]}")
+    return result
 
 
 if __name__ == "__main__":

@@ -52,6 +52,11 @@ func HydrateWorkspace(ctx context.Context, workspaceDir, workDir string, assignm
 	for _, name := range assignment.Inputs {
 		inputSet[name] = true
 	}
+	if inputSet[evaluation.HoldoutInput] {
+		if err := hydrateHoldout(ctx, assignment, fetcher); err != nil {
+			return err
+		}
+	}
 
 	// Fetch base.bundle only when explicitly listed in turn inputs.
 	if inputSet["base.bundle"] {

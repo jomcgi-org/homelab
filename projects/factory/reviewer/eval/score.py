@@ -10,6 +10,7 @@ from pathlib import Path
 
 _HEX40 = re.compile(r"^[0-9a-f]{40}$")
 _VALID_SPLITS = ("scored", "tuning", "caught")
+HOLDOUT_SCHEMA = "reviewer_replay_holdout_v1"
 _MAX_FINDING_ID_BYTES = 100  # maxFindingIDBytes in v2/worker/review/verify.go
 
 
@@ -18,19 +19,20 @@ def rate(label, hits, total):
     print(f"{label}: {value} ({hits}/{total})")
 
 
-def check_cases(cases):
+def check_cases(cases, *, holdout=False):
     """Return the first problem with the eval manifest cases, or None.
 
-    Every case needs valid 40-hex base and head commits and a split in
-    ("scored", "tuning", "caught"). A case with an "escape" key replays a
+    Every case needs valid 40-hex base and head commits. A private manifest
+    has only the holdout split. A case with an "escape" key replays a
     defect that reached main (HOME-1520): it needs an answer, and one escape
     has at most one case. A "caught" case records a defect the reviewer
-    already blocks; score.py reads only the scored and tuning splits. A
-    control case (answer is None) must not set "escape" or split "caught".
+    already blocks. A control case (answer is None) must not set "escape"
+    or split "caught".
     """
     # invariant: HOME-1520-4
     seen_escapes = set()
     seen_non_escape_heads = set()
+    allowed = ("holdout",) if holdout else _VALID_SPLITS
     for case in cases:
         for field in ("base", "head"):
             sha = case.get(field)
@@ -41,7 +43,7 @@ def check_cases(cases):
             return f"case {head} has identical base and head"
         split = case.get("split")
         escape = case.get("escape")
-        if split not in _VALID_SPLITS:
+        if split not in allowed:
             label = f"escape {escape}" if escape is not None else f"case {head}"
             return f"{label} has split {split}"
         if "answer" not in case:
@@ -70,6 +72,31 @@ def check_cases(cases):
             if split == "caught" and not case.get("caught_by"):
                 return f"case {head} is caught without the blocking finding"
     return None
+
+
+def check_holdout(cases, rubrics, package, public):
+    """Validate one private split before packaging it or paying for a review."""
+    limit = package["max_control_false_blocks"]
+    if package != {"schema": HOLDOUT_SCHEMA, "max_control_false_blocks": limit}:
+        raise ValueError("invalid package metadata")
+    if type(limit) is not int or limit < 0:
+        raise ValueError("max_control_false_blocks must be a non-negative integer")
+    if problem := check_cases(cases, holdout=True) or check_rubrics(cases, rubrics):
+        raise ValueError(problem)
+    visible = {case["head"] for case in public}
+    heads = {}
+    for case in cases:
+        pr, base, head = case["pr"], case["base"], case["head"]
+        if type(pr) is not int or pr <= 0 or head in visible:
+            raise ValueError("invalid PR or public replay head")
+        identity = (pr, base, case["answer"] is None)
+        if heads.setdefault(head, identity) != identity:
+            raise ValueError("conflicting cases for one head")
+    if len({pr for pr, _, _ in heads.values()}) != len(heads):
+        raise ValueError("a PR has more than one head")
+    if {control for _, _, control in heads.values()} != {True, False}:
+        raise ValueError("holdout needs a defect and a control")
+    return limit
 
 
 def case_key(case):
@@ -193,7 +220,11 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("results", nargs="?", type=Path)
     source.add_argument("--reviewer", metavar="EXECUTABLE")
-    parser.add_argument("--split", choices=("scored", "tuning"), default="scored")
+    public = Path(__file__).with_name("cases.json")
+    parser.add_argument("--cases", type=Path, default=public)
+    parser.add_argument(
+        "--split", choices=("scored", "tuning", "holdout"), default="scored"
+    )
     parser.add_argument("--output", type=Path, help="save per-case replay evidence")
     parser.add_argument(
         "--match-mode",
@@ -223,8 +254,11 @@ def main():
     output = args.output or Path("results.json")
     if args.reviewer and (output.exists() or output.is_symlink()):
         parser.error(f"evidence destination already exists: {output}")
-    cases = json.loads(Path(__file__).with_name("cases.json").read_text())
-    problem = check_cases(cases)
+    private = args.split == "holdout"
+    if private and args.cases.samefile(public):
+        parser.error("holdout requires a private --cases file")
+    cases = json.loads(args.cases.read_text())
+    problem = check_cases(cases, holdout=private)
     if problem:
         parser.error(problem)
     rubrics = {}

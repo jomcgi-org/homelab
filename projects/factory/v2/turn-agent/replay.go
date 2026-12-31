@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -23,7 +24,7 @@ import (
 // compartments below keep the code of the candidate away from the network, and
 // the reviewer away from the answers:
 //
-//	A  the stage-live command of the plan, in isolatedCommand. The code of the
+//	A  the prompt staging command of the plan, in isolatedCommand. The code of the
 //	   candidate writes prompts to its tree. It has no network and no /var.
 //	B  replayRunner, which the image owns, after each process of A ended. It gives
 //	   the prompts to the reviewer through factory-broker and scores the findings.
@@ -65,7 +66,7 @@ func replayEnv(environ []string) []string {
 }
 
 // replay is compartment B for the prompts that compartment A left in tree.
-func (e *evaluator) replay(ctx context.Context, tree string, limit time.Duration, capture io.Writer) (commandRun, error) {
+func (e *evaluator) replay(ctx context.Context, tree string, limit time.Duration, capture io.Writer, private bool) (commandRun, error) {
 	if limit <= 0 {
 		return commandRun{exitCode: -1, timedOut: true}, nil
 	}
@@ -78,6 +79,9 @@ func (e *evaluator) replay(ctx context.Context, tree string, limit time.Duration
 	}
 	prompts := filepath.Join(e.dir, "prompts.json")
 	if err := takeStagedPrompts(tree, prompts); err != nil {
+		if private {
+			return commandRun{}, errHoldout
+		}
 		fmt.Fprintf(e.log, "the candidate staged no prompts: %v\n", err)
 		return commandRun{exitCode: replayRejected}, nil
 	}
@@ -92,7 +96,12 @@ func (e *evaluator) replay(ctx context.Context, tree string, limit time.Duration
 			return commandRun{}, err
 		}
 	}
-	args := []string{"--mode", e.plan.Stage, "--prompts", prompts, "--work", work, "--bundle", replayBundle}
+	args := []string{"--mode", e.plan.Stage, "--prompts", prompts, "--work", work}
+	if private {
+		args = append(args, "--split", "holdout", "--max-prs", strconv.Itoa(e.plan.HoldoutMaxPRs), "--holdout-dir", e.holdout)
+	} else {
+		args = append(args, "--bundle", replayBundle)
+	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, runner, args...)
@@ -161,6 +170,7 @@ func imageOwned(file string) error {
 const (
 	replayCaseSubcommand    = "replay-case"
 	replaySandboxSubcommand = "replay-sandbox"
+	replayStarting          = "starting\n"
 	replayWorkspace         = "/workspace"
 	replayHome              = "/tmp"
 	claudeSettings          = "/etc/factory-v2/claude/settings.json"
@@ -210,7 +220,7 @@ func replaySandbox(workspace, root, model string) (int, error) {
 		// The CLI sees the user ID 0 of the namespace, which has no rights outside.
 		"IS_SANDBOX": "1",
 	})
-	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: sandboxNamespaces, Pdeathsig: syscall.SIGKILL}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: sandboxNamespaces}
 	sandboxUser(cmd.SysProcAttr)
 	err = cmd.Start()
 	w.Close()
@@ -222,7 +232,7 @@ func replaySandbox(workspace, root, model string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if string(msg) != isolatedReady {
+	if string(msg) != replayStarting+isolatedReady {
 		return 0, fmt.Errorf("the sandbox of the reviewer is not complete: %q", msg)
 	}
 	var exit *exec.ExitError
@@ -239,6 +249,16 @@ func replaySandboxMain(workspace, root, model string) int {
 	runtime.LockOSThread()
 	fail := func(err error) int {
 		fmt.Fprint(status, err)
+		return 1
+	}
+	// Go's SysProcAttr.Pdeathsig compares PIDs across namespaces. PID 1
+	// sees parent 0 and would kill itself. Arm the same signal here, then
+	// prove that the parent still holds the read end before doing any work.
+	const prSetPdeathsig = 1
+	if err := prctl(prSetPdeathsig, uintptr(syscall.SIGKILL)); err != nil {
+		return fail(err)
+	}
+	if _, err := status.WriteString(replayStarting); err != nil {
 		return 1
 	}
 	if err := mountSandbox(workspace, root, replayWorkspace); err != nil {

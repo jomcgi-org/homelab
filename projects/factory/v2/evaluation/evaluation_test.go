@@ -77,3 +77,48 @@ func TestReplayPlan(t *testing.T) {
 		}
 	}
 }
+
+func TestHoldoutPlan(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	const cmd = "/opt/factory-eval/gate stage-holdout"
+	p := Plan{
+		Schema: PlanSchema, BaseSHA: sha, CandidateSHA: sha, TimeoutS: 1, Stage: StageGate1,
+		BrokerReplay: true, ReplayModel: "claude-test", Checks: []Check{{Name: "private", Cmd: cmd}},
+		HoldoutSHA256: strings.Repeat("b", 64), HoldoutMaxPRs: 2,
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ParsePlan(string(raw))
+	if err != nil || got.HoldoutSHA256 != p.HoldoutSHA256 || got.HoldoutMaxPRs != 2 {
+		t.Fatalf("plan = %+v, %v", got, err)
+	}
+	for name, change := range map[string]func(*Plan){
+		"offline":        func(p *Plan) { p.BrokerReplay, p.ReplayModel = false, "" },
+		"no digest":      func(p *Plan) { p.HoldoutSHA256 = "" },
+		"short digest":   func(p *Plan) { p.HoldoutSHA256 = sha },
+		"bad digest":     func(p *Plan) { p.HoldoutSHA256 = strings.Repeat("x", 64) },
+		"no limit":       func(p *Plan) { p.HoldoutMaxPRs = 0 },
+		"negative limit": func(p *Plan) { p.HoldoutMaxPRs = -1 },
+		"no fields":      func(p *Plan) { p.HoldoutSHA256, p.HoldoutMaxPRs = "", 0 },
+		"benchmark with fields": func(p *Plan) {
+			p.Stage, p.Cmd, p.Checks = StageGate2, "gate stage-live", nil
+			p.Order, p.Metrics = []Arm{ArmCandidate}, []string{"a"}
+		},
+		"benchmark without fields": func(p *Plan) {
+			p.Stage, p.Cmd, p.Checks = StageGate2, cmd, nil
+			p.Order, p.Metrics = []Arm{ArmCandidate}, []string{"a"}
+			p.HoldoutSHA256, p.HoldoutMaxPRs = "", 0
+		},
+	} {
+		bad := p
+		change(&bad)
+		if bad.Validate() == nil {
+			t.Errorf("%s: accepted invalid plan", name)
+		}
+	}
+	if !InvokesStageHoldout("  gate  stage-holdout ") || InvokesStageHoldout("gate stage-holdout other") || InvokesStageLive(cmd) {
+		t.Fatal("wrong replay stage")
+	}
+}
