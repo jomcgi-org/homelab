@@ -29,12 +29,13 @@ REVOKE ALL ON discord_image_tag_budget FROM PUBLIC, factory_discord_image_viewer
 
 const maxTagAttempts = 3
 
-// ImageTagClaim omits the caption and author. Attempt fences out a late
-// result after another worker takes over an expired lease.
+// ImageTagClaim omits the caption and author. A service failure returns
+// the attempt, so the lease deadline identifies the exact claim.
 type ImageTagClaim struct {
 	ID                            int64
 	GuildID, ChannelID, ObjectKey string
 	Attempt                       int
+	leaseUntil                    time.Time
 	day                           time.Time
 	hold                          int64
 }
@@ -72,9 +73,9 @@ WITH exhausted AS (
 UPDATE discord_image i SET status = 'tagging', tag_attempts = tag_attempts + 1,
 	tag_after = now() + interval '2 minutes'
 FROM candidate, held WHERE i.id = candidate.id
-RETURNING i.id, i.guild_id::text, i.channel_id::text, i.object_key, i.tag_attempts, held.day`,
+RETURNING i.id, i.guild_id::text, i.channel_id::text, i.object_key, i.tag_attempts, i.tag_after, held.day`,
 		pq.Array(channels), maxTagAttempts, hold, dailyMicros).
-		Scan(&c.ID, &c.GuildID, &c.ChannelID, &c.ObjectKey, &c.Attempt, &c.day)
+		Scan(&c.ID, &c.GuildID, &c.ChannelID, &c.ObjectKey, &c.Attempt, &c.leaseUntil, &c.day)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ImageTagClaim{}, nil
 	}
@@ -87,33 +88,45 @@ func (s *Store) ImageTagCurrent(ctx context.Context, c ImageTagClaim) (bool, err
 	var current bool
 	err := s.DB.QueryRowContext(ctx, `
 SELECT EXISTS (SELECT FROM discord_image WHERE id = $1 AND status = 'tagging'
-	AND tag_attempts = $2 AND tag_after > now() AND (now() AT TIME ZONE 'UTC')::date = $3::date)`,
-		c.ID, c.Attempt, c.day).Scan(&current)
+	AND tag_after = $2 AND tag_after > now() AND (now() AT TIME ZONE 'UTC')::date = $3::date)`,
+		c.ID, c.leaseUntil, c.day).Scan(&current)
 	return current, err
+}
+
+// ReleaseImageTag returns the hold and the try together when the service
+// could not accept a request. Delay the next claim for at least a minute.
+func (s *Store) ReleaseImageTag(ctx context.Context, c ImageTagClaim) error {
+	_, err := s.settleImageTag(ctx, c, nil, 0, c.Attempt-1)
+	return err
 }
 
 // FinishImageTag writes only classification fields. A nil result retries
 // after a delay, up to maxTagAttempts. Settle the hold at most once. A lost
 // result, including a deleted row, leaves the conservative charge in place.
 func (s *Store) FinishImageTag(ctx context.Context, c ImageTagClaim, result *ImageTags, costMicros int64) (bool, error) {
+	return s.settleImageTag(ctx, c, result, costMicros, c.Attempt)
+}
+
+func (s *Store) settleImageTag(ctx context.Context, c ImageTagClaim, result *ImageTags, costMicros int64, attempts int) (bool, error) {
 	status := "tagged"
 	if result == nil {
 		result = &ImageTags{}
 		status = "pending"
-		if c.Attempt >= maxTagAttempts {
+		if attempts >= maxTagAttempts {
 			status = "failed"
 		}
 	}
 	res, err := s.DB.ExecContext(ctx, `
 WITH finished AS (
 	UPDATE discord_image SET status = $3, summary = $4, ocr_text = $5,
-		tags = COALESCE($6::text[], '{}'), tag_after = now() + tag_attempts * interval '1 minute'
-	WHERE id = $1 AND status = 'tagging' AND tag_attempts = $2
+		tags = COALESCE($6::text[], '{}'), tag_attempts = $9,
+		tag_after = now() + greatest($9::integer, 1) * interval '1 minute'
+	WHERE id = $1 AND status = 'tagging' AND tag_after = $2
 	RETURNING id
 )
 UPDATE discord_image_tag_budget SET cost_micros = cost_micros + $8
 WHERE day = $7::date AND EXISTS (SELECT FROM finished)`,
-		c.ID, c.Attempt, status, result.Summary, result.OCRText, pq.Array(result.Tags), c.day, costMicros-c.hold)
+		c.ID, c.leaseUntil, status, result.Summary, result.OCRText, pq.Array(result.Tags), c.day, costMicros-c.hold, attempts)
 	if err != nil {
 		return false, err
 	}

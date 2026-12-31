@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"image/jpeg"
 	"regexp"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jomcgi/homelab/projects/factory/discord/archive"
+	"github.com/jomcgi/homelab/projects/factory/discord/artifacts"
 	"github.com/jomcgi/homelab/projects/factory/discord/fetch"
 )
 
@@ -57,7 +59,7 @@ func parseImageTags(text string) *archive.ImageTags {
 	}
 	summary := fetch.SanitizeText(v.Summary, 0)
 	ocr := fetch.SanitizeText(*v.OCRText, 0)
-	if summary.Text == "" || summary.InvisibleStripped > 0 || ocr.InvisibleStripped > 0 {
+	if summary.Text == "" {
 		return nil
 	}
 	return &archive.ImageTags{Summary: summary.Text, OCRText: ocr.Text, Tags: v.Tags}
@@ -85,10 +87,14 @@ func imageTagRequest(data []byte) openRouterRequest {
 	return r
 }
 
-// A missing bill keeps the full hold, even on timeout or an invalid answer.
+// complete records zero only for a refused or unsent request. A sent
+// request with no answer or a missing bill keeps the full hold.
 func (a *OpenRouterAgent) classifyImage(ctx context.Context, key string, data []byte) (*archive.ImageTags, int64) {
 	var record turnRecord
 	out, err := a.complete(ctx, key, imageTagRequest(data), &record)
+	if record.costMicros == 0 {
+		return nil, 0
+	}
 	cost := imageTagHold()
 	if err != nil {
 		return nil, cost
@@ -107,6 +113,7 @@ func (a *OpenRouterAgent) classifyImage(ctx context.Context, key string, data []
 type ImageTagStore interface {
 	ClaimImageTag(context.Context, []string, int64, int64) (archive.ImageTagClaim, error)
 	ImageTagCurrent(context.Context, archive.ImageTagClaim) (bool, error)
+	ReleaseImageTag(context.Context, archive.ImageTagClaim) error
 	FinishImageTag(context.Context, archive.ImageTagClaim, *archive.ImageTags, int64) (bool, error)
 }
 
@@ -141,20 +148,27 @@ func (a *Archiver) imageTagChannels() []string {
 // RunImageTagger starts at most one request per interval. Wait after each
 // attempt so slow calls never cause a burst. The archive owns its lifetime.
 func (a *Archiver) RunImageTagger(ctx context.Context, store ImageTagStore, agent *OpenRouterAgent) {
+	backoff := time.Minute
 	for ctx.Err() == nil {
-		a.tagNextImage(ctx, store, agent)
-		select {
-		case <-ctx.Done():
+		wait := imageTagInterval
+		if a.tagNextImage(ctx, store, agent) {
+			wait = backoff
+			backoff = min(2*backoff, 15*time.Minute)
+		} else {
+			backoff = time.Minute
+		}
+		if sleep(ctx, wait) != nil {
 			return
-		case <-time.After(imageTagInterval):
 		}
 	}
 }
 
-func (a *Archiver) tagNextImage(ctx context.Context, store ImageTagStore, agent *OpenRouterAgent) {
+// A service outage pauses the whole worker. Only an image-specific failure
+// or a potentially billable request uses one of the image's three attempts.
+func (a *Archiver) tagNextImage(ctx context.Context, store ImageTagStore, agent *OpenRouterAgent) (unavailable bool) {
 	channels := a.imageTagChannels()
 	if len(channels) == 0 {
-		return
+		return false
 	}
 	// Leave time to settle a timed-out request before the two-minute lease ends.
 	work, cancel := context.WithTimeout(ctx, 90*time.Second)
@@ -167,53 +181,69 @@ func (a *Archiver) tagNextImage(ctx context.Context, store ImageTagStore, agent 
 	key, err := agent.key()
 	if err != nil {
 		fail("key")
-		return
+		return true
 	}
 	c, err := store.ClaimImageTag(work, channels, imageTagDailyMicros, imageTagHold())
 	if err != nil {
 		fail("claim")
-		return
+		return true
 	}
 	if c.ID == 0 {
-		return
+		return false
 	}
 	var result *archive.ImageTags
 	var cost int64
+	// Losing access or a deletion during the GET releases this claim
+	// without delaying other images.
+	var countAttempt bool
 	defer func() {
-		finish, stop := context.WithTimeout(ctx, 5*time.Second)
+		finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer stop()
+		if !countAttempt {
+			if err := store.ReleaseImageTag(finish, c); err != nil {
+				fail("release")
+				unavailable = true
+			}
+			return
+		}
 		if saved, err := store.FinishImageTag(finish, c, result, cost); err != nil {
 			fail("finish")
+			unavailable = true
 		} else if saved && result != nil {
 			a.Metrics.wrote("tagger", "tagged", 1)
 		}
 	}()
 	open := func() bool { return work.Err() == nil && a.openForImages(c.GuildID, c.ChannelID) }
 	if !open() {
-		return
+		return false
 	}
 	data, err := a.ImageIndex.bucket.Get(work, c.ObjectKey)
 	if err != nil || len(data) > MaxImageBytes {
 		fail("download")
-		return
+		// A missing or oversized object is specific to this image.
+		countAttempt = err == nil || errors.Is(err, artifacts.ErrNotFound)
+		return !countAttempt
 	}
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
 	if err != nil || min(cfg.Width, cfg.Height) <= 0 || max(cfg.Width, cfg.Height) > displayEdge {
 		fail("jpeg")
-		return
+		countAttempt = true
+		return false
 	}
 	current, err := store.ImageTagCurrent(work, c)
 	if err != nil {
 		fail("check")
-		return
+		return true
 	}
 	if !current || !open() {
-		return
+		return false
 	}
 	result, cost = agent.classifyImage(work, key, data)
+	countAttempt = cost > 0
 	if result == nil {
 		fail("classify")
 	} else if !open() {
 		result = nil
 	}
+	return !countAttempt
 }

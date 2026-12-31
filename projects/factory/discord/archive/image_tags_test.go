@@ -127,6 +127,58 @@ func TestImageTagBudgetSurvivesRestartAndDeletion(t *testing.T) {
 	}
 }
 
+func TestImageTagOutagePreservesTheLastTryAndRefundsOnlyItsHold(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	i := createImage(t, s, imageRow("one"))
+	claim := func(attempt int) ImageTagClaim {
+		t.Helper()
+		c, err := s.ClaimImageTag(ctx, []string{general}, 140, 100)
+		if err != nil || c.ID != i.ID || c.Attempt != attempt {
+			t.Fatalf("claim for try %d = %+v, %v", attempt, c, err)
+		}
+		return c
+	}
+	due := func() {
+		t.Helper()
+		if _, err := s.DB.ExecContext(ctx, `UPDATE discord_image SET tag_after = now() WHERE id = $1`, i.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for attempt := 1; attempt < maxTagAttempts; attempt++ {
+		if _, err := s.FinishImageTag(ctx, claim(attempt), nil, 20); err != nil {
+			t.Fatal(err)
+		}
+		due()
+	}
+	old := claim(maxTagAttempts)
+	if err := s.ReleaseImageTag(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetImage(ctx, guild, i.ID); err != nil || got.Status != "pending" || tagSpend(t, s) != 40 {
+		t.Fatalf("after outage: %+v, %v", got, err)
+	}
+	if c, err := s.ClaimImageTag(ctx, []string{general}, 140, 100); err != nil || c.ID != 0 {
+		t.Fatalf("reclaimed during backoff: %+v, %v", c, err)
+	}
+	due()
+	next := claim(maxTagAttempts)
+	// A delayed release or result for the same try cannot settle this lease.
+	if ok, err := s.ImageTagCurrent(ctx, old); err != nil || ok {
+		t.Fatalf("old lease is current: %t, %v", ok, err)
+	}
+	if err := s.ReleaseImageTag(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := s.FinishImageTag(ctx, old, nil, 0); err != nil || saved || tagSpend(t, s) != 140 {
+		t.Fatalf("stale completion: %t, %v", saved, err)
+	}
+	tags := &ImageTags{Summary: "A cat", Tags: []string{"animals/cats"}}
+	if saved, err := s.FinishImageTag(ctx, next, tags, 30); err != nil || !saved || tagSpend(t, s) != 70 {
+		t.Fatalf("after recovery: %t, %v", saved, err)
+	}
+}
+
 func TestImageTagRetriesAndAbandonedLeases(t *testing.T) {
 	for _, lost := range []bool{false, true} {
 		s, _, _ := setup(t)

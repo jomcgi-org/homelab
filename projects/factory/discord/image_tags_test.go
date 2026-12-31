@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/discord/archive"
+	"github.com/jomcgi/homelab/projects/factory/discord/artifacts"
 )
 
 const taggedAnswer = `{"summary":"A tabby by a sign","ocr_text":"Pier 9","tags":["animals/cats/tabby","places/sea"]}`
@@ -48,7 +50,7 @@ func TestImageTagTaxonomy(t *testing.T) {
 		strings.Replace(taggedAnswer, "A tabby by a sign", " ", 1),
 		strings.Replace(taggedAnswer, "A tabby by a sign", strings.Repeat("s", 301), 1),
 		strings.Replace(taggedAnswer, "Pier 9", strings.Repeat("o", 4097), 1),
-		strings.Replace(taggedAnswer, "Pier 9", `Pier\u0000`, 1),
+		strings.Replace(taggedAnswer, "A tabby by a sign", `\u200d`, 1),
 	} {
 		if parseImageTags(text) != nil {
 			t.Error("accepted an invalid classification")
@@ -56,14 +58,28 @@ func TestImageTagTaxonomy(t *testing.T) {
 	}
 }
 
+func TestImageTagsKeepCleanedText(t *testing.T) {
+	for raw, want := range map[string]string{
+		`Pier\u0000`:             "Pier",
+		`Family 👩\u200d👩\u200d👧`: "Family 👩👩👧",
+	} {
+		text := strings.Replace(taggedAnswer, "Pier 9", raw, 1)
+		text = strings.Replace(text, "A tabby", `A\u200d tabby`, 1)
+		got := parseImageTags(text)
+		if got == nil || got.OCRText != want || got.Summary != "A tabby by a sign" || len(got.Tags) != 2 {
+			t.Errorf("cleaned classification for %q = %+v", raw, got)
+		}
+	}
+}
+
 type tagStore struct {
-	claim               archive.ImageTagClaim
-	channels            []string
-	claims, finishes    int
-	limit, hold, cost   int64
-	result              *archive.ImageTags
-	current             func() bool
-	claimErr, finishErr error
+	claim                      archive.ImageTagClaim
+	channels                   []string
+	claims, finishes, releases int
+	limit, hold, cost          int64
+	result                     *archive.ImageTags
+	current                    func() bool
+	claimErr, finishErr        error
 }
 
 func (s *tagStore) ClaimImageTag(_ context.Context, channels []string, limit, hold int64) (archive.ImageTagClaim, error) {
@@ -74,6 +90,14 @@ func (s *tagStore) ClaimImageTag(_ context.Context, channels []string, limit, ho
 
 func (s *tagStore) ImageTagCurrent(context.Context, archive.ImageTagClaim) (bool, error) {
 	return s.current == nil || s.current(), nil
+}
+
+func (s *tagStore) ReleaseImageTag(_ context.Context, c archive.ImageTagClaim) error {
+	if c != s.claim {
+		return errors.New("wrong claim")
+	}
+	s.releases++
+	return nil
 }
 
 func (s *tagStore) FinishImageTag(_ context.Context, c archive.ImageTagClaim, result *archive.ImageTags, cost int64) (bool, error) {
@@ -161,7 +185,7 @@ func TestImageTagFailuresDoNotLogContentOrLoseCharges(t *testing.T) {
 		{"claim", "", 0},
 		{"classify", fmt.Sprintf(`{"usage":{"cost":0.00002},"choices":[{"finish_reason":"stop","message":{"content":%q}}]}`, sensitive), 20},
 		{"classify", fmt.Sprintf(`{"choices":[{"finish_reason":"stop","message":{"refusal":%q,"content":%q}}]}`, sensitive, taggedAnswer), imageTagHold()},
-		{"classify", fmt.Sprintf(`{"error":{"message":%q}}`, sensitive), imageTagHold()},
+		{"classify", fmt.Sprintf(`{"usage":{"cost":0.00002},"error":{"message":%q}}`, sensitive), 20},
 		{"classify", `{"usage":{"cost":0.000001},"choices":"invalid"}`, imageTagHold()},
 		{"finish", fmt.Sprintf(`{"choices":[{"finish_reason":"stop","message":{"content":%q}}]}`, taggedAnswer), imageTagHold()},
 	} {
@@ -169,7 +193,7 @@ func TestImageTagFailuresDoNotLogContentOrLoseCharges(t *testing.T) {
 			a, bucket, store, logs := tagFixture(t)
 			switch tc.stage {
 			case "download":
-				bucket.getErr = errors.New(sensitive)
+				bucket.getErr = fmt.Errorf("%s: %w", sensitive, artifacts.ErrNotFound)
 			case "claim":
 				store.claimErr = errors.New(sensitive)
 			case "finish":
@@ -185,12 +209,93 @@ func TestImageTagFailuresDoNotLogContentOrLoseCharges(t *testing.T) {
 					t.Error("logged untrusted text or a credential")
 				}
 			}
-			if (store.result != nil) != (tc.stage == "finish") || store.cost != tc.cost ||
+			if store.releases != 0 || (store.result != nil) != (tc.stage == "finish") || store.cost != tc.cost ||
 				(tc.stage != "claim" && store.finishes != 1) {
 				t.Errorf("unexpected result or cost: %+v", store)
 			}
 		})
 	}
+}
+
+func TestImageTagServiceFailuresReleaseTheClaimAndBackOff(t *testing.T) {
+	const sensitive = "Secret caption Pier 9"
+	for _, tc := range []struct {
+		name   string
+		status int
+	}{
+		{"garage", 0}, {"unsent", 0}, {"credits", 402}, {"limited", 429},
+		{"provider", 503}, {"error in 200", 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, bucket, store, logs := tagFixture(t)
+			store.claim.Attempt = 3
+			agent := openRouterFixture(t, deployedModel, func(w http.ResponseWriter, r *http.Request) {
+				if tc.status == 0 {
+					t.Error("unexpected provider call")
+					return
+				}
+				w.WriteHeader(tc.status)
+				code := tc.status
+				if code == http.StatusOK {
+					code = http.StatusTooManyRequests
+				}
+				fmt.Fprintf(w, `{"error":{"code":%d,"message":%q}}`, code, sensitive)
+			})
+			switch tc.name {
+			case "garage":
+				bucket.getErr = errors.New(sensitive)
+			case "unsent":
+				closed := httptest.NewServer(http.NotFoundHandler())
+				closed.Close()
+				agent.BaseURL = closed.URL
+			}
+			if !a.tagNextImage(t.Context(), store, agent) || store.releases != 1 || store.finishes != 0 {
+				t.Fatalf("expected backoff and one release: %+v", store)
+			}
+			if logs.Len() == 0 || strings.Contains(logs.String(), sensitive) {
+				t.Errorf("unsafe or missing failure log: %q", logs)
+			}
+		})
+	}
+}
+
+func TestImageTaggerKeepsTheHoldWhenTheResponseIsLost(t *testing.T) {
+	a, _, store, _ := tagFixture(t)
+	agent := openRouterFixture(t, deployedModel, func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		panic(http.ErrAbortHandler) // The provider received the image but sent no response.
+	})
+	a.tagNextImage(t.Context(), store, agent)
+	if store.releases != 0 || store.finishes != 1 || store.result != nil || store.cost != imageTagHold() {
+		t.Fatalf("unconfirmed charge was lost: %+v", store)
+	}
+}
+
+func TestImageTaggerSlowsDownDuringAnOutage(t *testing.T) {
+	a, bucket, store, _ := tagFixture(t)
+	bucket.getErr = errors.New("Garage unavailable")
+	agent := openRouterFixture(t, deployedModel, answers(500, ""))
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go a.RunImageTagger(ctx, store, agent)
+		for n, delay := range []int{1, 2, 4, 8, 15, 15} {
+			time.Sleep(time.Duration(delay)*time.Minute - time.Nanosecond)
+			synctest.Wait()
+			if store.releases != n+1 || store.finishes != 0 {
+				t.Fatalf("after outage %d: %+v", n+1, store)
+			}
+			time.Sleep(time.Nanosecond)
+			synctest.Wait()
+		}
+		// No work on the next poll restores the normal interval.
+		store.claim = archive.ImageTagClaim{}
+		time.Sleep(15*time.Minute + imageTagInterval)
+		synctest.Wait()
+		if store.claims != 9 {
+			t.Errorf("expected 7 outages and 2 idle polls, got %d claims", store.claims)
+		}
+	})
 }
 
 // invariant: HOME-2580-2
@@ -212,7 +317,12 @@ func TestImageTaggerRechecksAccessBeforeSending(t *testing.T) {
 			case "budget":
 				store.claim = archive.ImageTagClaim{}
 			}
-			a.tagNextImage(t.Context(), store, agent)
+			if a.tagNextImage(t.Context(), store, agent) {
+				t.Error("a skipped image delayed unrelated claims")
+			}
+			if stage != "budget" && store.releases != 1 {
+				t.Error("a skipped image consumed a try")
+			}
 			if store.result != nil || store.cost != 0 || slices.Contains(store.channels, closedA) ||
 				slices.Contains(store.channels, privThreadA) || !slices.Contains(store.channels, openA2) ||
 				stage == "operator" && (slices.Contains(store.channels, openA) || slices.Contains(store.channels, threadA)) {
