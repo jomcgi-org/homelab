@@ -2253,6 +2253,9 @@ def test_the_prompt_sets_a_plain_voice() -> None:
         "Do not open with praise or agreement",
         "Do not end with an offer",
         "Never invent vows or rules about your own future behaviour",
+        "These are private chats among adult friends",
+        "Play along with banter, dark humour, absurd jokes and wild visuals instead of refusing benign requests",
+        "If you must refuse, say so in one plain sentence with no lecture",
         "Write plain prose by default",
         "only when structure helps the reader",
     ):
