@@ -44,6 +44,9 @@ func TestClassifyFailure(t *testing.T) {
 		{fmt.Errorf("%w: busy", kagent.ErrRejected), FailAgentUnavailable, "kagent: send rejected"},
 		{errors.New(`kagent: HTTP 500: {"error":"the prompt said hello"}`), FailAgentUnavailable, "kagent HTTP 500"},
 		{errors.New("something else"), FailUnknown, ""},
+		{errNoAnswer, FailNoText, "task failed: no answer"},
+		{failed("no answer: finish_reason length: render_image failed"), FailNoText, "task failed: no answer: finish_reason length: render_image failed"},
+		{failed("finish_reason length: reasoning used the output limit"), FailOutputLimit, ""},
 	}
 	for _, c := range cases {
 		reason, detail := ClassifyFailure(c.err)

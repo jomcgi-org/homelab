@@ -305,7 +305,7 @@ func TestAFailedCommandSaysWhy(t *testing.T) {
 		{"answer stopped by the content filter", `API Error: 400 Output blocked by content filtering policy`, 1, FailPolicyBlock, "task failed: content_policy_blocked"},
 		{"another error", "Prompt is too long: 'my secret plan'", 1, FailUnknown, "task failed: claude exited 1"},
 		{"killed", "", 137, FailUnknown, "task failed: claude exited 137"},
-		{"no text", "", 0, FailUnknown, "task failed: no answer"},
+		{"no text", "", 0, FailNoText, "task failed: no answer"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, f, _ := turnFixture(t)

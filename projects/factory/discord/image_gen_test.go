@@ -248,11 +248,11 @@ func TestAPictureAloneIsAnAnswer(t *testing.T) {
 	if len(mem.retained) != 1 || !strings.HasSuffix(mem.retained[0], "[image: generated-1.png]") {
 		t.Errorf("memory %q", mem.retained)
 	}
-	// Without a picture, no text is still a failure.
+	// Without a picture, no text is still a failure, which names the picture.
 	f, g, rep, _ := newImages(t)
 	g.err = errors.New("down")
 	f.turn(t, openA, picture, says(""))
-	if len(rep.sent) != 1 || len(rep.sent[0].Files) != 0 || rep.sent[0].Components[0].Content != FailureReply(FailUnknown) {
+	if len(rep.sent) != 1 || len(rep.sent[0].Files) != 0 || rep.sent[0].Components[0].Content != failedSteps["image_generate"] {
 		t.Errorf("replies %+v", rep.sent)
 	}
 }

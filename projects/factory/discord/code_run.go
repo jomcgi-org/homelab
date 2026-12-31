@@ -76,6 +76,32 @@ type CodeRunResult struct {
 	Artifacts []evalapi.Artifact `json:"artifacts"`
 }
 
+// codeRunFailure is the tool result of a script that failed.
+type codeRunFailure struct {
+	Error string `json:"error"`
+	Note  string `json:"note"`
+}
+
+func (codeRunFailure) failedTool() string { return "code_run" }
+
+// codeRunAnswer is the tool result of a script that ran. Artifacts says for each
+// picture whether it is attached.
+type codeRunAnswer struct {
+	Output    string `json:"output"`
+	Truncated bool   `json:"truncated"`
+	Artifacts []any  `json:"artifacts,omitempty"`
+	Note      string `json:"note,omitempty"`
+}
+
+func (r codeRunAnswer) failedTool() string {
+	for _, a := range r.Artifacts {
+		if refused, ok := a.(renderRefusal); ok {
+			return refused.failedTool()
+		}
+	}
+	return ""
+}
+
 // FactoryRunEvalClient calls POST /eval of factory-run (projects/factory/run/eval.go).
 type FactoryRunEvalClient struct {
 	URL string
@@ -282,18 +308,10 @@ func addCodeRunTool(t *turnTools, runner CodeRunner, limit int64, texts []TurnTe
 			if out.Error != "" {
 				// A script can throw an error that holds the data it read.
 				message, _ := codeRunText(out.Error, maxCodeRunError)
-				return struct {
-					Error string `json:"error"`
-					Note  string `json:"note"`
-				}{message, codeRunNote}, nil
+				return codeRunFailure{message, codeRunNote}, nil
 			}
 			output, cut := codeRunText(out.Output, maxCodeRunOutput)
-			result := struct {
-				Output    string `json:"output"`
-				Truncated bool   `json:"truncated"`
-				Artifacts []any  `json:"artifacts,omitempty"`
-				Note      string `json:"note,omitempty"`
-			}{Output: output, Truncated: out.Truncated || cut, Artifacts: attachArtifacts(ctx, log, r, pictures, out.Artifacts)}
+			result := codeRunAnswer{Output: output, Truncated: out.Truncated || cut, Artifacts: attachArtifacts(ctx, log, r, pictures, out.Artifacts)}
 			if output != "" {
 				result.Note = codeRunNote
 			}

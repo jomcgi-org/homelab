@@ -930,7 +930,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 			}
 			return
 		}
-		b.reply(ctx, m, FailureReply(reason))
+		b.reply(ctx, m, failureText(reason, err))
 		return
 	}
 	actor, _ := b.Replies.(Actor)

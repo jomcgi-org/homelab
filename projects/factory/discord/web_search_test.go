@@ -185,7 +185,7 @@ func TestAFailedSearchGivesAReasonAndNoText(t *testing.T) {
 		"rate limit":     {429, `{"error":{"code":429,"message":"` + leaked + `"}}`, FailRateLimit},
 		"engine down":    {502, leaked, FailUpstreamError},
 		"refusal":        {200, message(`{"content":"` + leaked + `","refusal":"` + leaked + `","annotations":[` + citation("url_citation", "https://example.test/a", "a", "") + `]}`), FailPolicyBlock},
-		"no answer":      {200, message(`{"content":""}`), FailUnknown},
+		"no answer":      {200, message(`{"content":""}`), FailNoText},
 		"error with 200": {200, `{"error":{"code":429,"message":"` + leaked + `"}}`, FailRateLimit},
 	} {
 		out, _, err := searchWithRecord(openRouterFixture(t, deployedModel, answers(c.status, c.body)), "herons", 5)

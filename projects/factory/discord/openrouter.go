@@ -39,6 +39,9 @@ import (
 //	                -> text: the answer
 //	                -> pictures drawn: a preview of each (picture_preview.go) -> next call
 //	last call, tool_choice: none -> text: the answer
+//	no text and a picture drawn -> the picture is the answer
+//	no text and no picture -> one more call without tools (answerInText) -> text: the answer
+//	                                                                     -> no text: a failed turn
 
 // OpenRouterBase is OpenRouter's API.
 const OpenRouterBase = "https://openrouter.ai/api/v1"
@@ -51,7 +54,7 @@ const (
 	openRouterToolTimeout = 3 * time.Minute
 	// maxOpenRouterToolSteps bounds the model calls of a turn with tools, without
 	// those that load a pack (maxToolPackSteps). The last one sets tool_choice
-	// "none", so it gives an answer.
+	// "none", so it gives an answer. Only answerInText can add one call more.
 	maxOpenRouterToolSteps = 6
 	// maxOpenRouterToolCallsPerStep bounds the tools that run for one message.
 	maxOpenRouterToolCallsPerStep = 4
@@ -338,7 +341,6 @@ func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, e
 	}
 	ctx = withToolTurn(ctx, toolTurn{})
 	// The tools have the collector of this turn, and no call inside them gets it.
-	pictures := replyImagesOf(ctx)
 	ctx = withReplyImages(ctx, nil)
 	timeout := a.Timeout
 	if timeout <= 0 {
@@ -349,11 +351,7 @@ func (a *OpenRouterAgent) Turn(ctx context.Context, _, prompt string) (string, e
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	answer, err := a.converse(ctx, a.Config, prompt, tools, images...)
-	if errors.Is(err, errNoAnswer) && pictures.any() {
-		return "", nil // The picture is the answer.
-	}
-	return answer, err
+	return a.converse(ctx, a.Config, prompt, tools, images...)
 }
 
 // start returns the record that the calls of ctx add their cost to, and the key.
@@ -373,12 +371,14 @@ func (a *OpenRouterAgent) start(ctx context.Context) (record *turnRecord, key st
 // model calls, and returns its answer. A message that loads a pack gets a step
 // back, so it takes none from the work. The model sees each picture that its tools drew
 // while it can still repair one, and only the previews of the last step that drew.
+// The answer is empty when a drawn picture is all of it.
 func (a *OpenRouterAgent) converse(ctx context.Context, c OpenRouterConfig, prompt string, tools turnTools, images ...TurnImage) (string, error) {
 	record, key, err := a.start(ctx)
 	if err != nil {
 		return "", err
 	}
 	hasTools, steps := len(tools.list) > 0, cmp.Or(tools.steps, maxOpenRouterToolSteps)
+	tools.used = &toolUse{}
 	maxSteps := steps + maxToolPackSteps
 	request := c.request(prompt, images...)
 	for _, t := range tools.list {
@@ -399,7 +399,11 @@ func (a *OpenRouterAgent) converse(ctx context.Context, c OpenRouterConfig, prom
 			return "", err
 		}
 		if !hasTools || step == steps || len(choice.Message.ToolCalls) == 0 {
-			return choice.answer(request.MaxTokens)
+			answer, err := choice.answer(request.MaxTokens)
+			if err != nil && hasTools {
+				return a.answerInText(ctx, key, request, record, tools, choice)
+			}
+			return answer, err
 		}
 		msgs, err := runTools(ctx, tools, step, seenIDs, choice)
 		if err != nil {
@@ -423,6 +427,60 @@ func (a *OpenRouterAgent) converse(ctx context.Context, c OpenRouterConfig, prom
 			request.Messages = append(request.Messages, msg)
 		}
 	}
+}
+
+// finishInText asks for the answer after a call without text.
+const finishInText = "This is a note of the bridge, not of a member. Your tools are finished for this answer, and your last message had no text. " +
+	"Call no tool. Write the answer to the message now, in text only, from what you have. " +
+	"Say in plain words what you could not do, such as a picture that was not drawn, and do not say that a failed step worked."
+
+// answerInText ends a turn with tools whose last call gave no text. A drawn picture is
+// the whole answer. Without one, the model gets one more call, which has no tools, the
+// deadline of ctx and a place in the cost of record.
+// invariant: HOME-2799-2
+func (a *OpenRouterAgent) answerInText(ctx context.Context, key string, request openRouterRequest, record *turnRecord, tools turnTools, last openRouterChoice) (string, error) {
+	tools.logNoText(ctx, last, false)
+	if tools.pictures.any() {
+		return "", nil
+	}
+	request.ToolChoice = "none"
+	request.Messages = append(request.Messages, openRouterMessage{Role: "user", Content: finishInText})
+	out, err := a.complete(ctx, key, request, record)
+	if err == nil {
+		last, err = out.choice()
+	}
+	if err != nil {
+		if reason, _ := ClassifyFailure(err); reason != FailUnknown || ctx.Err() != nil {
+			return "", err // Its own reply says more than that there is no text.
+		}
+		tools.log.WarnContext(ctx, "extra model call failed", "error", err)
+		return "", tools.noAnswer(openRouterChoice{}, request.MaxTokens)
+	}
+	answer, err := last.answer(request.MaxTokens)
+	if err != nil {
+		tools.logNoText(ctx, last, true)
+		return "", tools.noAnswer(last, request.MaxTokens)
+	}
+	return answer, nil
+}
+
+// logNoText logs a final call without text: why it ended and how many tools it and
+// the turn called, and no text of the response.
+func (t turnTools) logNoText(ctx context.Context, c openRouterChoice, extra bool) {
+	t.log.WarnContext(ctx, "model call without text", "finish_reason", c.finish(), "tool_calls", len(c.Message.ToolCalls),
+		"turn_tool_calls", t.used.calls, "failed_tool", t.used.lastFailed(), "picture", t.pictures.any(), "extra_call", extra)
+}
+
+// noAnswer is the failure of a turn whose extra call c had no text. It names the
+// failed tool when there is one.
+func (t turnTools) noAnswer(c openRouterChoice, maxTokens int) error {
+	tool := t.used.lastFailed()
+	if tool == "" {
+		_, err := c.answer(maxTokens)
+		return err
+	}
+	return &TurnFailure{State: kagent.StateFailed, Tool: tool, Message: fmt.Sprintf(
+		"%s: finish_reason %s: %s failed", errNoAnswer.Message, c.finish(), tool)}
 }
 
 func nextToolCallID(step, index int, reserved map[string]bool) string {
@@ -491,6 +549,9 @@ func runTools(ctx context.Context, tools turnTools, step int, seenIDs map[string
 			tools.log.InfoContext(ctx, "tool call refused", "reason", refused.reason)
 		case i < maxOpenRouterToolCallsPerStep:
 			out, refused = tools.call(ctx, call.Function.Name, args)
+			if tools.has(call.Function.Name) { // Else the name is text of the model.
+				tools.used.note(call.Function.Name, out, refused)
+			}
 		}
 		if ctx.Err() != nil {
 			return nil, openRouterCallError(ctx, ctx.Err())
@@ -500,6 +561,7 @@ func runTools(ctx context.Context, tools turnTools, step int, seenIDs map[string
 		}
 		results = append(results, openRouterMessage{Role: "tool", ToolCallID: call.ID, Content: toolResult(out)})
 	}
+	tools.used.calls += len(c.Message.ToolCalls)
 	if n := len(c.Message.ToolCalls) - maxOpenRouterToolCallsPerStep; n > 0 {
 		tools.log.InfoContext(ctx, "tool calls refused", "count", n, "reason", errToolCalls.reason)
 	}
@@ -632,6 +694,18 @@ func (r openRouterResponse) choice() (c openRouterChoice, err error) {
 		return c, &TurnFailure{State: kagent.StateFailed, Message: FailUpstreamError}
 	}
 	return c, nil
+}
+
+// finish is the finish_reason of a choice as a fixed word, because a provider can
+// write any text there.
+func (c openRouterChoice) finish() string {
+	switch c.FinishReason {
+	case "stop", "length", "tool_calls":
+		return c.FinishReason
+	case "":
+		return "none"
+	}
+	return "other"
 }
 
 // errNoAnswer is a finished response without text.
