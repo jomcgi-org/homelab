@@ -34,7 +34,7 @@ flowchart LR
 | Pool worker | Live (`replicas: 1`, limits `9 CPU / 2Gi`, requests `100m CPU / 640Mi`, on agent nodes; fork templates remain absent). Holds the seed and forks children | `../gvisor-fork/kvm-pool.yaml` | fork build `fork-d2077e5332da`, gVisor `0250f9acf` | None: only the router reaches it | KVM device, capabilities for forkd |
 | Engine image | Designed. Semgrep Pro Secrets engine, rules and a small server | none yet | Semgrep `1.186.0` | Request text, after the child's seccomp filter is on | A token file, real or placeholder (see "Pro engine image") |
 
-The gateway calls the scanner for three routes
+The gateway calls the scanner for four routes
 (`../resources/egress-scan/gateway-policy.yaml` and `gateway-policy-tls.yaml`):
 
 - Hindsight, `hindsight-api.hindsight.svc:8888` (80 ms timeout).
@@ -44,8 +44,11 @@ The gateway calls the scanner for three routes
   holds no credentials ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-932#comment-13043)).
 - Bosun's gloves-off LLM endpoint, `api.abliteration.ai:443` (HOME-938, 2 s route
   deadline and 2005 ms gateway timeout for full LLM sessions up to 512 KiB).
+- Cloudflare Workers AI, `api.cloudflare.com:443` (HOME-2856, route `workers-ai`,
+  2 s route deadline and 2005 ms gateway timeout for prompts up to 512 KiB;
+  [decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2856#comment-42385)).
 
-All three routes use `failureMode: deny` and the 512 KiB body limit.
+All four routes use `failureMode: deny` and the 512 KiB body limit.
 Other egress is not scanned. The observe data and enforce decision came before
 the browser and abliteration routes.
 

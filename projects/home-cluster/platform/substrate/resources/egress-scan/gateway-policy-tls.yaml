@@ -1,10 +1,11 @@
 # Route policy for the terminated HTTPS listener, read by
 # render_egress_gateway.py. Bosun's gloves-off agent calls abliteration.ai
-# (HOME-938, factory chart discord.serverAgents.unsafe); every request body
-# is scanned before the gateway injects the key. A body over 512 KiB is
-# denied. An LLM session takes up to about 430 ms to scan, so the scanner gives
-# this route 2s (egress-scan Application, detector.routeDeadlines.abliteration)
-# and requestTimeout is 5 ms above it. resources_test.py checks it.
+# (HOME-938, factory chart discord.serverAgents.unsafe) and code-runner calls
+# Cloudflare Workers AI (HOME-2856); every request body is scanned before the
+# gateway injects the key. A body over 512 KiB is denied. An LLM payload takes
+# up to about 430 ms to scan, so the scanner gives each route 2s (egress-scan
+# Application, detector.routeDeadlines) and requestTimeout is 5 ms above it.
+# resources_test.py checks it.
 conditional:
   - condition: destination.hostname == "api.abliteration.ai" && destination.port == 443
     host: egress-scan.ate-system.svc:8080
@@ -16,6 +17,22 @@ conditional:
         # them as source unknown (egress-scan/README.md "Metrics").
         context:
           route: abliteration
+        metadata:
+          actor: '{"spiffe": source.spiffeId}'
+    failureMode: deny
+    includeRequestBody:
+      maxRequestBytes: 524288
+      allowPartialMessage: false
+      packAsBytes: true
+    policies:
+      http:
+        requestTimeout: 2005ms
+  - condition: destination.hostname == "api.cloudflare.com" && destination.port == 443
+    host: egress-scan.ate-system.svc:8080
+    protocol:
+      grpc:
+        context:
+          route: workers-ai
         metadata:
           actor: '{"spiffe": source.spiffeId}'
     failureMode: deny

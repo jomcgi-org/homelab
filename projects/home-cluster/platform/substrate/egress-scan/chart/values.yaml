@@ -37,4 +37,5 @@ metrics:
     - hindsight-api.hindsight.svc.cluster.local:8888
     - browser-mcp.factory-discord.svc.cluster.local:8080
     - api.abliteration.ai:443
+    - api.cloudflare.com:443
   maxLabelValues: 32

@@ -70,7 +70,7 @@ Known gaps tracked so these forks stay temporary:
 - **KVM requirement:** The gVisor fork still runs on KVM (`kvm-pool.yaml`, `CAP_SYS_ADMIN`). Upstream Systrap support in [gvisor/gvisor#17850](https://github.com/gvisor/gvisor/issues/17850) removes nested virtualization and dedicated KVM pools.
 - **Child memory on Systrap:** An active child's 30 to 37 MB is 8 to 10% of the 358 MB seed. A Systrap prototype in the upstream thread copies the seed memfd at about 0.25 ms per MiB ([comment](https://github.com/gvisor/gvisor/issues/17850#issuecomment-7310306440)). At that rate, each child of this seed costs about 90 ms and 358 MB. The measured density needs copy-on-write child memory on Systrap.
 - **Shared seed state:** Siblings share the seed's ASLR layout, stack canaries, `AT_RANDOM`, and user and cgroup namespaces. Shared seed pages charge to the seed cgroup while child `memory.max` covers private pages only.
-- **Substrate tenancy limits:** A worker pins one atespace per process, and router ingress checks SPIFFE IDs cluster-wide rather than per atespace. Cilium also requires `socketLB.hostNamespaceOnly: true`.
+- **Substrate tenancy limits:** A worker pins one atespace per process, and `atenet-router` checks SPIFFE IDs cluster-wide for operator/provisioning clients (`atenet-client`, `ate-client`), while scoping `factory-run` to `code-runner/*`, `bazel-scaleset-bridge` to `bazel-rbe/*`, and `live-apps/*` + `bosun-apps/*` to `session-mesh` (`HOME-2856`). Cilium also requires `socketLB.hostNamespaceOnly: true`.
 
 Plan to return to upstream:
 

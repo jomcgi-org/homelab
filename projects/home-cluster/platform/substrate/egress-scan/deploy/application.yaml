@@ -39,6 +39,7 @@ spec:
             # gives the route a requestTimeout 5 ms above it.
             routeDeadlines:
               abliteration: 2s
+              workers-ai: 2s
     - repoURL: https://github.com/jomcgi-org/homelab.git
       targetRevision: HEAD
       path: projects/home-cluster/platform/substrate/resources

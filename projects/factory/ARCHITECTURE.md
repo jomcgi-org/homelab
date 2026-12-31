@@ -340,8 +340,12 @@ flowchart LR
   is in
   [atenet-egress-config.yaml](../home-cluster/platform/substrate/resources/atenet-egress-config.yaml).
   It reads `destination.hostname`, the value that authorizes the request.
-- **Not scanned.** The egress scan does not read these request bodies. A
-  script can therefore send unpublished text to Workers AI in a prompt.
+- **Scanned for secrets (`HOME-2856`).** Fail-closed Betterleaks `egress-scan`
+  inspects request bodies to `api.cloudflare.com:443` (route `workers-ai`,
+  512 KiB body limit, 2 s deadline) before the gateway injects the token
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2856#comment-42385)).
+  The scanner checks for credentials, not arbitrary prose, so a script can still
+  send non-secret repository text in a prompt.
 
 Joe decided that every factory agent gets this route
 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666),
