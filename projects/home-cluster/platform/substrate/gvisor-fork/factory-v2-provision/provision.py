@@ -378,7 +378,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab-evaluator",
-        name="evaluator-v2-r6",
+        name="evaluator-v2-r7",
         workload="evaluator-v2",
         filename="evaluator-v2",
         fork=False,
