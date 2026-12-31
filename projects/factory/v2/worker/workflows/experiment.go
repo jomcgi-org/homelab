@@ -39,6 +39,10 @@ const (
 	// evaluator template does not belong to the baseline, so the run failed.
 	ExperimentEvaluatorStale = "evaluator_stale"
 
+	initialPlanEvent = "The explorers have not started. Read the baseline profile and its Amdahl ceiling by origin when available. " +
+		"Inspect the code in editable_paths. Rank candidate optimizations by expected speedup and explain the trade-offs and guard risks. " +
+		"Use only assign_hypothesis intents. Give each explorer (e1 through eK) a distinct hypothesis with a disjoint target."
+
 	explorerRunning = "running"
 	explorerStopped = "stopped"
 
@@ -99,6 +103,7 @@ type ExperimentInput struct {
 	Limits          *experiment.Limits `json:"limits,omitempty"`
 	Funded          bool               `json:"funded,omitempty"`
 	ReplayFunded    bool               `json:"replay_funded,omitempty"`
+	Planned         bool               `json:"planned,omitempty"` // the initial diagnosis ran, even if it failed
 	BaselineMetrics map[string]float64 `json:"baseline_metrics,omitempty"`
 	BestSHA         string             `json:"best_sha,omitempty"`
 	BestMetrics     map[string]float64 `json:"best_metrics,omitempty"`
@@ -207,9 +212,9 @@ type ExperimentResult struct {
 
 // ExperimentWorkflow runs the optimization loop of one contract (RFC 4):
 //
-//	open -> fund -> baseline -> explorers -> stop -> reclaim -> pull request
-//	                              |    ^
-//	                   candidate  v    | decision
+//	open -> fund -> baseline -> plan -> explorers -> stop -> reclaim -> pull request
+//	                                      |    ^
+//	                           candidate  v    | decision
 //	                         one evaluation at a time
 //
 // It owns best_sha and the log (OPT-4). Explorers work in parallel, and the
@@ -391,6 +396,14 @@ func (x *experimentRun) balance(ctx workflow.Context, explorer string) (author.B
 func (x *experimentRun) run() (ExperimentResult, error) {
 	if err := x.open(); err != nil && !x.halted() {
 		return x.result(), err
+	}
+	s := &x.state
+	if !x.halted() && !s.Planned && s.Limits.Explorers >= 2 &&
+		workflow.GetVersion(x.ctx, "experiment-initial-plan", workflow.DefaultVersion, 1) >= 1 {
+		if err := x.coordinate(x.ctx, []string{initialPlanEvent}); err != nil {
+			workflow.GetLogger(x.ctx).Warn("the initial experiment diagnosis failed", "error", err)
+		}
+		s.Planned = true
 	}
 	if !x.halted() {
 		x.explore()
@@ -576,7 +589,7 @@ func (x *experimentRun) turn(ctx workflow.Context, e *ExplorerState) error {
 	}
 
 	best, metrics, note := s.BestSHA, s.BestMetrics, e.Note
-	e.inTurn, e.aborted = true, ""
+	e.inTurn, e.aborted, e.Note = true, "", ""
 	committed, err := x.explorerTurn(ctx, e, best, metrics, note)
 	e.inTurn = false
 	if x.halted() || e.stop {
@@ -593,17 +606,17 @@ func (x *experimentRun) turn(ctx workflow.Context, e *ExplorerState) error {
 	if err != nil {
 		seen.Failed = author.CutText(err.Error(), maxFeatureNote)
 	}
-	e.Note = ""
 	if seen.Escalation != "" {
 		x.wake(e.ID + " reports that a shared assumption is wrong: " + seen.Escalation)
 	}
 	switch {
 	case e.aborted != "" && !seen.Candidate:
-		e.Idle, e.Note = 0, "The orchestrator ended your last turn: "+author.OneLine(e.aborted)
+		e.Idle = 0
+		e.noteResult("The orchestrator ended your last turn: " + author.OneLine(e.aborted))
 		return nil
 	case !seen.Candidate:
 		e.Idle++
-		e.Note = "Your last turn gave no commit. " + seen.Failed
+		e.noteResult("Your last turn gave no commit. " + seen.Failed)
 		if e.Idle < experimentFailureLimit {
 			if seen.Failed != "" {
 				_, err := workflow.AwaitWithTimeout(ctx, workItemRoundBackoff, func() bool { return x.halted() || x.draining || e.stop })
@@ -630,6 +643,14 @@ func (x *experimentRun) turn(ctx workflow.Context, e *ExplorerState) error {
 	e.UsedUnits = used.UsedUnits
 	x.queue = append(x.queue, c)
 	return workflow.Await(ctx, func() bool { return c.done || x.evaluatorDone })
+}
+
+// noteResult preserves a hypothesis assigned while the turn or its evaluation ran.
+func (e *ExplorerState) noteResult(result string) {
+	if e.Note != "" {
+		result += "\n\n" + e.Note
+	}
+	e.Note = result
 }
 
 func (e *ExplorerState) recordPrior(used uint64) {
@@ -796,7 +817,7 @@ func (x *experimentRun) trial(ctx workflow.Context, c *submission) {
 	}
 	s.EvaluationFails = 0
 	s.BestSHA, s.BestMetrics = out.BestSHA, out.BestMetrics
-	e.Note = fmt.Sprintf("Trial %d, your last change: %s. %s", s.Trials, out.Decision, out.Reason)
+	e.noteResult(fmt.Sprintf("Trial %d, your last change: %s. %s", s.Trials, out.Decision, out.Reason))
 
 	if out.Decision == experiment.DecisionKept {
 		s.Plateau, s.FailedCheck, s.FailedBy, e.Gate1Fails = 0, "", "", 0
@@ -831,7 +852,7 @@ func (x *experimentRun) trial(ctx workflow.Context, c *submission) {
 // evaluationFailed tells the explorer that its change has no decision, and ends the
 // loop after consecutive failures.
 func (x *experimentRun) evaluationFailed(e *ExplorerState, note string, err error) {
-	e.Note = note + author.CutText(author.OneLine(err.Error()), maxFeatureNote)
+	e.noteResult(note + author.CutText(author.OneLine(err.Error()), maxFeatureNote))
 	if x.state.EvaluationFails++; x.state.EvaluationFails >= experimentFailureLimit {
 		x.halt(ExperimentEvaluatorFailed)
 	}
@@ -884,6 +905,7 @@ func (x *experimentRun) orchestrator(ctx workflow.Context) {
 
 func (x *experimentRun) coordinate(ctx workflow.Context, events []string) error {
 	s := &x.state
+	initial := x.exploring == 0
 	pool, err := x.balance(ctx, "")
 	if err != nil {
 		return err
@@ -897,6 +919,10 @@ func (x *experimentRun) coordinate(ctx workflow.Context, events []string) error 
 	}
 	for i := range s.Explorers {
 		e := &s.Explorers[i]
+		if initial {
+			in.Explorers = append(in.Explorers, experiment.ExplorerNote{Explorer: e.ID, Status: "not started"})
+			continue
+		}
 		balance, err := x.balance(ctx, e.ID)
 		if err != nil {
 			return err
@@ -936,9 +962,21 @@ func (x *experimentRun) coordinate(ctx workflow.Context, events []string) error 
 	if err := x.do(ctx, x.apply.ReadExperimentIntents, turn, &read); err != nil {
 		return err
 	}
+	// Stage directions before any activity can yield. An aborted explorer can
+	// start its next turn before AbortExplorerTurn returns.
+	var controls []author.ExperimentIntent
 	for _, intent := range read.Intents {
+		if intent.Kind == author.IntentAssignHypothesis {
+			if err := x.applyIntent(ctx, turn, intent); err != nil {
+				return err
+			}
+		} else if !initial {
+			controls = append(controls, intent)
+		}
+	}
+	for _, intent := range controls {
 		if err := x.applyIntent(ctx, turn, intent); err != nil {
-			return err // the first refusal ends the list
+			return err // the first refusal ends the list of controls
 		}
 	}
 	return nil
@@ -952,6 +990,10 @@ func (x *experimentRun) applyIntent(ctx workflow.Context, turn author.Experiment
 		return nil
 	}
 	e := &s.Explorers[at]
+	if in.Kind == author.IntentAssignHypothesis {
+		e.Note = "Assigned hypothesis from orchestrator: " + author.OneLine(in.Reason)
+		return nil
+	}
 	if in.Kind == author.IntentTransferBudget {
 		balance, err := x.balance(ctx, e.ID)
 		if err != nil {

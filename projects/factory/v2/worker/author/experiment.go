@@ -20,6 +20,9 @@ const (
 	// intents name it as e1 to eN.
 	ExperimentIntentsSchema = "experiment_intents_v1"
 
+	// IntentAssignHypothesis sets the direction of one explorer's next turn.
+	IntentAssignHypothesis = "assign_hypothesis"
+
 	// ExplorerRole is the zone of an explorer.
 	ExplorerRole = "coder"
 )
@@ -74,6 +77,13 @@ func (in ExperimentIntent) validate() error {
 		return fmt.Errorf("needs a reason of at most %d bytes", maxCancelReason)
 	}
 	switch in.Kind {
+	case IntentAssignHypothesis:
+		if oneLine(reason) == "" {
+			return errors.New("a hypothesis needs visible text")
+		}
+		if in.Mode != "" || in.AmountUnits != 0 {
+			return errors.New("a hypothesis has no mode or amount")
+		}
 	case IntentCancelWorkItem:
 		if in.Mode != CancelHardStop && in.Mode != CancelAbortTurn {
 			return fmt.Errorf("the mode is %q, want %q or %q", CutText(in.Mode, 64), CancelHardStop, CancelAbortTurn)
@@ -114,11 +124,18 @@ func parseExperimentIntents(text, issueKey string) ([]ExperimentIntent, error) {
 		return nil, fmt.Errorf("the turn has %d intents, want at most %d", len(doc.Intents), maxIntents)
 	}
 	cancelled := map[string]bool{}
+	assigned := map[string]bool{}
 	for i, in := range doc.Intents {
 		if err := in.validate(); err != nil {
 			return nil, fmt.Errorf("intent %d: %w", i, err)
 		}
-		if in.Kind == IntentCancelWorkItem {
+		switch in.Kind {
+		case IntentAssignHypothesis:
+			if assigned[in.Explorer] {
+				return nil, fmt.Errorf("two hypotheses for %s", in.Explorer)
+			}
+			assigned[in.Explorer] = true
+		case IntentCancelWorkItem:
 			if cancelled[in.Explorer] {
 				return nil, fmt.Errorf("two intents cancel %s", in.Explorer)
 			}
@@ -134,6 +151,8 @@ func ExperimentIntentHelp(issueKey string) string {
 		"You have no credentials for GitHub, the tracker or the budget.\n\n```json\n" +
 		fmt.Sprintf(`{"schema": %q, "experiment_key": %q, "summary": "<one sentence>", "intents": [ ... ]}`, ExperimentIntentsSchema, issueKey) +
 		"\n```\n\nThe list can be empty. The intents:\n\n" +
+		`- {"kind": "assign_hypothesis", "explorer": "e1", "reason": "<file, function, expected gain and guard risk>"}` +
+		"\n  Assign at most one hypothesis per explorer for its next turn. Keep the reason within 500 bytes.\n" +
 		`- {"kind": "cancel_work_item", "explorer": "e1", "mode": "abort_turn", "reason": "..."}` +
 		"\n  `abort_turn` ends only the turn that runs now. The explorer then starts again from the best commit. " +
 		"`hard_stop` ends the explorer and returns its unspent budget to the experiment.\n" +
@@ -175,7 +194,11 @@ func (a *AuthorApplyActivities) experimentIntents(ctx context.Context, ref Exper
 func (a *AuthorApplyActivities) ReadExperimentIntents(ctx context.Context, ref ExperimentTurnRef) (ReadExperimentIntentsResult, error) {
 	intents, err := a.experimentIntents(ctx, ref)
 	for i := range intents {
-		intents[i].Reason = CutText(plainText(intents[i].Reason), 300)
+		limit := 300
+		if intents[i].Kind == IntentAssignHypothesis {
+			limit = maxCancelReason
+		}
+		intents[i].Reason = CutText(plainText(intents[i].Reason), limit)
 	}
 	return ReadExperimentIntentsResult{Intents: intents}, err
 }
