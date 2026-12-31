@@ -35,6 +35,7 @@ const (
 	// SpeedFile has the value of the metric. A repository with BrokenFile fails
 	// the check "model". FixtureFile is immutable.
 	SpeedFile   = "projects/a/src/speed"
+	RecallFile  = "projects/a/src/recall"
 	BrokenFile  = "projects/a/src/broken"
 	FixtureFile = "projects/a/src/fixture"
 )
@@ -285,6 +286,17 @@ func (l *Lab) RunEvaluatorTurn(ctx context.Context, turn experiment.EvaluatorTur
 				return "", err
 			}
 			metrics := map[string]float64{"speed": value}
+			if plan.Cmd == "speed-and-recall" {
+				raw, err := author.BundleFile(ctx, plan.SHA(arm), RecallFile, bundles...)
+				if err != nil {
+					return "", err
+				}
+				recall, err := strconv.ParseFloat(strings.TrimSpace(string(raw)), 64)
+				if err != nil {
+					return "", err
+				}
+				metrics["recall"] = recall
+			}
 			if plan.BrokerReplay {
 				metrics = map[string]float64{"false_blocks": 0}
 				l.Charge(turn.TurnID, uint64(value)*ReplayPRs)

@@ -59,6 +59,7 @@ type ExperimentIntent struct {
 	Explorer    string `json:"explorer"`
 	Mode        string `json:"mode,omitempty"`
 	AmountUnits uint64 `json:"amount_units,omitempty"`
+	ParentSHA   string `json:"parent_sha,omitempty"`
 	Reason      string `json:"reason"`
 }
 
@@ -71,6 +72,8 @@ type ReadExperimentIntentsResult struct {
 func (in ExperimentIntent) validate() error {
 	reason := strings.TrimSpace(in.Reason)
 	switch {
+	case in.ParentSHA != "" && (in.Kind != IntentAssignHypothesis || !isFullGitSHA(in.ParentSHA)):
+		return errors.New("only a hypothesis can name a full parent SHA")
 	case !explorerID.MatchString(in.Explorer):
 		return errors.New("needs an explorer such as e1")
 	case reason == "" || len(reason) > maxCancelReason:

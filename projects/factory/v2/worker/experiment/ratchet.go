@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/evaluation"
 )
@@ -138,4 +139,150 @@ func pairedOrder(pairs int) []evaluation.Arm {
 		}
 	}
 	return order
+}
+
+// ArchiveEntry names immutable bundles in the experiment ledger. Scores are
+// primary first, then guards in contract order, with larger always better.
+// This keeps metric names out of each copy in Temporal history.
+type ArchiveEntry struct {
+	SHA    string    `json:"sha"`
+	Scores []float64 `json:"scores"`
+	Kept   bool      `json:"kept,omitempty"` // passed the paired ratchet and baseline guards
+}
+
+func (g BenchmarkGate) entry(sha string, metrics map[string]float64, kept bool) ArchiveEntry {
+	e := ArchiveEntry{SHA: sha, Kept: kept, Scores: []float64{gain(g.Direction, metrics[g.Metric])}}
+	for _, guard := range g.GuardMetrics {
+		e.Scores = append(e.Scores, gain(guard.Direction, metrics[guard.Metric]))
+	}
+	return e
+}
+
+// metrics reverses the sign change for minimized objectives.
+func (e ArchiveEntry) metrics(g BenchmarkGate) map[string]float64 {
+	values := map[string]float64{g.Metric: gain(g.Direction, e.Scores[0])}
+	for i, guard := range g.GuardMetrics {
+		values[guard.Metric] = gain(guard.Direction, e.Scores[i+1])
+	}
+	return values
+}
+
+const ArchiveSize = 4
+
+// Archive is the controller's bounded Pareto frontier, in primary score order.
+type Archive []ArchiveEntry
+
+func (a Archive) Find(sha string) *ArchiveEntry {
+	for i := range a {
+		if a[i].SHA == sha {
+			return &a[i]
+		}
+	}
+	return nil
+}
+
+func (a Archive) Winner() *ArchiveEntry {
+	for i := range a {
+		if a[i].Kept {
+			return &a[i]
+		}
+	}
+	return nil
+}
+
+// covers includes equal scores. The sort below breaks ties before pruning.
+func (e ArchiveEntry) covers(other ArchiveEntry) bool {
+	for i, v := range e.Scores {
+		if v < other.Scores[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// Add returns a new frontier. A single run or a failed confirmation cannot
+// displace a confirmed winner, even when noise makes it look strictly better.
+// Discard such conflicting samples before testing dominance. Keep the best
+// primary scores on overflow and reserve a slot for the winner.
+func (a Archive) Add(e ArchiveEntry) Archive {
+	// Repeated measurements of a SHA cannot replace a confirmed result
+	// with an unconfirmed sample of the same commit.
+	all := slices.Clone(a)
+	if old := all.Find(e.SHA); old != nil {
+		if !e.Kept {
+			return a
+		}
+		*old = e
+	} else {
+		all = append(all, e)
+	}
+	slices.SortFunc(all, func(x, y ArchiveEntry) int {
+		if d := slices.Compare(y.Scores, x.Scores); d != 0 {
+			return d
+		}
+		if x.Kept != y.Kept {
+			if x.Kept {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(x.SHA, y.SHA)
+	})
+	winner := all.Winner()
+	var next Archive
+	for _, point := range all {
+		if !point.Kept && winner != nil && point.covers(*winner) {
+			continue
+		}
+		// Only earlier entries can dominate this point in lexicographic order.
+		if slices.ContainsFunc(next, func(p ArchiveEntry) bool { return p.covers(point) }) {
+			continue
+		}
+		next = append(next, point)
+	}
+	if len(next) > ArchiveSize {
+		next = next[:ArchiveSize]
+		if winner != nil && next.Winner() == nil {
+			next[ArchiveSize-1] = *winner
+		}
+	}
+	return next
+}
+
+// archiveCandidate predicts admission so RunTrial only packs useful trials.
+// The workflow updates its own archive after the ledger writes succeed.
+func (in RunTrialInput) archiveCandidate(g BenchmarkGate, res *Result) (*ArchiveEntry, error) {
+	if in.BaselineMetrics == nil {
+		return nil, nil
+	}
+	if res.Decision == DecisionKept {
+		// A branch can beat the baseline yet trail the incumbent. Checking
+		// both also prevents small guard losses from accumulating.
+		for _, reference := range []map[string]float64{in.BaselineMetrics, in.BestMetrics} {
+			change, err := compare(g, reference, res.measured)
+			if err != nil {
+				return nil, err
+			}
+			if guard := change.regressed(g); guard != "" {
+				res.Decision, res.FailedGuard = DecisionGuardRegression, guard
+			} else if !change.improves(g) {
+				res.Decision = DecisionNoImprovement
+			} else {
+				continue
+			}
+			res.Log.Decision = res.Decision
+			break
+		}
+	}
+	if res.Decision != DecisionKept {
+		res.BestSHA, res.BestMetrics = in.BestSHA, in.BestMetrics
+	}
+	if res.measured == nil || (res.Decision != DecisionKept && in.Archive.Find(res.Log.CandidateSHA) != nil) {
+		return nil, nil
+	}
+	point := g.entry(res.Log.CandidateSHA, res.measured, res.Decision == DecisionKept)
+	if g.entry(in.BaselineSHA, in.BaselineMetrics, false).covers(point) || in.Archive.Add(point).Find(point.SHA) == nil {
+		return nil, nil
+	}
+	return &point, nil
 }

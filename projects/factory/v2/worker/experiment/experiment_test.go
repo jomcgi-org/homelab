@@ -500,3 +500,76 @@ func TestAppendTrialLog(t *testing.T) {
 		t.Error("a Gate 1 discard has a metric")
 	}
 }
+
+func TestParetoArchive(t *testing.T) {
+	g := BenchmarkGate{Metric: "cost", Direction: DirectionMin, GuardMetrics: []GuardMetric{
+		{Metric: "recall", Direction: DirectionMax}, {Metric: "allocs"},
+	}}
+	point := func(sha string, cost, recall, allocs float64, kept bool) ArchiveEntry {
+		return g.entry(sha, map[string]float64{"cost": cost, "recall": recall, "allocs": allocs}, kept)
+	}
+	winner := point("w", 90, 100, 5, true)
+	steps := []ArchiveEntry{
+		point("b", 60, 80, 6, false),
+		point("a", 60, 80, 6, false), // equal scores
+		point("d", 65, 79, 6, false), // dominated by a
+		point("c", 65, 79, 4, false), // fewer allocations
+	}
+	var a Archive
+	for _, p := range steps {
+		a = a.Add(p)
+	}
+	if len(a) != 2 || a[0].SHA != "a" || a[1].SHA != "c" || a.Winner() != nil {
+		t.Fatalf("unexpected frontier before confirmation: %+v", a)
+	}
+	if values := a[0].metrics(g); values["cost"] != 60 || values["recall"] != 80 || values["allocs"] != 6 {
+		t.Fatalf("metrics = %v", values)
+	}
+	a = a.Add(winner).Add(point("noise", 1, 100, 1, false))
+	if len(a) != 3 || a.Winner().SHA != "w" || a.Find("noise") != nil {
+		t.Fatalf("a failed confirmation displaced the winner: %+v", a)
+	}
+	a = a.Add(point("w", 55, 50, 7, false))
+	if a.Winner() == nil || !slices.Equal(a.Winner().Scores, winner.Scores) {
+		t.Fatalf("a duplicate SHA lost its confirmation: %+v", a)
+	}
+	a = a.Add(point("better", 50, 100, 3, true))
+	if len(a) != 1 || a.Winner().SHA != "better" {
+		t.Fatalf("dominated entries survived: %+v", a)
+	}
+}
+
+func TestParetoArchiveEviction(t *testing.T) {
+	points := []ArchiveEntry{
+		{SHA: "safe", Scores: []float64{1, 6}, Kept: true},
+		{SHA: "b", Scores: []float64{2, 5}},
+		{SHA: "c", Scores: []float64{3, 4}},
+		{SHA: "d", Scores: []float64{4, 3}},
+		{SHA: "e", Scores: []float64{5, 2}},
+		{SHA: "f", Scores: []float64{6, 1}},
+	}
+	for range 2 {
+		var a Archive
+		for _, p := range points {
+			a = a.Add(p)
+			if len(a) > 4 {
+				t.Fatalf("archive exceeded K: %+v", a)
+			}
+		}
+		if len(a) != 4 || a[0].SHA != "f" || a[1].SHA != "e" || a[2].SHA != "d" || a[3].SHA != "safe" || a.Winner().SHA != "safe" {
+			t.Fatalf("eviction changed the frontier: %+v", a)
+		}
+		slices.Reverse(points)
+	}
+}
+
+func TestArchiveRejectsCumulativeGuardLoss(t *testing.T) {
+	g := BenchmarkGate{Metric: "cost", Direction: DirectionMin, MinDeltaPct: 5, GuardMetrics: []GuardMetric{{Metric: "allocs", MaxRegressionPct: 5}}}
+	in := RunTrialInput{BestSHA: baseSHA, BaselineMetrics: map[string]float64{"cost": 100, "allocs": 100}, BestMetrics: map[string]float64{"cost": 80, "allocs": 104}}
+	in.Archive = Archive{g.entry(baseSHA, in.BestMetrics, true)}
+	result := Result{Decision: DecisionKept, measured: map[string]float64{"cost": 70, "allocs": 108}, Log: TrialLogEntry{CandidateSHA: candidateSHA}}
+	step, err := in.archiveCandidate(g, &result)
+	if err != nil || step == nil || step.Kept || result.Decision != DecisionGuardRegression || result.FailedGuard != "allocs" || result.BestSHA != baseSHA {
+		t.Fatalf("step = %+v, result = %+v, err = %v", step, result, err)
+	}
+}

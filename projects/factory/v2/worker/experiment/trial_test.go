@@ -577,3 +577,21 @@ func TestExplorerHistoryRetryKeepsItsLogSnapshot(t *testing.T) {
 		t.Fatal("the next request did not see the new trial")
 	}
 }
+
+// A sub-threshold gain is a useful starting point. Its complete Git bundle
+// alone can never authorize a push.
+func TestArchiveParentCannotPublishWithoutConfirmation(t *testing.T) {
+	l := newLoop(t)
+	in := l.input(l.explore("step", 1, experimenttest.Speed("98", "two percent")))
+	in.BaselineMetrics = l.start
+	out, err := l.acts.RunTrial(t.Context(), in)
+	if err != nil || out.Decision != experiment.DecisionNoImprovement || out.Candidate == nil || out.Candidate.Kept || out.BestSHA != l.best {
+		t.Fatalf("outcome = %+v, %v", out, err)
+	}
+	_, err = l.acts.PublishExperiment(t.Context(), experiment.PublishExperimentInput{
+		Ref: l.ref, BestSHA: out.Candidate.SHA, BaselineMetrics: l.start, BestMetrics: map[string]float64{"speed": 98},
+	})
+	if err == nil || !strings.Contains(err.Error(), "no kept trial") || len(l.github.Pushes) != 0 {
+		t.Fatalf("publish parent = %v, pushes = %v", err, l.github.Pushes)
+	}
+}

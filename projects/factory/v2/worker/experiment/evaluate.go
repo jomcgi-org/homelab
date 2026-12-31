@@ -41,6 +41,8 @@ type Trial struct {
 // Result is the decision of the controller about a trial. BestSHA and
 // BestMetrics are those of the candidate only when it is kept.
 type Result struct {
+	// measured stays inside RunTrial, including for a discarded trial.
+	measured    map[string]float64
 	Decision    string             `json:"decision"`
 	FailedCheck string             `json:"failed_check,omitempty"`
 	FailedGuard string             `json:"failed_guard,omitempty"`
@@ -116,7 +118,9 @@ func EvaluateCandidate(ctx context.Context, c Contract, t Trial, ev Evaluator) (
 		})
 	}
 	single := func(decision, guard string) (Result, error) {
-		return measured(decision, cmp, t.BestMetrics[gate.Metric], first.metrics[0][gate.Metric], func(r *Result) { r.FailedGuard = guard })
+		return measured(decision, cmp, t.BestMetrics[gate.Metric], first.metrics[0][gate.Metric], func(r *Result) {
+			r.FailedGuard, r.measured = guard, first.metrics[0]
+		})
 	}
 	if !cmp.improves(gate) {
 		return single(DecisionNoImprovement, "")
@@ -138,7 +142,10 @@ func EvaluateCandidate(ctx context.Context, c Contract, t Trial, ev Evaluator) (
 	}
 	baseMedians, best := medians(gate.metricNames(), base.metrics), medians(gate.metricNames(), candidate.metrics)
 	paired := func(decision string, change func(*Result)) (Result, error) {
-		return measured(decision, confirmed, baseMedians[gate.Metric], best[gate.Metric], change)
+		return measured(decision, confirmed, baseMedians[gate.Metric], best[gate.Metric], func(r *Result) {
+			r.measured = best
+			change(r)
+		})
 	}
 	if !confirmed.improves(gate) {
 		return paired(DecisionUnconfirmed, func(*Result) {})
