@@ -278,14 +278,20 @@ WHERE guild_id = $1 AND id = $2 RETURNING `+imageColumns, guildID, id))
 // ImageSearchArgs limits a search to one server. A nil AllowedChannels reads
 // the whole server. An empty slice reads nothing. Tag includes descendants.
 type ImageSearchArgs struct {
-	GuildID         string
-	AllowedChannels []string
-	Query, Tag      string
-	Limit           int
+	GuildID         string   `json:"-"`
+	AllowedChannels []string `json:"-"`
+	Query           string   `json:"query"`
+	Tag             string   `json:"tag"`
+	Author          string   `json:"author"`
+	From            string   `json:"from"`
+	To              string   `json:"to"`
+	Limit           int      `json:"limit"`
 }
 
 // SearchImages returns the newest matches first. The viewer needs no join
 // to the message archive, even for the author or caption.
+// invariant: HOME-2681-1
+// invariant: HOME-2854-1
 func (s *Store) SearchImages(ctx context.Context, a ImageSearchArgs) ([]ImageRecord, error) {
 	if !snowflake(a.GuildID) {
 		return nil, errors.New("archive: image search needs a server")
@@ -294,14 +300,50 @@ func (s *Store) SearchImages(ctx context.Context, a ImageSearchArgs) ([]ImageRec
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.DB.QueryContext(ctx, `
-SELECT `+imageColumns+` FROM discord_image
-WHERE guild_id = $1 AND ($2::bigint[] IS NULL OR channel_id = ANY($2))
-	AND ($3 = '' OR search_tsv @@ (websearch_to_tsquery('english', $3) || websearch_to_tsquery('simple', $3)))
-	AND ($4 = '' OR EXISTS (SELECT FROM unnest(tags) AS t(tag)
-		WHERE tag = $4 OR starts_with(tag, $4 || '/')))
-ORDER BY message_id DESC, id DESC LIMIT $5`,
-		a.GuildID, pq.Array(a.AllowedChannels), strings.TrimSpace(a.Query), a.Tag, limit)
+	f := &statFilter{args: []any{limit}}
+	f.add("guild_id = $?::bigint", a.GuildID)
+	if a.AllowedChannels != nil {
+		f.add("channel_id = ANY($?::bigint[])", pq.Array(a.AllowedChannels))
+	}
+	if q := strings.TrimSpace(a.Query); q != "" {
+		f.add(`search_tsv @@ (websearch_to_tsquery('english', $?) || websearch_to_tsquery('simple', $?))`, q)
+	}
+	if a.Tag != "" {
+		f.add(`EXISTS (SELECT FROM unnest(tags) AS t(tag) WHERE tag = $? OR starts_with(tag, $? || '/'))`, a.Tag)
+	}
+	if author := strings.TrimPrefix(strings.TrimSpace(a.Author), "@"); author != "" {
+		if snowflake(author) {
+			f.add("author_id = $?::bigint", author)
+		} else {
+			f.add(`author_name ILIKE $? ESCAPE '\'`, "%"+likeEscape(author)+"%")
+		}
+	}
+	// Message IDs sort by UTC millisecond. Use the index on message_id.
+	var start time.Time
+	for _, edge := range []struct{ name, value, condition string }{
+		{"from", a.From, "message_id >= $?::bigint"},
+		{"to", a.To, "message_id < $?::bigint"},
+	} {
+		if edge.value == "" {
+			continue
+		}
+		at, err := parseTime(edge.name, edge.value, edge.name == "to")
+		if err != nil {
+			return nil, err
+		}
+		if edge.name == "from" {
+			start = at
+		} else if !start.IsZero() && !start.Before(at) {
+			return nil, &ParamError{"to", "must be after from"}
+		}
+		at = at.Add(time.Millisecond - time.Nanosecond).Truncate(time.Millisecond)
+		if at.UnixMilli()-discordEpoch >= 1<<41 {
+			return nil, &ParamError{edge.name, "outside the Discord message ID range"}
+		}
+		f.add(edge.condition, IDAt(at))
+	}
+	rows, err := s.DB.QueryContext(ctx, "SELECT "+imageColumns+" FROM discord_image"+f.sql()+
+		" ORDER BY message_id DESC, id DESC LIMIT $1", f.args...)
 	if err != nil {
 		return nil, err
 	}
@@ -315,4 +357,35 @@ ORDER BY message_id DESC, id DESC LIMIT $5`,
 		images = append(images, i)
 	}
 	return images, rows.Err()
+}
+
+// ImageTagChildren returns one level of paths, including the prefix. An empty
+// prefix lists categories. Only tags on images in the turn's scope count.
+// invariant: HOME-2681-1
+// invariant: HOME-2854-1
+func (s *Store) ImageTagChildren(ctx context.Context, guildID string, channels []string, prefix string) ([]string, error) {
+	if !snowflake(guildID) {
+		return nil, errors.New("archive: tag search needs a server")
+	}
+	if prefix != "" {
+		prefix += "/"
+	}
+	rows, err := s.DB.QueryContext(ctx, `
+SELECT DISTINCT $3::text || split_part(substr(tag, length($3) + 1), '/', 1) AS path
+FROM discord_image CROSS JOIN LATERAL unnest(tags) AS t(tag)
+WHERE guild_id = $1 AND channel_id = ANY($2::bigint[]) AND starts_with(tag, $3)
+ORDER BY path LIMIT 50`, guildID, pq.Array(channels), prefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var paths []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		paths = append(paths, path)
+	}
+	return paths, rows.Err()
 }

@@ -319,6 +319,10 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 		bridge.Failures = archiveStore // Each failed turn's reason (HOME-504).
 		// The history and reminder tools of OpenRouter turns.
 		bridge.HistoryReader, bridge.Reminders = archiveStore, archiveStore
+		// invariant: HOME-2854-1
+		if archiver.ImageIndex != nil {
+			bridge.ImageReader = archiveStore
+		}
 		bridge.Stats = archiveStore // server_activity and bosun_usage (HOME-2808).
 		bridge.Notes = archiveStore // note_set, note_get, note_list and note_delete.
 		wireTickets(bridge, rest, archiver, archiveStore, backfill)

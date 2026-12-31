@@ -241,6 +241,7 @@ type Bridge struct {
 	// (openrouter_tools.go), and Reminders keeps the reminders that such a turn
 	// sets (reminders.go). Without one, a turn does not get its tools.
 	HistoryReader   HistoryReader
+	ImageReader     ImageReader // Search and tag browsing when the image index is on.
 	Reminders       ReminderStore
 	FeatureRequests *FeatureRequests
 	// Tickets opens Joe's ticket threads and knows them all, in any allowlisted

@@ -96,6 +96,27 @@ func (l *lazyStore) ReconcileImages(ctx context.Context, guildID, channelID stri
 	return s.ReconcileImages(ctx, guildID, channelID, messages)
 }
 
+func (l *lazyStore) SearchImages(ctx context.Context, a archive.ImageSearchArgs) ([]archive.ImageRecord, error) {
+	s, err := l.store()
+	if err != nil {
+		return nil, err
+	}
+	// The viewer can pass nil for a whole server. A turn never can.
+	// invariant: HOME-2681-1
+	if len(a.AllowedChannels) == 0 {
+		return nil, nil
+	}
+	return s.SearchImages(ctx, a)
+}
+
+func (l *lazyStore) ImageTagChildren(ctx context.Context, guildID string, channels []string, prefix string) ([]string, error) {
+	s, err := l.store()
+	if err != nil {
+		return nil, err
+	}
+	return s.ImageTagChildren(ctx, guildID, channels, prefix)
+}
+
 func (l *lazyStore) ReserveImage(ctx context.Context, i archive.ImageRecord) (bool, error) {
 	s, err := l.store()
 	if err != nil {

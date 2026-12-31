@@ -335,3 +335,72 @@ func TestImageDeleteDuringUpload(t *testing.T) {
 		t.Fatalf("abandoned upload missing from cleanup: %q, %v", keys, err)
 	}
 }
+
+// Identical content in another channel or server cannot contribute even a
+// tag name. One image can contribute several paths with the same parent.
+// invariant: HOME-2681-1
+func TestScopedImageSearchAndTagChildren(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	viewer := &Store{DB: pgtest.AsRole(t, s.DB, imageViewer)}
+	add := func(key, server, channel string, minute int, tags ...string) {
+		i := imageRow(key)
+		i.GuildID, i.ChannelID, i.MessageID, i.Tags = server, channel, id(minute), tags
+		i.Summary, i.OCRText = "Fishing boats", "PORTSMOUTH"
+		if minute == 1 {
+			i.AuthorID, i.AuthorName = samID, "Sam"
+		}
+		createImage(t, s, i)
+	}
+	add("other", other, general, 5, "places/sea/secret", "other/server")
+	add("hidden", guild, random, 6, "places/sea/hidden", "other/channel")
+	add("previous", guild, general, -1, "places/sea")
+	add("match", guild, general, 0, "places/sea/channel", "places/sea/coast", "weather/fog")
+	add("city", guild, general, 1, "places/seattle")
+	add("next", guild, general, 1440, "places/sea/channel")
+	allowed := []string{general}
+	check := func(a ImageSearchArgs, want ...string) {
+		t.Helper()
+		a.GuildID, a.AllowedChannels = guild, allowed
+		got, err := viewer.SearchImages(ctx, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keys []string
+		for _, i := range got {
+			keys = append(keys, i.ObjectKey)
+		}
+		if !slices.Equal(keys, want) {
+			t.Errorf("search %+v: got %q, want %q", a, keys, want)
+		}
+	}
+	check(ImageSearchArgs{Query: "boat portsmouth", Tag: "places/sea", Author: joe, From: "2026-11-20", To: "2026-11-20"}, "match")
+	check(ImageSearchArgs{Tag: "places/sea"}, "next", "match", "previous")
+	check(ImageSearchArgs{Author: "@sAM"}, "city")
+	check(ImageSearchArgs{Author: "sePH", From: "2026-11-20T01:00:00+01:00", To: "2026-11-20T00:01:00Z"}, "match")
+	check(ImageSearchArgs{Author: "%"})
+	check(ImageSearchArgs{From: "2026-11-20T00:00:00.0001Z", To: "2026-11-20T00:01:00Z"})
+	for _, a := range []ImageSearchArgs{{From: "bad"}, {To: "9999-01-01"}, {From: "2026-11-21", To: "2026-11-20"}} {
+		a.GuildID, a.AllowedChannels = guild, allowed
+		var param *ParamError
+		if _, err := viewer.SearchImages(ctx, a); !errors.As(err, &param) {
+			t.Errorf("search %+v: %v, want a parameter error", a, err)
+		}
+	}
+
+	paths := func(channels []string, prefix string, want ...string) {
+		t.Helper()
+		got, err := viewer.ImageTagChildren(ctx, guild, channels, prefix)
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("children of %q in %q: got %q, %v, want %q", prefix, channels, got, err, want)
+		}
+	}
+	paths(allowed, "", "places", "weather")
+	paths(allowed, "places", "places/sea", "places/seattle")
+	paths(allowed, "places/sea", "places/sea/channel", "places/sea/coast")
+	paths(allowed, "places/sea/channel")
+	paths(allowed, "places/se")
+	paths(allowed, "places/%")
+	paths([]string{}, "")
+	paths(nil, "")
+}
