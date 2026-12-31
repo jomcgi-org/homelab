@@ -44,6 +44,17 @@ func TestVisualsRendersBlocksAndKeepsRefusedOnesAsText(t *testing.T) {
 	}
 }
 
+func TestVisualsRendersAFigure(t *testing.T) {
+	r := &fakeRenderer{}
+	text, memo, files := Visuals(context.Background(), r, "Friday wins.\n```figure\n{\"claim\":\"heron\"}\n```\nend")
+	if len(files) != 1 || string(files[0].Data) != "png:figure" || strings.Join(r.kinds, ",") != "figure" {
+		t.Fatalf("files = %+v, routes = %v", files, r.kinds)
+	}
+	if strings.Contains(text+memo, "heron") || !strings.Contains(memo, "[image 1: figure]") {
+		t.Errorf("text = %q, memo = %q", text, memo)
+	}
+}
+
 func TestVisualsStopsAtTheImageLimitAndWithoutARenderer(t *testing.T) {
 	answer := strings.Repeat("```mermaid\nflowchart TD\n```\n", maxImages+1)
 	_, _, files := Visuals(context.Background(), &fakeRenderer{}, answer)

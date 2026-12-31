@@ -15,6 +15,7 @@ immutable_paths:
   - projects/factory/discord/render/Cargo.lock
   - projects/factory/discord/render/gif
   - projects/factory/discord/render/opt.bzl
+  - projects/factory/discord/render/src/figure.rs
   - projects/factory/discord/render/src/html.rs
   - projects/factory/discord/render/src/main.rs
   - projects/factory/discord/render/goldens

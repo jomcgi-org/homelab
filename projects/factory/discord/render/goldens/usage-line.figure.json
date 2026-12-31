@@ -1,0 +1,30 @@
+{
+  "claim": "Tokens per turn fell *48%* after the cache fix, to *216k* on 16 December",
+  "comment": "The drop held for four days, and usage is under the target again.",
+  "stats": [
+    {
+      "label": "Tokens per turn",
+      "value": "216k",
+      "delta": "48% less than 7 December",
+      "lead": true
+    },
+    { "label": "Turns in the period", "value": "1,284", "delta": "128 a day" }
+  ],
+  "form": "line",
+  "unit": "k",
+  "rows": [
+    { "label": "7 Dec", "at": "2026-12-07", "value": 412 },
+    { "label": "8 Dec", "at": "2026-12-08", "value": 455 },
+    { "label": "9 Dec", "at": "2026-12-09", "value": 438 },
+    { "label": "10 Dec", "at": "2026-12-10", "value": null },
+    { "label": "11 Dec", "at": "2026-12-11", "value": 521 },
+    { "label": "12 Dec", "at": "2026-12-12", "value": 498 },
+    { "label": "13 Dec", "at": "2026-12-13", "value": 302 },
+    { "label": "14 Dec", "at": "2026-12-14", "value": 268 },
+    { "label": "15 Dec", "at": "2026-12-15", "value": 241 },
+    { "label": "16 Dec", "at": "2026-12-16", "value": 216 }
+  ],
+  "target": { "value": 300, "label": "target 300k" },
+  "note": { "at": "12 Dec", "text": "cache fix" },
+  "source": "bosun_usage, tokens per turn in thousands, 7 to 16 December 2026. No data on 10 December."
+}

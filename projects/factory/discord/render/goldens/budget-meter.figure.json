@@ -1,0 +1,9 @@
+{
+  "claim": "You used *72%* of today's budget",
+  "form": "meter",
+  "value": 0.072,
+  "max": 0.1,
+  "unit": "$",
+  "label": "Spent in the last 24 hours",
+  "source": "bosun_usage, author_24h, 31 December 2026"
+}

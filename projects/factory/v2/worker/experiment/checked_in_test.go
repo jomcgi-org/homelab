@@ -42,6 +42,7 @@ func TestDiscordRenderContract(t *testing.T) {
 		area + "BUILD",
 		area + "Cargo.toml",
 		area + "Cargo.lock",
+		area + "src/figure.rs",
 		area + "src/html.rs",
 		area + "src/main.rs",
 		area + "evaluator/gate",

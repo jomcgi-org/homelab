@@ -435,11 +435,16 @@ func TestTheToolSaysWhichKindFitsText(t *testing.T) {
 	}
 	for text, phrases := range map[string][]string{
 		about: {
-			"html (the default for any picture with text: a meme, a caption", "CSS wraps its text", "an inline <svg> in the page",
+			"figure (first choice for data, charts and flows", "with no trend or ranking, use prose", "Over time: line", "Ranked names: hbars", "Weekdays, hours: bars",
+			"Two series for each bucket: paired", "3 to 12 series over time: multiples", "quota: meter", "Exact columns: table", "at most 12 nodes: flow",
+			"{label,value:text or number,delta?:text,lead?:true}", "These six take unit?", "null in rows is a gap", "focal?:row label", "focal?:series",
+			"table {columns,rows:[[text]],bars?:[column],focal_row?:first cell}", "totals and chart into one figure", "Use the apps pack", "source: where the data is from",
+			"vega-lite (only a plot that no form shows", "mermaid (only a sequence, gantt or class diagram on request",
+			"html (any other picture with text: a meme, a caption", "CSS wraps its text", "an inline <svg> in the page",
 			"svg (only a drawing with little or no text", "wide margins", "feTurbulence", "replace set to its filename",
-			"gif (a short animation that loops", "for anything still, use html", "@keyframes hop{50%{", "set transform-origin to its joint",
+			"gif (only when someone asks for motion", "@keyframes that loop", "at most 1024 px high", "transform-origin in viewBox px",
 		},
-		codeGuide:           {"Use html for anything with text", "SVG text never wraps", "feTurbulence", "Use gif only for something that must move", "call render_image with replace"},
+		codeGuide:           {"Use html for anything else with text", "SVG text never wraps", "feTurbulence", "Use gif only for something that must move", "set transform-origin to its joint", "call render_image with replace"},
 		renderAdvice["svg"]: {"use html with an inline <svg>"},
 	} {
 		for _, phrase := range phrases {
@@ -448,7 +453,9 @@ func TestTheToolSaysWhichKindFitsText(t *testing.T) {
 			}
 		}
 	}
-	if strings.Index(about, "html (") > strings.Index(about, "svg (") {
-		t.Error("svg comes before html")
+	for _, order := range [][2]string{{"figure (", "vega-lite ("}, {"figure (", "html ("}, {"html (", "svg ("}} {
+		if strings.Index(about, order[0]) > strings.Index(about, order[1]) {
+			t.Errorf("%s comes before %s", order[1], order[0])
+		}
 	}
 }

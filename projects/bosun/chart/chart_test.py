@@ -404,8 +404,8 @@ def test_the_agent_pool_has_what_a_turn_needs() -> None:
     assert "or svg" not in line
     assert "An svg has" not in line
     # A phone shows a picture about 340 points wide. A sequence and a gantt chart
-    # are wider than that.
-    assert "steps between people or services as a numbered list" in line
+    # are wider than that, so a process is a flow figure.
+    assert "a process of at most 12 nodes flow" in line
     assert "sequence or gantt only when someone asks for that diagram" in line
     # The prompt is true for a turn with the page tools and for one without them.
     for phrase in (
@@ -2210,17 +2210,23 @@ def test_the_prompt_says_how_to_draw_a_picture() -> None:
     prompt = _prompt()
     for phrase in (
         "Draw with render_image, at most four for one answer",
-        "Its kinds are svg, mermaid, vega-lite (inline data only), table and html",
-        'Tailwind in tw="...", inline SVG; no JS or URLs',
-        "Kind gif is html that moves with CSS @keyframes and infinite",
+        "For data, a chart or a flow, use kind figure: write its claim first",
+        "With five numbers or fewer and no trend or ranking, answer in prose",
+        "Pick the form: over time line, a ranking hbars, weekdays or hours bars",
+        "3 to 12 series over time multiples, a part of a whole meter",
+        "a process of at most 12 nodes flow",
+        "Put totals (stats) and chart into one figure",
+        "html (other pictures with text; no JS or URLs)",
+        "gif (html with CSS @keyframes)",
+        "vega-lite (inline data, for a plot that no form shows)",
         "Never write SVG or raw HTML in the answer",
         "so do not repeat the source there",
         "Repair a refused source and call it again",
         "leave the picture out and give its content in text",
         "load the code pack and call emit(kind, source) in a code_run script",
         # A turn can lack this tool.
-        "Without render_image, put a mermaid or vega-lite source in a fenced code block",
-        "every Mermaid flowchart goes top to bottom (flowchart TD)",
+        "Without render_image, put a figure, mermaid or vega-lite source in a fenced code block",
+        "A Mermaid flowchart goes top to bottom (flowchart TD)",
     ):
         assert phrase in prompt, phrase
     # A research run has this tool, and a turn does not.

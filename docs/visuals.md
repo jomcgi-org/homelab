@@ -11,7 +11,7 @@ One house language, Survey, applies to every page and artifact; see Colour. The 
 | Repo docs and PRs | `docs/writing.md`, `docs/agents/pull-requests.md` | GitHub Mermaid syntax and `(new)` labels on PR diffs. |
 | `jomcgi.dev` web UI | `projects/jomcgi-site/web/DESIGN.md` | Astryx components, the tokens of `projects/jomcgi-site/web/src/palette.generated.css` and `projects/jomcgi-site/web/src/palette.css`, CI contrast checks. |
 | Bosun HTML artifacts | `projects/factory/discord/artifacts/house-3/brief.md` | `house-3`, the frozen kit (`projects/factory/discord/libs/house/house-3.css`), artifact linter, render gate. |
-| Bosun inline Discord images | `projects/factory/discord/render/README.md` | Opaque `#FFFFFF` renderer theme, `<= 380 px` logical width, and a tighter limit of `<= 10` nodes. |
+| Bosun inline Discord images | `projects/factory/discord/render/README.md` | `/figure` draws the forms of this guide from a claim and its data, with `<= 12` nodes. Other kinds: opaque `#FFFFFF` theme, `<= 380 px` logical width, and `<= 10` Mermaid nodes. |
 | Roam widgets | `projects/roam/skills/multiplayer-widget.md` | From P4, each signed-in interactive artifact runs here, with a static copy. A script in the frame can fetch nothing, so a widget carries its token block inline. |
 | Blog figures | `docs/posts/README.md` | Haynes workshop-manual SVGs, fixed memory-tier tones and `Key \| Part` tables. |
 
@@ -191,7 +191,7 @@ The surfaces move to this guide in phases: P1 the token source and this guide, P
 
 | Surface | Difference | Phase |
 | --- | --- | --- |
-| Bosun inline Discord images (`projects/factory/discord/render/`) | A sequence, a gantt chart and a flowchart from left to right are wider than a phone. | P2 |
+| Bosun inline Discord images (`projects/factory/discord/render/`) | A `figure` follows this guide. A Mermaid sequence, gantt chart or flowchart from left to right is wider than a phone, and a Vega-Lite chart has a legend and no frame. | P2 |
 | Alert graphs (`projects/factory/alert-relay/graph.go`) | Bitmap font; no rule gives a title or a unit yet. | P2 |
 | `jomcgi.dev` (`projects/jomcgi-site/web/src/palette.css`, `DESIGN.md`) | Data palettes outside the colourways; text under 14 px on some inner pages. | P3 |
 | Blog posts (`projects/jomcgi-site/web/hub/`, `docs/posts/README.md`) | Text under 14 px and capitals in the recording of the EmberVM post (`ConformanceReplay.svelte`); the drawing guide of the posts still asks for 11 px labels and one tone for each memory tier. | P3 |

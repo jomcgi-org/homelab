@@ -23,8 +23,8 @@ import (
 // emitErrors are the errors that emit throws. They hold no text of the script, so
 // they reach the caller also when the turn has files.
 var emitErrors = []string{
-	"emit: kind must be svg, mermaid, vega-lite, table, html or gif.",
-	"emit: source must be text without a NUL character, or an object for vega-lite and table.",
+	"emit: kind must be figure, svg, mermaid, vega-lite, table, html or gif.",
+	"emit: source must be text without a NUL character, or an object for figure, vega-lite and table.",
 	fmt.Sprintf("emit: at most %d pictures in one run.", evalapi.MaxArtifacts),
 	fmt.Sprintf("emit: the sources of one run are over %d bytes together.", evalapi.MaxArtifactBytes),
 }
@@ -37,7 +37,7 @@ const emitScript = `((mark, maxCount, maxBytes, errors) => {
   const codeAt = Str.prototype.charCodeAt;
   let count = 0, total = 0;
   const emit = (kind, source) => {
-    const spec = kind === "vega-lite" || kind === "table";
+    const spec = kind === "figure" || kind === "vega-lite" || kind === "table";
     if (!spec && kind !== "svg" && kind !== "mermaid" && kind !== "html" && kind !== "gif") throw new Fault(errors[0]);
     if (spec && typeof source === "object" && source !== null) source = stringify(source);
     if (typeof source !== "string" || source === "") throw new Fault(errors[1]);

@@ -1,0 +1,17 @@
+{
+  "claim": "This week beat last week on every day but *Wednesday*, by *31%* in total",
+  "form": "paired",
+  "series": ["This week", "Last week"],
+  "focal": "This week",
+  "focal_at": "Wed",
+  "rows": [
+    { "label": "Mon", "values": [64, 48] },
+    { "label": "Tue", "values": [71, 52] },
+    { "label": "Wed", "values": [39, 58] },
+    { "label": "Thu", "values": [82, 55] },
+    { "label": "Fri", "values": [96, 71] },
+    { "label": "Sat", "values": [88, 61] },
+    { "label": "Sun", "values": [47, 27] }
+  ],
+  "source": "server_activity, messages by day, weeks 50 and 51 of 2026"
+}

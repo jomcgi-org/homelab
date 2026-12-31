@@ -1,0 +1,16 @@
+{
+  "claim": "*Friday* is the busiest day, with *412* messages",
+  "form": "bars",
+  "focal": "Fri",
+  "unit": "messages",
+  "rows": [
+    { "label": "Mon", "value": 186 },
+    { "label": "Tue", "value": 204 },
+    { "label": "Wed", "value": 231 },
+    { "label": "Thu", "value": 247 },
+    { "label": "Fri", "value": 412 },
+    { "label": "Sat", "value": 358 },
+    { "label": "Sun", "value": 143 }
+  ],
+  "source": "server_activity, messages by weekday, 1 to 28 December 2026, open channels only"
+}

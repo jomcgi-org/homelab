@@ -1,0 +1,9 @@
+{
+  "claim": "*22 of 30* worker slots are in use, so 8 more runs can start",
+  "form": "meter",
+  "value": 22,
+  "max": 30,
+  "unit": "slots",
+  "label": "In use now",
+  "source": "factory-run, 31 December 2026, 12:00 UTC"
+}

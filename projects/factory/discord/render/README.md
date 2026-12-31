@@ -1,8 +1,8 @@
 # factory-discord-render
 
-POST a raw Vega-Lite JSON document to `/vega-lite`, UTF-8 Mermaid source to
-`/mermaid`, an SVG document to `/svg`, a table to `/table` or an HTML page to
-`/html` on port 8080. A successful request returns `image/png`. An HTML page that
+POST a [figure](#figure) to `/figure`, a raw Vega-Lite JSON document to `/vega-lite`,
+UTF-8 Mermaid source to `/mermaid`, an SVG document to `/svg`, a table to `/table` or
+an HTML page to `/html` on port 8080. A successful request returns `image/png`. An HTML page that
 moves goes to `/gif`, which returns `image/gif`. Requests over 65,536 bytes receive
 HTTP 413. External inputs, unsupported specs and outputs over 4096 pixels on either
 side (1024 for a GIF) receive HTTP 422. A conversion killed at its deadline receives
@@ -16,6 +16,7 @@ flowchart LR
   T[Table JSON] -->|src/table.rs| S
   S -->|vl-convert svg2png| P[PNG]
   H[HTML from the agent] -->|src/html.rs, takumi| P
+  F[Figure JSON] -->|src/figure.rs, takumi| P
   A[HTML that moves] -->|src/html.rs, takumi as a check| G[page-gif]
   G -->|gif/main.rs| I[GIF]
 ```
@@ -30,9 +31,89 @@ past the four-image limit, becomes an aligned monospace table in a code
 block. Memory keeps the table as Markdown.
 
 The drawing step has 3 seconds and the raster step has 2 seconds. A table
-or an agent's SVG has no drawing step, so its raster step has 5 seconds. An HTML
-page has one step of 5 seconds. A [GIF](#gif) has two steps, of 3 and 10 seconds. The
+or an agent's SVG has no drawing step, so its raster step has 5 seconds. A figure or
+an HTML page has one step of 5 seconds. A [GIF](#gif) has two steps, of 3 and 10 seconds. The
 bridge waits 15 seconds.
+
+## Figure
+
+`/figure` draws data in the house language Survey, and Bosun uses it first for each
+chart and flow ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2889#comment-42587)).
+The agent sends a claim and its data, and `src/figure.rs` sets each size, place and
+colour. The forms follow the [house kit](../../../shared/design-system/kit/).
+
+```mermaid
+flowchart TD
+  J[Figure JSON] -->|strict check, else HTTP 422| L[Layout: scale, labels, wraps]
+  L -->|escaped HTML and inline SVG| T[takumi, scale 3]
+  T -->|1140 px wide| P[PNG]
+```
+
+```json
+{
+  "claim": "*Friday* is the busiest day, with *412* messages",
+  "form": "bars",
+  "focal": "Fri",
+  "unit": "messages",
+  "rows": [
+    { "label": "Thu", "value": 247 },
+    { "label": "Fri", "value": 412 }
+  ],
+  "source": "server_activity, 1 to 28 December 2026"
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `claim` | Required, at most 240 characters. `*...*` puts the house marker on a part. |
+| `comment` | One sentence under the claim, at most 240 characters. |
+| `stats` | 1 to 4 of `{label, value, delta?, lead?}`. `value` is a text or a number, `delta` a text, and `lead` is `true` for one item at most. They stand over a form, or alone. |
+| `source` | Where the data comes from, at most 240 characters. Only a `flow` can leave it out. |
+| `form` | One form of the next table. Only a figure with `stats` can leave it out. |
+
+In this table, `?` marks a field that can stay away, and so do `focal`, `focal_at`,
+`unit`, `target`, `note`, `align`, `bars`, `focal_row` and `key`.
+
+| Form | For | Fields |
+| --- | --- | --- |
+| `line` | A change over time, 1 or 2 series | `rows` (2 to 100) of `{label, value}` or `{label, values}`, with `at?` (an ISO date or time) and `low?` and `high?` (a range). `series` (needed for two), `focal` (a series), `unit`, `target {value, label?}`, `note {at, text}`, where `at` is the label of a row |
+| `bars` | Ordered buckets | `rows` (1 to 31) of `{label, value}`, `focal` (a row), `unit` |
+| `hbars` | A ranking | As `bars`, with 1 to 20 rows. Long names go over their bars. |
+| `paired` | Two series for each bucket | `series` (2), `rows` (1 to 14) of `{label, values}`, `focal` (a series), `focal_at` (a row), `unit` |
+| `multiples` | 3 to 12 series over time | `series` (2 to 12), `rows` (2 to 60) of `{label, values}`, `focal` (a series), `unit` |
+| `meter` | A part of a whole | `value`, `max`, `label`, `unit`. Whole numbers up to 40 have a cell each. |
+| `table` | Exact numbers | `columns` (1 to 8), `rows` (1 to 30) of texts, `align`, `bars` (columns), `focal_row` (a row). A column is its name or its index, and a row is its first cell or its index. An index starts at 0. |
+| `flow` | A process | `items` of `{type: "node", name, note?, role?, no?}`, `{type: "edge", verb}` and `{type: "group", label, items}`, with 2 to 12 nodes and one edge between two of them. A group holds nodes and edges, and no other group. `role` is `focal` or `future`. `key` of `{no, text}`, where each `no` stands on a node |
+
+- **Refusals.** HTTP 422 for an unknown field, a wrong type, a name that the data does
+  not have or has twice, and a page over 1365 px high. An empty text is refused too, but
+  a cell of a table can be empty.
+- **Negative values.** Only a `line` and the `value` of a stat take them. The marks of
+  `bars`, `hbars`, `paired`, `multiples`, `meter` and a `table` column in `bars` start at
+  zero, so these refuse a value under zero. A `table` column with no bars holds any text.
+- **Small values.** A number that needs more than nine decimals prints as `1.2e-12`. A
+  figure is refused when its values are too small, or too near to each other, for an axis
+  whose numbers differ.
+- **Numbers in a table.** A column in `bars` holds texts with one number and one unit, as
+  `1,234.50`, `$41.20` or `92%`, or words with no digit, which get no bar. A comma stands
+  only before each three digits, so `1,5` and `1,23` are refused. When a table drops to
+  groups, a bar of the first column stands beside the title of its group.
+- **Times.** `at` is a day of the calendar, with a time and an offset if needed. A second
+  has up to nine decimals. The rows stand in the order of time, and two of them cannot
+  have the same time.
+- **Gaps.** `null` breaks a line and leaves out a bar. The words "no data" stand in the
+  gap when they have room. A `table`, a `meter` and `stats` have no gaps.
+- **Labels.** Each name stands at its mark when it has room. Two long names in a
+  `paired` or a `line` go into a key over the plot, and so does the label of a `target`
+  that would meet another text. A `flow` has the `key` of its spec. A value prints
+  only where it has room. The key ones come first: the focal, highest, last, first and
+  lowest value.
+- **Text sizes.** The claim has 18 px, and text and values have 14 px. The names on the
+  axes and the source have 12 px, the least that `docs/visuals.md` permits. They read at
+  10.7 px on a phone.
+
+The limits of the [HTML page](#html) hold too. A figure has no text of the agent that is
+not escaped, so it has no check of the source.
 
 ## HTML
 
@@ -122,10 +203,11 @@ about 550 px wide, where the same text reads near 20 px.
 
 | Input | Who keeps the width | How |
 | --- | --- | --- |
+| Figure | The renderer | The page is 380 px wide, and a frame leaves 316 px for the drawing. Names and prose wrap, and nothing ends with an ellipsis. A table with no room for its columns becomes a group of lines for each row. |
 | Table | The renderer | The widest columns wrap first. A column keeps 64 px of text. No number and no word of 12 characters or fewer breaks inside, and a month stays with the day or the year beside it. A longer word breaks after a hyphen if it has one. When the columns still do not fit, each row becomes a group of lines: its first cell is the title, and the name of the column stands before each other cell. |
 | Vega-Lite chart of one view or of layers | The renderer | `width` is that of the whole drawing, with its axes, legend and padding. A chart with no `width` gets 380 px, and a width over 380 becomes 380. [One view](#a-chart-of-one-view) has the rest. |
 | Vega-Lite chart of more views | The agent | The renderer keeps the sizes that the chart asks for. The house theme still applies: the legend goes under the plots in two columns, a title of a legend ends at 300 px, and labels that would touch leave some out. |
-| Mermaid | The agent | `mermaid.json` sets a tight spacing. The prompt asks for flowcharts from top to bottom with at most two nodes side by side. |
+| Mermaid | The agent | `mermaid.json` sets a tight spacing. The prompt asks for a `flow` figure instead, and for flowcharts from top to bottom. |
 | SVG | The agent | The renderer changes nothing. |
 
 The prompt is `systemPrompt` in `projects/bosun/chart/values.yaml`.
@@ -193,7 +275,7 @@ a phone in any other golden.
 | `sequence.mmd` | 450 | mmdr gives a participant 150 px or more, and 200 px to the next one |
 
 A sequence of three participants is 650 px wide, so its text reads near 7 px on a
-phone. The prompt asks for a numbered list or a table in place of a sequence or a
+phone. The prompt asks for a `flow` figure or a table in place of a sequence or a
 gantt chart, unless someone asks for that diagram.
 
 One more limit has no golden: mmdr draws the labels of a state diagram at 85% of
@@ -278,7 +360,7 @@ per line.
 
 `fidelity_test` unpacks the image and starts its server on a free loopback
 port, with the engines, the C library and the fonts of the image. It posts
-every `goldens/*.mmd`, `*.json` and `*.html` and compares the result byte for
+every `goldens/*.mmd`, `*.json` and `*.html` (`*.figure.json` to `/figure`) and compares the result byte for
 byte with the PNG of the same name. A failure names each PNG that differs. It
 also fails for a hex colour in `src/` outside the unit tests, and for a theme
 font that the image does not ship. A GIF has no golden: the test reads its size, frames,
@@ -321,7 +403,11 @@ and titles, and names from a transform. `capabilities.table.json` (posted to
 `/table`) is a capability matrix with emoji, and `symbols.table.json` pins the
 order of the font folders. `long-column.table.json` wraps one column,
 `dates.table.json` wraps a list of dates, and `six-columns.table.json` drops
-to rows. `card.html` has a gradient, a shadow, a grid, a table and an inline SVG, and
+to rows. Each form of a figure has a golden: `usage-line` (with totals, a target, a note and a
+gap), `activity-bars`, `channels-hbars`, `weekly-paired`, `stages-multiples`,
+`slots-meter` (cells), `budget-meter` (one bar), `work-table` and `pipeline-flow`, each
+`.figure.json`. A unit test in `src/figure.rs` draws 2,000 random figures and fails for
+two labels that touch or a label that leaves the drawing, the label of a target included. `card.html` has a gradient, a shadow, a grid, a table and an inline SVG, and
 `tailwind.html` has Tailwind utilities. Review the images when you change the engines, fonts or theme.
 
 The Bazel target `//projects/factory/discord/render:image` packages the Rust
