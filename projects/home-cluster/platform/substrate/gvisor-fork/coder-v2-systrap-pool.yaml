@@ -53,8 +53,8 @@ spec:
             - port: "8443"
               protocol: TCP
 ---
-# Initial replicas is 1 so Kubernetes HPAScaleToZero scales the pool down to 0
-# (ScaledToZero=True) and wakes it 0 -> 3 on factory_worker_pool_workers_wanted.
+# Start with one worker so HPAScaleToZero can scale the pool down to zero.
+# The HPA scales up to 6 workers on factory_worker_pool_workers_wanted.
 # egress-scan/deploy/application.yaml ignores /spec/replicas for this pool.
 apiVersion: ate.dev/v1
 kind: WorkerPool
@@ -100,7 +100,7 @@ spec:
     kind: WorkerPool
     name: coder-v2-systrap
   minReplicas: 0
-  maxReplicas: 3
+  maxReplicas: 6
   metrics:
     - type: External
       external:

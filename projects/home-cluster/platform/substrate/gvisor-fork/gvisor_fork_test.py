@@ -695,7 +695,7 @@ def test_code_runner_pool_is_sized_for_both_seeds_and_seven_children() -> None:
         (
             "coder-v2",
             "substrate-coder-v2",
-            3,
+            5,
             {"cpu": "200m", "memory": "1Gi"},
             {"cpu": "6", "memory": "10Gi"},
         ),
@@ -895,9 +895,9 @@ def test_pilot_systrap_pool_scales_to_zero_on_workers_wanted() -> None:
         ("arbiter-v2", 0, 1),
         ("memory-audit-v2", 0, 1),
         ("storyboard-agent-v2", 0, 1),
-        ("coder-v2-systrap", 0, 3),
-        ("reviewer-v2-systrap", 1, 4),  # REV-6: one warm worker
-        ("orchestrator-v2", 0, 2),
+        ("coder-v2-systrap", 0, 6),
+        ("reviewer-v2-systrap", 1, 6),  # REV-6: one warm worker
+        ("orchestrator-v2", 0, 4),
         ("evaluator-v2", 0, 1),
         ("replay-evaluator-v2", 0, 1),
     ],

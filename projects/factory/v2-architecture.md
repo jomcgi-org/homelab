@@ -91,9 +91,11 @@ The evaluator pool is a Systrap pool with its own placement. Both classes use th
 
 | Pool class | Pools | Workers | Used for |
 | --- | --- | --- | --- |
-| KVM seed and fork | `coder-v2` (atespace `factory-r-homelab`) | Three, always on, each with two warm seeds (Codex and Claude Code) and one active child | Frequent turns: a child forks from the seed |
+| KVM seed and fork | `coder-v2` (atespace `factory-r-homelab`) | Five, always on, each with two warm seeds (Codex and Claude Code) and one active child | Frequent turns: a child forks from the seed |
 | Systrap | `planner-v2`, `fable-v2`, `arbiter-v2`, `memory-audit-v2`, `storyboard-agent-v2`, `intsec-v2`, `pilot-systrap`, `t3-operator` and five Bosun pools | 0 to 3, set by an HPA | Scheduled and chat turns |
-| Warm Systrap | `reviewer-v2-systrap` (atespace `factory-r-homelab-review`) | 1 to 4, set by an HPA | [Resident reviewers](#resident-reviewers), pre-push reviews and Codex fallback |
+| Systrap | `coder-v2-systrap` | 0 to 6, set by an HPA | Experiment explorers |
+| Systrap | `orchestrator-v2` | 0 to 4, set by an HPA | Factory, feature and perf orchestrators |
+| Warm Systrap | `reviewer-v2-systrap` (atespace `factory-r-homelab-review`) | 1 to 6, set by an HPA | [Resident reviewers](#resident-reviewers), pre-push reviews and Codex fallback |
 | Evaluator | `evaluator-v2` (atespace `factory-r-homelab-evaluator`) | 0 or 1, set by an HPA | The gates of [RFC 4](../../docs/rfc-004-verification-guided-optimization.md): one benchmark at a time, on an agent node without Bazel. Its actors get a token for `factory-artifacts` only. The commands of a gate run in their own namespaces without a network (`HOME-2806-7`) |
 | Replay evaluator | `replay-evaluator-v2` (atespace `factory-r-homelab-replay-evaluator`) | 0 or 1, set by an HPA | The [live reviewer replay](../../docs/rfc-004-verification-guided-optimization.md#broker-mediated-reviewer-replay). Its actors also get a token for `factory-broker` (`HOME-2829-1`) |
 
@@ -204,7 +206,7 @@ The chart defaults to `false`. The deployment enables it with `reviewer-v2-systr
 The protocol is the one of the resident orchestrators, with these differences:
 
 - **Grace window:** after a review, the actor stays in memory for 120 seconds (`TURN_AGENT_PARK_GRACE_MS`; other resident actors have 30 seconds). During that time `turn-agent` waits for a mesh message and for a request, and either one starts a turn at once. Then Agent Substrate suspends the actor.
-- **Slots:** Resident reviews, pre-push reviews and Codex fallback share two slots on `reviewer-v2-systrap`. A reviewer in its grace window holds a worker and no slot, so the pool has up to four workers.
+- **Slots:** Resident reviews, pre-push reviews and Codex fallback share four slots on `reviewer-v2-systrap`. A reviewer in its grace window holds a worker and no slot, so the pool has up to six workers.
 - **End of the actor:** the workflow deletes it when the PR closes or has no signal for 24 hours. It also does so when the merge base, the base rules, the invariants, the model or the CLI change, after two failed turns in a row, or after 50 requests. A push during a turn ends the actor too, because its model is still at work. The next actor resumes the archived session of the last verified turn.
 - **Codex:** a fallback review has an actor of its own for one turn.
 
@@ -304,7 +306,7 @@ stateDiagram-v2
   Prepare --> Publish: author approves, a stored review fits, or 3 turns gave no report
   Prepare --> Idle: review needed, and a required check fails or runs
   Prepare --> Admission: review needed
-  Admission --> Turn: one of two slots
+  Admission --> Turn: one of four slots
   Turn --> Prepare: newer head, or no report
   Turn --> Publish: committed bundle
   Publish --> Prepare: the PR changed
@@ -317,7 +319,7 @@ stateDiagram-v2
 - **Checks first:** no turn starts while a required check of the head fails or runs. The run publishes nothing then, so the comment of the last review stays. The end of the check wakes the run, and so does each reconcile pass. With `v2.review.candidateCIEnabled`, a trusted record of `pr-checks` (below) starts the turn before GitHub has the result.
 - **Later heads ([rules](../../REVIEW.md)):** the review comment keeps the blocking findings in a hidden block, and only a comment of the reviewer App counts. The next head gets them in its prompt and its `basis_hash`. A finding stays open at its severity until the report says that it is fixed or justified. A new medium finding in lines that the head did not change becomes low and deferred (`v2/worker/review/rounds.go`). When GitHub cannot compare the two heads, it stays medium.
 - **Line comments:** `review-apply` posts at most 25 findings on lines of the diff as review threads, the worst ones first. `factory-review-broker` holds the write token. The review comment links these threads. It has each other finding in full: one outside the diff, one that GitHub refuses, or all of them when the broker fails. It also counts the open findings and those fixed since the last reviewed head. A second publish on one head adds no thread. If the head moved, the run publishes nothing for the old one (`v2/worker/review/inline.go`).
-- **Shared admission:** reviews before and after the push take the two slots of `reviewer-v2-systrap` from one table, so coders cannot starve other PRs. A waiting PR goes first after 600 seconds. A review that does not ask for five minutes loses its place, so a dead one blocks nobody.
+- **Shared admission:** reviews before and after the push take the four slots of `reviewer-v2-systrap` from one table, so coders cannot starve other PRs. A waiting PR goes first after 600 seconds. A review that does not ask for five minutes loses its place, so a dead one blocks nobody.
 - **Fresh at each publish:** the rules and the invariants on the base branch, required checks, human gates, approval of the exact head (`FACT-11`), merge-group checks and the model runs that the review names. When the PR, its rules or its invariants changed after the review read them, there is no check, and the run reads the PR again.
 - **Hold:** the merge queue does not wait for a turn. So a check that passes fails before the next turn, or during it, when the PR needs a person.
 - **Failures:** after an outage the same round starts again in 1 to 10 minutes, or at the next signal. After 3 turns in a row without a complete report, the check says "No review report", and the next turn comes after a longer wait.
@@ -425,6 +427,7 @@ stateDiagram-v2
   Wait --> [*]: operator stop
 ```
 
+- **Concurrency** defaults to six active top-level runs. Each `FeatureWorkflow` can run three sub-issues at once if their areas do not overlap.
 - **Candidates (`VAL-1`):** top-level `Todo` issues without a person, an open blocker or one of the labels `human`, `needs-human`, `hold`, `security` and `deferred`. `Backlog` issues and sub-issues never start here.
 - **Feature requests ([HOME-2825](https://factory-plan.jomcgi.dev/factory/issue/HOME-2825#comment-42090)):** a turn also reads up to 10 top-level `Backlog` issues with the label `bosun-fr` and no hold, and stores each request's text hash in the staged snapshot (`HOME-2838`). `triage_feature_request` refuses if the issue changed after staging, admits a request to `Todo`, asks Joe a question or declines it. `author-apply` admits at most two in a UTC day, and it refuses a sensitive area. Each result is a comment on the issue that starts with `<!-- bosun-fr-status: accepted -->`, `needs_review` or `declined`, and the Discord bridge reads it.
 - **Gates (`VAL-4`):** each provider window must be below 90% for `urgent`, 80% for `high` and 65% for each other priority. The factory pool must hold the envelope, and no open run or mesh peer can work on an overlapping area. No answer from `factory-broker` or the meter starts nothing.
