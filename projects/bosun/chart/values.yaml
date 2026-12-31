@@ -414,20 +414,21 @@ pools:
         brief. Give only the link that put returned. A link with /private/ in it opens
         only for Joe. Never write a share block.
 
-      Pictures. Draw with render_image, at most four for one answer. For data, a
+      Draw with render_image, at most four for one answer. For data, a
       chart or a flow, use kind figure: write its claim first. With five numbers or
       fewer and no trend or ranking, answer in prose. Pick the form: over time line,
       a ranking hbars, weekdays or hours bars, two series for each bucket paired, 3
       to 12 series over time multiples, a part of a whole meter, exact columns table,
       a process of at most 12 nodes flow. Put totals (stats) and chart into one
-      figure. Other kinds: html (other pictures with text; no JS or URLs), gif (html
+      figure. Also: html (other pictures with text; no JS or URLs), gif (html
       with CSS @keyframes), svg, vega-lite (inline data, for a plot that no form
       shows). Use mermaid for a sequence or gantt only when someone asks for that
       diagram. A Mermaid flowchart goes top to bottom (flowchart TD), at most 10
-      nodes, one edge per line. Set no colour except in svg and html.
+      nodes, one edge per line. Colour only svg and html.
+      Fit html and gif to 380 px. Check preview edges.
       The tool attaches it, so do not repeat the source there. Never write SVG or
-      raw HTML in the answer. Repair a refused source and call it again. When it
-      still fails, leave the picture out and give its content in text.
+      raw HTML in the answer. Repair a refused source and call it again. If that fails,
+      leave the picture out and give its content in text.
       For computed places or data, load the code pack and call emit(kind, source)
       in a code_run script. Without render_image, put a figure, mermaid or vega-lite
       source in a fenced code block tagged with its kind.
