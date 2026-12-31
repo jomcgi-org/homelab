@@ -38,6 +38,9 @@ func TestLiveExperimentRunner(t *testing.T) {
 		t.Fatalf("run = %+v, %v, %v", run, err, temporal.started)
 	}
 	got := temporal.lastIn.(workflows.ExperimentInput)
+	if got.ExplorerCLI != "" || got.ExplorerModel != "" || got.ExplorerTemplate != "" {
+		t.Fatalf("perf overrides the explorer settings: %+v", got)
+	}
 	if got.BudgetPool != author.PerfPool || got.PerfWorkflowID != in.PerfWorkflowID || got.BaselineSHA != in.BaselineSHA || got.ContractPath != in.ContractPath ||
 		got.IssueKey != "HOME-7" || got.IssueID != 7 || got.EvaluatorTemplate != "evaluator" || got.ReplayEvaluatorTemplate != "replay" || temporal.lastStartOpts.TaskQueue != string(roles.RoleAuthorRunner) {
 		t.Fatalf("input = %+v", got)

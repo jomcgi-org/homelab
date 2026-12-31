@@ -114,6 +114,8 @@ type GuardMetric struct {
 
 // ExecutionLimits bound the loop of ExperimentWorkflow.
 type ExecutionLimits struct {
+	ExplorerCLI          string  `yaml:"explorer_cli,omitempty"`
+	ExplorerModel        string  `yaml:"explorer_model,omitempty"`
 	MaxParallelExplorers int     `yaml:"max_parallel_explorers"`
 	MaxTrials            int     `yaml:"max_trials"`
 	PlateauLimit         int     `yaml:"plateau_limit"`
@@ -310,7 +312,30 @@ func (g BenchmarkGate) validate(replay bool) (errs []error) {
 	return errs
 }
 
+var codexModelName = regexp.MustCompile(`^gpt-[a-z0-9][a-z0-9.-]{0,63}$`)
+
+// ValidateExplorer checks the model family before the workflow grants access
+// to that exact model. An omitted CLI selects Codex.
+func ValidateExplorer(cli, model string) error {
+	switch cli {
+	case "", "codex":
+		if model != "" && !codexModelName.MatchString(model) {
+			return fmt.Errorf("explorer_model %q must be a gpt-* model for codex", model)
+		}
+	case "claude":
+		if model != "" && !evaluation.ValidReplayModel(model) {
+			return fmt.Errorf("explorer_model %q must be a claude-* model for claude", model)
+		}
+	default:
+		return fmt.Errorf("explorer_cli %q must be codex or claude", cli)
+	}
+	return nil
+}
+
 func (l ExecutionLimits) validate() (errs []error) {
+	if err := ValidateExplorer(l.ExplorerCLI, l.ExplorerModel); err != nil {
+		errs = append(errs, fmt.Errorf("execution: %w", err))
+	}
 	for _, v := range []struct {
 		name string
 		ok   bool

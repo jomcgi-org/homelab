@@ -137,6 +137,10 @@ func (x *expWorld) checkGrant(in activities.ReserveGrantInput) {
 	role, seconds := author.ExplorerRole, int64(24*3600)
 	if explorer == "" {
 		want, role, seconds = nil, author.OrchestratorRole, 7*24*3600
+		if in.ActorTemplate != "orchestrator-v2-r5" || in.Assignment.CLI != "claude" || in.Assignment.Model != "claude-opus-5-6" ||
+			!slices.Equal(in.ModelAllowlist, []string{in.Assignment.Model}) {
+			x.broken("unexpected orchestrator grant: %+v, assignment: %+v", in, in.Assignment)
+		}
 	}
 	for name, value := range want {
 		if in.Assignment.Env[name] != value {
@@ -349,6 +353,46 @@ func (x *expWorld) at(d time.Duration, step func()) {
 }
 
 // --- The tests. --------------------------------------------------------------
+
+func TestExperimentExplorerGrants(t *testing.T) {
+	const (
+		codex  = "coder-v2-systrap-r4"
+		claude = "coder-v2-systrap-claude-r4"
+		sonnet = "\n  explorer_cli: claude\n  explorer_model: claude-sonnet-5-6"
+	)
+	for name, tc := range map[string]struct {
+		contract                         string
+		cli, model, template             string
+		wantCLI, wantModel, wantTemplate string
+	}{
+		"default":                           {"", "", "", "", "codex", "gpt-6.3-astra", codex},
+		"contract CLI":                      {"\n  explorer_cli: claude", "", "", "", "claude", "claude-opus-5-6", claude},
+		"contract model":                    {sonnet, "", "", "", "claude", "claude-sonnet-5-6", claude},
+		"input changes CLI":                 {sonnet, "codex", "", "", "codex", "gpt-6.3-astra", codex},
+		"input changes model":               {sonnet, "", "claude-opus-5-6", "", "claude", "claude-opus-5-6", claude},
+		"Claude template alone":             {"", "", "", claude, "claude", "claude-opus-5-6", claude},
+		"Codex template overrides contract": {sonnet, "", "", codex, "codex", "gpt-6.3-astra", codex},
+		"custom template":                   {sonnet, "codex", "gpt-6.2-astra", "custom", "codex", "gpt-6.2-astra", "custom"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newExpWorld(t, "max_trials: 8", "max_trials: 1"+tc.contract, "max_parallel_explorers: 2", "max_parallel_explorers: 1")
+			in := expInput()
+			in.ExplorerCLI, in.ExplorerModel, in.ExplorerTemplate = tc.cli, tc.model, tc.template
+			x.finish(t, in, workflows.ExperimentMaxTrials)
+			for _, g := range x.grantOf {
+				if g.Role != author.ExplorerRole {
+					continue
+				}
+				if g.Pool != "coder-v2-systrap" || g.PoolName != g.Pool || g.ActorTemplate != tc.wantTemplate ||
+					g.Assignment.CLI != tc.wantCLI || g.Assignment.Model != tc.wantModel || !slices.Equal(g.ModelAllowlist, []string{tc.wantModel}) {
+					t.Fatalf("grant = %+v, assignment = %+v, want %+v", g, g.Assignment, tc)
+				}
+				return
+			}
+			t.Fatal("no explorer grant")
+		})
+	}
+}
 
 // Two explorers run to a plateau. e2 changes its hypothesis in its turn after a
 // message of e1, it submits while the evaluator has the candidate of e1, and the orchestrator aborts one
