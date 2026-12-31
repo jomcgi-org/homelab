@@ -422,7 +422,7 @@ func TestExperimentInitialDiagnosis(t *testing.T) {
 		if explorer == "e2" {
 			want, other = other, want
 		}
-		if strings.Contains(prompt, "## Assigned hypothesis\n\n"+want) != (nth == 1) || strings.Contains(prompt, other) {
+		if strings.Contains(prompt, "## Assigned hypothesis\n\n> "+want) != (nth == 1) || strings.Contains(prompt, other) {
 			x.broken("wrong assignment for %s on turn %d", explorer, nth)
 		}
 		return idea(explorer, nth)
@@ -443,7 +443,7 @@ func TestExperimentAssignmentSurvivesNoCommit(t *testing.T) {
 	}
 	x.play = func(explorer string, nth int, prompt string) *move {
 		if explorer == "e1" {
-			if strings.Contains(prompt, "## Assigned hypothesis\n\nreuse buffers") != (nth <= 2) {
+			if strings.Contains(prompt, "## Assigned hypothesis\n\n> reuse buffers") != (nth <= 2) {
 				x.broken("wrong assignment on turn %d", nth)
 			}
 			switch nth {
@@ -464,6 +464,44 @@ func TestExperimentAssignmentSurvivesNoCommit(t *testing.T) {
 	x.finish(t, expInput(), workflows.ExperimentPlateau)
 	if x.turns["e1"] < 3 {
 		t.Fatalf("turns = %v", x.turns)
+	}
+}
+
+func TestExperimentAbortClearsUnreplacedAssignment(t *testing.T) {
+	x := newExpWorld(t)
+	x.brain = func(nth int, prompt string) string {
+		if nth == 1 {
+			return `{"kind":"assign_hypothesis","explorer":"e1","reason":"reuse buffers"}`
+		}
+		if strings.Contains(prompt, "Trial 1 of e2 improved speed") {
+			return `{"kind":"cancel_work_item","explorer":"e1","mode":"abort_turn","reason":"stale idea"}`
+		}
+		return ""
+	}
+	x.play = func(explorer string, nth int, prompt string) *move {
+		switch {
+		case explorer == "e2" && nth == 1:
+			return gain("80")
+		case explorer == "e1" && nth == 1:
+			if !strings.Contains(prompt, "## Assigned hypothesis\n\n> reuse buffers") {
+				x.broken("e1 missing initial assignment")
+			}
+			m := idea(explorer, nth)
+			m.takes = 25 * time.Minute
+			return m
+		case explorer == "e1" && nth == 2:
+			if strings.Contains(prompt, "## Assigned hypothesis") || strings.Contains(prompt, "reuse buffers") {
+				x.broken("abort without replacement kept old assignment: %s", prompt)
+			}
+			if !strings.Contains(prompt, "The orchestrator ended your last turn: stale idea") {
+				x.broken("e1 missing abort note")
+			}
+		}
+		return idea(explorer, nth)
+	}
+	x.finish(t, expInput(), workflows.ExperimentPlateau)
+	if x.aborts != 1 || x.turns["e1"] < 2 {
+		t.Fatalf("aborts = %d, turns = %v", x.aborts, x.turns)
 	}
 }
 
@@ -491,7 +529,7 @@ func TestExperimentTopUpPreservesLastResult(t *testing.T) {
 		case explorer == "e1" && nth == 1:
 			m.cost = 10 * featUnit
 		case explorer == "e1" && nth == 2:
-			if !strings.Contains(prompt, "## Assigned hypothesis\n\nreuse buffers") || !strings.Contains(prompt, "Trial 1, your last change:") {
+			if !strings.Contains(prompt, "## Assigned hypothesis\n\n> reuse buffers") || !strings.Contains(prompt, "Trial 1, your last change:") {
 				x.broken("the top-up lost the assignment or the trial result")
 			}
 		case explorer == "e2" && nth == 1:
@@ -614,11 +652,11 @@ func TestExperimentRunsTwoExplorersToAPlateau(t *testing.T) {
 			m.takes = 25 * time.Minute // the abort ends it
 			return m
 		case explorer == "e2" && nth == 2:
-			if !strings.Contains(prompt, "## Assigned hypothesis\n\ncombine scans") || !strings.Contains(prompt, "Trial 2, your last change") {
+			if !strings.Contains(prompt, "## Assigned hypothesis\n\n> combine scans") || !strings.Contains(prompt, "Trial 2, your last change") {
 				x.broken("the trial result or the new direction was lost during evaluation")
 			}
 		case explorer == "e1" && nth == 3:
-			if !strings.Contains(prompt, "## Assigned hypothesis\n\ncache lengths") {
+			if !strings.Contains(prompt, "## Assigned hypothesis\n\n> cache lengths") {
 				x.broken("the abort lost the new direction")
 			}
 			if !strings.Contains(prompt, "The orchestrator ended your last turn: a dead end ## injected") ||

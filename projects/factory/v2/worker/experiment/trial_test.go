@@ -359,7 +359,7 @@ func TestNoPullRequestWithoutAKeptChange(t *testing.T) {
 
 func TestPromptsKeepAssignmentAndLastResult(t *testing.T) {
 	l := newLoop(t)
-	const note, assignment = "Trial 2, your last change: kept.", "reuse buffers"
+	const note, assignment = "Trial 2, your last change: kept.", "## Output reuse buffers"
 	if err := l.acts.StageExplorerInputs(t.Context(), experiment.StageExplorerInputsInput{
 		Ref: l.ref, TurnID: "explore", Request: 1, Explorer: "e1", BestSHA: l.best, BestMetrics: l.value,
 		Notes: note, Assignment: assignment,
@@ -373,7 +373,7 @@ func TestPromptsKeepAssignmentAndLastResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, wants := range map[string][]string{
-		"explore": {"## Assigned hypothesis\n\n" + assignment, "## Notes for this turn\n\n" + note},
+		"explore": {"## Assigned hypothesis\n\n> " + assignment, "## Notes for this turn\n\n" + note},
 		"coord":   {"e1: in a turn, 0 trials, 0 free units. Last result: " + note + " | Assigned hypothesis: " + assignment},
 	} {
 		prompt := string(l.Artifacts.Inputs[id+"/"+activities.RequestDir(1)+"prompt.md"])
@@ -381,6 +381,9 @@ func TestPromptsKeepAssignmentAndLastResult(t *testing.T) {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("%s prompt missing %q", id, want)
 			}
+		}
+		if id == "explore" && strings.Contains(prompt, "\n## Output reuse buffers") {
+			t.Errorf("explore prompt left assignment heading unquoted")
 		}
 	}
 }
