@@ -129,9 +129,44 @@ type turnTools struct {
 	fetchable func() bool
 	// pictures collects what these tools draw for the answer; nil when they draw none.
 	pictures *replyImages
+	// used counts the calls of the turn and keeps those that failed (converse).
+	used *toolUse
 	// locked holds the tools that the model has to load first (staged); nil when
 	// list has them all.
 	locked *lockedTools
+}
+
+// toolUse is what became of the tool calls of one turn.
+type toolUse struct {
+	calls int
+	// failed are the tools whose last call failed, the latest one last.
+	failed []string
+}
+
+// failedResult is a result that tells the model of a failure. failedTool names the
+// tool whose work failed, and is empty when all of it worked.
+type failedResult interface{ failedTool() string }
+
+// note keeps the outcome of a call of tool.
+func (u *toolUse) note(tool string, out any, refused *toolError) {
+	failed := ""
+	if refused != nil {
+		failed = tool
+	} else if r, ok := out.(failedResult); ok {
+		failed = r.failedTool()
+	}
+	u.failed = slices.DeleteFunc(u.failed, func(name string) bool { return name == tool || name == failed })
+	if failed != "" {
+		u.failed = append(u.failed, failed)
+	}
+}
+
+// lastFailed is the tool that failed last and did not work after that, or "".
+func (u *toolUse) lastFailed() string {
+	if len(u.failed) == 0 {
+		return ""
+	}
+	return u.failed[len(u.failed)-1]
 }
 
 // has reports whether the turn has a tool with this name.

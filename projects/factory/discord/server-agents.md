@@ -725,6 +725,8 @@ send error, never model or Discord text.
 | `upstream_error` | `upstream_error`, or `HTTP 5xx` | The model provider failed to answer; try again in a few minutes. |
 | `timeout` | The turn's deadline passed | I ran out of time on that answer; try again, or ask for less. |
 | `agent_unavailable` | kagent refused, lost or did not accept the send | My agent was not available; try again in a minute. |
+| `no_text` | An OpenRouter turn whose extra call had no text and drew no picture, or a direct-ATE turn that ended without text | The tool step that failed, such as "I couldn't draw the picture; ...". Else: The model finished without an answer; try again, or ask in another way. |
+| `output_limit` | The output limit ended the last call before its text, and no tool step failed | I reached my output limit before I could write the answer; ask for less, or for one part at a time. |
 | `unknown` | Anything else | I couldn't answer that right now. |
 
 **Gap: the kagent fork.** The fork's Hermes adapter publishes only

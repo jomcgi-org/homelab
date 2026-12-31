@@ -319,18 +319,18 @@ func TestOnlyATurnWithAPlaceBoundServerGetsTheMeshTools(t *testing.T) {
 // other exit without a reason, and no text of Claude Code leaves the bridge.
 func TestTheStepLimitIsAFailureWithoutItsText(t *testing.T) {
 	for _, c := range []struct {
-		events []string
-		detail string
+		events         []string
+		reason, detail string
 	}{
-		{[]string{usageEvent, doneEvent(1)}, "task failed: claude exited 1"},
-		{[]string{usageEvent, doneEvent(0)}, "task failed: no answer"},
-		{[]string{textEvent("Reached maximum number of turns (8)"), usageEvent, doneEvent(1)}, "task failed: claude exited 1"},
+		{[]string{usageEvent, doneEvent(1)}, FailUnknown, "task failed: claude exited 1"},
+		{[]string{usageEvent, doneEvent(0)}, FailNoText, "task failed: no answer"},
+		{[]string{textEvent("Reached maximum number of turns (8)"), usageEvent, doneEvent(1)}, FailUnknown, "task failed: claude exited 1"},
 	} {
 		r, fake, _, ctx := toolRunner(t)
 		fake.streams = [][]string{c.events}
 		answer, err := r.Stateless().Turn(ctx, "99", "hi")
 		reason, detail := ClassifyFailure(err)
-		if answer != "" || err == nil || reason != FailUnknown || detail != c.detail || FailureReply(reason) != ReplyFailed {
+		if answer != "" || err == nil || reason != c.reason || detail != c.detail {
 			t.Errorf("%q: Turn = %q, %v: %q, %q", c.events, answer, err, reason, detail)
 		}
 		if err != nil && strings.Contains(err.Error(), "maximum") {

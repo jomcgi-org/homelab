@@ -174,8 +174,8 @@ func TestARefusedOpenRouterCallGivesAReasonAndNoText(t *testing.T) {
 		"refusal with content": {200, choice(`{"finish_reason":"stop","message":{"content":"` + leaked + `","refusal":"` + leaked + `"}}`), FailPolicyBlock},
 		"no choice":            {200, choice(""), FailUpstreamError},
 		"no JSON":              {200, leaked, FailUpstreamError},
-		"no content":           {200, choice(`{"finish_reason":"stop","message":{"content":" "}}`), FailUnknown},
-		"reasoning used it up": {200, choice(`{"finish_reason":"length","message":{"content":null}}`), FailUnknown},
+		"no content":           {200, choice(`{"finish_reason":"stop","message":{"content":" "}}`), FailNoText},
+		"reasoning used it up": {200, choice(`{"finish_reason":"length","message":{"content":null}}`), FailOutputLimit},
 		"too large":            {200, `{"x":"` + strings.Repeat("a", maxOpenRouterBody) + `"}`, FailUpstreamError},
 	} {
 		t.Run(name, func(t *testing.T) {

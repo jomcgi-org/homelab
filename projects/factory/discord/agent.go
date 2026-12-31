@@ -43,10 +43,12 @@ var ErrTurnFailed = errors.New("discord: agent turn did not complete")
 const ReasonContentPolicy = "content_policy_blocked"
 
 // TurnFailure is a turn that ended in a state other than completed. Message
-// is the task's status message: the harness wrote it, not the model.
+// is the task's status message: the harness wrote it, not the model. Tool is the
+// tool of the bridge that failed last in an OpenRouter turn without an answer.
 type TurnFailure struct {
 	State   string
 	Message string
+	Tool    string
 }
 
 func (e *TurnFailure) Error() string {

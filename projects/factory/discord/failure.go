@@ -41,13 +41,15 @@ const (
 	FailUpstreamError    = "upstream_error"
 	FailTimeout          = "timeout"
 	FailAgentUnavailable = "agent_unavailable"
+	FailNoText           = "no_text"      // the model finished without text or a picture
+	FailOutputLimit      = "output_limit" // the output limit came before the text
 	FailUnknown          = "unknown"
 )
 
 // FailureReasons is the closed set of reason codes, in match order.
 var FailureReasons = []string{
 	FailScanLimit, FailCredentialBlock, FailPolicyBlock, FailCredits, FailRateLimit,
-	FailUpstreamError, FailTimeout, FailAgentUnavailable, FailUnknown,
+	FailUpstreamError, FailTimeout, FailAgentUnavailable, FailNoText, FailOutputLimit, FailUnknown,
 }
 
 // Failure agents: which agent's turn failed.
@@ -74,6 +76,9 @@ var statusMatches = []struct{ text, reason string }{
 	{"HTTP 401", FailAgentUnavailable},
 	{"HTTP 403", FailAgentUnavailable},
 	{FailUpstreamError, FailUpstreamError},
+	// The bridge writes these two (openrouter.go, direct_ate_turn.go).
+	{"no answer", FailNoText},
+	{"finish_reason length", FailOutputLimit},
 }
 
 // upstreamStatus is a provider error summary with a 5xx status.
@@ -167,7 +172,44 @@ var failureLines = map[string]string{
 	FailUpstreamError:    "The model provider failed to answer; try again in a few minutes.",
 	FailTimeout:          "I ran out of time on that answer; try again, or ask for less.",
 	FailAgentUnavailable: "My agent was not available; try again in a minute.",
+	FailNoText:           "The model finished without an answer; try again, or ask in another way.",
+	FailOutputLimit:      "I reached my output limit before I could write the answer; ask for less, or for one part at a time.",
 	FailUnknown:          ReplyFailed,
+}
+
+// failedSteps are the replies of a no_text turn, by the tool that failed or by the
+// pack of that tool (tool_packs.go).
+var failedSteps = map[string]string{
+	"render_image":   "I couldn't draw the picture; ask for a simpler one, or for the answer in text.",
+	"image_generate": "I couldn't make the picture; try another description, or ask for the answer in text.",
+	"code":           "I couldn't run the script for that answer; try again, or ask for a simpler calculation.",
+	"web_search":     "I couldn't search the web for that answer; try again in a few minutes.",
+	"web_fetch":      "I couldn't read the web page; try another link, or paste the text.",
+	"pdf_read":       "I couldn't read the PDF; try again, or paste the part that matters.",
+	"memory_recall":  "I couldn't search my memories for that answer; try again in a few minutes.",
+	"history_search": "I couldn't search the messages for that answer; try again, or name the channel and the day.",
+	"apps":           "I couldn't finish the work on the app; ask for the list of apps, then try again.",
+	"notes":          "I couldn't finish the work on the notes; ask for the list of notes, then try again.",
+	"reminders":      "I couldn't finish the work on the reminders; ask for your reminders, then try again.",
+	"stats":          "I couldn't read the counts or messages for that answer; try again, or ask about fewer days.",
+	"peers":          "I couldn't reach the linked server; try again in a few minutes.",
+	"research":       "I couldn't start the research; try again in a few minutes.",
+	"requests":       "I couldn't finish the work on the feature request; ask for its status, then try again.",
+}
+
+// failureText is the reply line of a failed turn: for no_text, the step that failed.
+func failureText(reason string, err error) string {
+	var f *TurnFailure
+	if reason == FailNoText && errors.As(err, &f) {
+		step := f.Tool
+		if pack := packOf(step); pack != nil {
+			step = pack.name
+		}
+		if line, ok := failedSteps[step]; ok {
+			return line
+		}
+	}
+	return FailureReply(reason)
 }
 
 // FailureReply is the reply line of a failed turn's reason.
