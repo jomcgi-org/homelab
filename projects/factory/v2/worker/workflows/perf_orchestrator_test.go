@@ -16,6 +16,7 @@ import (
 	meshv1 "github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
@@ -578,6 +579,104 @@ func (p *perfWorld) configure(in workflows.PerfConfigUpdate) *updateAnswer {
 	return u
 }
 
+// A rollout lifts the stale hold before the next heartbeat.
+func TestPerfAdvancesTheEvaluatorOnInspection(t *testing.T) {
+	p := newPerfWorld(t)
+	p.brain = func(int, string) string { return startPerf }
+	in := workflows.PerfOrchestratorInput{
+		RunID: "previous", EvaluatorTemplate: "evaluator-v2-r6", ReplayEvaluatorTemplate: "replay",
+		Targets: []author.PerfTarget{{
+			IssueKey: featKey, ContractPath: experimenttest.ContractPath,
+			Outcome: workflows.ExperimentEvaluatorStale, EvaluatorTemplate: "evaluator-v2-r6",
+		}},
+	}
+	p.playFrom(t, in, 30*time.Minute, nil)
+	s := p.status()
+	if len(p.runs) != 1 || p.runs[0].EvaluatorTemplate != "evaluator-v2-r7" || s.EvaluatorTemplate != "evaluator-v2-r7" ||
+		s.EvaluatorTemplatePinned || s.Revision != 0 || s.ReplayEvaluatorTemplate != "replay" || len(s.Targets) != 1 || s.Targets[0].EvaluatorTemplate != "evaluator-v2-r6" {
+		t.Fatalf("runs = %+v, status = %+v", p.runs, s)
+	}
+}
+
+// Old inspections have no default. A rollout in the same workflow execution
+// changes the next start, even if an older worker answers the next inspection.
+func TestPerfFollowsRolloutsWhileAnExperimentRuns(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.RegisterActivity(&author.AuthorApplyActivities{})
+	const old = "evaluator-v2-r6"
+	for _, step := range []struct{ current, deployed string }{
+		{old, ""}, {old, "evaluator-v2-r10"}, {"evaluator-v2-r10", "evaluator-v2-r7"}, {"evaluator-v2-r10", "evaluator-v2-r10"},
+	} {
+		env.OnActivity("InspectPerf", mock.Anything, mock.MatchedBy(func(in author.PerfInput) bool {
+			return in.EvaluatorTemplate == step.current && in.Active.EvaluatorTemplate == old
+		})).Return(author.PerfState{Open: true, DefaultEvaluatorTemplate: step.deployed}, nil).Once()
+	}
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(workflows.SignalPerfStop, workflows.PerfStopSignal{})
+	}, 150*time.Minute)
+	env.ExecuteWorkflow(workflows.PerfOrchestratorWorkflow, workflows.PerfOrchestratorInput{
+		EvaluatorTemplate: old, Active: &author.PerfRun{IssueKey: featKey, EvaluatorTemplate: old},
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	env.AssertExpectations(t)
+}
+
+func TestPerfPreservesEvaluatorChoices(t *testing.T) {
+	for name, tc := range map[string]struct {
+		template string
+		pinned   bool
+	}{
+		"numbered pin":           {"evaluator-v2-r6", true},
+		"legacy custom template": {"custom", false},
+		"custom suffix":          {"evaluator-v2-r6-dev", false},
+		"newer worker was first": {"evaluator-v2-r10", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPerfWorld(t)
+			p.evaluator = tc.template
+			p.brain = func(int, string) string { return startPerf }
+			in := workflows.PerfOrchestratorInput{EvaluatorTemplate: tc.template, EvaluatorTemplatePinned: tc.pinned}
+			p.playFrom(t, in, 90*time.Minute, nil)
+			if s := p.status(); len(p.runs) != 1 || s.EvaluatorTemplate != tc.template || s.EvaluatorTemplatePinned != tc.pinned {
+				t.Fatalf("runs = %+v, status = %+v", p.runs, s)
+			}
+		})
+	}
+}
+
+// An update that arrives while the old snapshot is in flight wins, even if
+// it pins the same template. The pin travels with ContinueAsNew.
+func TestPerfPinsEvaluatorDuringInspection(t *testing.T) {
+	for _, template := range []string{"evaluator-v2-r6", "custom"} {
+		t.Run(template, func(t *testing.T) {
+			p := newPerfWorld(t)
+			p.quota = 95
+			p.onStart = func(activity string, nth, _ int) {
+				if activity == "InspectPerf" && nth == 1 {
+					p.configure(workflows.PerfConfigUpdate{IdempotencyKey: "pin", EvaluatorTemplate: template})
+					p.env.SetCurrentHistoryLength(1 << 20)
+				}
+			}
+			err := p.start(workflows.PerfOrchestratorInput{EvaluatorTemplate: "evaluator-v2-r6"})
+			var next *workflow.ContinueAsNewError
+			if !errors.As(err, &next) {
+				t.Fatalf("error = %v, want ContinueAsNew", err)
+			}
+			p.check(t)
+			var in workflows.PerfOrchestratorInput
+			if err := json.Unmarshal(next.Input.Payloads[0].Data, &in); err != nil {
+				t.Fatal(err)
+			}
+			if !in.EvaluatorTemplatePinned || in.EvaluatorTemplate != template || in.Revision != 1 {
+				t.Fatalf("continued with %+v", in)
+			}
+		})
+	}
+}
+
 // A stale evaluator holds its contract for more than the cooldown, and a new
 // evaluator template starts it again at once.
 func TestPerfWaitsForAnotherEvaluator(t *testing.T) {
@@ -600,8 +699,8 @@ func TestPerfWaitsForAnotherEvaluator(t *testing.T) {
 			p.configure(workflows.PerfConfigUpdate{IdempotencyKey: "same", EvaluatorTemplate: "evaluator-v2-r7"})
 		})
 		p.at(82*time.Hour, func() {
-			if len(p.runs) != 1 {
-				p.broken("the same template lifted the hold")
+			if s := p.status(); len(p.runs) != 1 || !s.EvaluatorTemplatePinned {
+				p.broken("after pinning the same template: runs = %+v, status = %+v", p.runs, s)
 			}
 			p.evaluator = "evaluator-v2-r8"
 			p.configure(workflows.PerfConfigUpdate{IdempotencyKey: "new", EvaluatorTemplate: p.evaluator})

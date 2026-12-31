@@ -48,7 +48,7 @@ func (cli experimentCLI) perfStart(fs *flag.FlagSet) func() (experimentAction, e
 	in := workflows.PerfOrchestratorInput{
 		Binding: experimentBinding, Project: defaultHomeProject, Repository: defaultRepoFull, BaseRef: defaultBaseBranch, AllowedOperators: []string{"jomcgi"},
 	}
-	fs.StringVar(&in.EvaluatorTemplate, "evaluator-template", "", "Actor template of the evaluator (default: the workflow picks it)")
+	fs.StringVar(&in.EvaluatorTemplate, "evaluator-template", "", "Pin the evaluator template (default: follow worker rollouts)")
 	fs.StringVar(&in.ReplayEvaluatorTemplate, "replay-evaluator-template", "", "Actor template of the evaluator of broker_replay contracts, which wait without one")
 	fs.StringVar(&in.OrchestratorTemplate, "orchestrator-template", "", "Actor template of the perf orchestrator (default: the workflow picks it)")
 	fs.StringVar(&in.FactoryWorkflowID, "factory-workflow-id", workflows.FactoryOrchestratorWorkflowID(experimentBinding), "Workflow that gets the asks for budget, or empty for none")
@@ -58,6 +58,7 @@ func (cli experimentCLI) perfStart(fs *flag.FlagSet) func() (experimentAction, e
 		if err := workflows.ValidatePerfConfig(in.Heartbeat, in.EvaluatorTemplate, in.ReplayEvaluatorTemplate, in.OrchestratorTemplate); err != nil {
 			return nil, err
 		}
+		in.EvaluatorTemplatePinned = in.EvaluatorTemplate != ""
 		return func(ctx context.Context, t experimentClient) error {
 			id := perfWorkflowID()
 			if !*fresh {
@@ -158,7 +159,7 @@ func (cli experimentCLI) perfSteer(fs *flag.FlagSet) func() (experimentAction, e
 func (cli experimentCLI) perfUpdate(fs *flag.FlagSet) func() (experimentAction, error) {
 	var req workflows.PerfConfigUpdate
 	fs.StringVar(&req.Operator, "by", "", "GitHub login of the operator")
-	fs.StringVar(&req.EvaluatorTemplate, "evaluator-template", "", "Actor template of the evaluator of the next experiment")
+	fs.StringVar(&req.EvaluatorTemplate, "evaluator-template", "", "Pin the evaluator template for future experiments")
 	fs.StringVar(&req.ReplayEvaluatorTemplate, "replay-evaluator-template", "", "Actor template of the evaluator of the next broker_replay experiment")
 	fs.StringVar(&req.OrchestratorTemplate, "orchestrator-template", "", "Actor template of the perf orchestrator, from its next turn")
 	fs.DurationVar(&req.Heartbeat, "heartbeat", 0, "Time between two wakes without an event")

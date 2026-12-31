@@ -17,6 +17,7 @@ import (
 	"go.temporal.io/api/serviceerror"
 	workflowpb "go.temporal.io/api/workflow/v1"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/converter"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
@@ -191,6 +192,51 @@ func TestLiveRunLister(t *testing.T) {
 		if runs, err := (&liveRunLister{Temporal: f}).OpenRuns(t.Context(), factory); err == nil {
 			t.Errorf("%s: runs = %+v", name, runs)
 		}
+	}
+}
+
+type perfDeliveryClient struct {
+	fakeExperimentClient
+	feature fakeFeatureReader
+}
+
+func (f *perfDeliveryClient) QueryWorkflow(ctx context.Context, id, runID, query string, args ...any) (converter.EncodedValue, error) {
+	if query == workflows.QueryFeatureStatus {
+		return f.feature.QueryWorkflow(ctx, id, runID, query, args...)
+	}
+	return f.fakeExperimentClient.QueryWorkflow(ctx, id, runID, query, args...)
+}
+
+func TestPerfDeliveryFeatureStatus(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status   workflows.FeatureStatus
+		err      error
+		waiting  bool
+		children int
+	}{
+		"idle":         {status: workflows.FeatureStatus{State: workflows.FeatureAwaitChoice}, waiting: true},
+		"child runs":   {status: workflows.FeatureStatus{State: workflows.FeatureAwaitChoice, Children: []workflows.FeatureChildState{{Status: "running"}}}, waiting: true, children: 1},
+		"answered":     {status: workflows.FeatureStatus{State: workflows.FeatureAwaitChoice, Answered: true}},
+		"active":       {status: workflows.FeatureStatus{State: workflows.FeatureExecute}},
+		"query failed": {err: errors.New("no answer")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &perfDeliveryClient{feature: fakeFeatureReader{status: tc.status, err: tc.err}}
+			f.info = run(t, enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING, "")
+			f.info.Execution = &commonpb.WorkflowExecution{RunId: "run-1"}
+			f.pages = [][]string{{"feature/homelab/HOME/HOME-7", "wi/homelab/HOME/HOME-8"}}
+			// The factory last saw an idle feature. Its areas still count when
+			// the feature is active again or the query fails.
+			f.factory.Active = []author.PortfolioRun{{IssueKey: "HOME-7", Kind: author.OutcomeFeature, WaitingForHuman: true, Areas: []string{"projects/a"}}}
+			runs, err := (&liveRunLister{Temporal: f}).OpenRuns(t.Context(), "factory-orchestrator/homelab")
+			want := []author.PortfolioRun{
+				{IssueKey: "HOME-7", Kind: author.OutcomeFeature, WaitingForHuman: tc.waiting, ActiveChildren: tc.children, Areas: []string{"projects/a"}},
+				{IssueKey: "HOME-8", Kind: author.OutcomePR},
+			}
+			if err != nil || !reflect.DeepEqual(runs, want) {
+				t.Fatalf("runs = %+v, %v, want %+v", runs, err, want)
+			}
+		})
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -30,8 +31,10 @@ const (
 	ExperimentFailed  = "failed"
 	ExperimentUnknown = "unknown"
 
-	defaultPerfHeartbeat    = 60 * time.Minute
-	defaultPerfEvaluator    = "evaluator-v2-r7"
+	defaultPerfHeartbeat = 60 * time.Minute
+	// Keep the fallback for histories from before InspectPerf returned the
+	// deployed template. Future rollouts change author.defaultPerfEvaluator.
+	legacyPerfEvaluator     = "evaluator-v2-r7"
 	defaultPerfOrchestrator = "orchestrator-v2-r5"
 	maxPerfTemplate         = 128 // bytes of the name of an actor template
 	maxPerfDetail           = 200
@@ -103,6 +106,7 @@ type PerfOrchestratorInput struct {
 	MaxHistoryEvents  int           `json:"max_history_events,omitempty"` // MaxHistoryLength when zero
 
 	ReplayEvaluatorTemplate string `json:"replay_evaluator_template,omitempty"`
+	EvaluatorTemplatePinned bool   `json:"evaluator_template_pinned,omitempty"`
 
 	OrchestratorAtespace string `json:"orchestrator_atespace,omitempty"`
 	OrchestratorTemplate string `json:"orchestrator_template,omitempty"`
@@ -151,6 +155,7 @@ type PerfOrchestratorStatus struct {
 	Heartbeat            time.Duration `json:"heartbeat_interval"`
 
 	ReplayEvaluatorTemplate string `json:"replay_evaluator_template,omitempty"`
+	EvaluatorTemplatePinned bool   `json:"evaluator_template_pinned,omitempty"`
 }
 
 // PerfOrchestratorResult is the receipt of an operator stop.
@@ -191,9 +196,12 @@ type perfRun struct {
 	endCh, stopCh workflow.ReceiveChannel
 	steerCh       workflow.Channel // an accepted update wakes the selector
 
-	activeUpdates int
-	stopped       bool
-	stopReason    string
+	// Keep a pin from an update out of the serialized size checks until
+	// ContinueAsNew. Old histories also replay those updates.
+	evaluatorPinned bool
+	activeUpdates   int
+	stopped         bool
+	stopReason      string
 }
 
 func (p *perfRun) defaults() {
@@ -203,7 +211,8 @@ func (p *perfRun) defaults() {
 	s.RunID = cmp.Or(s.RunID, info.WorkflowExecution.RunID)
 	s.Repository = cmp.Or(s.Repository, "jomcgi-org/homelab")
 	s.BaseRef = cmp.Or(s.BaseRef, "main")
-	s.EvaluatorTemplate = cmp.Or(s.EvaluatorTemplate, defaultPerfEvaluator)
+	s.EvaluatorTemplate = cmp.Or(s.EvaluatorTemplate, legacyPerfEvaluator)
+	p.evaluatorPinned = s.EvaluatorTemplatePinned
 	s.Heartbeat = cmp.Or(max(s.Heartbeat, 0), defaultPerfHeartbeat)
 	s.MaxHistoryEvents = cmp.Or(max(s.MaxHistoryEvents, 0), MaxHistoryLength)
 	s.MaxTurnSeconds = cmp.Or(max(s.MaxTurnSeconds, 0), defaultFeatureTurnSeconds)
@@ -224,7 +233,7 @@ func (p *perfRun) handlers() error {
 			Wakes: s.Wakes, TurnSequence: s.TurnSequence, Revision: s.Revision, NextWake: s.NextWake, Failures: s.Failures,
 			Active: s.Active, Targets: s.Targets, LastDecision: s.LastDecision, Metrics: s.Metrics,
 			EvaluatorTemplate: s.EvaluatorTemplate, OrchestratorTemplate: p.orchestratorTemplate(), Heartbeat: s.Heartbeat,
-			ReplayEvaluatorTemplate: s.ReplayEvaluatorTemplate,
+			ReplayEvaluatorTemplate: s.ReplayEvaluatorTemplate, EvaluatorTemplatePinned: p.evaluatorPinned,
 		}, nil
 	}); err != nil {
 		return err
@@ -308,9 +317,9 @@ func (p *perfRun) configure(_ workflow.Context, req PerfConfigUpdate) (FeatureUp
 	}
 	s.Revision++
 	s.LastSteerKey = req.IdempotencyKey
-	if req.EvaluatorTemplate != "" && req.EvaluatorTemplate != s.EvaluatorTemplate {
-		// A stale target names its template, so the new one lifts its hold.
-		s.EvaluatorTemplate, s.DecidedDigest, s.Due = req.EvaluatorTemplate, "", true
+	if req.EvaluatorTemplate != "" {
+		p.evaluatorPinned = true
+		s.setEvaluator(req.EvaluatorTemplate)
 	}
 	if req.ReplayEvaluatorTemplate != "" && req.ReplayEvaluatorTemplate != s.ReplayEvaluatorTemplate {
 		s.ReplayEvaluatorTemplate, s.DecidedDigest, s.Due = req.ReplayEvaluatorTemplate, "", true
@@ -429,6 +438,27 @@ func (p *perfRun) do(act, in, out any) error {
 	return applyThroughOutage(p.ctx, act, in, out, p.wait, func() bool { return p.stopped })
 }
 
+// A stale target names its template. Inspect again with the new one before
+// applying a decision. An open experiment keeps the template of its start.
+func (s *PerfOrchestratorInput) setEvaluator(name string) {
+	if name != s.EvaluatorTemplate {
+		s.EvaluatorTemplate, s.DecidedDigest, s.Due = name, "", true
+	}
+}
+
+// Only advance numbered defaults. A custom template from an old run has no
+// pin bit, and an older worker can still answer during a rolling deployment.
+func newerPerfEvaluator(current, next string) bool {
+	revision := func(name string) (uint64, bool) {
+		suffix, ok := strings.CutPrefix(name, "evaluator-v2-r")
+		n, err := strconv.ParseUint(suffix, 10, 64)
+		return n, ok && err == nil
+	}
+	from, currentOK := revision(current)
+	to, nextOK := revision(next)
+	return currentOK && nextOK && from < to
+}
+
 // --- The loop. ---------------------------------------------------------------
 
 func (p *perfRun) run() (PerfOrchestratorResult, error) {
@@ -446,6 +476,7 @@ func (p *perfRun) run() (PerfOrchestratorResult, error) {
 			if p.stopped {
 				continue
 			}
+			s.EvaluatorTemplatePinned = p.evaluatorPinned
 			p.trim()
 			return PerfOrchestratorResult{}, workflow.NewContinueAsNewError(p.ctx, PerfOrchestratorWorkflow, *s)
 		}
@@ -543,6 +574,12 @@ func (p *perfRun) wake() error {
 			p.ended(ExperimentUnknown, "", "")
 		}
 		s.Due = true
+		return nil
+	}
+	// The default comes from this wake's recorded result. Old histories have
+	// no value. An operator can pin a template while the inspection runs.
+	if !p.evaluatorPinned && newerPerfEvaluator(s.EvaluatorTemplate, st.DefaultEvaluatorTemplate) {
+		s.setEvaluator(st.DefaultEvaluatorTemplate)
 		return nil
 	}
 	now, room := workflow.Now(p.ctx), p.room()
