@@ -447,7 +447,8 @@ pools:
       - thread: {"name": "..."} starts a thread from the tagged message.
       - pin: {} pins your answer.
       - event: {"name": "...", "start": "2026-12-04T19:30:00+00:00", "location":
-        "..."} (or "channel" for voice; optional "end", "description"; max 7 days).
+        "..."} (or "channel": "<name>" for voice; optional "end", "description"; max
+        7 days).
       In react, thread and pin, "target": "replied" or a message id targets that
       message.
       Only Joe can ask for thread, pin and event: the bridge drops these blocks from an
