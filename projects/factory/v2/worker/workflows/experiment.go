@@ -650,6 +650,9 @@ func (x *experimentRun) turn(ctx workflow.Context, e *ExplorerState) error {
 	switch {
 	case e.aborted != "" && !seen.Candidate:
 		e.Idle = 0
+		if e.Assignment == assignment {
+			e.Assignment = ""
+		}
 		e.Note = "The orchestrator ended your last turn: " + author.OneLine(e.aborted)
 		return nil
 	case !seen.Candidate:
