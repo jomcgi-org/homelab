@@ -24,7 +24,10 @@ tar(
 oci_image(
     name = "image",
     base = "@codex_harness_linux_amd64",
-    env = {"GOPROXY": "file:///opt/go-proxy"},
+    env = {
+        "CI_BASE_REF": "refs/factory/base",
+        "GOPROXY": "file:///opt/go-proxy",
+    },
     tars = [
         "//projects/factory/harness/codex:catalog_layer",
         "//projects/factory/harness/codex:model_layer",

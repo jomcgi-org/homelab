@@ -208,6 +208,8 @@ and [Prettier layer](../../bazel/tools/image/BUILD). A turn downloads no tools
 | Evaluator ([BUILD](v2/seeds/evaluator/BUILD)) | `evaluator-v2-r6` (`factory-r-homelab-evaluator`), for the experiments that [`PerfOrchestratorWorkflow`](v2-architecture.md#perforchestratorworkflow) or an operator starts | `everystate`, a C linker, Valgrind, and one directory in `/opt` with prebuilt judges for each area with an `experiment.yaml` |
 | Replay evaluator ([BUILD](v2/seeds/replay-evaluator/BUILD)) | `replay-evaluator-v2-r2` (`factory-r-homelab-replay-evaluator`). The [live reviewer replay](../../docs/rfc-004-verification-guided-optimization.md#broker-mediated-reviewer-replay) waits until an operator selects this template | Claude CLI, CPython without packages, the prebuilt judge of `v2/worker/review`, and the replay runner with its answers in `/var/lib/review-replay-oracle` |
 
+The Codex and Claude seeds set `CI_BASE_REF=refs/factory/base`. `ci lint`
+formats files changed since that commit, including work restored from `patch.bundle`.
 `go test` reads the modules in the seed by default. No seed has PostgreSQL.
 `pr-checks` still runs the Bazel tests.
 
