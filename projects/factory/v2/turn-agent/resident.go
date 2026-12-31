@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/wake"
+	"github.com/jomcgi/homelab/projects/factory/v2/evaluation"
 )
 
 // Resident mode (RFC 2 section 3.4) keeps this small process for the life of a
@@ -41,6 +42,7 @@ import (
 //	requests/NNNN/base.bundle        the current base, optional
 //	requests/NNNN/patch.bundle       the commits of a change on it, optional
 //	requests/NNNN/untracked.tar.gz   files besides the commits, optional
+//	requests/NNNN/history.json       prior explorer trials, optional
 //	requests/NNNN/target_files.json  the files that the turn must read, optional
 //	requests/NNNN/prompt.md          the task, uploaded last
 //
@@ -265,6 +267,19 @@ func (r *resident) turn(ctx context.Context, messages []meshMessage) error {
 		}
 	}
 
+	// Boot hydrated request 1. After a park, a message-only wake uses the
+	// most recent request. History always belongs in /work, outside scratch.
+	if r.request != 1 {
+		dir := ""
+		if r.taken > 1 {
+			dir = fmt.Sprintf("requests/%04d/", r.taken)
+		}
+		if slices.Contains(r.base.Inputs, dir+evaluation.HistoryInput) {
+			if err := hydrateHistory(ctx, r.cfg.WorkDir, r.base, requestInputs{r.client, dir}); err != nil {
+				return err
+			}
+		}
+	}
 	a := *r.base
 	a.Env = maps.Clone(r.base.Env)
 	a.SessionID, a.Resume = r.sessionID, r.sessionID != ""
@@ -424,6 +439,12 @@ func (r *resident) makeScratch() ([]string, error) {
 // shrink drops all but the workspace and the state directory, and gives free
 // memory back, so the checkpoint holds the minimal harness (WAKE-2).
 func (r *resident) shrink() error {
+	if r.base.historyDir != "" {
+		if err := removeHistory(r.base.historyDir); err != nil {
+			return err
+		}
+		r.base.historyDir = ""
+	}
 	entries, err := os.ReadDir(r.cfg.WorkDir)
 	if err != nil {
 		return err

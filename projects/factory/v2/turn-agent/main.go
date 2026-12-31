@@ -87,6 +87,9 @@ func envOr(key, fallback string) string {
 }
 
 func main() {
+	if len(os.Args) >= 5 && os.Args[1] == historySubcommand {
+		log.Fatalf("turn-agent: protect history: %v", historyMain(os.Args[2], os.Args[3], os.Args[4:]))
+	}
 	if len(os.Args) == 3 && os.Args[1] == inboxHookCommand {
 		// The hook never fails a tool call of the model.
 		if err := runInboxHook(os.Args[2], os.Stdout); err != nil {

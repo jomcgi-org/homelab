@@ -29,6 +29,9 @@ func (a *Activities) storeProfile(ctx context.Context, expID, sha string, p *eva
 }
 
 func (a *Activities) profileSection(ctx context.Context, c Contract, ref Ref, sha, title string) (string, error) {
+	if c.Evaluator.IsBrokerReplay() {
+		return "", nil // A profile can contain arbitrary evaluator text.
+	}
 	read := func(sha string) (*evaluation.ProfileSummary, error) {
 		raw, err := a.object(ctx, ref.ExpID, profileObject(sha))
 		if err != nil || len(raw) == 0 {

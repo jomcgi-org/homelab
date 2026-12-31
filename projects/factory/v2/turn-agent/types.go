@@ -80,6 +80,7 @@ type Assignment struct {
 	T3MCP           bool   `json:"t3_mcp,omitempty"`
 	T3MCPURL        string `json:"-"`
 	TrustHooks      bool   `json:"-"`
+	historyDir      string // set only by hydrateHistory
 }
 
 // StreamEvent is posted incrementally to POST /v1/events for live SSE fan-out.

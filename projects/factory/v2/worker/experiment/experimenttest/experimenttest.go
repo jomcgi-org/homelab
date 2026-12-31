@@ -10,10 +10,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -105,6 +107,9 @@ type Lab struct {
 	// Charge is broker-meter: it gets the cost of each replay. Artifacts.Settle
 	// puts the cost in the grant of the turn.
 	Charge func(turnID string, units uint64)
+
+	// EvaluatorOutput adds diagnostics to an evaluator's committed manifest.
+	EvaluatorOutput func(plan evaluation.Plan, blobs map[string][]byte)
 
 	// Fault can fail an evaluator turn.
 	Fault func(turnID string) error
@@ -220,11 +225,10 @@ func (l *Lab) must(err error) {
 }
 
 func (l *Lab) put(m review.TurnManifest, dir string, blobs map[string][]byte) string {
-	for _, name := range []string{evaluation.Gate1Blob, evaluation.MetricBlob, "patch.bundle", "result.json"} {
-		if data, ok := blobs[name]; ok {
-			sum, _ := l.Artifacts.PutBlob(context.Background(), m.TurnID, dir+name, data, "")
-			m.Artifacts = append(m.Artifacts, review.ArtifactEntry{Name: dir + name, SHA256: sum, Size: int64(len(data))})
-		}
+	for _, name := range slices.Sorted(maps.Keys(blobs)) {
+		data := blobs[name]
+		sum, _ := l.Artifacts.PutBlob(context.Background(), m.TurnID, dir+name, data, "")
+		m.Artifacts = append(m.Artifacts, review.ArtifactEntry{Name: dir + name, SHA256: sum, Size: int64(len(data))})
 	}
 	raw, err := json.Marshal(m)
 	l.must(err)
@@ -305,7 +309,11 @@ func (l *Lab) RunEvaluatorTurn(ctx context.Context, turn experiment.EvaluatorTur
 	if err != nil {
 		return "", err
 	}
-	return l.put(review.TurnManifest{TurnID: turn.TurnID, Role: evaluation.Role, BaseSHA: plan.BaseSHA, HeadSHA: plan.CandidateSHA}, "", map[string][]byte{name: raw}), nil
+	blobs := map[string][]byte{name: raw}
+	if l.EvaluatorOutput != nil {
+		l.EvaluatorOutput(plan, blobs)
+	}
+	return l.put(review.TurnManifest{TurnID: turn.TurnID, Role: evaluation.Role, BaseSHA: plan.BaseSHA, HeadSHA: plan.CandidateSHA}, "", blobs), nil
 }
 
 // GetExperimentObject and PutExperimentObject follow factory-artifacts: an object

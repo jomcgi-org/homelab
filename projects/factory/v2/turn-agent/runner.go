@@ -282,6 +282,11 @@ func ExecuteTurnCommand(
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = workspaceDir
 	cmd.Env = mergeEnv(os.Environ(), extraEnv, assignment.Env)
+	if assignment.historyDir != "" {
+		if err := protectHistory(cmd, assignment.historyDir); err != nil {
+			return nil, err
+		}
+	}
 	if cliUsesStdinPrompt(assignment) {
 		cmd.Stdin = strings.NewReader(assignment.Prompt)
 	}

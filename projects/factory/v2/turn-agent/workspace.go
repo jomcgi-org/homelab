@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/evaluation"
 )
 
 const (
@@ -37,7 +39,7 @@ type InputFetcher interface {
 }
 
 // HydrateWorkspace prepares workspaceDir from turn inputs (base.bundle and
-// optional patch.bundle, wip.patch, untracked.tar.gz).
+// optional patch.bundle, wip.patch, untracked.tar.gz) and explorer history.
 func HydrateWorkspace(ctx context.Context, workspaceDir, workDir string, assignment *Assignment, fetcher InputFetcher) error {
 	if err := os.MkdirAll(workspaceDir, 0o755); err != nil {
 		return fmt.Errorf("mkdir workspace %s: %w", workspaceDir, err)
@@ -116,6 +118,9 @@ func HydrateWorkspace(ctx context.Context, workspaceDir, workDir string, assignm
 		}
 	}
 
+	if inputSet[evaluation.HistoryInput] {
+		return hydrateHistory(ctx, workDir, assignment, fetcher)
+	}
 	return nil
 }
 

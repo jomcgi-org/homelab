@@ -890,7 +890,12 @@ func (x *experimentRun) trial(ctx workflow.Context, c *submission) {
 // evaluationFailed tells the explorer that its change has no decision, and ends the
 // loop after consecutive failures.
 func (x *experimentRun) evaluationFailed(e *ExplorerState, note string, err error) {
-	e.Note = note + author.CutText(author.OneLine(err.Error()), maxFeatureNote)
+	if x.state.Limits.BrokerReplay {
+		// A malformed evaluator report can put oracle text in the error.
+		e.Note = note + "details withheld for broker replay."
+	} else {
+		e.Note = note + author.CutText(author.OneLine(err.Error()), maxFeatureNote)
+	}
 	if x.state.EvaluationFails++; x.state.EvaluationFails >= experimentFailureLimit {
 		x.halt(ExperimentEvaluatorFailed)
 	}

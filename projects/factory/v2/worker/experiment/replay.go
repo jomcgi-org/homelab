@@ -64,6 +64,7 @@ func (e *actorEvaluator) replay(ctx context.Context, stage string, plan evaluati
 			return MetricReport{}, err
 		}
 		run := report.Runs[0]
+		run.Profile = nil // Replay profiles can contain arbitrary oracle text.
 		run.Metrics[replay.MeterMetric] = float64(cost) / float64(replay.UniquePRs)
 		out.Runs = append(out.Runs, run)
 	}

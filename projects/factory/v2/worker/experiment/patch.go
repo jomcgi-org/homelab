@@ -145,17 +145,17 @@ func (a *Activities) EvaluateCandidatePatch(ctx context.Context, in EvaluateCand
 	if err != nil {
 		return Result{}, fmt.Errorf("fetch base.bundle of turn %s: %w", in.ExplorerTurnID, err)
 	}
-	return a.evaluatePatch(ctx, contract, in, manifest, base, blobs["patch.bundle"])
+	return a.evaluatePatch(ctx, contract, in, manifest, base, blobs["patch.bundle"], nil)
 }
 
 // evaluatePatch checks the patch on in.BestSHA, which is the commit of base, and
 // evaluates it.
-func (a *Activities) evaluatePatch(ctx context.Context, contract Contract, in EvaluateCandidatePatchInput, manifest review.TurnManifest, base, patch []byte) (Result, error) {
+func (a *Activities) evaluatePatch(ctx context.Context, contract Contract, in EvaluateCandidatePatchInput, manifest review.TurnManifest, base, patch []byte, history *trialHistory) (Result, error) {
 	trial := Trial{
 		Number: in.Trial, Explorer: in.Explorer, BaseSHA: in.BestSHA, Hypothesis: in.Hypothesis,
 		Microdollars: in.Microdollars, BestMetrics: in.BestMetrics,
 	}
-	verified, err := checkPatch(ctx, contract, manifest, base, patch, in.BestSHA)
+	verified, err := checkPatch(ctx, contract, manifest, base, patch, in.BestSHA, history)
 	if err != nil {
 		return Result{}, err
 	}
@@ -164,22 +164,33 @@ func (a *Activities) evaluatePatch(ctx context.Context, contract Contract, in Ev
 		return Result{}, fault(InvalidEvaluation, err)
 	}
 	return EvaluateCandidate(ctx, contract, trial, &actorEvaluator{
-		acts: a, contract: contract, trial: trial, in: in, base: base, patch: patch,
+		acts: a, contract: contract, trial: trial, in: in, base: base, patch: patch, history: history,
 	})
 }
 
 // checkPatch verifies the bundle and its paths before any evaluator actor (OPT-2).
-func checkPatch(ctx context.Context, contract Contract, manifest review.TurnManifest, base, patch []byte, baseSHA string) (*author.VerifiedBundle, error) {
-	verified, err := author.VerifyBundle(ctx, author.BundleVerifyRequest{
+func checkPatch(ctx context.Context, contract Contract, manifest review.TurnManifest, base, patch []byte, baseSHA string, history *trialHistory) (*author.VerifiedBundle, error) {
+	req := author.BundleVerifyRequest{
 		BaseBundle: base, PatchBundle: patch, Manifest: manifest, ExpectedBaseSHA: baseSHA, ExpectedRef: explorerRef,
-	})
+	}
+	var diff boundedDiff
+	if history != nil {
+		req.Diff = &diff
+	}
+	verified, err := author.VerifyBundle(ctx, req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, err
 		}
 		return nil, fault(InvalidPatchBundle, err)
 	}
-	return verified, ValidatePatchPaths(contract, touchedPaths(verified))
+	if err := ValidatePatchPaths(contract, touchedPaths(verified)); err != nil {
+		return nil, err
+	}
+	if history != nil {
+		history.diff = diff
+	}
+	return verified, nil
 }
 
 func (in EvaluateCandidatePatchInput) contract() (Contract, error) {
@@ -314,6 +325,7 @@ type actorEvaluator struct {
 	in       EvaluateCandidatePatchInput
 	base     []byte
 	patch    []byte
+	history  *trialHistory
 }
 
 func (e *actorEvaluator) Gate1(ctx context.Context) (Gate1Report, error) {
@@ -405,6 +417,9 @@ func (e *actorEvaluator) run(ctx context.Context, stage string, plan evaluation.
 	}
 	if err := evaluation.DecodeStrict(data, out); err != nil {
 		return fault(EvaluatorTurnFailed, fmt.Errorf("turn %s: parse %s: %w", turn.TurnID, blob, err))
+	}
+	if e.history != nil && !replay.IsBrokerReplay() {
+		e.history.recordOffline(stage, plan, out, blobs["transcript.jsonl.gz"])
 	}
 	return nil
 }

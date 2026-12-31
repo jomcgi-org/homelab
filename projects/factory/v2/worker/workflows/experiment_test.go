@@ -21,6 +21,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/jomcgi/homelab/projects/factory/v2/evaluation"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author/featuretest"
@@ -1130,6 +1131,19 @@ func TestExperimentReplaysWithALiveModel(t *testing.T) {
 			if res.BestMetrics["speed"] != 80 || res.BestMetrics["false_blocks"] != 0 || x.replays == 0 {
 				t.Fatalf("result = %+v, replays used %d units", res, x.replays)
 			}
+			var seen bool
+			for name := range x.lab.Artifacts.Inputs {
+				if strings.HasSuffix(name, "/"+evaluation.HistoryInput) {
+					turn, _, _ := strings.Cut(name, "/")
+					if explorerOf(x.grantOf[turn].WorkflowID) == "" {
+						t.Fatalf("history sent to a non-explorer: %s", name)
+					}
+					seen = true
+				}
+			}
+			if !seen {
+				t.Fatal("no explorer got trial history")
+			}
 			for _, turn := range x.lab.Turns {
 				if strings.Contains(turn, "-gate2.") || strings.Contains(turn, "-confirm.") {
 					t.Errorf("the turn %s has more than one arm", turn)
@@ -1143,6 +1157,22 @@ func TestExperimentReplaysWithALiveModel(t *testing.T) {
 		res := x.finish(t, replay, workflows.ExperimentBudget)
 		if x.replays > 1500 || res.Trials != 0 {
 			t.Fatalf("result = %+v, replays used %d units", res, x.replays)
+		}
+	})
+	t.Run("private evaluator error", func(t *testing.T) {
+		x := newExpWorld(t, experimenttest.ReplayContract()...)
+		const secret = "private rubric answer from the replay evaluator"
+		x.lab.Fault = func(turnID string) error {
+			if strings.Contains(turnID, "-baseline-") {
+				return nil
+			}
+			return temporal.NewNonRetryableApplicationError(secret, experiment.EvaluatorTurnFailed, nil)
+		}
+		x.finish(t, replay, workflows.ExperimentEvaluatorFailed)
+		for name, data := range x.lab.Artifacts.Inputs {
+			if strings.HasSuffix(name, "prompt.md") && strings.Contains(string(data), secret) {
+				t.Fatalf("replay failure reached %s", name)
+			}
 		}
 	})
 	t.Run("the account has no answer", func(t *testing.T) {
