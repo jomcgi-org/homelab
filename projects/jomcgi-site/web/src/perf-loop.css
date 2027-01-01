@@ -1,55 +1,83 @@
-.blog .perf-figure {
-  margin: var(--spacing-6) 0;
-  font-variant-numeric: tabular-nums;
+/* The places of the figures of /blog/perf-loop. The figures are in
+ * components/experiment-plots.css, and the spread is in blog.css. */
+@media (min-width: 62rem) {
+  .post-room:has(.perf-loop) .post-sections ol {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--spacing-6);
+  }
 }
-.perf-figure :is(p, h3) {
-  margin: 0;
+/* A figure of the full sheet belongs to the spread above it. */
+.perf-loop > .perf-wide {
+  margin-top: var(--spacing-8);
 }
-.perf-source {
-  font-size: 0.875rem;
-  color: var(--color-text-secondary);
+
+/* The targets: a plain table on the edge of its column. */
+/* The name of a target stays on one line. */
+.perf-targets th > code {
+  white-space: nowrap;
 }
-.blog .perf-figure .perf-trials {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  width: 100%;
-  max-width: none;
-  border-top: 1px solid var(--color-border);
-  font-size: 0.875rem;
+.perf-loop .perf-targets :is(th, td):first-child {
+  padding-left: 0;
 }
-.perf-trials li {
-  display: grid;
-  grid-template-columns: 4.5rem 9.5rem 1fr;
-  gap: var(--spacing-3);
-  max-width: none;
-  padding-block: var(--spacing-2);
-  border-bottom: 1px solid var(--color-border);
-  color: var(--color-text-secondary);
+.perf-targets td > code {
+  display: block;
 }
-.perf-trials li[data-kept="true"] {
-  color: var(--color-text-primary);
-}
-.perf-trial-id,
-.perf-trials li[data-kept="true"] .perf-trial-result {
-  font-weight: 600;
-}
-.perf-columns {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--spacing-6);
-}
-.perf-panel {
-  min-width: 0;
-}
+/* On a phone a target is a block: its name, then a line for each column. */
 @media (max-width: 47.99rem) {
-  .perf-columns {
-    grid-template-columns: 1fr;
+  .perf-targets,
+  .perf-targets :is(tbody, tr, th) {
+    display: block;
   }
-  .perf-trials li {
-    grid-template-columns: 4.5rem 1fr;
+  .perf-targets thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
-  .perf-trials li > span:last-child {
-    grid-column: 1 / -1;
+  .perf-targets tr {
+    padding-block: var(--spacing-3);
+    border-top: 1px solid var(--color-border);
+  }
+  .perf-loop .perf-targets :is(th, td) {
+    padding: 0;
+    border: 0;
+  }
+  .perf-targets td {
+    display: grid;
+    grid-template-columns: 7rem minmax(0, 1fr);
+    column-gap: var(--spacing-3);
+    margin-top: var(--spacing-1);
+  }
+  .perf-targets td::before {
+    content: attr(data-label);
+    color: var(--color-text-secondary);
+  }
+  .perf-targets td > code {
+    grid-column: 2;
+  }
+}
+
+/* What comes next: three columns, each under a hairline. */
+.perf-loop .perf-next > ul {
+  display: grid;
+  gap: var(--spacing-4);
+  max-width: none;
+  margin-top: var(--spacing-6);
+  padding: 0;
+  list-style: none;
+}
+.perf-next > ul > li {
+  padding-top: var(--spacing-3);
+  border-top: 1px solid var(--color-border);
+}
+.perf-next > ul > li > strong:first-child {
+  display: block;
+}
+@media (min-width: 62rem) {
+  .perf-loop .perf-next > ul {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--spacing-6);
   }
 }
