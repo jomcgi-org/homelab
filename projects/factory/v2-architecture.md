@@ -237,7 +237,8 @@ flowchart TD
 
 `factory-artifacts` keeps the files of a turn in its bucket under two prefixes: `inputs/{turn_id}/` and `turns/{turn_id}/`.
 Garage expires these files after 14 days in both `factory-bundles` and `factory-intsec-bundles`.
-The 80 GiB limit on `factory-bundles` includes `experiments/`, which has the same expiry (HOME-2520).
+Garage retains `experiments/`, including the immutable packages under `experiments/replay-holdout/` (HOME-2849).
+These files count toward the 80 GiB limit on `factory-bundles` (HOME-2520).
 A file is written once: the same content returns the first receipt, and other content gets HTTP 409.
 
 | Direction | Files |
