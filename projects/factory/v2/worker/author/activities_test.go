@@ -257,7 +257,8 @@ func TestPrePushReviewReadsTheInspectedRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	runTestGit(t, fx.workDir, "mv", "hello.txt", "b/hello.txt")
-	runTestGit(t, fx.workDir, "commit", "-qm", "feat: move a file", "-m", "Group the greetings so readers can find them.", "-m", "Activation: none")
+	runTestGit(t, fx.workDir, "commit", "-qm", "feat: move a file", "-m", "Group the greetings so readers can find them.", "-m", "Activation: old step")
+	runTestGit(t, fx.workDir, "commit", "--allow-empty", "-qm", "fix: handle nil case from review", "-m", "Activation: none")
 	runTestGit(t, fx.workDir, "commit", "--allow-empty", "-qm", "style: apply pre-bundle fixes")
 	bPath := filepath.Join(t.TempDir(), "patch.bundle")
 	runTestGit(t, fx.workDir, "bundle", "create", bPath, base+"..HEAD")
@@ -301,7 +302,7 @@ func TestPrePushReviewReadsTheInspectedRules(t *testing.T) {
 			t.Errorf("missing %q in frozen body %q", want, body)
 		}
 	}
-	if strings.Contains(body, "private") || strings.Contains(body, "style:") {
+	if strings.Contains(body, "private") || strings.Contains(body, "style:") || strings.Contains(body, "handle nil case") || strings.Contains(body, "old step") {
 		t.Errorf("unexpected metadata in frozen body %q", body)
 	}
 	stage := StagePrePushReviewInputsInput{

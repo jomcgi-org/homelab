@@ -418,7 +418,11 @@ func (a *AuthorApplyActivities) InspectAuthorTurn(ctx context.Context, in Inspec
 	if frozenTitle == "" {
 		frozenTitle = fmt.Sprintf("feat(factory): implement %s", in.IssueKey)
 	}
-	frozenBody := deliveryBody(in.IssueKey, verified.CommitMessage, verified.ShortStat, manifest.PreBundle.Status)
+	msgs := verified.CommitMessages
+	if len(msgs) == 0 && verified.CommitMessage != "" {
+		msgs = []string{verified.CommitMessage}
+	}
+	frozenBody := deliveryBodyFromCommits(in.IssueKey, msgs, verified.ShortStat, manifest.PreBundle.Status)
 	bodySum := sha256.Sum256([]byte(frozenBody))
 	bodySHA := hex.EncodeToString(bodySum[:])
 	bodyKey := "frozen_pr_body.md"

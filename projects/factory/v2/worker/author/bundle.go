@@ -50,6 +50,7 @@ type VerifiedBundle struct {
 	ChangedFilePaths []string
 	EmptyPatch       bool
 	CommitMessage    string
+	CommitMessages   []string
 	ShortStat        string
 }
 
@@ -281,14 +282,30 @@ func VerifyBundle(ctx context.Context, req BundleVerifyRequest) (*VerifiedBundle
 		EmptyPatch:       emptyPatch,
 	}
 	if req.WithPRContext {
-		// A formatter can add a mechanical commit after the coder's change.
-		args := []string{"log", "-1", "--format=%B"}
+		// Read coder commits oldest-first so round-2 fix commits preserve the
+		// original rationale while newer commits can update trailers. When
+		// pre-bundle auto-repair added a trailing mechanical commit, exclude it.
+		revRange := baseSHA + ".." + actualHead
 		if req.Manifest.PreBundle.Status == "repaired" {
-			args = append(args, "--skip=1")
+			countRaw, cErr := runGit(ctx, bareDir, "rev-list", "--count", revRange)
+			if cErr != nil {
+				return nil, fmt.Errorf("bundle verify: commit count: %w", cErr)
+			}
+			if n := strings.TrimSpace(countRaw); n != "0" && n != "1" {
+				revRange = baseSHA + ".." + actualHead + "~1"
+			}
 		}
-		res.CommitMessage, err = runGit(ctx, bareDir, append(args, baseSHA+".."+actualHead)...)
-		if err != nil {
-			return nil, fmt.Errorf("bundle verify: commit message: %w", err)
+		rawMsgs, mErr := runGit(ctx, bareDir, "log", "--reverse", "--format=%B%x00", revRange)
+		if mErr != nil {
+			return nil, fmt.Errorf("bundle verify: commit message: %w", mErr)
+		}
+		for part := range strings.SplitSeq(rawMsgs, "\x00") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				res.CommitMessages = append(res.CommitMessages, trimmed)
+			}
+		}
+		if len(res.CommitMessages) > 0 {
+			res.CommitMessage = res.CommitMessages[0]
 		}
 		res.ShortStat, err = runGit(ctx, bareDir, "diff", "--shortstat", "--no-ext-diff", "--no-textconv", baseSHA, actualHead)
 		if err != nil {
