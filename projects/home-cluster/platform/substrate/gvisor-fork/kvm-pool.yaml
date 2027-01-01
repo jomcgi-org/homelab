@@ -117,6 +117,7 @@ spec:
       configRef:
         name: gvisor-fork
   template:
+    priorityClassName: factory-elastic
     # Restart handle. The controller copies these annotations into the
     # Deployment's pod template, so a new value makes a new ReplicaSet and
     # replaces the worker pod (the pool has one pod, maxSurge 0: the old pod

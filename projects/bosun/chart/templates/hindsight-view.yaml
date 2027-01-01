@@ -49,6 +49,7 @@ spec:
         app.kubernetes.io/name: {{ $name }}
         app.kubernetes.io/part-of: bosun
     spec:
+      priorityClassName: factory-control
       automountServiceAccountToken: false
       enableServiceLinks: false
       {{- if .Values.imagePullSecret.enabled }}

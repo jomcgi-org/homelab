@@ -552,7 +552,7 @@ func (a *AuthorApplyActivities) verifyTriageSnapshot(ctx context.Context, ref Fa
 	if raw == nil {
 		return refuse(RefusedTurn, "the triage snapshot %s is missing", snapshot)
 	}
-	var snap portfolio
+	var snap PortfolioSnapshot
 	if err := json.Unmarshal(raw, &snap); err != nil {
 		return refuse(RefusedTurn, "the triage snapshot %s is invalid", snapshot)
 	}

@@ -1,0 +1,119 @@
+rule_files: [cluster-pressure.yml]
+evaluation_interval: 1m
+tests:
+  - name: boundaries, two hot nodes, disk pressure and recovery
+    interval: 1m
+    input_series:
+      - series: 'machine_memory_bytes{node="a",job="kubelet-cadvisor"}'
+        values: "100x10"
+      - series: 'machine_memory_bytes{node="b",job="kubelet-cadvisor"}'
+        values: "100x10"
+      - series: 'node_memory_working_set_bytes{node="a",job="kubelet-resource"}'
+        values: "85 92 100 86 0x6"
+      - series: 'node_memory_working_set_bytes{node="b",job="kubelet-resource"}'
+        values: "85x2 86 0x6"
+      - series: 'kube_node_status_condition{job="kube-state-metrics",condition="DiskPressure",status="true",node="a"}'
+        values: "0x3 1 0x5"
+      - series: 'garage_bucket_usage{job="garage-bootstrap",bucket="app",resource="objects"}'
+        values: "80x4 90 91 80x3"
+      - series: 'garage_bucket_quota{job="garage-bootstrap",bucket="app",resource="objects"}'
+        values: "100x10"
+      - series: 'push_time_seconds{job="garage-bootstrap"}'
+        values: "0x10"
+    promql_expr_test:
+      - expr: cluster_pressure_level
+        eval_time: 0m
+        exp_samples: [{labels: cluster_pressure_level, value: 0}]
+      - expr: cluster_pressure_level
+        eval_time: 1m
+        exp_samples: [{labels: cluster_pressure_level, value: 1}]
+      - expr: cluster_pressure_level
+        eval_time: 2m
+        exp_samples: [{labels: cluster_pressure_level, value: 2}]
+      - expr: cluster_pressure_level
+        eval_time: 3m
+        exp_samples: [{labels: cluster_pressure_level, value: 2}]
+      - expr: cluster_pressure_level
+        eval_time: 4m
+        exp_samples: [{labels: cluster_pressure_level, value: 2}]
+      - expr: cluster_pressure_level
+        eval_time: 5m
+        exp_samples: [{labels: cluster_pressure_level, value: 1}]
+      - expr: cluster_pressure_level
+        eval_time: 6m
+        exp_samples: [{labels: cluster_pressure_level, value: 2}]
+      - expr: cluster_pressure_level
+        eval_time: 7m
+        exp_samples: [{labels: cluster_pressure_level, value: 0}]
+      - expr: cluster_pressure_degraded
+        eval_time: 7m
+        exp_samples: [{labels: cluster_pressure_degraded, value: 0}]
+      - expr: cluster_pressure_state
+        eval_time: 5m
+        exp_samples:
+          - {labels: 'cluster_pressure_state{level="normal"}', value: 0}
+          - {labels: 'cluster_pressure_state{level="shed_elastic"}', value: 1}
+          - {labels: 'cluster_pressure_state{level="shed_delivery"}', value: 0}
+  - name: known pressure still applies with missing nodes, stale pushes expire
+    interval: 1m
+    input_series:
+      - series: 'garage_bucket_usage{job="garage-bootstrap",bucket="app",resource="bytes"}'
+        values: "99x31"
+      - series: 'garage_bucket_quota{job="garage-bootstrap",bucket="app",resource="bytes"}'
+        values: "100x31"
+      - series: 'push_time_seconds{job="garage-bootstrap"}'
+        values: "0x31"
+    promql_expr_test:
+      - expr: cluster_pressure_level
+        eval_time: 30m
+        exp_samples: [{labels: cluster_pressure_level, value: 0}]
+      - expr: cluster_pressure_degraded
+        eval_time: 30m
+        exp_samples: [{labels: cluster_pressure_degraded, value: 1}]
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ClusterDeliveryDeferred
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Cluster pressure has deferred new delivery for 10 minutes"
+              action: "Check node memory, DiskPressure and Garage bucket quotas."
+              graph: "cluster_pressure_level"
+              threshold: "2"
+              runbook: "https://factory-runbooks.jomcgi.dev/ClusterDeliveryDeferred"
+      - eval_time: 10m
+        alertname: ClusterPressureIncomplete
+        exp_alerts: []
+      - eval_time: 19m
+        alertname: ClusterPressureIncomplete
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ClusterPressureIncomplete
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Cluster pressure data has been incomplete for 20 minutes"
+              action: "Check kubelet and kube-state-metrics scrapes and the Garage bootstrap log."
+              graph: "cluster_pressure_degraded"
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/ClusterPressureIncomplete"
+  - name: ignore an isolated RAM spike but defer delivery under sustained pressure
+    interval: 1m
+    input_series:
+      - series: 'machine_memory_bytes{node="a",job="kubelet-cadvisor"}'
+        values: "100x15"
+      - series: 'node_memory_working_set_bytes{node="a",job="kubelet-resource"}'
+        values: "80x3 100 80x4 93x4 80"
+    promql_expr_test:
+      - expr: cluster_pressure_node_ram_ratio
+        eval_time: 4m
+        exp_samples: [{labels: 'cluster_pressure_node_ram_ratio{node="a"}', value: 0.84}]
+      - expr: cluster_pressure_level
+        eval_time: 4m
+        exp_samples: [{labels: cluster_pressure_level, value: 0}]
+      - expr: cluster_pressure_level
+        eval_time: 14m
+        exp_samples: [{labels: cluster_pressure_level, value: 2}]
+      - expr: cluster_pressure_level
+        eval_time: 15m
+        exp_samples: [{labels: cluster_pressure_level, value: 1}]

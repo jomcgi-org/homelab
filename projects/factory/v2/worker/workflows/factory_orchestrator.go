@@ -15,6 +15,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/pressure"
 )
 
 const (
@@ -181,6 +182,8 @@ type FactoryOrchestratorInput struct {
 
 // FactoryOrchestratorStatus answers the factory-orchestrator-status query.
 type FactoryOrchestratorStatus struct {
+	ClusterPressure pressure.Snapshot `json:"cluster_pressure,omitzero"`
+
 	Wakes        int                     `json:"wakes"`
 	TurnSequence int                     `json:"turn_sequence"`
 	Revision     int                     `json:"revision"`
@@ -194,7 +197,7 @@ type FactoryOrchestratorStatus struct {
 	Outcomes     author.OutcomeSummary   `json:"outcomes"`
 	Groups       []author.WorkGroup      `json:"groups,omitempty"` // t3-ate-bridge reads them
 
-	// MaxActive is the configured limit. Metrics has the one that the quota allows.
+	// MaxActive is the configured limit. Metrics includes quota and cluster pressure.
 	MaxActive       int           `json:"max_active"`
 	MaxActivePinned bool          `json:"max_active_pinned,omitempty"`
 	Heartbeat       time.Duration `json:"heartbeat_interval"`
@@ -290,7 +293,7 @@ func (f *factoryRun) handlers() error {
 		s := f.state
 		return FactoryOrchestratorStatus{
 			Wakes: s.Wakes, TurnSequence: s.TurnSequence, Revision: s.Revision, NextWake: s.NextWake, Failures: s.Failures,
-			Active: s.Active, Attempts: s.Attempts, Escalations: s.Escalations, LastDecision: s.LastDecision, Metrics: s.Metrics,
+			Active: s.Active, Attempts: s.Attempts, Escalations: s.Escalations, LastDecision: s.LastDecision, Metrics: s.Metrics, ClusterPressure: s.Metrics.ClusterPressure,
 			Outcomes: author.SummarizeOutcomes(s.Days, workflow.Now(f.ctx)), Groups: s.Groups,
 			MaxActive: f.maxActive, MaxActivePinned: s.MaxActivePinned, Heartbeat: s.Heartbeat,
 		}, nil
@@ -754,6 +757,15 @@ func (f *factoryRun) dropGroup() {
 	f.state.Groups = slices.Delete(f.state.Groups, at, at+1)
 }
 
+// A runner from before the rollout can record a new apply worker's snapshot.
+// Keep that runner's commands on replay. No workflow reads Prometheus directly.
+func admissionPressure(ctx workflow.Context, snap pressure.Snapshot) pressure.Level {
+	if snap.Level.ShedsElastic() && workflow.GetVersion(ctx, "cluster-pressure-v1", workflow.DefaultVersion, 1) >= 1 {
+		return snap.Level
+	}
+	return pressure.LevelNormal
+}
+
 // wake is one pass of the pipeline.
 func (f *factoryRun) wake() error {
 	s := &f.state
@@ -770,6 +782,9 @@ func (f *factoryRun) wake() error {
 	requests := s.Metrics.PendingRequests > 0 && f.triagesRequests()
 	if s.Metrics.Ready == 0 && !open && !s.Steered && s.PerfAsk == nil && !requests {
 		s.LastDecision = "Nothing to decide."
+		if s.Metrics.ClusterPressure.Level.ShedsDelivery() {
+			s.LastDecision = "Cluster pressure defers new delivery and experiments."
+		}
 		return nil
 	}
 	if !open && !s.Steered && s.Notes == "" && s.PerfAsk == nil && !requests && f.unchanged(st.Fingerprint) {
@@ -932,6 +947,7 @@ func (f *factoryRun) turn(fingerprint string) error {
 		return nil
 	}
 	s.Notes, s.Steered = strings.TrimSpace(strings.TrimPrefix(s.Notes, notes)), false
+	s.Metrics.ClusterPressure = staged.State.Metrics.ClusterPressure
 	if s.PerfAsk == perfAsk {
 		s.PerfAsk = nil
 	}
@@ -1003,6 +1019,9 @@ func (f *factoryRun) skipsSameGroup() bool {
 
 func (f *factoryRun) start(in author.FactoryIntentSummary, reserved uint64) (bool, error) {
 	s := &f.state
+	if admissionPressure(f.ctx, s.Metrics.ClusterPressure).ShedsDelivery() {
+		return false, errors.New("cluster pressure defers new delivery")
+	}
 	if a := f.attempts(in.IssueKey); a != nil && (a.Stopped || a.Count >= maxFactoryTries) {
 		return false, errors.New("its runs ended without a delivery, so an operator must name it in a steer")
 	}

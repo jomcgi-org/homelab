@@ -68,4 +68,18 @@ answers and site-check has nothing to check. */}}
 {{- if and (eq .Values.stage "prod") (not .Values.edge.serveRoutes) }}
 {{- $_ := unset .Values.workloads "site-check" }}
 {{- end }}
-{{ include "factory-library.all" . }}
+{{- range splitList "\n---" (include "factory-library.all" .) }}
+{{- $resource := fromYaml . }}
+{{- if eq $resource.kind "Job" }}
+{{- $_ := set $resource.spec.template.spec "priorityClassName" "workload-standard" }}
+---
+{{ toYaml $resource }}
+{{- else if eq $resource.kind "CronJob" }}
+{{- $_ := set $resource.spec.jobTemplate.spec.template.spec "priorityClassName" "workload-standard" }}
+---
+{{ toYaml $resource }}
+{{- else if trim . }}
+---
+{{ trim . }}
+{{- end }}
+{{- end }}

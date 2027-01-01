@@ -44,7 +44,7 @@ procedure for a new one.
 | [substrate](substrate/) | Agent Substrate control plane. `bootstrap-substrate.sh` creates its key material. |
 | [runtimeclasses](runtimeclasses/) | gVisor RuntimeClass for the runsc handler that `install-node.sh` installs. |
 | [kube-system-defaults](kube-system-defaults/) | Default requests for kube-system pods that set none, and settings of CoreDNS. |
-| [priority](priority/) | The factory-platform PriorityClass. |
+| [priority](priority/) | Five PriorityClasses for platform services, factory control, apps, delivery and elastic work. |
 | [pod-host-access](pod-host-access/) | Warns and audits when a pod requests host access or privilege, or names an image without a digest. |
 | [cloudnative-pg](cloudnative-pg/) | PostgreSQL operator. Every PostgreSQL database except that of Agent Substrate is a CNPG `Cluster`. |
 | [garage](garage/) | Single-node RF=1 S3 object store on `storage-1` (`garage` for workload buckets and WAL archives, plus a separate `garage-snapshots` instance for Substrate snapshots; `HOME-2588`). |

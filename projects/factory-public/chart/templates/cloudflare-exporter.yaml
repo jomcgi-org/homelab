@@ -56,6 +56,7 @@ spec:
       labels:
         app.kubernetes.io/name: cloudflare-exporter
     spec:
+      priorityClassName: factory-platform
       serviceAccountName: cloudflare-exporter
       automountServiceAccountToken: false
       securityContext:

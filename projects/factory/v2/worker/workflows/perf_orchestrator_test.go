@@ -25,6 +25,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/experiment"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/experiment/experimenttest"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/payloadguard"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/pressure"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
 )
 
@@ -160,6 +161,7 @@ func (p *perfWorld) start(in workflows.PerfOrchestratorInput) error {
 	env.RegisterWorkflow(workflows.PerfOrchestratorWorkflow)
 	env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: perfWorkflowID})
 	env.RegisterActivity(&author.AuthorApplyActivities{
+		Pressure: p.pressure,
 		Treasury: p.treasury, Meter: p.meter, Artifacts: p.artifacts, WorkItems: p, Features: p, Quota: p, Peers: p, Experiments: p, Runs: p, BaseRepoDir: p.lab.Dir,
 		Now: func() time.Time { return p.env.Now() },
 		Contracts: func(raw []byte) (author.PerfContract, error) {
@@ -899,5 +901,19 @@ func TestPerfAsksTreasuryAndWakesOnApproval(t *testing.T) {
 		if req := c.requests[0]; req.Consumer != "perf-orchestrator" || req.Tool != "codex" || req.Priority != "elastic" || req.Units != 10*featUnit || req.TargetPool != author.PerfPoolKey || req.IdempotencyKey == "" {
 			t.Fatalf("request %+v", req)
 		}
+	}
+}
+
+func TestPerfPressureDefersStartsAndAsks(t *testing.T) {
+	for _, level := range []pressure.Level{pressure.LevelShedElastic, pressure.LevelShedDelivery} {
+		t.Run(string(level), func(t *testing.T) {
+			p := newPerfWorld(t)
+			p.pressure = &clusterSample{level: level}
+			p.brain = func(int, string) string { return startPerf }
+			p.play(t, 3*time.Hour, nil)
+			if p.turns != 0 || len(p.runs) != 0 || len(p.asks) != 0 {
+				t.Fatalf("%d turns, %d starts, %d asks", p.turns, len(p.runs), len(p.asks))
+			}
+		})
 	}
 }

@@ -194,3 +194,15 @@ spec:
             # S3, for bucket lifecycle rules only (garage_init.py LIFECYCLE).
             - port: "3900"
               protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: prometheus
+            app.kubernetes.io/name: prometheus-pushgateway
+      toPorts:
+        - ports:
+            - port: "9091"
+              protocol: TCP
+          rules:
+            http:
+              - method: PUT
+                path: "^/metrics/job/garage-bootstrap$"

@@ -74,6 +74,7 @@ spec:
       configRef:
         name: gvisor-fork
   template:
+    priorityClassName: factory-delivery
     # Restart handle (same convention as kvm-pool.yaml; keys under ate.dev are
     # reserved). Changing the value replaces the worker pod to clear its
     # atespace pin.

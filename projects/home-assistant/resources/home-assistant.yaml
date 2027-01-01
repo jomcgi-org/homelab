@@ -35,6 +35,7 @@ spec:
       labels:
         app.kubernetes.io/name: home-assistant
     spec:
+      priorityClassName: factory-control
       serviceAccountName: home-assistant
       automountServiceAccountToken: false
       initContainers:

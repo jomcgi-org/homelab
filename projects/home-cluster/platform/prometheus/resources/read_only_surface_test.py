@@ -100,7 +100,7 @@ def test_only_the_prometheus_pod_admits_host_peers():
     assert rule == PROXY_RULE
 
 
-def test_pushgateway_admits_only_its_pusher_and_prometheus():
+def test_pushgateway_admits_only_its_pushers_and_prometheus():
     # The Pushgateway accepts writes: the factory TLA+ check pushes to it
     # (HOME-1382). Its wipe and shutdown endpoints stay off.
     (deployment,) = [d for d in docs("pushgateway.yaml") if d["kind"] == "Deployment"]
@@ -128,5 +128,44 @@ def test_pushgateway_admits_only_its_pusher_and_prometheus():
                 },
             ],
             "toPorts": [{"ports": [{"port": "9091", "protocol": "TCP"}]}],
+        },
+        {
+            "fromEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "garage",
+                        "app.kubernetes.io/name": "garage-init",
+                    }
+                }
+            ],
+            "toPorts": [
+                {
+                    "ports": [{"port": "9091", "protocol": "TCP"}],
+                    "rules": {
+                        "http": [
+                            {"method": "PUT", "path": "^/metrics/job/garage-bootstrap$"}
+                        ]
+                    },
+                }
+            ],
+        },
+    ]
+
+
+def test_pressure_reader_is_only_author_apply():
+    policy = next(
+        d for d in docs("network-policy.yaml") if d["metadata"]["name"] == "prometheus"
+    )
+    readers = [
+        ep["matchLabels"]
+        for rule in policy["spec"]["ingress"]
+        for ep in rule.get("fromEndpoints", [])
+        if ep["matchLabels"].get("k8s:io.kubernetes.pod.namespace") == "factory"
+    ]
+    assert readers == [
+        {
+            "k8s:io.kubernetes.pod.namespace": "factory",
+            "app.kubernetes.io/name": "factory-v2-worker",
+            "factory.jomcgi.dev/v2-role": "author-apply",
         }
     ]

@@ -3,6 +3,8 @@
 # Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.13.0.
 # The published chart pins the signed multi-arch image by digest.
 
+priorityClassName: factory-control
+
 serviceAccount:
   create: true
   # Preserves the SPIFFE ID admitted by atenet-router (resources/atenet-router.yaml)
@@ -144,6 +146,7 @@ hpa:
 
 # Reconciles the immutable base runtime image (only changes on Bazel/runner bumps).
 seedRefresh:
+  priorityClassName: factory-control
   enabled: true
   schedule: "*/15 * * * *"
   serviceAccountName: ate-client
@@ -192,6 +195,7 @@ seedRefresh:
 # creates a verified Tag (splitting checkpoint and upload RPCs), and retains the
 # previous tag for rollback.
 tagRefresh:
+  priorityClassName: factory-control
   enabled: true
   # Check main every 10 minutes. Skip unchanged revisions in about 3 seconds.
   # Native coldQueue gating skips refreshes while more than 5 runners are

@@ -73,6 +73,7 @@ spec:
       configRef:
         name: gvisor-default
   template:
+    priorityClassName: factory-elastic
     serviceAccountName: systrap-worker
     # Agent nodes only (projects/home-cluster/README.md, "Agent nodes").
     nodeAffinity:

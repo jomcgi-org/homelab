@@ -3,6 +3,7 @@
 {{- if $object.kind }}
 {{- if eq $object.kind "Deployment" }}
 {{- $pod := $object.spec.template.spec }}
+{{- $_ := set $pod "priorityClassName" "workload-standard" }}
 {{- $web := first $pod.containers }}
 {{- $_ := set $web "env" (append $web.env (dict "name" "JOE_AUTHENTIK_SUBJECT" "value" $.Values.joeAuthentikSubject)) }}
 {{- $_ := set $pod "serviceAccountName" "factory-landing" }}

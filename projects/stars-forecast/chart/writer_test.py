@@ -49,6 +49,13 @@ def test_writer_without_mirror():
         assert "prune" not in jobs
         hooks = {d["metadata"]["name"]: d for d in docs if d and d["kind"] == "Job"}
         assert ("inputs" in hooks) == enabled
+        for job in [spec["jobTemplate"] for spec in jobs.values()] + list(
+            hooks.values()
+        ):
+            assert (
+                job["spec"]["template"]["spec"]["priorityClassName"]
+                == "workload-standard"
+            )
         if enabled:
             # met.no budget: 50 minutes after the hub's stars-refresh.
             assert jobs["refresh"]["schedule"] == "50 */3 * * *"

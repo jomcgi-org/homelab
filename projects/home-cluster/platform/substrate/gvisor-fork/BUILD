@@ -28,6 +28,12 @@ exports_files([
     "storyboard-agent-v2-pool.yaml",
 ])
 
+filegroup(
+    name = "priority_pools",
+    srcs = glob(["*-pool.yaml"]),
+    visibility = ["//projects/home-cluster/platform/priority:__pkg__"],
+)
+
 # The files ../resources renders through its "../gvisor-fork" resource.
 filegroup(
     name = "kustomize_inputs",

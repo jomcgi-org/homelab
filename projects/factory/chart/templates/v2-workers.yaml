@@ -307,14 +307,18 @@ spec:
           imagePullPolicy: {{ $wimg.pullPolicy | default "IfNotPresent" }}
           args:
             - --config=/etc/factory-v2-worker/config.yaml
-          {{- if $budget }}
+          {{- if eq $role "author-apply" }}
           env:
+            - name: PROMETHEUS_URL
+              value: http://prometheus.prometheus.svc:9090
+          {{- if $budget }}
             - name: BROKER_METER_ENDPOINT
               value: {{ printf "%s.%s.svc:%d" $meter.service $meter.namespace (int $meter.port) | quote }}
             - name: BROKER_METER_TOKEN_FILE
               value: /var/run/broker-meter/token
             - name: BROKER_METER_CA_FILE
               value: /var/run/broker-meter/ca.crt
+          {{- end }}
           {{- end }}
           ports:
             - name: metrics
@@ -617,6 +621,18 @@ spec:
               protocol: TCP
     {{- end }}
     {{- if eq $role "author-apply" }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: prometheus
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports:
+            - port: "9090"
+              protocol: TCP
+          rules:
+            http:
+              - method: GET
+                path: "^/api/v1/query([?].*)?$"
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ $.Values.networkPolicy.bosunBridge.namespace }}

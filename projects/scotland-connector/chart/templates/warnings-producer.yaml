@@ -25,6 +25,7 @@ spec:
             # Garage admits S3 traffic only from labelled clients.
             factory.jomcgi.dev/garage-client: "true"
         spec:
+          priorityClassName: workload-standard
           automountServiceAccountToken: false
           enableServiceLinks: false
           restartPolicy: Never

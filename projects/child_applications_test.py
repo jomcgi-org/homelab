@@ -56,18 +56,21 @@ def test_rendered_children_survive_parent_prune_and_delete(rendered):
 
 def test_rendered_priority_class_survives_parent_prune_and_delete(rendered):
     # Admission refuses a new pod whose PriorityClass is missing.
-    resources = {(doc["kind"], doc["metadata"]["name"]): doc for doc in rendered}
-    for name in (
+    classes = [d["metadata"] for d in rendered if d["kind"] == "PriorityClass"]
+    assert len(classes) == 5
+    assert {metadata["name"] for metadata in classes} == {
         "factory-platform",
+        "factory-control",
         "workload-standard",
         "factory-delivery",
         "factory-elastic",
-    ):
-        metadata = resources["PriorityClass", name]["metadata"]
+    }
+    for metadata in classes:
         assert (
             metadata["annotations"]["argocd.argoproj.io/sync-options"]
             == "Prune=false,Delete=false"
-        ), name
+        )
+        assert metadata["annotations"]["argocd.argoproj.io/sync-wave"] == "-10"
 
 
 def test_only_the_factory_chart_writes_the_factory_namespace(rendered):

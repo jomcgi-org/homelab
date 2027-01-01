@@ -92,6 +92,7 @@ spec:
       labels:
         app.kubernetes.io/name: garage-init
     spec:
+      priorityClassName: factory-platform
       serviceAccountName: garage-init
       restartPolicy: OnFailure
       securityContext:
@@ -146,6 +147,7 @@ spec:
           labels:
             app.kubernetes.io/name: garage-init
         spec:
+          priorityClassName: factory-platform
           serviceAccountName: garage-init
           restartPolicy: OnFailure
           securityContext:
@@ -159,6 +161,8 @@ spec:
               image: docker.io/library/python:3.13-alpine3.22@sha256:e81548ac35b07a3bd4805f275107592ef458b1e893c0e04d45aedaa19416cca5
               command: [python3, -I, -u, /scripts/garage_init.py, bootstrap]
               env:
+                - name: PUSH_BUCKET_QUOTAS
+                  value: "true"
                 - name: GARAGE_ADMIN_TOKEN
                   valueFrom:
                     secretKeyRef:

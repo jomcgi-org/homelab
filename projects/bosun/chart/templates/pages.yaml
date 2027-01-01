@@ -95,6 +95,7 @@ spec:
       labels:
         app.kubernetes.io/name: {{ $name }}
     spec:
+      priorityClassName: workload-standard
       automountServiceAccountToken: false
       enableServiceLinks: false
       {{- if .Values.imagePullSecret.enabled }}

@@ -7,6 +7,8 @@
 # (projects/factory/v2/ci-attester) is the one client, so nobody else can put a
 # command or a file into a sandbox whose exit code becomes an attestation.
 
+priorityClassName: factory-control
+
 # The identity that bazel-scaleset creates. This release holds no GitHub App Secret.
 serviceAccount:
   create: false

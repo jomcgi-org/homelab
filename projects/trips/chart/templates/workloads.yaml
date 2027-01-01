@@ -23,6 +23,7 @@ spec:
     metadata:
       labels: {app: trips-ingest, app.kubernetes.io/name: trips}
     spec:
+      priorityClassName: workload-standard
       automountServiceAccountToken: false
       imagePullSecrets: [{name: ghcr-imagepull-secret}]
       securityContext: {runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
@@ -75,6 +76,7 @@ spec:
         metadata:
           labels: {app: trips-export, app.kubernetes.io/name: trips, factory.jomcgi.dev/garage-client: "true"}
         spec:
+          priorityClassName: workload-standard
           automountServiceAccountToken: false
           imagePullSecrets: [{name: ghcr-imagepull-secret}]
           securityContext: {runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}

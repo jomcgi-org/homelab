@@ -25,6 +25,7 @@ spec:
       labels:
         {{- include "scotland-connector.selectorLabels" . | nindent 8 }}
     spec:
+      priorityClassName: workload-standard
       serviceAccountName: {{ include "scotland-connector.fullname" . }}
       automountServiceAccountToken: false
       enableServiceLinks: false

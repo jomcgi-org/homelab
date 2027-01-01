@@ -27,6 +27,7 @@ spec:
       labels:
         app.kubernetes.io/name: nativelink-worker
     spec:
+      priorityClassName: factory-delivery
       serviceAccountName: nativelink-worker
       automountServiceAccountToken: false
       nodeSelector:

@@ -35,7 +35,10 @@ filegroup(
 filegroup(
     name = "drill_manifests",
     srcs = glob(["drill/*"]),
-    visibility = ["//projects/factory/temporal-db:__pkg__"],
+    visibility = [
+        "//projects/factory/temporal-db:__pkg__",
+        "//projects/home-cluster/platform/priority:__pkg__",
+    ],
 )
 
 py_test(

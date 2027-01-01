@@ -41,6 +41,7 @@ spec:
       labels:
         app.kubernetes.io/name: mosquitto
     spec:
+      priorityClassName: factory-control
       serviceAccountName: mosquitto
       automountServiceAccountToken: false
       securityContext:

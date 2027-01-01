@@ -12,6 +12,11 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 exports_files(["cloudflare_exporter.py"])
 
 exports_files(
+    ["rules/home-cluster/cluster-pressure.yml"],
+    visibility = ["//projects/factory/v2/worker/pressure:__pkg__"],
+)
+
+exports_files(
     ["scrape-ingress.yaml"],
     visibility = ["//projects/factory/chart:__pkg__"],
 )

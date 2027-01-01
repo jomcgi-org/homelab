@@ -94,6 +94,7 @@ spec:
             app.kubernetes.io/name: home-assistant-backup
             app.kubernetes.io/component: zigbee2mqtt
         spec:
+          priorityClassName: factory-control
           serviceAccountName: home-assistant-backup
           automountServiceAccountToken: false
           restartPolicy: Never
@@ -214,6 +215,7 @@ spec:
             app.kubernetes.io/name: home-assistant-backup
             app.kubernetes.io/component: home-assistant
         spec:
+          priorityClassName: factory-control
           serviceAccountName: home-assistant-backup
           automountServiceAccountToken: false
           restartPolicy: Never
@@ -334,6 +336,7 @@ spec:
             app.kubernetes.io/name: home-assistant-backup
             app.kubernetes.io/component: restore-zigbee2mqtt
         spec:
+          priorityClassName: factory-control
           serviceAccountName: home-assistant-backup
           automountServiceAccountToken: false
           restartPolicy: Never
@@ -447,6 +450,7 @@ spec:
             app.kubernetes.io/name: home-assistant-backup
             app.kubernetes.io/component: restore-home-assistant
         spec:
+          priorityClassName: factory-control
           serviceAccountName: home-assistant-backup
           automountServiceAccountToken: false
           restartPolicy: Never

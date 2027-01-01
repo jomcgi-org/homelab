@@ -1,0 +1,7 @@
+{
+  "graph": "cluster_pressure_degraded",
+  "check": "cluster_pressure_degraded",
+  "condition": "lt",
+  "limit": 1,
+  "steps": "A reading has been missing for 20 minutes. Compare cluster_pressure_node_ram_ratio and cluster_pressure_node_disk with kube_node_info. Check the kubelet-resource, kubelet-cadvisor and kube-state-metrics targets for missing nodes.\n\nCheck push_time_seconds for job garage-bootstrap. The Job publishes quotas every ten minutes. Check its log and the Pushgateway scrape if the sample is missing or over 30 minutes old. Only known pressure limits new work."
+}

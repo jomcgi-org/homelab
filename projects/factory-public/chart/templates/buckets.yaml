@@ -10,4 +10,14 @@
 {{- /* The HOME-415 alert check: ALERT_TEST is "true" only when healthAlertTest is true. */ -}}
 {{- $alertTest := ternary "true" "false" (eq (toString .Values.healthAlertTest) "true") -}}
 {{- $_ = set .Values.workloads.health "env" (append .Values.workloads.health.env (dict "name" "ALERT_TEST" "value" $alertTest)) -}}
-{{ include "factory-library.all" . }}
+{{- range splitList "\n---" (include "factory-library.all" .) }}
+{{- $resource := fromYaml . }}
+{{- if eq $resource.kind "CronJob" }}
+{{- $_ := set $resource.spec.jobTemplate.spec.template.spec "priorityClassName" "workload-standard" }}
+---
+{{ toYaml $resource }}
+{{- else if trim . }}
+---
+{{ trim . }}
+{{- end }}
+{{- end }}

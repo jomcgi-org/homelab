@@ -34,6 +34,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/experiment"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/intsec"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/payloadguard"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/pressure"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/schedules"
@@ -406,6 +407,9 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 		authorActs.Perf = &livePerfWaker{Temporal: temporalClient}
 		authorActs.Experiments, authorActs.Contracts = &liveExperimentRunner{Temporal: temporalClient}, parsePerfContract
 		authorActs.Outcomes = author.NewOutcomeMetrics(reg)
+		if base := strings.TrimRight(strings.TrimSpace(os.Getenv("PROMETHEUS_URL")), "/"); base != "" {
+			authorActs.Pressure = pressure.PrometheusProvider{URL: base}
+		}
 		if base := strings.TrimRight(strings.TrimSpace(cfg.BrokerURL), "/"); base != "" {
 			authorActs.Quota = &liveBrokerQuotaClient{BaseURL: base, TokenFile: cfg.BrokerTokenFile}
 		}

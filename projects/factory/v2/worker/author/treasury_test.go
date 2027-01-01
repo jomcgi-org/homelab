@@ -10,6 +10,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author/featuretest"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/pressure"
 )
 
 func TestTreasuryBurnDown(t *testing.T) {
@@ -272,5 +273,39 @@ func TestTreasuryFeatureEscalationFailures(t *testing.T) {
 	c.fundErr = author.ErrTreasuryNotRunning
 	if err := p.TransferPortfolioBudget(t.Context(), in); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type fixedPressure pressure.Snapshot
+
+func (p fixedPressure) Read(context.Context) (pressure.Snapshot, error) {
+	return pressure.Snapshot(p), nil
+}
+
+func TestTreasuryPressureDuringRollout(t *testing.T) {
+	p := newPortfolio(t)
+	live := pressure.Snapshot{Level: pressure.LevelShedDelivery, Degraded: true}
+	p.Pressure = fixedPressure(live)
+	legacy, err := p.InspectTreasury(t.Context(), author.TreasuryInspectInput{})
+	if err != nil || legacy.LivePressure != (pressure.Snapshot{}) {
+		t.Fatalf("legacy inspection: %+v, %v", legacy, err)
+	}
+	current, err := p.InspectTreasury(t.Context(), author.TreasuryInspectInput{IncludePressure: true})
+	if err != nil || current.LivePressure != live {
+		t.Fatalf("live inspection: %+v, %v", current, err)
+	}
+
+	// A live reading can tighten a running Treasury's last decision between
+	// inspections. No funding request or dispatch should reach the next gate.
+	c := &testTreasury{pressure: author.ClusterPressureNormal, approved: true}
+	p.Treasury = c
+	p.priority("urgent")
+	if got, err := p.begin(author.IntentStartFeature, featureKey, nil); err == nil || got.Started || len(c.requests) != 0 {
+		t.Fatalf("delivery under pressure: %+v, %v, requests %v", got, err, c.requests)
+	}
+	perf := newPerf(t)
+	perf.Treasury, perf.Pressure = c, fixedPressure{Level: pressure.LevelShedElastic}
+	if st := perf.inspect(perf.input()); st.Metrics.Waiting != 1 || st.Metrics.ClusterPressure.Level != pressure.LevelShedElastic {
+		t.Fatalf("experiment under pressure: %+v", st)
 	}
 }

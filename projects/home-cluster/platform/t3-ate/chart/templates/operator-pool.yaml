@@ -51,6 +51,7 @@ spec:
       configRef:
         name: {{ $p.sandboxConfig }}
   template:
+    priorityClassName: workload-standard
     serviceAccountName: {{ $worker }}
     nodeAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:

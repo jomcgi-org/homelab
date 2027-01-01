@@ -68,6 +68,7 @@ spec:
       configRef:
         name: gvisor-default
   template:
+    priorityClassName: factory-elastic
     serviceAccountName: systrap-worker
     nodeAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:

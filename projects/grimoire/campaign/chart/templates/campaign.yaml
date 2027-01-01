@@ -90,6 +90,7 @@ API never treats the cookie as a credential. */}}
 {{- if $object.kind }}
 {{- if eq $object.kind "Deployment" }}
 {{- $pod := $object.spec.template.spec }}
+{{- $_ := set $pod "priorityClassName" "workload-standard" }}
 {{- $_ := set $pod "serviceAccountName" $.Values.serviceAccounts.api }}
 {{- $container := first $pod.containers }}
 {{- $source := dict "secretRef" (dict "name" $.Values.storage.api) }}
@@ -109,6 +110,7 @@ API never treats the cookie as a credential. */}}
 {{- if eq $object.kind "CronJob" }}
 {{- $_ := set $object.spec "suspend" (and $.Values.workers.suspend (not (has $object.metadata.name $.Values.workers.resume))) }}
 {{- $pod := $object.spec.jobTemplate.spec.template.spec }}
+{{- $_ := set $pod "priorityClassName" "workload-standard" }}
 {{- $_ := set $pod "serviceAccountName" $.Values.serviceAccounts.worker }}
 {{- $container := first $pod.containers }}
 {{- $_ := set $container "envFrom" (list (dict "secretRef" (dict "name" $.Values.storage.worker))) }}

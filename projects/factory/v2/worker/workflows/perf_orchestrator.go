@@ -582,6 +582,11 @@ func (p *perfRun) wake() error {
 		s.setEvaluator(st.DefaultEvaluatorTemplate)
 		return nil
 	}
+	// Keep reconciling an open experiment. A steer can still stop it.
+	if admissionPressure(p.ctx, s.Metrics.ClusterPressure).ShedsElastic() && (!s.Steered || s.Active == nil) {
+		s.LastDecision = "Cluster pressure defers experiments and budget requests."
+		return nil
+	}
 	now, room := workflow.Now(p.ctx), p.room()
 	switch {
 	case s.Steered:
@@ -681,6 +686,7 @@ func (p *perfRun) turn() error {
 		return nil
 	}
 	s.Notes, s.Steered = strings.TrimSpace(strings.TrimPrefix(s.Notes, notes)), false
+	s.Metrics = staged.State.Metrics
 	if p.applyIntents(intents) {
 		// The same contracts give the same decision, so they need no turn each hour.
 		s.DecidedDigest, s.DecidedUntil = staged.State.Digest, workflow.Now(p.ctx).Add(perfDecisionLasts)
@@ -701,12 +707,16 @@ func (p *perfRun) applyIntents(turn author.ReadPerfIntentsResult) bool {
 		}
 		var err error
 		switch in.Kind {
-		case author.IntentStartExperiment:
-			err = p.start(in)
+		case author.IntentStartExperiment, author.IntentRequestBudget:
+			if admissionPressure(p.ctx, s.Metrics.ClusterPressure).ShedsElastic() {
+				err = errors.New("cluster pressure defers experiments and budget requests")
+			} else if in.Kind == author.IntentStartExperiment {
+				err = p.start(in)
+			} else {
+				err = p.requestBudget(in)
+			}
 		case author.IntentStopExperiment:
 			err = p.stopExperiment(in)
-		case author.IntentRequestBudget:
-			err = p.requestBudget(in)
 		case author.IntentIdle:
 		}
 		if err == nil {

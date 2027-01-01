@@ -12,6 +12,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/pressure"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
 )
 
@@ -325,5 +326,66 @@ func TestTreasuryReconcilesSoonAfterOutage(t *testing.T) {
 		if w.reads != 4 {
 			t.Fatalf("interval %s: %d reads", interval, w.reads)
 		}
+	}
+}
+
+// Use the real inspection activity. The manual setting can tighten admission
+// and must survive a new sample. Resetting it cannot hide live pressure.
+func TestTreasuryReadsLivePressureAndHonorsManualFloor(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	w := &treasuryWorld{env: suite.NewTestWorkflowEnvironment(), in: workflows.TreasuryInput{Binding: "homelab", BudgetEnabled: true}}
+	p := newPortfolioWorld(t)
+	sample := &clusterSample{level: pressure.LevelShedElastic}
+	w.env.RegisterActivity(&author.AuthorApplyActivities{Pressure: sample, Quota: p, Meter: p.meter})
+	check := func(want pressure.Level, degraded bool) {
+		t.Helper()
+		value, err := w.env.QueryWorkflow(workflows.QueryTreasuryStatus)
+		var r author.TreasuryPacingResponse
+		if err != nil || value.Get(&r) != nil || r.ClusterPressure != want || r.LivePressure.Degraded != degraded ||
+			r.Pacing.AllowElastic == want.ShedsElastic() || r.Pacing.AllowDelivery == want.ShedsDelivery() {
+			t.Errorf("want %s (degraded %t), got %+v, %v", want, degraded, r, err)
+		}
+	}
+	var grant *updateAnswer
+	w.env.RegisterDelayedCallback(func() {
+		check(pressure.LevelShedElastic, false)
+		sample.level = pressure.LevelShedDelivery
+		grant = w.update(workflows.UpdateTreasuryRequestFunds, "fund", author.TreasuryFundsRequest{
+			Consumer: "factory", Priority: "urgent", TargetPool: author.PoolKey, Units: 1, IdempotencyKey: "fund",
+		})
+	}, time.Minute)
+	w.env.RegisterDelayedCallback(func() {
+		check(pressure.LevelShedDelivery, false)
+		w.update(workflows.UpdateTreasuryClusterPressure, "floor", author.ClusterPressureUpdate{ClusterPressure: author.ClusterPressureShedElastic})
+	}, 2*time.Minute)
+	w.env.RegisterDelayedCallback(func() {
+		check(pressure.LevelShedDelivery, false)
+		sample.err = errors.New("Prometheus unavailable")
+	}, 3*time.Minute)
+	w.env.RegisterDelayedCallback(func() {
+		check(pressure.LevelShedElastic, true)
+		sample.level, sample.err = pressure.LevelNormal, nil
+		w.update(workflows.UpdateTreasuryClusterPressure, "clear", author.ClusterPressureUpdate{ClusterPressure: author.ClusterPressureNormal})
+	}, 8*time.Minute)
+	w.env.RegisterDelayedCallback(func() { check(pressure.LevelNormal, false) }, 9*time.Minute)
+	w.run(t, 10*time.Minute)
+	if grant.err != nil || grant.ack.(author.TreasuryFundsResponse).Reason != "delivery is paused" {
+		t.Fatalf("urgent funding under live pressure: %+v", grant)
+	}
+}
+
+func TestTreasuryLivePressurePausesSurplusRefills(t *testing.T) {
+	w := newTreasury(t, 50*featUnit, 5*featUnit)
+	w.surplus()
+	w.snapshot.LivePressure.Level = pressure.LevelShedElastic
+	w.env.RegisterDelayedCallback(func() {
+		if len(w.moves) != 0 {
+			t.Errorf("refilled under pressure: %+v", w.moves)
+		}
+		w.snapshot.LivePressure.Level = pressure.LevelNormal
+	}, time.Minute)
+	w.run(t, 6*time.Minute)
+	if len(w.moves) != 1 || w.moves[0].ToKey != author.PerfPoolKey || w.moves[0].AmountUnits != 20*featUnit {
+		t.Fatalf("refills after recovery: %+v", w.moves)
 	}
 }

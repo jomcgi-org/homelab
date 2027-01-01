@@ -9,6 +9,7 @@ security settings and the egress to Garage. */}}
   "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "16Mi")) }}
 {{- $ingest := dict "root" . "name" "storyboard-usage-ingest" "workload" $workload }}
 {{- $pod := include "factory-library.pod" $ingest | fromYaml }}
+{{- $_ := set $pod.spec "priorityClassName" "workload-standard" }}
 {{- /* This key is the only credential of the pod. It can write the bucket of
 the T3 usage and cannot read it. The publisher has a key of its own that can
 only read. */}}

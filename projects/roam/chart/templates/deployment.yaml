@@ -21,6 +21,7 @@ spec:
       labels:
         {{- include "roam.selectorLabels" . | nindent 8 }}
     spec:
+      priorityClassName: workload-standard
       serviceAccountName: {{ include "roam.fullname" . }}
       automountServiceAccountToken: false
       enableServiceLinks: false

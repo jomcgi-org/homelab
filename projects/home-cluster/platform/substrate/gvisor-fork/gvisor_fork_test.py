@@ -474,7 +474,9 @@ def test_kvm_pool_template_sets_only_the_account_the_placement_and_the_resources
     # No tolerations, hard node selector, volumes, host namespaces or security
     # context: the controller shapes the pod, and a new field is a review item.
     template = _pool()["spec"]["template"]
+    assert template["priorityClassName"] == "factory-elastic"
     assert set(template) == {
+        "priorityClassName",
         "annotations",
         "serviceAccountName",
         "nodeAffinity",

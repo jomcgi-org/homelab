@@ -18,6 +18,7 @@ template names the existing ServiceAccount and completes the policy.
 {{- $object := fromYaml (trimPrefix "---" (trim $doc)) }}
 {{- if $object.kind }}
 {{- if eq $object.kind "Deployment" }}
+{{- $_ := set $object.spec.template.spec "priorityClassName" "workload-standard" }}
 {{- $_ := set $object.spec.template.spec "serviceAccountName" $.Values.serviceAccount }}
 {{- $api := first $object.spec.template.spec.containers }}
 {{- $source := dict "secretRef" (dict "name" $.Values.storage.source) }}

@@ -62,6 +62,7 @@ spec:
     metadata:
       labels: {app: site-preview}
     spec:
+      priorityClassName: workload-standard
       automountServiceAccountToken: false
       imagePullSecrets:
         - name: ghcr-imagepull-secret

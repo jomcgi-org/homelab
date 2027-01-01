@@ -286,6 +286,7 @@ spec:
       annotations:
         checksum/policy: {{ toJson $policy | sha256sum }}
     spec:
+      priorityClassName: factory-control
       serviceAccountName: {{ $sa }}
       automountServiceAccountToken: {{ ternary true false (not (empty $b.notify.enabled)) }}
       enableServiceLinks: false

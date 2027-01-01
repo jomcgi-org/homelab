@@ -10,10 +10,13 @@ import (
 	"testing"
 	"time"
 
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/pressure"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
 )
 
@@ -37,6 +40,56 @@ func TestFactoryOrchestratorGoldenHistoryReplay(t *testing.T) {
 	}, workflow.RegisterOptions{Name: "FactoryOrchestratorWorkflow"})
 	if err := other.ReplayWorkflowHistoryFromJSONFile(nil, path); err == nil {
 		t.Fatal("the replay accepted another order of commands")
+	}
+}
+
+// Pressure rose between inspection and staging. The upgraded apply worker
+// recorded shed_delivery, but the old runner still scheduled StartPortfolioIssue.
+// No cluster-pressure-v1 marker exists in that history.
+func TestFactoryOrchestratorReplaysSheddingBeforeRunnerUpgrade(t *testing.T) {
+	f, err := os.Open(filepath.Join("..", "testdata", "factory_orchestrator_workflow.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	history, err := client.HistoryFromJSON(f, client.HistoryJSONOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dc := converter.GetDefaultDataConverter()
+	staged, started := false, false
+	for _, event := range history.Events {
+		if scheduled := event.GetActivityTaskScheduledEventAttributes(); scheduled != nil && scheduled.ActivityType.Name == "StartPortfolioIssue" {
+			started = staged
+		}
+		done := event.GetActivityTaskCompletedEventAttributes()
+		if done == nil {
+			continue
+		}
+		scheduled := history.Events[done.ScheduledEventId-1].GetActivityTaskScheduledEventAttributes()
+		if scheduled.ActivityType.Name != "StagePortfolio" {
+			continue
+		}
+		var result author.StagePortfolioResult
+		if err := dc.FromPayloads(done.Result, &result); err != nil {
+			t.Fatal(err)
+		}
+		metrics := &result.State.Metrics
+		metrics.ClusterPressure = pressure.Snapshot{Level: pressure.LevelShedDelivery}
+		metrics.Ready, metrics.Deferred, metrics.EffectiveMaxActive = 0, 1, 0
+		done.Result, err = dc.ToPayloads(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		staged = true
+	}
+	if !started {
+		t.Fatal("history needs a start after the shedding snapshot")
+	}
+	replayer := worker.NewWorkflowReplayer()
+	replayer.RegisterWorkflow(workflows.FactoryOrchestratorWorkflow)
+	if err := replayer.ReplayWorkflowHistory(nil, history); err != nil {
+		t.Fatal(err)
 	}
 }
 

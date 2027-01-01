@@ -32,6 +32,7 @@ spec:
             app.kubernetes.io/name: capacity-forecast
             app.kubernetes.io/component: recommender
         spec:
+          priorityClassName: workload-standard
           automountServiceAccountToken: false
           restartPolicy: Never
           securityContext:

@@ -12,22 +12,20 @@ import (
 	meshv1 "github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/pressure"
 )
 
-type ClusterPressure string
+type ClusterPressure = pressure.Level
 
 const (
-	ClusterPressureNormal       ClusterPressure = "normal"
-	ClusterPressureShedElastic  ClusterPressure = "shed_elastic"
-	ClusterPressureShedDelivery ClusterPressure = "shed_delivery"
+	ClusterPressureNormal       = pressure.LevelNormal
+	ClusterPressureShedElastic  = pressure.LevelShedElastic
+	ClusterPressureShedDelivery = pressure.LevelShedDelivery
 )
 
 type ClusterPressureUpdate struct {
 	ClusterPressure ClusterPressure `json:"cluster_pressure"`
-}
-
-func (p ClusterPressure) Valid() bool {
-	return p == ClusterPressureNormal || p == ClusterPressureShedElastic || p == ClusterPressureShedDelivery
 }
 
 type PacingMode string
@@ -147,6 +145,7 @@ func EffectiveMaxActiveFromPacing(configuredMax int, p ToolPacing) int {
 }
 
 type TreasurySnapshot struct {
+	LivePressure      pressure.Snapshot        `json:"live_pressure,omitzero"`
 	Quota             map[string]QuotaPressure `json:"quota"`
 	FactoryPool       BudgetBalance            `json:"factory_pool"`
 	PerfPoolAvailable uint64                   `json:"perf_pool_available"`
@@ -182,6 +181,11 @@ func (p ToolPacing) rank() int {
 // PacingFor selects the most restrictive provider for a mixed-tool consumer.
 // Sort the keys so ties select the same provider on every replay.
 func (s TreasurySnapshot) PacingFor(tool string, pressure ClusterPressure, now time.Time) (TreasuryPacingResponse, error) {
+	// A manual setting is a floor. A new inspection can clear live pressure
+	// without clearing the operator's setting.
+	if s.LivePressure.Level.Severity() > pressure.Severity() {
+		pressure = s.LivePressure.Level
+	}
 	tools := EvaluateAllPacing(s.Quota, pressure, now)
 	p, ok := tools[tool]
 	if tool == "" {
@@ -229,7 +233,11 @@ type TreasuryClient interface {
 	QueryPacing(context.Context, string, TreasuryPacingRequest) (TreasuryPacingResponse, error)
 }
 
-type TreasuryInspectInput struct{}
+type TreasuryInspectInput struct {
+	// Old runners send {} and ignore live pressure. Omit the reading from
+	// their recorded results so replay reproduces their funding decisions.
+	IncludePressure bool `json:"include_pressure,omitempty"`
+}
 
 type TreasuryTransferInput struct {
 	Binding     string `json:"binding"`
@@ -251,7 +259,20 @@ type TreasuryConsumerPacingInput struct {
 	Request TreasuryPacingRequest `json:"request"`
 }
 
-func (a *AuthorApplyActivities) InspectTreasury(ctx context.Context, _ TreasuryInspectInput) (TreasurySnapshot, error) {
+// Only activities read Prometheus. Keep the last known manual restriction
+// even when a live reading fails.
+func (a *AuthorApplyActivities) clusterPressure(ctx context.Context) pressure.Snapshot {
+	if a.Pressure != nil {
+		snap, err := a.Pressure.Read(ctx)
+		if err == nil {
+			return snap
+		}
+		slog.WarnContext(ctx, "cluster pressure unavailable", "error", err)
+	}
+	return pressure.Snapshot{Level: pressure.LevelNormal, Degraded: true}
+}
+
+func (a *AuthorApplyActivities) InspectTreasury(ctx context.Context, in TreasuryInspectInput) (TreasurySnapshot, error) {
 	var s TreasurySnapshot
 	var err error
 	if s.Quota, err = a.quota(ctx); err != nil {
@@ -259,6 +280,9 @@ func (a *AuthorApplyActivities) InspectTreasury(ctx context.Context, _ TreasuryI
 	}
 	if s.FactoryPool, err = a.poolBalance(ctx); err != nil {
 		return s, err
+	}
+	if in.IncludePressure {
+		s.LivePressure = a.clusterPressure(ctx)
 	}
 	s.PerfPoolAvailable, err = PerfPoolAvailable(ctx, a.Meter)
 	return s, err
@@ -322,6 +346,15 @@ func (a *AuthorApplyActivities) wakePerf(ctx context.Context, in TreasuryTransfe
 // Only a missing workflow permits a local decision.
 func (a *AuthorApplyActivities) consumerPacing(ctx context.Context, binding, tool string) (TreasuryPacingResponse, error) {
 	r, err := a.QueryTreasuryPacing(ctx, TreasuryConsumerPacingInput{Binding: binding, Request: TreasuryPacingRequest{Tool: tool}})
+	if err == nil {
+		// Pressure can rise between Treasury cycles. Recheck at inspection,
+		// staging and dispatch without relaxing Treasury's decision.
+		r.LivePressure = a.clusterPressure(ctx)
+		if r.LivePressure.Level.Severity() > r.ClusterPressure.Severity() {
+			return r.TreasurySnapshot.PacingFor(tool, r.ClusterPressure, a.now())
+		}
+		return r, nil
+	}
 	if !errors.Is(err, ErrTreasuryNotRunning) {
 		return r, err
 	}
@@ -338,10 +371,18 @@ func (a *AuthorApplyActivities) localPacing(ctx context.Context, tool string) (T
 	if s.FactoryPool, err = a.poolBalance(ctx); err != nil {
 		return TreasuryPacingResponse{}, err
 	}
+	s.LivePressure = a.clusterPressure(ctx)
 	return s.PacingFor(tool, ClusterPressureNormal, a.now())
 }
 
+func (r TreasuryPacingResponse) admissionPressure() pressure.Snapshot {
+	return pressure.Snapshot{Level: r.ClusterPressure, Degraded: r.LivePressure.Degraded}
+}
+
 func (r TreasuryPacingResponse) deliveryBlock(priority *string) string {
+	if r.ClusterPressure.ShedsDelivery() {
+		return "cluster pressure defers new delivery"
+	}
 	if !r.DeliveryAllowed(deliveryPriority(priority)) {
 		return fmt.Sprintf("%s quota is in %s mode", r.Pacing.Tool, r.Pacing.Mode)
 	}

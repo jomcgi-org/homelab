@@ -199,6 +199,7 @@ spec:
       annotations:
         checksum/catalog: {{ $catalogYAML | sha256sum }}
     spec:
+      priorityClassName: factory-control
       serviceAccountName: {{ $name }}
       automountServiceAccountToken: {{ ternary true false (not (empty $eval.enabled)) }}
       enableServiceLinks: false

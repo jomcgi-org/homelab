@@ -36,6 +36,7 @@ spec:
       labels:
         app.kubernetes.io/name: zigbee2mqtt
     spec:
+      priorityClassName: factory-control
       serviceAccountName: zigbee2mqtt
       automountServiceAccountToken: false
       # The SONOFF Dongle Max MG24 is plugged into node-2.
