@@ -400,7 +400,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab-replay-evaluator",
-        name="replay-evaluator-v2-r2",
+        name="replay-evaluator-v2-r3",
         workload="replay-evaluator-v2",
         filename="replay-evaluator-v2",
         fork=False,

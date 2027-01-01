@@ -80,7 +80,7 @@ spec:
           - code-runner-provision-1
           - code-runner-provision-13
           - code-runner-provision-14
-          - factory-v2-fork-provision-48
+          - factory-v2-fork-provision-49
           - gvisor-fork-conformance-9
           - gvisor-fork-x5-6
   matchConditions:

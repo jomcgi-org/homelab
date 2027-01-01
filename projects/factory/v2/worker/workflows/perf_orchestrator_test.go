@@ -727,12 +727,12 @@ func TestPerfWaitsForAReplayEvaluator(t *testing.T) {
 			if s := p.status(); len(p.runs) != 0 || s.Metrics.Waiting != 1 || s.ReplayEvaluatorTemplate != "" {
 				p.broken("runs = %+v, status = %+v", p.runs, s)
 			}
-			p.configure(workflows.PerfConfigUpdate{IdempotencyKey: "replay", ReplayEvaluatorTemplate: "replay-evaluator-v2-r2"})
+			p.configure(workflows.PerfConfigUpdate{IdempotencyKey: "replay", ReplayEvaluatorTemplate: "replay-evaluator-v2-r3"})
 		})
 		p.at(5*time.Hour, func() {
 			s := p.status()
-			if len(p.runs) != 1 || p.runs[0].ReplayEvaluatorTemplate != "replay-evaluator-v2-r2" || p.runs[0].EvaluatorTemplate != "evaluator-v2-r7" ||
-				s.ReplayEvaluatorTemplate != "replay-evaluator-v2-r2" || s.Active == nil || s.Active.EvaluatorTemplate != "replay-evaluator-v2-r2" {
+			if len(p.runs) != 1 || p.runs[0].ReplayEvaluatorTemplate != "replay-evaluator-v2-r3" || p.runs[0].EvaluatorTemplate != "evaluator-v2-r7" ||
+				s.ReplayEvaluatorTemplate != "replay-evaluator-v2-r3" || s.Active == nil || s.Active.EvaluatorTemplate != "replay-evaluator-v2-r3" {
 				p.broken("runs = %+v, status = %+v", p.runs, s)
 			}
 		})

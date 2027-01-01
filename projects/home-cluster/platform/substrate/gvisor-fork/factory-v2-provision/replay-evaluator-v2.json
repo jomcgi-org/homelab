@@ -1,7 +1,7 @@
 {
   "metadata": {
     "atespace": "factory-r-homelab-replay-evaluator",
-    "name": "replay-evaluator-v2-r2"
+    "name": "replay-evaluator-v2-r3"
   },
   "workerSelector": {
     "matchLabels": {
@@ -11,7 +11,7 @@
   "containers": [
     {
       "name": "replay-evaluator",
-      "image": "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/replay-evaluator:2026.12.30.16.56.20-5d2bf6a98@sha256:a146a798a47f37b9e903acdcd66aa2ad06781f27cd8564803419d83abcd91acf",
+      "image": "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/replay-evaluator:2027.01.01.08.45.10-2c1a07afd@sha256:d76b343af42bff8e12f11aa3ad532aea757e45af2571e0425544131cb2efe5b0",
       "command": ["/usr/local/bin/turn-agent", "--mode=direct"],
       "env": [
         {
