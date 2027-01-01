@@ -319,7 +319,7 @@ func (w *livePerfWaker) WakePerf(ctx context.Context, binding, project, request 
 // that nothing starts without the quota gate (VAL-4).
 func (q *liveBrokerQuotaClient) QuotaPressure(ctx context.Context) (map[string]author.QuotaPressure, error) {
 	var out map[string]author.QuotaPressure
-	if !q.read(ctx, "/quota/pressure", &out) {
+	if !q.read(ctx, "/quota/pressure", &out) || len(out) == 0 {
 		return nil, errors.New("factory-broker gave no quota pressure")
 	}
 	return out, nil

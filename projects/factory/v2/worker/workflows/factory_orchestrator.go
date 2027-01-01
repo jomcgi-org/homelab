@@ -163,7 +163,7 @@ type FactoryOrchestratorInput struct {
 	Escalations  []FactoryEscalation     `json:"escalations,omitempty"`
 	Days         []author.OutcomeDay     `json:"days,omitempty"`
 	LastDecision string                  `json:"last_decision,omitempty"`
-	PerfAsk      *author.PerfBudgetAsk   `json:"perf_ask,omitempty"` // for the next turn
+	PerfAsk      *author.PerfBudgetAsk   `json:"perf_ask,omitempty"` // Deprecated: pre-Treasury replay only.
 	Metrics      author.PortfolioMetrics `json:"metrics,omitzero"`
 	Resident     *ResidentActor          `json:"resident,omitempty"` // the orchestrator, parked between turns
 	Groups       []author.WorkGroup      `json:"groups,omitempty"`   // of issues that are open or watched, the oldest first
@@ -233,6 +233,7 @@ type factoryRun struct {
 	ctx        workflow.Context
 	state      FactoryOrchestratorInput
 	maxActive  int // resolved for this run, so ContinueAsNew carries only an explicit value
+	treasury   bool
 	workflowID string
 	runner     *activities.RunnerActivities
 	apply      *author.AuthorApplyActivities
@@ -251,6 +252,12 @@ func (f *factoryRun) defaults() {
 	s := &f.state
 	info := workflow.GetInfo(f.ctx)
 	f.workflowID = info.WorkflowExecution.ID
+	// Keep the same command sequence for the entire run. A successor can
+	// drop a pending perf ask because Treasury now owns both pools.
+	f.treasury = workflow.GetVersion(f.ctx, "factory-orchestrator-treasury-v1", workflow.DefaultVersion, 1) >= 1
+	if f.treasury {
+		s.PerfAsk = nil
+	}
 	s.RunID = cmp.Or(s.RunID, info.WorkflowExecution.RunID)
 	s.Repository = cmp.Or(s.Repository, "jomcgi-org/homelab")
 	s.BaseRef = cmp.Or(s.BaseRef, "main")
@@ -510,9 +517,11 @@ func (f *factoryRun) receiveAsk() bool {
 		return false
 	}
 	s := &f.state
-	if sig.Kind == EscalatePerfPool && sig.WorkflowID == PerfOrchestratorWorkflowID(s.Binding, s.Project) && sig.AmountUnits > 0 {
-		s.PerfAsk = &author.PerfBudgetAsk{AmountUnits: sig.AmountUnits, Reason: author.CutText(sig.Reason, 200)}
-		f.due()
+	if sig.Kind == EscalatePerfPool {
+		if !f.treasury && sig.WorkflowID == PerfOrchestratorWorkflowID(s.Binding, s.Project) && sig.AmountUnits > 0 {
+			s.PerfAsk = &author.PerfBudgetAsk{AmountUnits: sig.AmountUnits, Reason: author.CutText(sig.Reason, 200)}
+			f.due()
+		}
 		return true
 	}
 	if !issueKeys.MatchString(sig.FeatureKey) || sig.RequestKey == "" || sig.WorkflowID != FeatureWorkflowID(s.Binding, s.Project, sig.FeatureKey) {
@@ -680,8 +689,8 @@ func (f *factoryRun) portfolioInput(turnID string) author.PortfolioInput {
 	f.trim()
 	s := &f.state
 	in := author.PortfolioInput{
-		TurnID: turnID, Binding: s.Binding, Project: s.Project, Repository: s.Repository, BaseRef: s.BaseRef, MaxActive: f.maxActive,
-		Active: s.Active, Outcomes: author.SummarizeOutcomes(s.Days, workflow.Now(f.ctx)), PerfAsk: s.PerfAsk, Notes: s.Notes,
+		TurnID: turnID, Binding: s.Binding, Project: s.Project, Repository: s.Repository, BaseRef: s.BaseRef, MaxActive: f.maxActive, MaxActivePinned: s.MaxActivePinned,
+		Active: s.Active, Outcomes: author.SummarizeOutcomes(s.Days, workflow.Now(f.ctx)), Notes: s.Notes,
 		AdmittedToday: f.admittedToday(), Groups: s.Groups, Experiment: s.Experiment,
 	}
 	for _, a := range s.Attempts {
@@ -924,7 +933,7 @@ func (f *factoryRun) turn(fingerprint string) error {
 	}
 	s.Notes, s.Steered = strings.TrimSpace(strings.TrimPrefix(s.Notes, notes)), false
 	if s.PerfAsk == perfAsk {
-		s.PerfAsk = nil // the turn saw it, and the perf orchestrator can ask again
+		s.PerfAsk = nil
 	}
 	applied := f.applyIntents(ref, intents)
 	// The turn read its own snapshot, a little later than the wake. An event during
@@ -1000,14 +1009,18 @@ func (f *factoryRun) start(in author.FactoryIntentSummary, reserved uint64) (boo
 	if f.active(in.IssueKey) {
 		return false, errors.New("it has an open run")
 	}
-	if len(s.Active) >= f.maxActive && !f.hasSlot() {
+	limit := f.maxActive
+	if f.treasury && !s.MaxActivePinned && s.Metrics.EffectiveMaxActive > limit {
+		limit = min(s.Metrics.EffectiveMaxActive, limitFactoryMaxActive)
+	}
+	if len(s.Active) >= limit && !f.hasSlot(limit) {
 		return false, fmt.Errorf("%d runs are open, and that is the limit", len(s.Active))
 	}
 	var res author.StartPortfolioIssueResult
 	if err := f.do(f.apply.StartPortfolioIssue, author.StartPortfolioIssueInput{
 		Kind: in.Kind, Binding: s.Binding, Project: s.Project, IssueKey: in.IssueKey, Areas: in.Areas, Repository: s.Repository, BaseRef: s.BaseRef,
 		FactoryWorkflowID: f.workflowID, RunKey: f.request(in.IssueKey), BudgetEnabled: s.BudgetEnabled, AmountUnits: in.AmountUnits, ReservedUnits: reserved,
-		AllowedOperators: s.AllowedOperators, Active: s.Active, MaxActive: f.maxActive,
+		AllowedOperators: s.AllowedOperators, Active: s.Active, MaxActive: f.maxActive, MaxActivePinned: s.MaxActivePinned,
 	}, &res); err != nil {
 		return false, err
 	}
@@ -1028,21 +1041,22 @@ func (f *factoryRun) start(in author.FactoryIntentSummary, reserved uint64) (boo
 
 // hasSlot leaves the stalled features out of the limit. The apply worker can roll
 // out first, so an older history can refuse a start after a stalled feature.
-func (f *factoryRun) hasSlot() bool {
-	return !author.PortfolioFull(f.state.Active, f.maxActive) &&
+func (f *factoryRun) hasSlot(limit int) bool {
+	return !author.PortfolioFull(f.state.Active, limit) &&
 		workflow.GetVersion(f.ctx, "factory-orchestrator-stalled-slots", workflow.DefaultVersion, 1) >= 1
 }
 
 // transfer moves units and answers the escalation of the feature. When the pool
-// cannot pay, a person decides (VAL-3). The perf orchestrator reads its pool at
-// each wake, so a move between the two pools needs no answer. The perf pool cannot
-// get the units that a feature of this turn takes a little later.
+// cannot pay, a person decides (VAL-3).
 func (f *factoryRun) transfer(in author.FactoryIntentSummary, reserved uint64) error {
 	s := &f.state
 	if !s.BudgetEnabled {
 		return errors.New("the factory runs without a budget")
 	}
 	if in.IssueKey == author.PerfPoolKey || in.IssueKey == author.PoolKey {
+		if f.treasury {
+			return errors.New("only Treasury can transfer between pools")
+		}
 		if in.IssueKey == author.PerfPoolKey && reserved > 0 {
 			if err := f.do(f.apply.CheckPoolReserve, author.PoolReserveInput{AmountUnits: in.AmountUnits, ReservedUnits: reserved}, nil); err != nil {
 				return err

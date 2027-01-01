@@ -582,6 +582,54 @@ and verify a request. To lower the chart pin below API-key support, remove
 `apiKeyItemPath`, `provisionApiKey` and `apiKeyMode` in the same change. The
 older schema rejects all three keys, also when both switches are false.
 
+## TreasuryWorkflow
+
+[Treasury](https://factory-plan.jomcgi.dev/factory/issue/HOME-2902) sets the
+pace of new work and moves free units between pools. One Temporal workflow,
+`treasury/{binding}`, runs on `author-runner` while the factory orchestrator
+is enabled. It uses the workflow clock and needs no actor or model turn.
+
+```mermaid
+flowchart TD
+  F[FactoryOrchestratorWorkflow] -->|checks delivery and requests funds| T[TreasuryWorkflow]
+  P[PerfOrchestratorWorkflow] -->|checks elastic work and requests funds| T
+  T -->|schedules activities| A[author-apply]
+  A -->|reads /quota/pressure| B[factory-broker]
+  A -->|reads balances and moves free units| M[Meter]
+  A -->|wakes after a refill| P
+  style T stroke-width:3px
+```
+
+Every five minutes, `author-apply` reads the meter and the broker's stored
+windows. The longest open window sets the cycle for each tool. The reserve
+for ad-hoc work falls linearly from 25% to 5% as the reset approaches.
+Treasury divides the percentage used by elapsed hours to project use up to
+the reset. A projected balance above 10% permits acceleration while the
+remaining quota exceeds the reserve. A shorter window at 95% stops elastic
+work and acceleration. Exhaustion in any open window stops all three
+classes of work for that tool, including reviews.
+
+- `QueryPacing` returns one tool or the most restrictive mode across tools.
+  A warning or the reserve floor pauses ordinary delivery and elastic work.
+  Reviews and urgent delivery can continue. Without window times, Treasury
+  keeps a 25% reserve and projects no surplus. A reading older than 15
+  minutes also projects no surplus. A healthy tool without a reading
+  lets other tools set the pace.
+- `QueryPacing` reports `elastic_concurrency` for future elastic consumers.
+  `PerfOrchestratorWorkflow` runs one experiment at a time (`HOME-2822-1`).
+- `RequestFunds` serializes decisions and remembers the last 64 keys across
+  runs. New starts and feature escalations can reclaim a shortfall from
+  free units in `perf-pool`.
+  The meter applies each transfer once. On a Codex surplus Treasury fills
+  `perf-pool` up to $30 and keeps at least $30 in `factory-pool`.
+  The refill wakes perf without a manual steer. The next heartbeat finds
+  the funds if the wake fails.
+- The `cluster_pressure` update or signal wakes Treasury. The default is
+  `normal`. `shed_elastic` pauses experiments and refills. `shed_delivery`
+  also pauses urgent and ordinary delivery. Reviews can still run.
+  When elastic work pauses, Treasury can reclaim idle units to restore the
+  factory reserve.
+
 ## Identities
 
 **Live in the deployment values.** No actor holds a stored credential. Each

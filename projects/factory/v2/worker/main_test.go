@@ -236,7 +236,7 @@ func TestBuildAuthorApplyActivitiesWiring(t *testing.T) {
 }
 
 func TestRegisterRoleHandlersAllSixRoles(t *testing.T) {
-	t.Run("author-runner registers WorkItemWorkflow, FeatureWorkflow, FactoryOrchestratorWorkflow, ScheduledPassWorkflow, PilotTurnWorkflow, ExperimentWorkflow, PerfOrchestratorWorkflow, runner and orphan sweep", func(t *testing.T) {
+	t.Run("author-runner registers WorkItemWorkflow, FeatureWorkflow, FactoryOrchestratorWorkflow, TreasuryWorkflow, ScheduledPassWorkflow, PilotTurnWorkflow, ExperimentWorkflow, PerfOrchestratorWorkflow, runner and orphan sweep", func(t *testing.T) {
 		rw := &recordingWorker{}
 		cfg := roles.Config{
 			Role:            roles.RoleAuthorRunner,
@@ -246,8 +246,8 @@ func TestRegisterRoleHandlersAllSixRoles(t *testing.T) {
 		if err := registerRoleHandlers(rw, cfg, nil); err != nil {
 			t.Fatalf("registerRoleHandlers: %v", err)
 		}
-		if len(rw.workflows) != 7 {
-			t.Fatalf("workflows registered = %d, want 7", len(rw.workflows))
+		if len(rw.workflows) != 8 {
+			t.Fatalf("workflows registered = %d, want 8", len(rw.workflows))
 		}
 		if len(rw.activities) != 2 {
 			t.Fatalf("activities registered = %d, want 2", len(rw.activities))
@@ -271,7 +271,7 @@ func TestRegisterRoleHandlersAllSixRoles(t *testing.T) {
 		for _, a := range rw.activities {
 			switch a.(type) {
 			case *author.AuthorApplyActivities:
-				sawAuthor = true
+				sawAuthor = a.(*author.AuthorApplyActivities).Treasury != nil
 			case *schedules.PassActivities:
 				sawPass = true
 			case *experiment.Activities:

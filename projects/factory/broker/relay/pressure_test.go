@@ -19,7 +19,7 @@ func TestQuotaPressure(t *testing.T) {
 	received := stamp(start)
 	percent := func(n int) *int { return &n }
 	window := func(name string, used float64, reset time.Time) quota.Window {
-		return quota.Window{Name: name, UsedPercent: used, ResetsAt: stamp(reset)}
+		return quota.Window{Name: name, UsedPercent: used, WindowMinutes: 300, ResetsAt: stamp(reset)}
 	}
 
 	for name, tc := range map[string]struct {
@@ -94,6 +94,9 @@ func TestQuotaPressure(t *testing.T) {
 			if !tc.warningReset.IsZero() {
 				claude.warningReset.Store(tc.warningReset.Unix())
 			}
+
+			tc.want.Codex.Windows = codex.quotaView(now()).Windows
+			tc.want.Claude.Windows = claude.quotaView(now()).Windows
 
 			// A read claims no probe, so the second one is equal.
 			for range 2 {

@@ -51,7 +51,7 @@ func (cli experimentCLI) perfStart(fs *flag.FlagSet) func() (experimentAction, e
 	fs.StringVar(&in.EvaluatorTemplate, "evaluator-template", "", "Pin the evaluator template (default: follow worker rollouts)")
 	fs.StringVar(&in.ReplayEvaluatorTemplate, "replay-evaluator-template", "", "Actor template of the evaluator of broker_replay contracts, which wait without one")
 	fs.StringVar(&in.OrchestratorTemplate, "orchestrator-template", "", "Actor template of the perf orchestrator (default: the workflow picks it)")
-	fs.StringVar(&in.FactoryWorkflowID, "factory-workflow-id", workflows.FactoryOrchestratorWorkflowID(experimentBinding), "Workflow that gets the asks for budget, or empty for none")
+	fs.StringVar(&in.FactoryWorkflowID, "factory-workflow-id", workflows.FactoryOrchestratorWorkflowID(experimentBinding), "Workflow that reports the busy areas of open delivery runs")
 	fs.DurationVar(&in.Heartbeat, "heartbeat", 0, "Time between two wakes without an event (default: the workflow picks it)")
 	fresh := fs.Bool("fresh", false, "Start without the plateaus, the stops and the open experiment of the last run")
 	return func() (experimentAction, error) {

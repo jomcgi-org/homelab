@@ -100,7 +100,7 @@ type PerfOrchestratorInput struct {
 	Repository        string        `json:"repository,omitempty"`
 	BaseRef           string        `json:"base_ref,omitempty"`
 	AllowedOperators  []string      `json:"allowed_operators,omitempty"`
-	FactoryWorkflowID string        `json:"factory_workflow_id,omitempty"` // gets the asks for budget
+	FactoryWorkflowID string        `json:"factory_workflow_id,omitempty"` // lists the busy areas of open delivery runs
 	EvaluatorTemplate string        `json:"evaluator_template,omitempty"`
 	Heartbeat         time.Duration `json:"heartbeat_interval,omitempty"`
 	MaxHistoryEvents  int           `json:"max_history_events,omitempty"` // MaxHistoryLength when zero
@@ -764,8 +764,21 @@ func (p *perfRun) stopExperiment(in author.PerfIntent) error {
 	return nil
 }
 
-// requestBudget asks the factory orchestrator, which owns the split of the pool.
+// The old signal stays in the command sequence of open histories.
 func (p *perfRun) requestBudget(in author.PerfIntent) error {
+	if workflow.GetVersion(p.ctx, "perf-orchestrator-treasury-v1", workflow.DefaultVersion, 1) >= 1 {
+		var res author.TreasuryFundsResponse
+		if err := p.do(p.apply.RequestTreasuryFunds, author.TreasuryConsumerFundsInput{Binding: p.state.Binding, Request: author.TreasuryFundsRequest{
+			Consumer: "perf-orchestrator", Tool: "codex", Priority: "elastic", Units: in.AmountUnits, TargetPool: author.PerfPoolKey, IdempotencyKey: p.request("budget"),
+		}}, &res); err != nil {
+			return err
+		}
+		if !res.Approved {
+			return fmt.Errorf("Treasury declined funding: %s", res.Reason)
+		}
+		p.state.Due = true
+		return nil
+	}
 	if p.state.FactoryWorkflowID == "" {
 		return errors.New("there is no factory orchestrator to ask")
 	}

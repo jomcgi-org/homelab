@@ -21,6 +21,7 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/quota"
 )
 
 const (
@@ -98,11 +99,18 @@ type FeatureRunStatus struct {
 	ActiveChildren  int    // sub-issues with an open run
 }
 
-// QuotaPressure is the subscription window of one provider.
+// QuotaWindow uses the same wire format as the broker.
+type QuotaWindow = quota.ViewWindow
+
+// QuotaPressure is one provider reading. Older brokers omit Windows.
 type QuotaPressure struct {
-	MaxUsedPercent *int `json:"max_used_percent,omitempty"`
-	Warning        bool `json:"warning,omitempty"`
-	Exhausted      bool `json:"exhausted,omitempty"`
+	Windows        []QuotaWindow `json:"windows,omitempty"`
+	ResetsAt       string        `json:"resets_at,omitempty"`
+	ShedUntil      string        `json:"shed_until,omitempty"`
+	ReceivedAt     string        `json:"received_at,omitempty"`
+	MaxUsedPercent *int          `json:"max_used_percent,omitempty"`
+	Warning        bool          `json:"warning,omitempty"`
+	Exhausted      bool          `json:"exhausted,omitempty"`
 }
 
 // QuotaReader reads the pressure of each provider from factory-broker.
@@ -190,8 +198,8 @@ func (in *setGroupIntent) validate() error {
 
 type portfolioTransferIntent struct {
 	Kind        string `json:"kind"`
-	FromKey     string `json:"from_key"` // PoolKey, PerfPoolKey or a feature
-	ToKey       string `json:"to_key"`   // a feature, or one of the two pools
+	FromKey     string `json:"from_key"` // PoolKey or a feature
+	ToKey       string `json:"to_key"`   // a feature
 	ChildKey    string `json:"child_key,omitempty"`
 	AmountUnits uint64 `json:"amount_units"`
 	Reason      string `json:"reason"`
@@ -224,20 +232,11 @@ func (in *portfolioStartIntent) validate() error {
 	return checkGroup(in.GroupKey, &in.GroupTitle)
 }
 
-// betweenPools reports a move between the factory pool and the perf pool.
-func betweenPools(from, to string) bool {
-	return (from == PoolKey && to == PerfPoolKey) || (from == PerfPoolKey && to == PoolKey)
-}
-
 func (in *portfolioTransferIntent) validate() error {
-	pools := betweenPools(in.FromKey, in.ToKey)
 	switch {
-	case pools && in.ChildKey != "":
-		return errors.New("a move between the two pools has no child")
-	case pools:
 	case in.FromKey != PoolKey && !homeIssue.MatchString(in.FromKey), !homeIssue.MatchString(in.ToKey),
 		in.ChildKey != "" && !homeIssue.MatchString(in.ChildKey):
-		return fmt.Errorf("needs a HOME key or %q as the source, and the HOME key of a feature as the target, or a move between %q and %q", PoolKey, PoolKey, PerfPoolKey)
+		return fmt.Errorf("needs a HOME key or %q as the source, and the HOME key of a feature as the target", PoolKey)
 	case in.FromKey == in.ToKey:
 		return errors.New("the source and the target are the same")
 	}
@@ -430,32 +429,6 @@ func priorityRank(priority *string) int {
 	return 3
 }
 
-// quotaBlock says which provider window stops a start with this priority, or
-// "". An urgent issue needs each window below 90%, a high one below 80%, and
-// each other one below 65% and without a warning.
-func quotaBlock(quota map[string]QuotaPressure, rank, ceiling int) string {
-	limit := []int{90, 80, 65, 65}[rank]
-	if ceiling > 0 {
-		limit = min(limit, ceiling)
-	}
-	providers := make([]string, 0, len(quota))
-	for name := range quota {
-		providers = append(providers, name)
-	}
-	slices.Sort(providers)
-	for _, name := range providers {
-		switch p := quota[name]; {
-		case p.Exhausted:
-			return name + " quota is exhausted"
-		case p.MaxUsedPercent != nil && *p.MaxUsedPercent >= limit:
-			return fmt.Sprintf("%s quota is at %d%%, and the limit of this priority is %d%%", name, *p.MaxUsedPercent, limit)
-		case p.Warning && rank >= 2:
-			return name + " quota has a warning"
-		}
-	}
-	return ""
-}
-
 func (a *AuthorApplyActivities) quota(ctx context.Context) (map[string]QuotaPressure, error) {
 	if a.Quota == nil {
 		return nil, errors.New("author-apply: no quota reader")
@@ -475,23 +448,6 @@ func highestQuota(quota map[string]QuotaPressure) int {
 		}
 	}
 	return highest
-}
-
-// EffectiveMaxActive is the limit of open runs at the highest used window of the
-// providers. It only lowers the configured limit, so that the factory slows down
-// before quotaBlock stops its starts. Zero is no limit.
-func EffectiveMaxActive(configuredMax, maxQuotaPercent int) int {
-	limit := configuredMax
-	switch {
-	case maxQuotaPercent >= 65:
-		limit = 2
-	case maxQuotaPercent >= 40:
-		limit = 4
-	}
-	if configuredMax > 0 {
-		limit = min(limit, configuredMax)
-	}
-	return limit
 }
 
 // --- The portfolio snapshot. -------------------------------------------------
@@ -532,8 +488,7 @@ func usedSlots(runs []PortfolioRun) int {
 }
 
 // PortfolioFull reports that no other run can start. The snapshot and
-// StartPortfolioIssue give it the effective limit. The workflow knows only the
-// configured one, which is never lower. A snapshot lists at most
+// StartPortfolioIssue give it the effective limit. A snapshot lists at most
 // maxPortfolioActive runs, so nothing starts when the list can miss one.
 func PortfolioFull(runs []PortfolioRun, maxActive int) bool {
 	return (maxActive > 0 && usedSlots(runs) >= maxActive) || len(runs) >= maxPortfolioActive
@@ -550,32 +505,26 @@ type PortfolioEscalation struct {
 
 // PortfolioInput asks for a snapshot. The workflow gives what only it knows.
 type PortfolioInput struct {
-	TurnID      string                `json:"turn_id,omitempty"` // only for StagePortfolio
-	Request     int                   `json:"request,omitempty"` // of a resident actor, from 1
-	Binding     string                `json:"binding"`
-	Project     string                `json:"project"`
-	Repository  string                `json:"repository"`
-	BaseRef     string                `json:"base_ref"`
-	Active      []PortfolioRun        `json:"active,omitempty"`
-	MaxActive   int                   `json:"max_active"`
-	Spent       []string              `json:"spent,omitempty"` // issues that used all their runs
-	Watch       []string              `json:"watch,omitempty"` // issues with earlier runs
-	Escalations []PortfolioEscalation `json:"escalations,omitempty"`
-	Outcomes    OutcomeSummary        `json:"outcomes"`
-	PerfAsk     *PerfBudgetAsk        `json:"perf_ask,omitempty"`
-	Notes       string                `json:"notes,omitempty"`
+	TurnID          string                `json:"turn_id,omitempty"` // only for StagePortfolio
+	Request         int                   `json:"request,omitempty"` // of a resident actor, from 1
+	Binding         string                `json:"binding"`
+	Project         string                `json:"project"`
+	Repository      string                `json:"repository"`
+	BaseRef         string                `json:"base_ref"`
+	Active          []PortfolioRun        `json:"active,omitempty"`
+	MaxActive       int                   `json:"max_active"`
+	MaxActivePinned bool                  `json:"max_active_pinned,omitempty"`
+	Spent           []string              `json:"spent,omitempty"` // issues that used all their runs
+	Watch           []string              `json:"watch,omitempty"` // issues with earlier runs
+	Escalations     []PortfolioEscalation `json:"escalations,omitempty"`
+	Outcomes        OutcomeSummary        `json:"outcomes"`
+	Notes           string                `json:"notes,omitempty"`
 	// AdmittedToday counts the feature requests that the factory admitted in this
 	// UTC day.
 	AdmittedToday int `json:"admitted_today,omitempty"`
 
 	Groups     []WorkGroup `json:"groups,omitempty"`
 	Experiment string      `json:"experiment,omitempty"` // the open one in the last snapshot
-}
-
-// PerfBudgetAsk is an open ask of the perf orchestrator for units of the pool.
-type PerfBudgetAsk struct {
-	AmountUnits uint64 `json:"amount_units"`
-	Reason      string `json:"reason,omitempty"`
 }
 
 // PortfolioMetrics are the numbers of a snapshot in the workflow state and in
@@ -588,7 +537,6 @@ type PortfolioMetrics struct {
 	Held          int    `json:"held"`        // issues that a person or a label holds
 	PoolAvailable uint64 `json:"pool_available_units"`
 	PoolFunded    uint64 `json:"pool_funded_units"`
-	PerfAvailable uint64 `json:"perf_pool_available,omitempty"`
 	QuotaPercent  int    `json:"quota_percent"` // the highest window of the providers
 	// EffectiveMaxActive is the limit of open runs at this quota.
 	EffectiveMaxActive int `json:"effective_max_active,omitempty"`
@@ -645,8 +593,6 @@ type portfolio struct {
 	MaxActive   int                      `json:"max_active"`
 	Effective   int                      `json:"effective_max_active"` // at the current quota
 	Pool        BudgetBalance            `json:"pool"`
-	PerfPool    uint64                   `json:"perf_pool_available"`
-	PerfAsk     *PerfBudgetAsk           `json:"perf_ask,omitempty"`
 	Features    []portfolioEnvelope      `json:"features"`
 	Quota       map[string]QuotaPressure `json:"quota"`
 	Peers       []AreaPeer               `json:"peers"`
@@ -885,20 +831,19 @@ func (a *AuthorApplyActivities) portfolio(ctx context.Context, in PortfolioInput
 	if err != nil {
 		return nil, err
 	}
-	p := &portfolio{Schema: portfolioSchema, TakenAt: a.now().UTC(), Escalations: in.Escalations, Outcomes: in.Outcomes, PerfAsk: in.PerfAsk, MaxActive: in.MaxActive}
+	p := &portfolio{Schema: portfolioSchema, TakenAt: a.now().UTC(), Escalations: in.Escalations, Outcomes: in.Outcomes, MaxActive: in.MaxActive}
 	m := &p.state.Metrics
-	if p.Pool, err = a.poolBalance(ctx); err != nil {
-		return nil, fmt.Errorf("read the factory pool: %w", err)
+	r, err := a.consumerPacing(ctx, in.Binding, "")
+	if err != nil {
+		return nil, err
 	}
-	if p.PerfPool, err = PerfPoolAvailable(ctx, a.Meter); err != nil {
-		return nil, fmt.Errorf("read the perf pool: %w", err)
-	}
-	m.PoolAvailable, m.PoolFunded, m.PerfAvailable = p.Pool.AvailableUnits, p.Pool.FundedUnits, p.PerfPool
-	if p.Quota, err = a.quota(ctx); err != nil {
-		return nil, fmt.Errorf("read the provider quota: %w", err)
-	}
+	p.Pool, p.Quota = r.FactoryPool, r.Quota
+	m.PoolAvailable, m.PoolFunded = p.Pool.AvailableUnits, p.Pool.FundedUnits
 	m.QuotaPercent = highestQuota(p.Quota)
-	p.Effective = EffectiveMaxActive(in.MaxActive, m.QuotaPercent)
+	p.Effective = EffectiveMaxActiveFromPacing(in.MaxActive, r.Pacing)
+	if in.MaxActivePinned {
+		p.Effective = min(p.Effective, in.MaxActive)
+	}
 	m.EffectiveMaxActive = p.Effective
 
 	if p.Active, err = a.openPortfolio(ctx, b, in.Binding, in.Project, in.Active); err != nil {
@@ -974,11 +919,11 @@ func (a *AuthorApplyActivities) portfolio(ctx context.Context, in PortfolioInput
 		if blocked := b.project.openBlockers(issue); len(blocked) > 0 {
 			wait = "waits for " + strings.Join(blocked[:min(len(blocked), 4)], ", ")
 		}
-		wait = cmp.Or(wait, quotaBlock(p.Quota, priorityRank(issue.Priority), a.MaxQuotaPercent), overlap(b.project.areas(issue), busy, issue.Identifier))
-		if wait == "" && p.Pool.AvailableUnits < WorkItemBudgetMicros {
+		wait = cmp.Or(wait, r.deliveryBlock(issue.Priority), overlap(b.project.areas(issue), busy, issue.Identifier))
+		if wait == "" && p.Pool.AvailableUnits < WorkItemBudgetMicros && r.PerfPoolAvailable < WorkItemBudgetMicros-p.Pool.AvailableUnits {
 			wait = "the factory pool cannot fund a work item"
 		}
-		if wait == "" && PortfolioFull(p.Active, p.Effective) {
+		if wait == "" && PortfolioFull(p.Active, cmp.Or(p.Effective, in.MaxActive)) {
 			wait = "the factory has its limit of open runs"
 		}
 		if wait == "" {
@@ -1011,9 +956,6 @@ func (a *AuthorApplyActivities) portfolio(ctx context.Context, in PortfolioInput
 	return p, nil
 }
 
-// quotaPercent is the part of a wait of quotaBlock that moves at each snapshot.
-var quotaPercent = regexp.MustCompile(`quota is at [0-9]+%`)
-
 // fingerprint digests what a turn decides on. It leaves out what changes without
 // a new decision: the time, the units and the exact quota.
 func (p *portfolio) fingerprint(busy []AreaPeer) (string, error) {
@@ -1027,9 +969,9 @@ func (p *portfolio) fingerprint(busy []AreaPeer) (string, error) {
 		Held        []string
 		Busy        []AreaPeer
 		Escalations []PortfolioEscalation
-		PerfAsk     *PerfBudgetAsk
 		Requests    []string
 		Pending     int
+		Effective   int
 		Quota       map[string]QuotaPressure
 		PoolTier    uint64
 		// Empty for a portfolio without a name, so its digest stays the same.
@@ -1040,7 +982,6 @@ func (p *portfolio) fingerprint(busy []AreaPeer) (string, error) {
 		doc.Active = append(doc.Active, run)
 	}
 	for _, c := range p.Candidates {
-		c.Wait = quotaPercent.ReplaceAllString(c.Wait, "quota is too high")
 		doc.Candidates = append(doc.Candidates, candidate{c, c.Description})
 	}
 	for _, i := range p.Held {
@@ -1050,7 +991,8 @@ func (p *portfolio) fingerprint(busy []AreaPeer) (string, error) {
 		doc.Requests = append(doc.Requests, i.Key+":"+i.TextSHA256)
 	}
 	doc.Busy, doc.Groups = slices.Clone(busy), slices.Clone(p.Groups)
-	doc.Escalations, doc.PerfAsk, doc.Pending = slices.Clone(p.Escalations), p.PerfAsk, p.state.Metrics.PendingRequests
+	doc.Escalations, doc.Pending = slices.Clone(p.Escalations), p.state.Metrics.PendingRequests
+	doc.Effective = p.Effective
 	doc.Quota = map[string]QuotaPressure{}
 	for name, q := range p.Quota {
 		doc.Quota[name] = QuotaPressure{Warning: q.Warning, Exhausted: q.Exhausted}
@@ -1110,8 +1052,7 @@ const factoryTask = "Decide what the factory starts next. You have no credential
 	"- Take the higher priority first. Name in `areas` 1 to 4 parts of the repository that the work changes, such as `projects/factory`. Do not start two issues whose areas overlap.\n" +
 	"- Size the budget of a feature from the cost per outcome below. The default is right when you have no better evidence.\n" +
 	"- A feature under Escalations waits for budget. Move units with `transfer_budget` from the pool, or from a feature that is less urgent or not started. When nothing can pay for it, ask with `request_human_choice`.\n" +
-	"- The perf pool pays for the experiments of the perf orchestrator, and only you fill it. Features and work items come first. Move units to `perf-pool` for its ask when the pool can spare them, and move them back when features need them.\n" +
-	"- Run Slots gives the number of runs that can start now. The factory lowers it when the provider quota is high, and raises it again when the quota is free.\n" +
+	"- Run Slots gives the number of runs that can start now. Treasury pauses normal starts at the reserve floor. Only urgent issues without a wait can then start.\n" +
 	"- A feature under Open Runs that is `waiting on human` with 0 active sub-issues waits for Joe. It holds none of its areas and no run slot, so start other work there. Do not ask Joe again.\n" +
 	"- Stop an open run whose work is now useless with `cancel_work_item`.\n" +
 	"- Joe sees the runs in folders. Give each start a `group_key` and a short `group_title` that says what the work is for, such as \"Done-when review gate\", \"PR check timeouts\" or \"Envoy fast-path perf\". Runs of one initiative share one `group_key` and its title. " +
@@ -1127,7 +1068,7 @@ const factoryIntentHelp = "- `{\"kind\": \"start_feature\", \"issue_key\": \"HOM
 	"- `{\"kind\": \"set_group\", \"issue_key\": \"HOME-N\", \"group_key\": \"short-slug\", \"group_title\": \"Short folder title\"}`\n" +
 	"  Only for an issue under Open Runs or Open Experiment. A `group_key` has at most 48 letters, digits, `-` and `_`. A `group_title` is one line of at most 60 characters.\n" +
 	"- `{\"kind\": \"transfer_budget\", \"from_key\": \"factory-pool\", \"to_key\": \"HOME-N\", \"child_key\": \"HOME-M\", \"amount_units\": 10000000, \"reason\": \"...\"}`\n" +
-	"  `from_key` is `factory-pool` or a feature. To move units between the two pools, use `factory-pool` and `perf-pool` as `from_key` and `to_key`. Set `child_key` only when the escalation names a sub-issue. One million units are $1.\n" +
+	"  `from_key` is `factory-pool` or a feature. Set `child_key` only when the escalation names a sub-issue. One million units are $1.\n" +
 	"- `{\"kind\": \"cancel_work_item\", \"issue_key\": \"HOME-N\", \"mode\": \"hard_stop\", \"reason\": \"...\"}`\n" +
 	"  Only for an issue under Open Runs that no person owns. `hard_stop` ends the run and returns its unspent budget, and then only an operator can start the issue again. " +
 	"`abort_turn` ends only the current turn of the orchestrator of a feature.\n" +
@@ -1284,10 +1225,6 @@ func (a *AuthorApplyActivities) portfolioText(in PortfolioInput, p *portfolio) s
 	for _, f := range p.Features {
 		fmt.Fprintf(&b, "- %s: %d free, %d used, %d with its sub-issues\n", f.Key, f.Balance.AvailableUnits, f.Balance.UsedUnits, f.Balance.AllocatedUnits)
 	}
-	fmt.Fprintf(&b, "\nFree in the perf pool: %d units.\n", p.PerfPool)
-	if p.PerfAsk != nil {
-		fmt.Fprintf(&b, "The perf orchestrator asks for %d units:\n%s\n", p.PerfAsk.AmountUnits, quoted(p.PerfAsk.Reason))
-	}
 	b.WriteString("\n## Provider Quota\n\n")
 	for _, name := range []string{"claude", "codex"} {
 		if q, ok := p.Quota[name]; ok {
@@ -1309,17 +1246,17 @@ func (a *AuthorApplyActivities) portfolioText(in PortfolioInput, p *portfolio) s
 
 // slotText says how many runs can start, and why the limit is not the configured one.
 func (p *portfolio) slotText() string {
-	if p.Effective <= 0 {
+	if p.Effective <= 0 && p.MaxActive <= 0 {
 		return ""
 	}
 	used := usedSlots(p.Active)
 	text := fmt.Sprintf("\n## Run Slots\n\n- max_active: %d (configured)\n- effective_max_active: %d (applies now)\n- used: %d\n- free: %d\n\n",
 		p.MaxActive, p.Effective, used, max(p.Effective-used, 0))
 	quota := p.state.Metrics.QuotaPercent
-	if p.MaxActive > 0 && p.Effective == p.MaxActive {
-		return text + fmt.Sprintf("The highest provider window is at %d%%, and it does not lower the limit. Start no more runs than there are free slots.\n", quota)
+	if p.Effective == 0 {
+		return text + "Treasury paused normal starts. Only urgent issues without a wait may use the configured slots.\n"
 	}
-	return text + fmt.Sprintf("The highest provider window is at %d%%, so the factory lowered the limit. It is 4 at most from 40%% and 2 at most from 65%%. Open runs go on. Start no more runs than there are free slots, and take the most urgent issues.\n", quota)
+	return text + fmt.Sprintf("The highest provider window is at %d%%. Start no more runs than there are free slots.\n", quota)
 }
 
 // --- start_feature and start_work_item. ----------------------------------------
@@ -1342,6 +1279,7 @@ type StartPortfolioIssueInput struct {
 	AllowedOperators  []string       `json:"allowed_operators,omitempty"`
 	Active            []PortfolioRun `json:"active,omitempty"`
 	MaxActive         int            `json:"max_active,omitempty"`
+	MaxActivePinned   bool           `json:"max_active_pinned,omitempty"`
 }
 
 // StartPortfolioIssueResult reports the run. Started is false when another run
@@ -1415,30 +1353,28 @@ func (a *AuthorApplyActivities) StartPortfolioIssue(ctx context.Context, in Star
 		return StartPortfolioIssueResult{Run: res.Run}, err
 	}
 
-	quota, err := a.quota(ctx)
+	r, err := a.consumerPacing(ctx, in.Binding, "")
 	if err != nil {
 		return none, err
 	}
-	if why := quotaBlock(quota, priorityRank(issue.Priority), a.MaxQuotaPercent); why != "" {
+	if why := r.deliveryBlock(issue.Priority); why != "" {
 		return none, refuse(RefusedForNow, "%s waits: %s", in.IssueKey, why)
 	}
 	refreshed := a.refreshStalled(ctx, in.Binding, in.Project, in.Active)
-	percent := highestQuota(quota)
-	if limit := EffectiveMaxActive(in.MaxActive, percent); PortfolioFull(refreshed, limit) {
-		return none, refuse(RefusedForNow, "%s waits: the factory has its limit of open runs (effective_max_active %d, max_active %d, quota at %d%%)",
-			in.IssueKey, limit, in.MaxActive, percent)
+	limit := EffectiveMaxActiveFromPacing(in.MaxActive, r.Pacing)
+	if in.MaxActivePinned || limit == 0 {
+		limit = in.MaxActive
+	}
+	if PortfolioFull(refreshed, limit) {
+		return none, refuse(RefusedForNow, "%s waits: the factory has its limit of open runs (effective_max_active %d, max_active %d, quota at %d%%)", in.IssueKey, limit, in.MaxActive, highestQuota(r.Quota))
 	}
 	busy, _ := a.busy(ctx, b, refreshed)
 	if why := overlap(areas, busy, in.IssueKey); why != "" {
 		return none, refuse(RefusedForNow, "%s waits: %s", in.IssueKey, why)
 	}
 	if in.BudgetEnabled {
-		pool, err := a.poolBalance(ctx)
-		if err != nil {
+		if err := a.fundDelivery(ctx, in, issue.Priority, amount); err != nil {
 			return none, err
-		}
-		if free := pool.AvailableUnits - min(pool.AvailableUnits, in.ReservedUnits); free < amount {
-			return none, refuse(RefusedForNow, "%s waits: the factory pool has %d free units, and it needs %d", in.IssueKey, free, amount)
 		}
 	}
 
@@ -1477,7 +1413,7 @@ func (a *AuthorApplyActivities) StartPortfolioIssue(ctx context.Context, in Star
 type TransferPortfolioBudgetInput struct {
 	Binding     string `json:"binding"`
 	Project     string `json:"project"`
-	FromKey     string `json:"from_key"` // PoolKey, PerfPoolKey or a feature
+	FromKey     string `json:"from_key"` // PoolKey or a feature
 	ToKey       string `json:"to_key"`
 	ChildKey    string `json:"child_key,omitempty"`
 	RequestKey  string `json:"request_key"` // the same for each attempt of one move
@@ -1488,7 +1424,7 @@ type TransferPortfolioBudgetInput struct {
 // TransferPortfolioBudget gives units of the pool or of another feature to an
 // open feature, or to one of its sub-issues. A source feature must be less
 // urgent than the target, or have no open run. The meter only moves units, so
-// the pool is the limit (VAL-3). It also moves units between the two pools.
+// the pool is the limit (VAL-3).
 func (a *AuthorApplyActivities) TransferPortfolioBudget(ctx context.Context, in TransferPortfolioBudgetInput) error {
 	if a.Meter == nil || a.Features == nil {
 		return errors.New("author-apply: no meter or no feature runner")
@@ -1499,9 +1435,6 @@ func (a *AuthorApplyActivities) TransferPortfolioBudget(ctx context.Context, in 
 	}
 	if in.RequestKey == "" {
 		return refuse(RefusedIntent, "a transfer needs a request key")
-	}
-	if betweenPools(in.FromKey, in.ToKey) {
-		return a.transferBetweenPools(ctx, in)
 	}
 	open, err := a.Features.FeatureRunning(ctx, in.Binding, in.Project, in.ToKey)
 	if err != nil {
@@ -1521,6 +1454,21 @@ func (a *AuthorApplyActivities) TransferPortfolioBudget(ctx context.Context, in 
 		}
 		if err := a.canGive(ctx, in); err != nil {
 			return err
+		}
+	} else if a.Treasury != nil {
+		// Reclaim idle perf units before funding a feature or its child.
+		// Open runs keep running under quota reserve and delivery shedding.
+		res, err := a.RequestTreasuryFunds(ctx, TreasuryConsumerFundsInput{Binding: in.Binding, Request: TreasuryFundsRequest{
+			Consumer: "factory-orchestrator", TargetPool: PoolKey, Priority: "escalation",
+			Units: in.AmountUnits, IdempotencyKey: "escalation-" + in.RequestKey,
+		}})
+		switch {
+		case errors.Is(err, ErrTreasuryNotRunning):
+			slog.WarnContext(ctx, "Treasury is not running, funding escalation directly", "binding", in.Binding, "request", in.RequestKey)
+		case err != nil:
+			return err
+		case !res.Approved:
+			return refuse(RefusedBudgetEmpty, "Treasury declined funding for %s: %s", in.ToKey, res.Reason)
 		}
 	}
 	reason := CutText("Factory orchestrator for "+in.ToKey+": "+oneLine(intent.Reason), 512)
@@ -1547,6 +1495,13 @@ func (a *AuthorApplyActivities) TransferPortfolioBudget(ctx context.Context, in 
 	return budgetError(err)
 }
 
+// PerfBudgetAsk and CheckPoolReserve are kept for replay of pre-HOME-2902
+// FactoryOrchestratorWorkflow histories. New turns cannot bank perf units.
+type PerfBudgetAsk struct {
+	AmountUnits uint64 `json:"amount_units"`
+	Reason      string `json:"reason,omitempty"`
+}
+
 // PoolReserveInput asks if the factory pool can give units.
 type PoolReserveInput struct {
 	AmountUnits   uint64 `json:"amount_units"`
@@ -1565,38 +1520,6 @@ func (a *AuthorApplyActivities) CheckPoolReserve(ctx context.Context, in PoolRes
 		return refuse(RefusedBudgetEmpty, "the factory pool has %d free units after the features of this turn, and the move needs %d", free, in.AmountUnits)
 	}
 	return nil
-}
-
-func (a *AuthorApplyActivities) transferBetweenPools(ctx context.Context, in TransferPortfolioBudgetInput) error {
-	id := "portfolio-" + in.RequestKey
-	reason := CutText("Factory orchestrator for "+in.ToKey+": "+oneLine(cmp.Or(in.Reason, "more work")), 512)
-	var err error
-	if in.ToKey == PerfPoolKey {
-		_, err = a.Meter.Allocate(ctx, &meshv1.AllocateRequest{RequestId: id, ParentPath: factoryPool, ChildPath: PerfPool, AmountUnits: in.AmountUnits, Reason: reason})
-	} else {
-		_, err = a.Meter.Transfer(ctx, &meshv1.TransferRequest{RequestId: id, FromPath: PerfPool, ToPath: factoryPool, AmountUnits: in.AmountUnits, Reason: reason})
-	}
-	if grpcstatus.Code(err) == codes.NotFound {
-		return refuse(RefusedIntent, "the perf pool has no envelope")
-	}
-	if err = budgetError(err); err == nil && in.ToKey == PerfPoolKey {
-		a.wakePerf(ctx, in)
-	}
-	return err
-}
-
-// wakePerf tells the perf orchestrator about its new units, because its next
-// heartbeat can be an hour away. The units moved already, so a failure is only a
-// warning, and the heartbeat finds them.
-func (a *AuthorApplyActivities) wakePerf(ctx context.Context, in TransferPortfolioBudgetInput) {
-	if a.Perf == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, perfWakeTimeout)
-	defer cancel()
-	if err := a.Perf.WakePerf(ctx, in.Binding, in.Project, in.RequestKey); err != nil {
-		slog.WarnContext(ctx, "the perf orchestrator did not wake for its new units", "request", in.RequestKey, "error", err)
-	}
 }
 
 // canGive refuses to take units from an open feature that is as urgent as the

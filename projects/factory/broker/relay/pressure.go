@@ -28,8 +28,9 @@ type ProviderPressure struct {
 	// ResetsAt is when the refusal, the warning or the fullest window ends.
 	ResetsAt string `json:"resets_at,omitempty"`
 	// ShedUntil is when a call that the relay refuses now is next worth a try.
-	ShedUntil  string `json:"shed_until,omitempty"`
-	ReceivedAt string `json:"received_at,omitempty"`
+	ShedUntil  string             `json:"shed_until,omitempty"`
+	ReceivedAt string             `json:"received_at,omitempty"`
+	Windows    []quota.ViewWindow `json:"windows,omitempty"`
 }
 
 // PressureHandler serves QuotaPressure from the stored readings. It calls no
@@ -82,7 +83,7 @@ func pressure(view quota.View) ProviderPressure {
 	status := quotaStatus(view)
 	out := ProviderPressure{
 		MaxUsedPercent: status.MaxUsedPercent, Warning: status.Warning, Exhausted: status.Exhausted,
-		ReceivedAt: status.ReceivedAt,
+		ReceivedAt: status.ReceivedAt, Windows: view.Windows,
 	}
 	if status.Exhausted {
 		out.ResetsAt = status.ResetsAt

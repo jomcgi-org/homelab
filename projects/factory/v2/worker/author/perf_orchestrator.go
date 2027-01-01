@@ -407,6 +407,7 @@ type perfSnapshot struct {
 	BaseSHA    string                   `json:"base_sha"`
 	Candidates []perfCandidate          `json:"candidates"`
 	Active     *PerfRun                 `json:"active,omitempty"`
+	Pacing     ToolPacing               `json:"pacing"`
 	PerfPool   uint64                   `json:"perf_pool_available"`
 	Quota      map[string]QuotaPressure `json:"quota"`
 	Busy       []AreaPeer               `json:"busy"`
@@ -519,14 +520,12 @@ func (a *AuthorApplyActivities) perf(ctx context.Context, in PerfInput) (*perfSn
 	if p.PerfPool, err = PerfPoolAvailable(ctx, a.Meter); err != nil {
 		return nil, fmt.Errorf("read the perf pool: %w", err)
 	}
-	if p.Quota, err = a.quota(ctx); err != nil {
-		return nil, fmt.Errorf("read the provider quota: %w", err)
+	r, err := a.consumerPacing(ctx, in.Binding, "codex")
+	if err != nil {
+		return nil, err
 	}
-	for _, q := range p.Quota {
-		if q.MaxUsedPercent != nil {
-			m.QuotaPercent = max(m.QuotaPercent, *q.MaxUsedPercent)
-		}
-	}
+	p.Quota, p.Pacing = r.Quota, r.Pacing
+	m.QuotaPercent = highestQuota(p.Quota)
 	for _, t := range in.Targets {
 		if !slices.ContainsFunc(p.Candidates, func(c perfCandidate) bool { return c.ContractPath == t.ContractPath }) {
 			p.state.Gone = append(p.state.Gone, t.ContractPath)
@@ -632,9 +631,12 @@ func (a *AuthorApplyActivities) gatePerf(ctx context.Context, c *perfCandidate, 
 	case p.Blind != "":
 		c.Wait = "the busy areas are not known: " + p.Blind
 	}
-	// An issue without a priority has the lowest limit of the quota.
-	c.Wait = cmp.Or(c.Wait, overlap([]string{c.TargetArea}, busy, nobody), quotaBlock(p.Quota, priorityRank(issue.Priority), a.MaxQuotaPercent))
+	c.Wait = cmp.Or(c.Wait, overlap([]string{c.TargetArea}, busy, nobody))
 	if c.Wait != "" {
+		return nil
+	}
+	if !p.Pacing.AllowElastic {
+		c.Wait = fmt.Sprintf("Treasury paused elastic work (%s)", p.Pacing.Mode)
 		return nil
 	}
 	if c.Status = perfReady; p.PerfPool < c.BudgetUnits {
@@ -718,7 +720,7 @@ func (a *AuthorApplyActivities) StagePerf(ctx context.Context, in PerfInput) (St
 const perfTask = "Decide which experiment the factory runs next to make the code faster or cheaper. You have no credentials: the factory checks and applies your intents after your turn.\n\n" +
 	"- One experiment runs at a time. Start the `ready` contract with the best expected gain for its budget.\n" +
 	"- Read the target area and the benchmark of a contract before you start it. When its last run ended with a plateau, start it only when the change since then gives a new way to gain.\n" +
-	"- A `short` contract waits only for units of the perf pool. Ask for them with `request_budget`, and say what gain they buy. Features have the first claim on the factory pool.\n" +
+	"- A `short` contract waits only for units of the perf pool. Ask Treasury for them with `request_budget`, and say what gain they buy. Features have the first claim on the factory pool.\n" +
 	"- Stop the open experiment only when its result is now useless.\n" +
 	"- When no start is worth its cost, use `idle`. The factory then waits until the contracts change."
 
@@ -726,7 +728,7 @@ const perfIntentHelp = "- `{\"kind\": \"start_experiment\", \"contract_path\": \
 	"- `{\"kind\": \"stop_experiment\", \"issue_key\": \"HOME-N\", \"reason\": \"...\"}`\n" +
 	"  The best kept commit still goes to a pull request. Only an operator can start the contract again.\n" +
 	"- `{\"kind\": \"request_budget\", \"amount_units\": 15000000, \"reason\": \"...\"}`\n" +
-	"  One million units are $1. The factory orchestrator decides.\n" +
+	"  One million units are $1. Treasury grants spare units when it projects a surplus.\n" +
 	"- `{\"kind\": \"idle\", \"reason\": \"...\"}`\n\n" +
 	"Keep each `reason` non-empty and at most 500 bytes.\n"
 

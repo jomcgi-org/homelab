@@ -495,14 +495,7 @@ func (iss itsaplanIssueWire) resolvedLabels(labelNames map[int64]string) []strin
 	return out
 }
 
-type brokerQuotaStatus struct {
-	Exhausted      bool   `json:"exhausted"`
-	Warning        bool   `json:"warning,omitempty"`
-	MaxUsedPercent *int   `json:"max_used_percent,omitempty"`
-	ResetsAt       string `json:"resets_at,omitempty"`
-	ReceivedAt     string `json:"received_at,omitempty"`
-	ShedUntil      string `json:"shed_until,omitempty"`
-}
+type brokerQuotaStatus author.QuotaPressure
 
 // liveBrokerQuotaClient reads the broker's stored provider observations before dispatch.
 type liveBrokerQuotaClient struct {

@@ -13,6 +13,7 @@ import (
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
 )
 
@@ -121,13 +122,6 @@ func TestFactoryOrchestratorReplaysAConfigUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload := func(v any) map[string]any {
-		data, err := json.Marshal(v)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return map[string]any{"payloads": []any{map[string]any{"metadata": map[string]any{"encoding": []byte("json/plain")}, "data": data}}}
-	}
 	replay := func(withUpdate bool) error {
 		t.Helper()
 		var history struct {
@@ -155,18 +149,18 @@ func TestFactoryOrchestratorReplaysAConfigUpdate(t *testing.T) {
 			meta := map[string]any{"updateId": "u", "identity": "factory-v2-golden-worker"}
 			accepted := add("WORKFLOW_EXECUTION_UPDATE_ACCEPTED", "workflowExecutionUpdateAcceptedEventAttributes", map[string]any{
 				"protocolInstanceId": "u", "acceptedRequestMessageId": "u/request", "acceptedRequestSequencingEventId": strconv.Itoa(at - 2),
-				"acceptedRequest": map[string]any{"meta": meta, "input": map[string]any{"name": workflows.UpdateFactoryConfig, "args": payload(workflows.FactoryConfigUpdate{
+				"acceptedRequest": map[string]any{"meta": meta, "input": map[string]any{"name": workflows.UpdateFactoryConfig, "args": factoryHistoryPayload(t, workflows.FactoryConfigUpdate{
 					Operator: workflows.FactoryConfigReconciler, IdempotencyKey: "u", MaxActive: workflows.DefaultFactoryMaxActive,
 				})}},
 			})
 			add("WORKFLOW_EXECUTION_UPDATE_COMPLETED", "workflowExecutionUpdateCompletedEventAttributes", map[string]any{
-				"meta": meta, "acceptedEventId": accepted, "outcome": map[string]any{"success": payload(workflows.FeatureUpdateAck{Accepted: true, IdempotencyKey: "u", Revision: 1})},
+				"meta": meta, "acceptedEventId": accepted, "outcome": map[string]any{"success": factoryHistoryPayload(t, workflows.FeatureUpdateAck{Accepted: true, IdempotencyKey: "u", Revision: 1})},
 			})
 		}
 		add("TIMER_CANCELED", "timerCanceledEventAttributes", canceled["timerCanceledEventAttributes"].(map[string]any))
 		add("WORKFLOW_EXECUTION_CONTINUED_AS_NEW", "workflowExecutionContinuedAsNewEventAttributes", map[string]any{
 			"newExecutionRunId": "0000aaaa-0000-4000-8000-000000000002", "workflowType": map[string]any{"name": "FactoryOrchestratorWorkflow"},
-			"taskQueue": map[string]any{"name": "author-runner", "kind": "TASK_QUEUE_KIND_NORMAL"}, "input": payload(map[string]any{}), "workflowTaskCompletedEventId": task,
+			"taskQueue": map[string]any{"name": "author-runner", "kind": "TASK_QUEUE_KIND_NORMAL"}, "input": factoryHistoryPayload(t, map[string]any{}), "workflowTaskCompletedEventId": task,
 		})
 		changed, err := json.Marshal(history)
 		if err != nil {
@@ -185,5 +179,101 @@ func TestFactoryOrchestratorReplaysAConfigUpdate(t *testing.T) {
 	}
 	if err := replay(false); err == nil {
 		t.Fatal("the replay continued as new without an update")
+	}
+}
+
+func factoryHistoryPayload(t *testing.T, v any) map[string]any {
+	t.Helper()
+	data, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string]any{"payloads": []any{map[string]any{"metadata": map[string]any{"encoding": []byte("json/plain")}, "data": data}}}
+}
+
+// The perf ask was the only reason to take a turn. The turn started a
+// feature, checked the reserve and funded perf without signaling a feature.
+func TestFactoryOrchestratorReplaysLegacyPerfAsk(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "testdata", "factory_orchestrator_workflow.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var history struct {
+		Events []map[string]any `json:"events"`
+	}
+	if err := json.Unmarshal(raw, &history); err != nil {
+		t.Fatal(err)
+	}
+	events := history.Events
+	activity := func(name string) int {
+		t.Helper()
+		for i, event := range events {
+			if a, ok := event["activityTaskScheduledEventAttributes"].(map[string]any); ok && a["activityType"].(map[string]any)["name"] == name {
+				return i
+			}
+		}
+		t.Fatalf("missing activity %s", name)
+		return 0
+	}
+	setResult := func(name string, result any) {
+		events[activity(name)+2]["activityTaskCompletedEventAttributes"].(map[string]any)["result"] = factoryHistoryPayload(t, result)
+	}
+	setResult("InspectPortfolio", author.PortfolioState{})
+	setResult("ReadFactoryIntents", author.ReadFactoryIntentsResult{Intents: []author.FactoryIntentSummary{
+		{Kind: author.IntentStartFeature, IssueKey: "HOME-100", Areas: []string{"projects/x"}},
+		{Kind: author.IntentTransferBudget, FromKey: author.PoolKey, IssueKey: author.PerfPoolKey, AmountUnits: featUnit},
+	}})
+
+	// Copy the start activity and its workflow task once per legacy command.
+	start := activity("StartPortfolioIssue")
+	timer := start + 6
+	if events[timer]["eventType"] != "EVENT_TYPE_TIMER_STARTED" {
+		t.Fatal("expected a timer after StartPortfolioIssue")
+	}
+	template, err := json.Marshal(events[start:timer])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"CheckPoolReserve", "TransferPortfolioBudget"} {
+		var extra []map[string]any
+		if err := json.Unmarshal(template, &extra); err != nil {
+			t.Fatal(err)
+		}
+		extra[0]["activityTaskScheduledEventAttributes"].(map[string]any)["activityType"] = map[string]any{"name": name}
+		delete(extra[2]["activityTaskCompletedEventAttributes"].(map[string]any), "result")
+		for _, e := range extra {
+			shiftEventIDs(t, e, start, timer-start)
+		}
+		for _, e := range events[timer:] {
+			shiftEventIDs(t, e, timer, len(extra))
+		}
+		events = slices.Insert(events, timer, extra...)
+		timer += len(extra)
+	}
+
+	// Deliver the ask before the first workflow task starts.
+	for _, event := range events[2:] {
+		shiftEventIDs(t, event, 3, 1)
+	}
+	ask := workflows.BudgetEscalationSignal{
+		Kind: workflows.EscalatePerfPool, WorkflowID: workflows.PerfOrchestratorWorkflowID("homelab", "HOME"),
+		FeatureKey: author.PerfPoolKey, RequestKey: "legacy", AmountUnits: featUnit,
+	}
+	history.Events = slices.Insert(events, 2, map[string]any{
+		"eventId": "3", "eventTime": events[1]["eventTime"], "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED",
+		"workflowExecutionSignaledEventAttributes": map[string]any{"signalName": workflows.SignalFactoryBudgetEscalation, "input": factoryHistoryPayload(t, ask)},
+	})
+	raw, err = json.Marshal(history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "legacy-perf.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	replayer := worker.NewWorkflowReplayer()
+	replayer.RegisterWorkflow(workflows.FactoryOrchestratorWorkflow)
+	if err := replayer.ReplayWorkflowHistoryFromJSONFile(nil, path); err != nil {
+		t.Fatal(err)
 	}
 }

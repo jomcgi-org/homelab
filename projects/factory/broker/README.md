@@ -84,6 +84,15 @@ both providers in one answer. It admits the callers of `/codex/quota` and
 {
   "codex": {
     "max_used_percent": 82,
+    "windows": [
+      {
+        "name": "primary",
+        "used_percent": 82,
+        "window_minutes": 300,
+        "resets_at": "2026-04-18T15:00:00Z",
+        "expired": false
+      }
+    ],
     "warning": true,
     "exhausted": false,
     "resets_at": "2026-04-18T15:00:00Z",
@@ -99,6 +108,9 @@ both providers in one answer. It admits the callers of `/codex/quota` and
 }
 ```
 
+- `windows` lists the stored windows when available. Each entry gives the
+  name, percentage used and expiry status. The duration in minutes and the
+  reset time appear when the provider reports them.
 - `max_used_percent` is null when the broker has no percentage. The broker
   records only a status for Claude, so its value is null until a rejection.
   Use `warning`, `exhausted` and `shed_until` for Claude.
