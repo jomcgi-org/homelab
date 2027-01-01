@@ -849,10 +849,38 @@ func TestFirstPushObservesDeletedEvaluationFile(t *testing.T) {
 			BasisHash:      "basis-del",
 			ManifestSHA256: digest,
 			TargetFiles:    []string{"main.go"},
-			ChangedPaths:   []string{"main.go", deleted},
+			ChangedPaths:   []string{deleted},
 		})
 		if err != nil || got.Passed != tc.pass || (got.BlockingCount == 0) != tc.pass || len(art.candidates) != 1 {
 			t.Fatalf("deleted file pre-push: %+v err=%v candidates=%d", got, err, len(art.candidates))
 		}
+	}
+}
+
+func TestChangedPathsOfFiltersAndBoundsLargePatches(t *testing.T) {
+	var nonEval []review.PullRequestFile
+	for i := range 200 {
+		nonEval = append(nonEval, review.PullRequestFile{Path: fmt.Sprintf("projects/app/pkg/file_%03d.go", i), Status: "modified"})
+	}
+	if got := changedPathsOf(nonEval); len(got) != 0 {
+		t.Fatalf("expected nil/empty for non-eval files, got %d", len(got))
+	}
+
+	var mixed []review.PullRequestFile
+	mixed = append(mixed, nonEval...)
+	for i := range 100 {
+		mixed = append(mixed, review.PullRequestFile{
+			Path:         fmt.Sprintf("projects/app/file_%03d.go", i),
+			PreviousPath: fmt.Sprintf("projects/factory/v2/worker/experiment/case_%03d_very_long_name.go", i),
+			Status:       "renamed",
+		})
+	}
+	got := changedPathsOf(mixed)
+	if len(got) == 0 || len(got) >= 100 {
+		t.Fatalf("expected bounded subset of eval paths, got %d", len(got))
+	}
+	raw, err := json.Marshal(got)
+	if err != nil || len(raw) > maxObservedChangedPathBytes {
+		t.Fatalf("bounded ChangedPaths exceeded limit: bytes=%d err=%v", len(raw), err)
 	}
 }
