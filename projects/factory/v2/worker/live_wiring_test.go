@@ -904,7 +904,7 @@ func TestReconcilePressureAndPool(t *testing.T) {
 				{"id":3,"identifier":"HOME-3","priority":"urgent","columnId":2,"delegateUserId":"coder"}
 			]`))
 		case "/quota/pressure":
-			_, _ = w.Write([]byte(`{"codex":{"max_used_percent":85,"warning":true},"claude":{"max_used_percent":null}}`))
+			_, _ = w.Write([]byte(`{"codex":{"max_used_percent":85,"warning":true,"windows":[{"name":"primary","used_percent":85,"window_minutes":300}]},"claude":{"max_used_percent":null}}`))
 		case "/codex/quota":
 			t.Error("read legacy quota despite pressure response")
 		default:

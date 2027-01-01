@@ -184,6 +184,11 @@ func TestQuotaPressure(t *testing.T) {
 	if err != nil || *got["codex"].MaxUsedPercent != 70 || !got["codex"].Warning || !got["claude"].Exhausted {
 		t.Fatalf("pressure = %+v, %v", got, err)
 	}
+	body = `{"codex":{"windows":[{"name":"weekly","used_percent":24.5,"window_minutes":10080,"resets_at":"2027-01-02T00:00:00Z","expired":false}],"received_at":"a","resets_at":"b","shed_until":"c"}}`
+	got, err = quota.QuotaPressure(t.Context())
+	if q := got["codex"]; err != nil || len(q.Windows) != 1 || q.Windows[0].WindowMinutes != 10080 || q.Windows[0].UsedPercent != 24.5 || q.Windows[0].ResetsAt == "" || q.ReceivedAt != "a" || q.ResetsAt != "b" || q.ShedUntil != "c" {
+		t.Fatalf("window pressure = %+v, %v", q, err)
+	}
 	body = ""
 	if _, err := quota.QuotaPressure(t.Context()); err == nil {
 		t.Fatal("no answer opened the quota gate")

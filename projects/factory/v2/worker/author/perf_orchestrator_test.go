@@ -366,11 +366,19 @@ func TestPerfGates(t *testing.T) {
 				p.lab.Push(map[string]string{experimenttest.ContractPath: strings.Replace(experimenttest.Contract, "HOME-100", "HOME-10", 1)})
 			}, author.PerfMetrics{Waiting: 1}, "the tracker has no HOME-10",
 		},
-		"a done issue at the quota of the lowest priority": {
+		"a done issue without priority on day six": {
 			func(p *perfWorld, _ *author.PerfInput) {
 				p.tracker.Edit(featureID, func(i *featuretest.Issue) { i.Column = featuretest.Done })
-				p.quota.used(65)
-			}, author.PerfMetrics{Waiting: 1}, "the limit of this priority is 65%",
+				now := time.Unix(1, 0)
+				p.Now = func() time.Time { return now }
+				used := 70
+				p.quota.pressure["codex"] = author.QuotaPressure{MaxUsedPercent: &used, Windows: []author.QuotaWindow{
+					{Name: "week", WindowMinutes: 10080, UsedPercent: 70, ResetsAt: now.Add(24 * time.Hour).Format(time.RFC3339)},
+				}}
+			}, author.PerfMetrics{Ready: 1}, "",
+		},
+		"the reserve floor": {
+			func(p *perfWorld, _ *author.PerfInput) { p.quota.used(75) }, author.PerfMetrics{Waiting: 1}, "reserve",
 		},
 		"a held issue": {
 			func(p *perfWorld, _ *author.PerfInput) {
@@ -684,14 +692,6 @@ func TestPerfReadsTheEndOfAClosedRun(t *testing.T) {
 	}
 }
 
-func TestCheckPoolReserve(t *testing.T) {
-	p := newPortfolio(t)
-	if err := p.CheckPoolReserve(t.Context(), author.PoolReserveInput{AmountUnits: 70 * usd, ReservedUnits: 30 * usd}); err != nil {
-		t.Fatal(err)
-	}
-	refused(t, p.CheckPoolReserve(t.Context(), author.PoolReserveInput{AmountUnits: 71 * usd, ReservedUnits: 30 * usd}), author.RefusedBudgetEmpty)
-}
-
 // The digest is the same until the contracts that can start change.
 func TestPerfDigest(t *testing.T) {
 	p := newPerf(t)
@@ -721,11 +721,11 @@ func TestPerfNeedsItsParts(t *testing.T) {
 	}
 }
 
-func TestFactoryMovesUnitsBetweenThePools(t *testing.T) {
+func TestOnlyTreasuryMovesUnitsBetweenThePools(t *testing.T) {
 	p := newPortfolio(t)
 	move := func(key, from, to string, units uint64) error {
-		return p.TransferPortfolioBudget(t.Context(), author.TransferPortfolioBudgetInput{
-			Binding: "homelab", Project: "HOME", FromKey: from, ToKey: to, RequestKey: key, AmountUnits: units, Reason: "r",
+		return p.TransferTreasuryPool(t.Context(), author.TreasuryTransferInput{
+			Binding: "homelab", Project: "HOME", FromKey: from, ToKey: to, RequestKey: key, AmountUnits: units, WakePerf: true,
 		})
 	}
 	refused(t, move("none", author.PerfPoolKey, author.PoolKey, usd), author.RefusedIntent) // it has no envelope
@@ -746,12 +746,8 @@ func TestFactoryMovesUnitsBetweenThePools(t *testing.T) {
 		t.Fatalf("the pool has %d free units", free)
 	}
 
-	res, err := p.ReadFactoryIntents(t.Context(), p.commitFactory(
-		`{"kind": "transfer_budget", "from_key": "factory-pool", "to_key": "perf-pool", "amount_units": 5, "reason": "r"}`))
-	if err != nil || len(res.Intents) != 1 || res.Intents[0].IssueKey != author.PerfPoolKey {
-		t.Fatalf("intents = %+v, %v", res, err)
-	}
 	for _, intent := range []string{
+		`{"kind": "transfer_budget", "from_key": "factory-pool", "to_key": "perf-pool", "amount_units": 5, "reason": "r"}`,
 		`{"kind": "transfer_budget", "from_key": "factory-pool", "to_key": "perf-pool", "child_key": "HOME-7", "amount_units": 5, "reason": "r"}`,
 		`{"kind": "transfer_budget", "from_key": "perf-pool", "to_key": "HOME-7", "amount_units": 5, "reason": "r"}`,
 		`{"kind": "transfer_budget", "from_key": "HOME-7", "to_key": "perf-pool", "amount_units": 5, "reason": "r"}`,
@@ -763,17 +759,12 @@ func TestFactoryMovesUnitsBetweenThePools(t *testing.T) {
 
 	in := author.PortfolioInput{
 		TurnID: "turn", Binding: "homelab", Project: "HOME", Repository: "o/r", BaseRef: "main", MaxActive: 3,
-		PerfAsk: &author.PerfBudgetAsk{AmountUnits: 5 * usd, Reason: "a faster loop"},
 	}
-	staged, err := p.StagePortfolio(t.Context(), in)
-	if err != nil || staged.State.Metrics.PerfAvailable != 25*usd {
-		t.Fatalf("state = %+v, %v", staged.State, err)
+	if _, err := p.StagePortfolio(t.Context(), in); err != nil {
+		t.Fatal(err)
 	}
-	prompt := string(p.artifacts.Inputs["turn/prompt.md"])
-	for _, want := range []string{"Free in the perf pool: 25000000 units.", "asks for 5000000 units", "a faster loop"} {
-		if !strings.Contains(prompt, want) {
-			t.Errorf("the prompt has no %q", want)
-		}
+	if prompt := string(p.artifacts.Inputs["turn/prompt.md"]); strings.Contains(prompt, "perf pool") || strings.Contains(prompt, "perf-pool") {
+		t.Fatal("factory turn still owns the perf pool")
 	}
 }
 

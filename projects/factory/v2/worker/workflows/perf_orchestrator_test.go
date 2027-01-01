@@ -39,10 +39,11 @@ const (
 // HOME-100. The perf pool has $40, and the contract needs $30.
 type perfWorld struct {
 	*portfolioWorld
-	lab  *experimenttest.Lab
-	open map[string]author.ExperimentStart
-	runs []author.ExperimentStart
-	asks []workflows.BudgetEscalationSignal
+	lab      *experimenttest.Lab
+	open     map[string]author.ExperimentStart
+	runs     []author.ExperimentStart
+	asks     []workflows.BudgetEscalationSignal
+	treasury author.TreasuryClient
 
 	delivery    []author.PortfolioRun
 	deliveryErr error
@@ -159,7 +160,7 @@ func (p *perfWorld) start(in workflows.PerfOrchestratorInput) error {
 	env.RegisterWorkflow(workflows.PerfOrchestratorWorkflow)
 	env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: perfWorkflowID})
 	env.RegisterActivity(&author.AuthorApplyActivities{
-		Meter: p.meter, Artifacts: p.artifacts, WorkItems: p, Features: p, Quota: p, Peers: p, Experiments: p, Runs: p, BaseRepoDir: p.lab.Dir,
+		Treasury: p.treasury, Meter: p.meter, Artifacts: p.artifacts, WorkItems: p, Features: p, Quota: p, Peers: p, Experiments: p, Runs: p, BaseRepoDir: p.lab.Dir,
 		Now: func() time.Time { return p.env.Now() },
 		Contracts: func(raw []byte) (author.PerfContract, error) {
 			c, err := experiment.ParseContract(raw)
@@ -294,6 +295,7 @@ func TestPerfStartsNoTurnWithoutAContract(t *testing.T) {
 // A contract that is short of units leads to an ask, and the units start it.
 func TestPerfAsksTheFactoryForUnits(t *testing.T) {
 	p := newPerfWorld(t)
+	p.older = "perf-orchestrator-treasury-v1"
 	p.meter.Spend(author.PerfPool, 20*featUnit)
 	p.brain = func(turn int, prompt string) string {
 		if turn > 1 {
@@ -857,5 +859,45 @@ func TestPerfKeepsAnExperimentAcrossARestart(t *testing.T) {
 				t.Fatalf("%d turns, runs = %+v", p.turns, p.runs)
 			}
 		})
+	}
+}
+
+type perfTreasury struct {
+	p        *perfWorld
+	approved bool
+	requests []author.TreasuryFundsRequest
+}
+
+func (c *perfTreasury) QueryPacing(context.Context, string, author.TreasuryPacingRequest) (author.TreasuryPacingResponse, error) {
+	return author.TreasuryPacingResponse{Pacing: author.ToolPacing{Mode: author.PacingNormal, AllowElastic: true}}, nil
+}
+
+func (c *perfTreasury) RequestFunds(_ context.Context, _ string, req author.TreasuryFundsRequest) (author.TreasuryFundsResponse, error) {
+	c.requests = append(c.requests, req)
+	if c.approved {
+		c.p.fund(req.Units)
+	}
+	return author.TreasuryFundsResponse{Approved: c.approved, Reason: "no spare units"}, nil
+}
+
+func TestPerfAsksTreasuryAndWakesOnApproval(t *testing.T) {
+	for _, approved := range []bool{true, false} {
+		p := newPerfWorld(t)
+		c := &perfTreasury{p: p, approved: approved}
+		p.treasury = c
+		p.meter.Spend(author.PerfPool, 20*featUnit)
+		p.brain = func(turn int, _ string) string {
+			if turn == 1 {
+				return `{"kind":"request_budget","amount_units":10000000,"reason":"a faster loop"}`
+			}
+			return startPerf
+		}
+		p.play(t, 15*time.Minute, nil)
+		if len(p.asks) != 0 || len(c.requests) != 1 || (len(p.runs) == 1) != approved {
+			t.Fatalf("approved %t, runs %v, requests %v", approved, p.runs, c.requests)
+		}
+		if req := c.requests[0]; req.Consumer != "perf-orchestrator" || req.Tool != "codex" || req.Priority != "elastic" || req.Units != 10*featUnit || req.TargetPool != author.PerfPoolKey || req.IdempotencyKey == "" {
+			t.Fatalf("request %+v", req)
+		}
 	}
 }

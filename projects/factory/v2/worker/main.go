@@ -306,6 +306,9 @@ func main() {
 
 	// The other workflows do not need the singleton, so a failure stops nothing.
 	// The next start of a worker tries again.
+	if err := reconcileTreasuryWorkflow(ctx, temporalClient, cfg); err != nil {
+		logger.Error("reconcile Treasury failed", "enabled", cfg.FactoryOrchestratorEnabled, "err", err)
+	}
 	if err := reconcileFactoryOrchestrator(ctx, temporalClient, cfg); err != nil {
 		logger.Error("reconcile the factory orchestrator failed", "enabled", cfg.FactoryOrchestratorEnabled, "err", err)
 	}
@@ -369,6 +372,7 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 		w.RegisterWorkflow(workflows.WorkItemWorkflow)
 		w.RegisterWorkflow(workflows.FeatureWorkflow)
 		w.RegisterWorkflow(workflows.FactoryOrchestratorWorkflow)
+		w.RegisterWorkflow(workflows.TreasuryWorkflow)
 		w.RegisterWorkflow(workflows.ExperimentWorkflow)
 		w.RegisterWorkflow(workflows.PerfOrchestratorWorkflow)
 		w.RegisterWorkflow(workflows.ScheduledPassWorkflow)
@@ -395,13 +399,13 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 			return err
 		}
 		authorActs.Meter = meter
+		authorActs.Treasury = &liveTreasuryClient{Temporal: temporalClient}
 		authorActs.WorkItems = &liveWorkItemRunner{Temporal: temporalClient, GitHub: authorActs.GitHub}
 		authorActs.Features = &liveFeatureRunner{Temporal: temporalClient}
 		authorActs.Runs = &liveRunLister{Temporal: temporalClient}
 		authorActs.Perf = &livePerfWaker{Temporal: temporalClient}
 		authorActs.Experiments, authorActs.Contracts = &liveExperimentRunner{Temporal: temporalClient}, parsePerfContract
 		authorActs.Outcomes = author.NewOutcomeMetrics(reg)
-		authorActs.MaxQuotaPercent = cfg.CodexCoderMaxUsedPercent
 		if base := strings.TrimRight(strings.TrimSpace(cfg.BrokerURL), "/"); base != "" {
 			authorActs.Quota = &liveBrokerQuotaClient{BaseURL: base, TokenFile: cfg.BrokerTokenFile}
 		}

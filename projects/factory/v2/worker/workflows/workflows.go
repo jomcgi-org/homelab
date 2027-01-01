@@ -47,6 +47,9 @@ func FeatureWorkflowID(binding, project, issueKey string) string {
 	return fmt.Sprintf("feature/%s/%s/%s", binding, project, issueKey)
 }
 
+// TreasuryWorkflowID names the quota and pool controller of one binding.
+func TreasuryWorkflowID(binding string) string { return "treasury/" + binding }
+
 // FactoryOrchestratorWorkflowID formats factory-orchestrator/{binding}.
 func FactoryOrchestratorWorkflowID(binding string) string {
 	return "factory-orchestrator/" + binding

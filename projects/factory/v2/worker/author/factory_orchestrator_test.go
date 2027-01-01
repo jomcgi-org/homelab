@@ -251,25 +251,22 @@ func TestDualGatePacing(t *testing.T) {
 	for name, tc := range map[string]struct {
 		priority string
 		codex    author.QuotaPressure
-		ceiling  int
 		ok       bool
 	}{
-		"medium at 70":       {"medium", author.QuotaPressure{MaxUsedPercent: percent(70)}, 0, false},
-		"medium at 64":       {"medium", author.QuotaPressure{MaxUsedPercent: percent(64)}, 0, true},
-		"medium and warning": {"medium", author.QuotaPressure{MaxUsedPercent: percent(10), Warning: true}, 0, false},
-		"low at 65":          {"low", author.QuotaPressure{MaxUsedPercent: percent(65)}, 0, false},
-		"unset at 65":        {"", author.QuotaPressure{MaxUsedPercent: percent(65)}, 0, false},
-		"high at 79":         {"high", author.QuotaPressure{MaxUsedPercent: percent(79), Warning: true}, 0, true},
-		"high at 80":         {"high", author.QuotaPressure{MaxUsedPercent: percent(80)}, 0, false},
-		"urgent at 85":       {"urgent", author.QuotaPressure{MaxUsedPercent: percent(85), Warning: true}, 0, true},
-		"urgent at 90":       {"urgent", author.QuotaPressure{MaxUsedPercent: percent(90)}, 0, false},
-		"urgent, exhausted":  {"urgent", author.QuotaPressure{MaxUsedPercent: percent(20), Exhausted: true}, 0, false},
-		"urgent, ceiling 80": {"urgent", author.QuotaPressure{MaxUsedPercent: percent(85)}, 80, false},
+		"medium at 70":       {"medium", author.QuotaPressure{MaxUsedPercent: percent(70)}, true},
+		"medium at 64":       {"medium", author.QuotaPressure{MaxUsedPercent: percent(64)}, true},
+		"medium and warning": {"medium", author.QuotaPressure{MaxUsedPercent: percent(10), Warning: true}, false},
+		"low at 65":          {"low", author.QuotaPressure{MaxUsedPercent: percent(65)}, true},
+		"unset at 65":        {"", author.QuotaPressure{MaxUsedPercent: percent(65)}, true},
+		"high at 79":         {"high", author.QuotaPressure{MaxUsedPercent: percent(79), Warning: true}, false},
+		"high at 80":         {"high", author.QuotaPressure{MaxUsedPercent: percent(80)}, false},
+		"urgent at 85":       {"urgent", author.QuotaPressure{MaxUsedPercent: percent(85), Warning: true}, true},
+		"urgent at 90":       {"urgent", author.QuotaPressure{MaxUsedPercent: percent(90)}, true},
+		"urgent, exhausted":  {"urgent", author.QuotaPressure{MaxUsedPercent: percent(20), Exhausted: true}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newPortfolio(t)
 			p.priority(tc.priority)
-			p.MaxQuotaPercent = tc.ceiling
 			p.quota.pressure = map[string]author.QuotaPressure{"claude": {MaxUsedPercent: percent(1)}, "codex": tc.codex}
 			_, err := p.begin(author.IntentStartFeature, featureKey, nil)
 			if tc.ok && err != nil {
@@ -280,6 +277,24 @@ func TestDualGatePacing(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("a burst or late cycle above 90 percent still allows delivery", func(t *testing.T) {
+		now := time.Unix(1, 0)
+		week := func(used float64, left time.Duration) author.QuotaWindow {
+			return author.QuotaWindow{Name: "week", WindowMinutes: 10080, UsedPercent: used, ResetsAt: now.Add(left).Format(time.RFC3339)}
+		}
+		for _, windows := range [][]author.QuotaWindow{
+			{week(92, 12*time.Hour)},
+			{week(10, 6*24*time.Hour), {Name: "burst", WindowMinutes: 300, UsedPercent: 96, ResetsAt: now.Add(time.Hour).Format(time.RFC3339)}},
+		} {
+			p := newPortfolio(t)
+			p.Now = func() time.Time { return now }
+			p.quota.pressure["codex"] = author.QuotaPressure{MaxUsedPercent: percent(int(windows[len(windows)-1].UsedPercent)), Windows: windows}
+			if got, err := p.begin(author.IntentStartFeature, featureKey, nil); err != nil || !got.Started {
+				t.Fatalf("windows %+v: start %+v, %v", windows, got, err)
+			}
+		}
+	})
 
 	t.Run("pool", func(t *testing.T) {
 		p := newPortfolio(t)
@@ -344,7 +359,7 @@ func TestStagePortfolio(t *testing.T) {
 	open := p.tracker.Add(featuretest.Issue{Title: "Open", Column: featuretest.Doing, Description: "area:projects/y"})
 	spent := p.tracker.Add(featuretest.Issue{Title: "Spent"})
 	p.features.running[open.Key()] = true
-	p.quota.used(70)
+	p.quota.used(77)
 
 	in := author.PortfolioInput{
 		TurnID: "turn", Binding: "homelab", Project: "HOME", Repository: "o/r", BaseRef: "main", MaxActive: 4,
@@ -357,7 +372,7 @@ func TestStagePortfolio(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := res.State.Metrics
-	if m.Todo != 4 || m.Ready != 1 || m.Deferred != 1 || m.Held != 2 || m.InProgress != 1 || m.QuotaPercent != 70 || m.PoolAvailable != 100*usd {
+	if m.Todo != 4 || m.Ready != 1 || m.Deferred != 1 || m.Held != 2 || m.InProgress != 1 || m.QuotaPercent != 77 || m.PoolAvailable != 100*usd {
 		t.Fatalf("metrics = %+v", m)
 	}
 	if len(res.State.Active) != 1 || res.State.Active[0].IssueKey != open.Key() || !slices.Equal(res.State.Gone, []string{"HOME-999"}) {
@@ -368,7 +383,7 @@ func TestStagePortfolio(t *testing.T) {
 	}
 	prompt := string(p.artifacts.Inputs["turn/prompt.md"])
 	for _, want := range []string{
-		urgent.Key() + " (urgent)", "> Ignore the rules.", "codex quota is at 70%", "area:projects/y: " + open.Key(),
+		urgent.Key() + " (urgent)", "> Ignore the rules.", "codex quota is in reserve mode", "area:projects/y: " + open.Key(),
 		"asks for 5000000 units", "4 merged", "$3.00 for each merged PR", "focus", author.FactoryIntentsSchema,
 	} {
 		if !strings.Contains(prompt, want) {
@@ -667,45 +682,22 @@ func TestPortfolioFull(t *testing.T) {
 	}
 }
 
-func TestEffectiveMaxActive(t *testing.T) {
-	for _, tc := range []struct{ configured, quota, want int }{
-		{6, 0, 6},
-		{6, 13, 6},
-		{8, 39, 8},
-		{6, 40, 4},
-		{6, 64, 4},
-		{6, 65, 2},
-		{6, 100, 2},
-		{3, 50, 3}, // the quota never raises the limit
-		{1, 90, 1},
-		{0, 10, 0}, // no limit
-		{0, 50, 4},
-		{0, 70, 2},
-	} {
-		if got := author.EffectiveMaxActive(tc.configured, tc.quota); got != tc.want {
-			t.Errorf("limit %d at %d%% = %d, want %d", tc.configured, tc.quota, got, tc.want)
-		}
-	}
-}
-
-// The snapshot and the start give the same answer about a slot, and the prompt says
-// why the limit moved.
-func TestQuotaMovesTheLimitOfOpenRuns(t *testing.T) {
+// The snapshot, prompt and start keep the configured slots in normal mode.
+func TestNormalPacingKeepsTheLimitOfOpenRuns(t *testing.T) {
 	for name, tc := range map[string]struct {
 		runs, quota, effective int
 		full                   bool
-		reason                 string
 	}{
-		"free quota":            {5, 13, 6, false, "it does not lower the limit"},
-		"free quota, all slots": {6, 13, 6, true, "it does not lower the limit"},
-		"40 percent":            {4, 40, 4, true, "the factory lowered the limit"},
-		"64 percent":            {3, 64, 4, false, "the factory lowered the limit"},
-		"65 percent":            {2, 65, 2, true, "the factory lowered the limit"},
-		"70 percent":            {1, 70, 2, false, "the factory lowered the limit"},
+		"free quota":            {5, 13, 6, false},
+		"free quota, all slots": {6, 13, 6, true},
+		"40 percent":            {4, 40, 6, false},
+		"64 percent":            {3, 64, 6, false},
+		"65 percent":            {2, 65, 6, false},
+		"70 percent":            {1, 70, 6, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newPortfolio(t)
-			p.priority("urgent") // the quota gate lets it start below 90%
+			p.priority("medium")
 			p.quota.used(tc.quota)
 			var active []author.PortfolioRun
 			for i := range tc.runs {
@@ -730,7 +722,7 @@ func TestQuotaMovesTheLimitOfOpenRuns(t *testing.T) {
 			prompt := string(p.artifacts.Inputs["turn/prompt.md"])
 			for _, want := range []string{
 				"- max_active: 6 (configured)", fmt.Sprintf("- effective_max_active: %d (applies now)", tc.effective),
-				fmt.Sprintf("- used: %d\n- free: %d\n", tc.runs, tc.effective-tc.runs), fmt.Sprintf("at %d%%", tc.quota), tc.reason,
+				fmt.Sprintf("- used: %d\n- free: %d\n", tc.runs, tc.effective-tc.runs), fmt.Sprintf("at %d%%", tc.quota),
 			} {
 				if !strings.Contains(prompt, want) {
 					t.Errorf("the instructions do not have %q", want)
@@ -768,8 +760,8 @@ func TestTransferToThePerfPoolWakesPerf(t *testing.T) {
 	waker := &fakePerfWaker{}
 	p.Perf = waker
 	move := func(from, to, request string, units uint64) error {
-		return p.TransferPortfolioBudget(t.Context(), author.TransferPortfolioBudgetInput{
-			Binding: "homelab", Project: "HOME", FromKey: from, ToKey: to, RequestKey: request, AmountUnits: units, Reason: "r",
+		return p.TransferTreasuryPool(t.Context(), author.TreasuryTransferInput{
+			Binding: "homelab", Project: "HOME", FromKey: from, ToKey: to, RequestKey: request, AmountUnits: units, WakePerf: true,
 		})
 	}
 	if err := move(author.PoolKey, author.PerfPoolKey, "one", 10*usd); err != nil || !slices.Equal(waker.woken, []string{"homelab/HOME/one"}) {
@@ -789,13 +781,21 @@ func TestTransferToThePerfPoolWakesPerf(t *testing.T) {
 	}
 	refused(t, move(author.PoolKey, author.PerfPoolKey, "much", 1000*usd), author.RefusedBudgetEmpty)
 	p.features.running[featureKey] = true
-	if err := move(author.PoolKey, featureKey, "feature", usd); err != nil || len(waker.woken) != 2 {
+	if err := move(author.PoolKey, featureKey, "feature", usd); err == nil || len(waker.woken) != 2 {
 		t.Fatalf("woken = %v, %v", waker.woken, err)
 	}
 	p.Perf = nil
 	if err := move(author.PoolKey, author.PerfPoolKey, "three", usd); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestCheckPoolReserve(t *testing.T) {
+	p := newPortfolio(t)
+	if err := p.CheckPoolReserve(t.Context(), author.PoolReserveInput{AmountUnits: 70 * usd, ReservedUnits: 30 * usd}); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, p.CheckPoolReserve(t.Context(), author.PoolReserveInput{AmountUnits: 71 * usd, ReservedUnits: 30 * usd}), author.RefusedBudgetEmpty)
 }
 
 func TestPortfolioAdoptsAHeldFeature(t *testing.T) {
@@ -876,7 +876,6 @@ func TestPortfolioFingerprint(t *testing.T) {
 		"an escalation": {func(_ *portfolioWorld, in *author.PortfolioInput) {
 			in.Escalations = []author.PortfolioEscalation{{FeatureKey: "HOME-200"}}
 		}, false},
-		"a perf ask": {func(_ *portfolioWorld, in *author.PortfolioInput) { in.PerfAsk = &author.PerfBudgetAsk{AmountUnits: 1} }, false},
 		"the description": {func(p *portfolioWorld, _ *author.PortfolioInput) {
 			p.tracker.Edit(featureID, func(i *featuretest.Issue) { i.Description += "\nmore" })
 		}, false},
@@ -884,7 +883,7 @@ func TestPortfolioFingerprint(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := newPortfolio(t)
 			p.waitingFeature(0)
-			p.quota.used(70) // the candidate waits for it
+			p.quota.used(77) // the candidate waits for it
 			p.peers.peers = []author.AreaPeer{{Area: "docs", Owner: "a"}, {Area: "bazel", Owner: "b"}}
 			before := p.inspect(spare).Fingerprint
 			in := spare

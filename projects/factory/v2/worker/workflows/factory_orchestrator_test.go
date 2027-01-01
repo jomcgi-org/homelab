@@ -28,6 +28,7 @@ type portfolioWorld struct {
 	artifacts *featuretest.Artifacts
 
 	brain    func(turn int, prompt string) string // the intents of a turn
+	windows  []author.QuotaWindow
 	quota    int
 	peers    []author.AreaPeer
 	turns    int
@@ -122,7 +123,7 @@ func (p *portfolioWorld) WorkItemRunning(_ context.Context, _, _, key string) (b
 }
 
 func (p *portfolioWorld) QuotaPressure(context.Context) (map[string]author.QuotaPressure, error) {
-	return map[string]author.QuotaPressure{"codex": {MaxUsedPercent: &p.quota}}, nil
+	return map[string]author.QuotaPressure{"codex": {MaxUsedPercent: &p.quota, Windows: p.windows}}, nil
 }
 
 func (p *portfolioWorld) AreaPeers(context.Context) ([]author.AreaPeer, error) { return p.peers, nil }
@@ -132,7 +133,7 @@ func (p *portfolioWorld) start(in workflows.FactoryOrchestratorInput) error {
 	env := p.newEnv(func(string, int) {})
 	env.RegisterWorkflow(workflows.FactoryOrchestratorWorkflow)
 	env.RegisterActivity(&author.AuthorApplyActivities{
-		Meter: p.meter, Artifacts: p.artifacts, WorkItems: p, Features: p, Quota: p, Peers: p,
+		Now: func() time.Time { return p.env.Now() }, Meter: p.meter, Artifacts: p.artifacts, WorkItems: p, Features: p, Quota: p, Peers: p,
 		Tracker: &author.ItsaplanClient{BaseURL: p.tracker.URL, APIKey: "key"},
 	})
 	env.SetCurrentHistoryLength(p.history)
@@ -392,16 +393,15 @@ func TestFactoryConfigUpdateKeepsAnOpenTurn(t *testing.T) {
 	}
 }
 
-// The limit follows the quota in the two directions, with no change of the
-// configured one.
-func TestFactoryLimitFollowsTheQuota(t *testing.T) {
+// Mid-cycle use preserves all configured delivery slots.
+func TestFactoryKeepsFullSpeed(t *testing.T) {
 	p := newPortfolioWorld(t)
 	p.quota = 50
 	intents := p.addItems(8)
 	p.brain = func(int, string) string { return intents }
 	p.play(t, 90*time.Minute, func() {
 		p.at(30*time.Minute, func() {
-			if s := p.status(); len(p.items) != 4 || s.MaxActive != 6 || s.Metrics.EffectiveMaxActive != 4 {
+			if s := p.status(); len(p.items) != 6 || s.MaxActive != 6 || s.Metrics.EffectiveMaxActive != 6 {
 				p.broken("%d items at 50%%, status = %+v", len(p.items), s)
 			}
 			p.quota = 13
@@ -590,12 +590,12 @@ func TestFactoryNeverStartsBacklogOrSubIssues(t *testing.T) {
 func TestFactoryWaitsForQuotaAndAreas(t *testing.T) {
 	p := newPortfolioWorld(t)
 	p.tracker.Edit(featID, func(i *featuretest.Issue) { i.Description = "area:projects/a" })
-	p.quota = 70
+	p.quota = 75
 	p.brain = func(int, string) string { return startIntent("start_feature", featKey, "projects/a") }
 	p.play(t, 5*time.Hour, func() {
 		p.after(90*time.Minute, func() {
 			if p.turns != 0 {
-				p.broken("a turn ran at 70%% quota")
+				p.broken("a turn ran at 75%% quota")
 			}
 			p.quota, p.peers = 10, []author.AreaPeer{{Area: "projects/a", Owner: "a session"}}
 		})
@@ -893,71 +893,6 @@ func TestFactoryReplacesAnActorBeforeItsGrantEnds(t *testing.T) {
 	}
 }
 
-// The perf orchestrator asks for units, and the factory orchestrator decides.
-func TestFactoryFillsThePerfPool(t *testing.T) {
-	p := newPortfolioWorld(t)
-	p.tracker.Edit(featID, func(i *featuretest.Issue) { i.Column = featuretest.Backlog }) // nothing else to decide
-	p.brain = func(_ int, prompt string) string {
-		if !strings.Contains(prompt, "asks for 15000000 units") || !strings.Contains(prompt, "a faster filter") {
-			p.broken("the turn does not know the ask:\n%s", prompt)
-		}
-		return `{"kind": "transfer_budget", "from_key": "factory-pool", "to_key": "perf-pool", "amount_units": 15000000, "reason": "r"}`
-	}
-	ask := workflows.BudgetEscalationSignal{
-		RequestKey: "k", WorkflowID: perfWorkflowID, FeatureKey: author.PerfPoolKey, Kind: workflows.EscalatePerfPool, AmountUnits: 15 * featUnit, Reason: "a faster filter",
-	}
-	p.play(t, 100*time.Minute, func() {
-		p.at(10*time.Minute, func() {
-			other := ask
-			other.WorkflowID = "perf-orchestrator/other/HOME"
-			p.env.SignalWorkflow(workflows.SignalFactoryBudgetEscalation, other)
-		})
-		p.at(20*time.Minute, func() {
-			if p.turns != 0 {
-				p.broken("an ask of another workflow started a turn")
-			}
-			p.env.SignalWorkflow(workflows.SignalFactoryBudgetEscalation, ask)
-		})
-		p.at(90*time.Minute, func() {
-			if s := p.status(); s.Metrics.PerfAvailable != 15*featUnit || len(s.Escalations) != 0 {
-				p.broken("status = %+v", s)
-			}
-		})
-	})
-	if _, _, _, free := p.meter.Balance(author.PerfPool); free != 15*featUnit || p.turns != 1 || len(p.grants) != 0 {
-		t.Fatalf("the perf pool has %d units after %d turns, grants = %+v", free, p.turns, p.grants)
-	}
-}
-
-// One turn cannot give the perf pool the units of a feature that it starts, because
-// that feature opens its envelope a little later.
-func TestFactoryKeepsTheUnitsOfANewFeatureFromThePerfPool(t *testing.T) {
-	give := func(units uint64) string {
-		return fmt.Sprintf(`{"kind": "transfer_budget", "from_key": "factory-pool", "to_key": "perf-pool", "amount_units": %d, "reason": "r"}`, units)
-	}
-	const feature = author.FeatureBudgetMicros
-	for name, tc := range map[string]struct {
-		intents string
-		started int
-		perf    uint64
-		checks  int
-	}{
-		"too many units after a feature": {startIntent("start_feature", featKey, "projects/a") + "," + give(poolUnits-feature+1), 1, 0, 1},
-		"the rest after a feature":       {startIntent("start_feature", featKey, "projects/a") + "," + give(poolUnits-feature), 1, poolUnits - feature, 1},
-		"a feature after too many units": {give(poolUnits-feature+1) + "," + startIntent("start_feature", featKey, "projects/a"), 0, poolUnits - feature + 1, 0},
-		"no feature":                     {give(poolUnits), 0, poolUnits, 0},
-	} {
-		t.Run(name, func(t *testing.T) {
-			p := newPortfolioWorld(t)
-			p.brain = func(int, string) string { return tc.intents }
-			p.play(t, 30*time.Minute, nil)
-			if _, _, _, free := p.meter.Balance(author.PerfPool); free != tc.perf || len(p.features) != tc.started || p.started["CheckPoolReserve"] != tc.checks {
-				t.Fatalf("the perf pool has %d units, features = %+v, %d checks", free, p.features, p.started["CheckPoolReserve"])
-			}
-		})
-	}
-}
-
 const requestsVersion = "factory-orchestrator-bosun-fr-v1"
 
 // fileRequests files n feature requests, and leaves nothing else to decide.
@@ -1029,7 +964,7 @@ func TestFactoryIgnoresOrdinaryBacklog(t *testing.T) {
 func TestFactoryAdmitsAtMostTwoRequestsInADay(t *testing.T) {
 	p := newPortfolioWorld(t)
 	fr := p.fileRequests(3)
-	p.quota = 70 // nothing starts
+	p.quota = 75 // nothing starts
 	refusals, last := 0, 0
 	p.brain = func(turn int, prompt string) string {
 		last = turn
@@ -1214,7 +1149,7 @@ func TestFactoryDecidesAgainAfterAnIntent(t *testing.T) {
 	p := newPortfolioWorld(t)
 	p.brain = func(turn int, _ string) string {
 		if turn == 1 {
-			return poolTransferToPerf(featUnit)
+			return poolTransfer(featUnit)
 		}
 		return ""
 	}
@@ -1222,10 +1157,6 @@ func TestFactoryDecidesAgainAfterAnIntent(t *testing.T) {
 	if p.turns != 2 || p.started["InspectPortfolio"] != 3 {
 		t.Fatalf("%d turns, %d snapshots", p.turns, p.started["InspectPortfolio"])
 	}
-}
-
-func poolTransferToPerf(units uint64) string {
-	return fmt.Sprintf(`{"kind": "transfer_budget", "from_key": "factory-pool", "to_key": "perf-pool", "amount_units": %d, "reason": "r"}`, units)
 }
 
 // A request edited while triage runs is not admitted with unreviewed text; the
@@ -1255,5 +1186,43 @@ func TestFactoryRefusesTriageOfRequestEditedMidTurn(t *testing.T) {
 	})
 	if got := p.tracker.Get(fr[0].ID); got.Column != featuretest.Todo || !strings.Contains(got.Description, "Edited mid-turn.") {
 		t.Fatalf("after second triage = %+v", got)
+	}
+}
+
+func TestFactoryAccelerationRespectsPin(t *testing.T) {
+	for _, tc := range []struct {
+		older  string
+		pinned bool
+		want   int
+	}{
+		{"", false, 8},
+		{"", true, 6},
+		{"factory-orchestrator-treasury-v1", false, 6},
+	} {
+		p := newPortfolioWorld(t)
+		p.older = tc.older
+		p.input.MaxActive, p.input.MaxActivePinned = 6, tc.pinned
+		p.windows = []author.QuotaWindow{{Name: "week", UsedPercent: 20, WindowMinutes: 10080, ResetsAt: p.clock.Add(24 * time.Hour).Format(time.RFC3339)}}
+		intents := p.addItems(8)
+		p.brain = func(int, string) string { return intents }
+		p.play(t, 30*time.Minute, nil)
+		if len(p.items) != tc.want {
+			t.Fatalf("%+v: started %d", tc, len(p.items))
+		}
+	}
+}
+
+func TestFactoryIgnoresLegacyPerfAsk(t *testing.T) {
+	p := newPortfolioWorld(t)
+	result := p.play(t, 30*time.Minute, func() {
+		p.at(time.Minute, func() {
+			p.env.SignalWorkflow(workflows.SignalFactoryBudgetEscalation, workflows.BudgetEscalationSignal{
+				Kind: workflows.EscalatePerfPool, WorkflowID: workflows.PerfOrchestratorWorkflowID("homelab", "HOME"),
+				FeatureKey: author.PerfPoolKey, RequestKey: "legacy", AmountUnits: featUnit,
+			})
+		})
+	})
+	if result.Wakes != 1 || p.turns != 1 {
+		t.Fatalf("%d wakes, %d turns", result.Wakes, p.turns)
 	}
 }
