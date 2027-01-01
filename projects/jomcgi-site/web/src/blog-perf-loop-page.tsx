@@ -142,10 +142,10 @@ const clauses = [
     note: "Gate 2. One metric, a 2% threshold and 3 confirm runs.",
   },
   {
-    code: `guard_metrics:
-  - { metric: render_ns, max_regression_pct: 5 }
-  - { metric: render_allocs, max_regression_pct: 0 }`,
-    note: "Guards, inside Gate 2. Wall time may slip 5%, allocations not at all.",
+    code: `  guard_metrics:
+    - { metric: render_ns, max_regression_pct: 5 }
+    - { metric: render_allocs, max_regression_pct: 0 }`,
+    note: "Guards, inside benchmark_gate. Wall time may slip 5%, allocations not at all.",
   },
   {
     code: `execution:
@@ -227,7 +227,7 @@ function Trials() {
   return (
     <ExperimentFigure
       className="perf-wide"
-      claim="Nine patches, five kept: each drop stopped at a different gate"
+      claim="Nine patches, five kept: two conflicts, one slow patch, one failed check"
       source={
         <>{pr} · fast_path_est_cycles for each request, on a scale from zero</>
       }
@@ -269,7 +269,7 @@ const targets = [
   },
   {
     name: "reviewer/eval",
-    gate: "unit, live replay of 14 PRs, holdout",
+    gate: "unit, live replay of 14 PRs (holdout staged)",
     metric: "microdollars_per_pr",
     guards: ["control_false_blocks"],
   },
@@ -385,8 +385,8 @@ function Noise() {
       source={
         <>
           <a href={RFC}>RFC 4</a> · change from the baseline of each row in % ·
-          loopback 29 Dec 2026, Cachegrind 30 Dec 2026 · probe patches, not
-          explorer trials
+          loopback 29 Dec 2026, Cachegrind 30 Dec 2026 · Cachegrind rows use
+          probe patches, not explorer trials
         </>
       }
     >
@@ -409,14 +409,14 @@ function Noise() {
                 ],
               },
               {
-                name: "Trial 4, first run",
-                label: "Trial 4, first run: −18.6%",
+                name: "Pilot trial 4, first run",
+                label: "Pilot trial 4, first run: −18.6%",
                 dots: [{ at: -18.6, label: "−18.6%", key: true }],
               },
               {
-                name: "Trial 4, 3 paired runs",
+                name: "Pilot trial 4, 3 paired runs",
                 label:
-                  "Trial 4, 3 paired runs: −7.6%, +9.0% and +12.8%, median +9.0%",
+                  "Pilot trial 4, 3 paired runs: −7.6%, +9.0% and +12.8%, median +9.0%",
                 dots: [
                   { at: -7.6, label: "−7.6%", side: "left" },
                   { at: 9, label: "median +9.0%", side: "left", key: true },
