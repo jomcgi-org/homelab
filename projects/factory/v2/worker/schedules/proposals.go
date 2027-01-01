@@ -6,23 +6,34 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 )
 
+type DeletionPlan struct {
+	Targets             []string `json:"targets"`
+	EstimatedNetLines   int      `json:"estimated_net_lines"`
+	PreservesTests      bool     `json:"preserves_tests"`
+	PreservesInvariants bool     `json:"preserves_invariants"`
+}
+
 type Proposal struct {
-	Title       string   `json:"title"`
-	Body        string   `json:"body"`
-	Evidence    []string `json:"evidence"`
-	Fingerprint string   `json:"fingerprint"`
-	Priority    string   `json:"priority"`
-	Fix         string   `json:"fix"`
-	Verdict     string   `json:"verdict,omitempty"`
-	Repro       *Repro   `json:"repro,omitempty"`
-	Metric      string   `json:"metric,omitempty"`
-	Cause       string   `json:"cause,omitempty"`
+	Deletion    *DeletionPlan `json:"deletion,omitempty"`
+	Title       string        `json:"title"`
+	Body        string        `json:"body"`
+	Evidence    []string      `json:"evidence"`
+	Fingerprint string        `json:"fingerprint"`
+	Priority    string        `json:"priority"`
+	Fix         string        `json:"fix"`
+	Verdict     string        `json:"verdict,omitempty"`
+	Repro       *Repro        `json:"repro,omitempty"`
+	Metric      string        `json:"metric,omitempty"`
+	Cause       string        `json:"cause,omitempty"`
 }
 
 type Repro struct {
@@ -95,7 +106,10 @@ func exactFields(raw []byte, fields map[string]any) bool {
 
 func (p *Proposal) parse(raw []byte, spec PassSpec) string {
 	fields := map[string]any{"title": &p.Title, "body": &p.Body, "evidence": &p.Evidence, "priority": &p.Priority, "fix": &p.Fix, "fingerprint": &p.Fingerprint}
-	var repro json.RawMessage
+	var repro, deletion json.RawMessage
+	if spec.NetDeletionGate {
+		fields["deletion"] = &deletion
+	}
 	if spec.ReproGate {
 		fields["verdict"] = &p.Verdict
 		fields["repro"] = &repro
@@ -134,6 +148,12 @@ func (p *Proposal) parse(raw []byte, spec PassSpec) string {
 			return "invalid_evidence_url"
 		}
 	}
+	if spec.NetDeletionGate {
+		p.Deletion = &DeletionPlan{}
+		if reason := p.Deletion.parse(deletion); reason != "" {
+			return reason
+		}
+	}
 	if spec.FixVerdicts && ValidateFixProposal(p.Metric, p.Cause, nil) != nil {
 		return "invalid_metric_or_cause"
 	}
@@ -152,6 +172,63 @@ func (p *Proposal) parse(raw []byte, spec PassSpec) string {
 		default:
 			return "invalid_verdict"
 		}
+	}
+	return ""
+}
+
+var protectedTestName = regexp.MustCompile(`[-_.](test|spec)\.|^(test|spec)[_-]`)
+
+func protectedDeletionTarget(target string) bool {
+	if review.EvaluationPath(target) {
+		return true
+	}
+	dir, name := path.Split(strings.ToLower(target))
+	for part := range strings.SplitSeq(dir, "/") {
+		switch part {
+		case "test", "tests", "__tests__", "testdata", "specs", "fixtures", "goldens", "evaluator", "eval", "evaluation", "replay-evaluator", "holdout":
+			return true
+		}
+		if strings.HasSuffix(part, "test") || strings.HasSuffix(part, "tests") {
+			return true
+		}
+	}
+	switch name {
+	case "conftest.py", "invariants.yaml", "review.md", "agents.md", "experiment.yaml":
+		return true
+	}
+	return protectedTestName.MatchString(name) || strings.HasSuffix(name, ".tla") || strings.HasSuffix(name, ".cfg") ||
+		strings.Contains(name, "holdout") || strings.Contains(name, "rubric")
+}
+
+func (d *DeletionPlan) parse(raw []byte) string {
+	fields := map[string]any{
+		"targets": &d.Targets, "estimated_net_lines": &d.EstimatedNetLines,
+		"preserves_tests": &d.PreservesTests, "preserves_invariants": &d.PreservesInvariants,
+	}
+	if !exactFields(raw, fields) || len(fields) != 0 {
+		return "invalid_deletion"
+	}
+	if len(d.Targets) < 1 || len(d.Targets) > 10 {
+		return "invalid_deletion_targets"
+	}
+	for _, target := range d.Targets {
+		if target == "" || target == "." || len(target) > 256 || path.IsAbs(target) || path.Clean(target) != target ||
+			strings.Contains(target, "..") || strings.ContainsAny(target, `\:*?[]`) ||
+			strings.ContainsFunc(target, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
+			return "invalid_deletion_target"
+		}
+		if protectedDeletionTarget(target) {
+			return "protected_deletion_target"
+		}
+	}
+	if d.EstimatedNetLines >= 0 {
+		return "non_negative_net_lines"
+	}
+	if !d.PreservesTests {
+		return "must_preserve_tests"
+	}
+	if !d.PreservesInvariants {
+		return "must_preserve_invariants"
 	}
 	return ""
 }

@@ -176,6 +176,10 @@ type reviewWorld struct {
 	truth  map[string]*worldTurn
 	tried  map[string][]time.Time
 
+	// Optional observe-mode findings and their activity receipt.
+	observations []review.Finding
+	published    review.VerifyAndPublishResult
+
 	// told is the last verdict that the work item of the PR heard.
 	told string
 
@@ -531,6 +535,11 @@ func (w *reviewWorld) routes() *http.ServeMux {
 	serve("PUT /internal/v1/grants/{turn}/inputs/{name}", "artifacts.put", func(req *http.Request) (any, error) {
 		data, err := io.ReadAll(req.Body)
 		w.blob["inputs/"+req.PathValue("turn")+"/"+req.PathValue("name")] = data
+		return obj{}, err
+	})
+	serve("PUT /internal/v1/turns/{turn}/blobs/{name}", "artifacts.put", func(req *http.Request) (any, error) {
+		data, err := io.ReadAll(req.Body)
+		w.blob[req.PathValue("turn")+"/"+req.PathValue("name")] = data
 		return obj{}, err
 	})
 	serve("GET /internal/v1/turns/{turn}/blobs/{name}", "artifacts.get", w.getBlob)
@@ -905,7 +914,12 @@ func (w *reviewWorld) schedule(ctx workflow.Context, name string) {
 }
 
 // completed runs at the last end of an activity, and when the model starts.
-func (w *reviewWorld) completed(info *activity.Info, _ converter.EncodedValue, err error) {
+func (w *reviewWorld) completed(info *activity.Info, result converter.EncodedValue, err error) {
+	if info.ActivityType.Name == "VerifyAndPublishReview" && err == nil && len(w.observations) > 0 {
+		if err := result.Get(&w.published); err != nil {
+			w.broken("publish receipt: %v", err)
+		}
+	}
 	switch name := info.ActivityType.Name; {
 	case name == "AwaitTurnCommit" && errors.Is(err, activity.ErrResultPending):
 		w.turn = "works"
@@ -980,6 +994,7 @@ func (w *reviewWorld) endTurn(id string) error {
 	case "model":
 		report.ModelRuns = []review.ModelRun{{Head: t.head, Mode: "check", Config: worldBadModel}}
 	}
+	report.Findings = append(report.Findings, w.observations...)
 	text := w.json(report)
 	if t.result == "broken" {
 		text = []byte("No findings.")

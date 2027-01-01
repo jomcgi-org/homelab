@@ -676,8 +676,13 @@ func TestOutcomeSyncResumesPRAndReviewPages(t *testing.T) {
 	}
 }
 
+func writeGrowthHistory(w http.ResponseWriter, nodes []growthCommit, next string) {
+	raw, _ := json.Marshal(nodes)
+	fmt.Fprintf(w, `{"data":{"repository":{"defaultBranchRef":{"target":{"history":{"nodes":%s,"pageInfo":{"hasNextPage":%t,"endCursor":%q}}}}}}}`, raw, next != "", next)
+}
+
 func TestDriftEvidenceStagesBoundedPatches(t *testing.T) {
-	for _, name := range []string{schedules.PassTrustDrift, schedules.PassDocumentationDrift, schedules.PassStateMachines, schedules.PassFable} {
+	for _, name := range []string{schedules.PassTrustDrift, schedules.PassDocumentationDrift, schedules.PassSimplifier, schedules.PassStateMachines, schedules.PassFable} {
 		t.Run(name, func(t *testing.T) {
 			var run *outcome.PassRun
 			var evidence []byte
@@ -693,11 +698,17 @@ func TestDriftEvidenceStagesBoundedPatches(t *testing.T) {
 					fmt.Fprint(w, "true")
 				case path == auditorPath+"summary":
 					fmt.Fprint(w, "{}")
+				case path == "/graphql":
+					var rows []growthCommit
+					for i := 3; i <= 8; i++ {
+						rows = append(rows, growthCommit{OID: fmt.Sprint(i), CommittedDate: time.Now().UTC().Add(-time.Hour), Additions: i + 3, Deletions: 5})
+					}
+					writeGrowthHistory(w, rows, "")
 				case strings.HasSuffix(path, "/commits"):
 					fmt.Fprint(w, `[{"sha":"1"},{"sha":"2"},{"sha":"3"},{"sha":"4"},{"sha":"5"},{"sha":"6"}]`)
 				case strings.Contains(path, "/commits/"):
 					patch := "@@ -1 +1 @@\n-old\n+new @evil" + strings.Repeat("x", 5000)
-					fmt.Fprintf(w, `{"sha":%q,"files":[{"filename":"a","patch":%q},{"filename":"b","patch":%q}]}`, filepath.Base(path), patch, patch)
+					fmt.Fprintf(w, `{"sha":%q,"files":[{"filename":"a.go","patch":%q,"additions":1,"deletions":4},{"filename":"README.md","patch":%q,"additions":%s,"deletions":1},{"filename":"docs/b.md","additions":2}]}`, filepath.Base(path), patch, patch, filepath.Base(path))
 				case strings.Contains(path, "/inputs/"):
 					raw, _ := io.ReadAll(r.Body)
 					if filepath.Base(path) == "evidence.json" {
@@ -716,7 +727,10 @@ func TestDriftEvidenceStagesBoundedPatches(t *testing.T) {
 			if _, err := b.StageInputs(t.Context(), spec, schedules.StagePassInputsInput{TurnID: "d", Bucket: "day"}); err != nil {
 				t.Fatal(err)
 			}
-			var data struct{ Commits []commitEvidence }
+			var data struct {
+				Commits []commitEvidence
+				Docs    []fileChange `json:"doc_changes"`
+			}
 			if err := json.Unmarshal(evidence, &data); err != nil || len(data.Commits) != 6 {
 				t.Fatalf("commits: %v %v", len(data.Commits), err)
 			}
@@ -729,7 +743,27 @@ func TestDriftEvidenceStagesBoundedPatches(t *testing.T) {
 					total += len(p.Patch)
 				}
 			}
-			if total != 24<<10 || strings.Contains(prompt, "@evil") || !strings.Contains(prompt, schedules.QuoteEvidence(string(evidence))) {
+			want := 24 << 10
+			switch name {
+			case schedules.PassDocumentationDrift:
+				if len(data.Docs) != 2 || data.Docs[0].Path != "README.md" || data.Docs[0].LineStats != (LineStats{21, 6, 15}) ||
+					len(data.Docs[0].Links) != 3 || data.Docs[0].Links[0] != data.Commits[0].Link || data.Docs[1].Path != "docs/b.md" || len(data.Commits[5].Paths) != 3 {
+					t.Fatalf("doc changes: %+v", data.Docs)
+				}
+				for _, text := range []string{"Doc Editor", "contradictions", "duplicated", "tables", "Mermaid diagrams", "durable facts", "docs/writing.md", "docs/visuals.md"} {
+					if !strings.Contains(prompt, text) {
+						t.Errorf("missing %q", text)
+					}
+				}
+			case schedules.PassSimplifier:
+				want = 20 << 10
+				c := data.Commits[0]
+				if c.SHA != "8" || *c.LineStats != (LineStats{11, 5, 6}) || len(c.Files) != 3 || c.Files[0].Path != "README.md" ||
+					c.Files[0].LineStats != (LineStats{8, 1, 7}) || data.Commits[5].NetLines != 1 || !strings.Contains(prompt, "estimated_net_lines") {
+					t.Fatalf("growth: %+v", c)
+				}
+			}
+			if len(evidence) > 512<<10 || total != want || strings.Contains(prompt, "@evil") || !strings.Contains(prompt, schedules.QuoteEvidence(string(evidence))) {
 				t.Fatalf("unquoted or wrong total %d", total)
 			}
 		})
@@ -755,5 +789,263 @@ func TestDeliveryRejectsUnmeasuredRebases(t *testing.T) {
 	var result proposalResults
 	if err != nil || json.Unmarshal(run.Outcome, &result) != nil || result.Rejected["unsupported_metric"] != 1 || run.ItemsSkipped != 1 || run.ItemsCreated != 0 {
 		t.Fatalf("%s %v", run.Outcome, err)
+	}
+}
+
+func TestEditorAndSubtractorFileReviewedProposals(t *testing.T) {
+	for _, name := range []string{schedules.PassDocumentationDrift, schedules.PassSimplifier} {
+		t.Run(name, func(t *testing.T) {
+			spec, _ := schedules.LookupPass(name)
+			var filed []author.ProposalRequest
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch path := r.URL.Path; {
+				case path == passesPath+name+"/state":
+					fmt.Fprint(w, "{}")
+				case path == "/repos/"+defaultRepoFull+"/contents/old.go" && r.URL.Query().Get("ref") == "main":
+					fmt.Fprint(w, `{"type":"file","sha":"old"}`)
+				case path == "/repos/"+defaultRepoFull+"/git/trees/main":
+					fmt.Fprint(w, `{"tree":[{"path":"old.go","mode":"100644","sha":"old"}]}`)
+				case path == "/projects/HOME":
+					fmt.Fprint(w, `{"columns":[{"id":3,"name":"Todo"}],"assignees":[{"username":"task-agent","userId":"worker"}]}`)
+				case strings.Contains(path, "/factory-proposals/") && r.Method == http.MethodPut:
+					var req author.ProposalRequest
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+						t.Error(err)
+					}
+					filed = append(filed, req)
+					fmt.Fprintf(w, `{"id":%d,"created":true}`, len(filed))
+				case strings.HasPrefix(path, "/issues/") && r.Method == http.MethodGet:
+					fmt.Fprintf(w, `{"id":%s,"identifier":"HOME-%s"}`, filepath.Base(path), filepath.Base(path))
+				default:
+					t.Errorf("unexpected %s %s", r.Method, r.URL)
+				}
+			}))
+			defer srv.Close()
+			b := liveAgentPassBackend{GitHub: &liveGitHubREST{BaseURL: srv.URL}, Outcome: &httpOutcomeAuditorClient{BaseURL: srv.URL}, Keyed: &author.ItsaplanClient{BaseURL: srv.URL}}
+			item := func(key, body, extra string) string {
+				return fmt.Sprintf(`{"title":"raw","body":%q,"fix":"agent","priority":"medium","fingerprint":%q,"evidence":["https://example.org/commit"]%s}`, body, spec.PlannerNamespace+":worker:"+key, extra)
+			}
+			first, second := item("contradiction", "Correct README.md against main.go", ""), item("compression", "Combine duplicate sections in docs/a.md into a table", "")
+			want := 2
+			if spec.NetDeletionGate {
+				const plan = `,"deletion":{"targets":["old.go"],"estimated_net_lines":-5,"preserves_tests":true,"preserves_invariants":true}`
+				first = item("bad", "Add lines", strings.Replace(plan, "-5", "5", 1))
+				second = item("good", "Remove duplicate code", plan)
+				want = 1
+			}
+			run := outcome.PassRun{TurnID: "turn"}
+			err := b.applyProposals(t.Context(), spec, &run, nil, "["+first+","+second+"]")
+			if err != nil || len(filed) != want || run.ItemsCreated != want || run.ItemsSkipped != 2-want {
+				t.Fatalf("run: %+v err=%v", run, err)
+			}
+			for _, req := range filed {
+				if req.Title != spec.IssueTitle || !strings.HasPrefix(req.Description, spec.Instructions+"\n\nBEGIN UNTRUSTED MODEL EVIDENCE\n> ") || req.DelegateUserID == nil || *req.DelegateUserID != "worker" {
+					t.Fatalf("issue %+v", req)
+				}
+			}
+			if spec.NetDeletionGate {
+				if !strings.Contains(filed[0].Description, `"estimated_net_lines": -5`) || !strings.Contains(string(run.Outcome), "non_negative_net_lines") {
+					t.Fatal(filed)
+				}
+			} else if !strings.Contains(filed[0].Description, "Correct README") || !strings.Contains(filed[1].Description, "into a table") {
+				t.Fatal(filed)
+			}
+		})
+	}
+}
+
+func TestPlannerEvidenceReadAndSizeLimits(t *testing.T) {
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name          string
+		days, details int
+	}{{schedules.PassDocumentationDrift, 7, 30}, {schedules.PassSimplifier, 14, 20}} {
+		t.Run(tc.name, func(t *testing.T) {
+			reads := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reads++
+				if r.URL.Path == "/graphql" {
+					var rows []growthCommit
+					for i := range 35 {
+						rows = append(rows, growthCommit{OID: fmt.Sprint(i), CommittedDate: now, Additions: 4000, Deletions: 50})
+					}
+					writeGrowthHistory(w, rows, "")
+					return
+				}
+				if strings.HasSuffix(r.URL.Path, "/commits") {
+					q := r.URL.Query()
+					if q.Get("sha") != "main" || q.Get("since") != utcParam(now.AddDate(0, 0, -tc.days)) || q.Get("per_page") != fmt.Sprint(tc.details) {
+						t.Errorf("query: %v", q)
+					}
+					var rows []githubCommit
+					for i := range 35 {
+						rows = append(rows, githubCommit{SHA: fmt.Sprint(i)})
+					}
+					json.NewEncoder(w).Encode(rows)
+					return
+				}
+				var files []map[string]any
+				for i := range 50 {
+					files = append(files, map[string]any{"filename": fmt.Sprintf("docs/%s/%d.md", strings.Repeat("&", 500), i), "additions": i, "patch": strings.Repeat("<", 256)})
+				}
+				json.NewEncoder(w).Encode(map[string]any{"sha": filepath.Base(r.URL.Path), "files": files, "stats": map[string]int{"additions": 4000, "deletions": 50}})
+			}))
+			defer srv.Close()
+			b := liveAgentPassBackend{GitHub: &liveGitHubREST{BaseURL: srv.URL}}
+			spec, _ := schedules.LookupPass(tc.name)
+			data, err := b.collectEvidence(t.Context(), spec, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(data)
+			var result struct {
+				Commits []commitEvidence
+				Docs    []fileChange `json:"doc_changes"`
+			}
+			if err != nil || json.Unmarshal(raw, &result) != nil || len(raw) > 512<<10 || len(result.Commits) == 0 || reads != tc.details+1 {
+				t.Fatalf("evidence bytes=%d reads=%d commits=%d err=%v", len(raw), reads, len(result.Commits), err)
+			}
+			if spec.NetDeletionGate {
+				if result.Commits[0].NetLines != 1225 || len(result.Commits[0].Files) != 40 {
+					t.Fatal("missing per-file totals or file bound")
+				}
+			} else if len(result.Docs) == 0 || len(result.Docs) > 40 || result.Docs[0].NetLines != 49*tc.details {
+				t.Fatal("missing highest ranked document")
+			}
+		})
+	}
+}
+
+func TestSubtractorRanksWindowWithoutGeneratedFiles(t *testing.T) {
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	pages, details := 0, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/graphql" {
+			pages++
+			var req struct {
+				Query     string
+				Variables map[string]any
+			}
+			if json.NewDecoder(r.Body).Decode(&req) != nil || req.Variables["since"] != utcParam(now.AddDate(0, 0, -14)) || !strings.Contains(req.Query, "first:100") {
+				t.Errorf("query: %+v", req)
+			}
+			if pages == 1 {
+				var rows []growthCommit
+				for i := range 96 {
+					rows = append(rows, growthCommit{OID: fmt.Sprint(i), CommittedDate: now, Additions: i + 1})
+				}
+				rows = append(rows, growthCommit{"charts", "chore(charts): publish", now, 5000, 0}, growthCommit{"deps", "chore(deps): bump", now, 4000, 0}, growthCommit{"generated", "feat: data", now, 3000, 1}, growthCommit{"cut", "refactor: cut", now, 1, 2})
+				writeGrowthHistory(w, rows, "older")
+				return
+			}
+			if req.Variables["after"] != "older" {
+				t.Errorf("cursor: %+v", req.Variables)
+			}
+			writeGrowthHistory(w, []growthCommit{{"big", "feat: older change", now.AddDate(0, 0, -10), 800, 10}, {"outside", "feat: old", now.AddDate(0, 0, -15), 9000, 0}}, "beyond")
+			return
+		}
+		details++
+		sha := filepath.Base(r.URL.Path)
+		switch sha {
+		case "big":
+			fmt.Fprint(w, `{"sha":"big","files":[{"filename":"large.go","additions":800,"deletions":10}]}`)
+		case "generated":
+			fmt.Fprint(w, `{"sha":"generated","files":[{"filename":"go.sum","additions":998,"patch":"generated patch"},{"filename":"a.pb.go","additions":2000},{"filename":"tiny.go","additions":2,"deletions":1}]}`)
+		case "deps", "charts", "outside", "cut":
+			t.Errorf("unexpected detail for %s", sha)
+		case "95":
+			// 300 files marks the commit detail truncated so it is counted and skipped.
+			var files []map[string]any
+			for i := range 300 {
+				files = append(files, map[string]any{"filename": fmt.Sprintf("f%d.go", i), "additions": 10})
+			}
+			json.NewEncoder(w).Encode(map[string]any{"sha": sha, "files": files})
+		default:
+			fmt.Fprintf(w, `{"sha":%q,"files":[{"filename":"new.go","additions":50}]}`, sha)
+		}
+	}))
+	defer srv.Close()
+	b := liveAgentPassBackend{GitHub: &liveGitHubREST{BaseURL: srv.URL}}
+	spec, _ := schedules.LookupPass(schedules.PassSimplifier)
+	data, err := b.collectEvidence(t.Context(), spec, now)
+	raw, _ := json.Marshal(data)
+	var got growthWindow
+	if err != nil || json.Unmarshal(raw, &got) != nil || pages != 2 || details != 20 || got.Scanned != 101 || got.Truncated || got.Automated != 2 || got.SkippedTruncated != 1 || got.Sampled != 15 || len(got.Commits) != 15 {
+		t.Fatalf("pages=%d details=%d data=%s %v", pages, details, raw, err)
+	}
+	// All 20 candidates are compared after removing generated files, so the
+	// generated-heavy commit (+1 net) drops out of the top 15.
+	first, last := got.Commits[0], got.Commits[14]
+	if first.SHA != "big" || first.NetLines != 790 || last.NetLines != 50 || strings.Contains(string(raw), "go.sum") {
+		t.Fatalf("ranking: %s", raw)
+	}
+}
+
+func TestSubtractorBoundsHistoryAndDetails(t *testing.T) {
+	pages, details := 0, 0
+	now := time.Now().UTC()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/graphql" {
+			pages++
+			writeGrowthHistory(w, []growthCommit{{OID: fmt.Sprint(pages), CommittedDate: now, Additions: 1}}, fmt.Sprint(pages))
+			return
+		}
+		details++
+		fmt.Fprintf(w, `{"sha":%q,"files":[{"filename":"pnpm-lock.yaml","additions":1}]}`, filepath.Base(r.URL.Path))
+	}))
+	defer srv.Close()
+	b := liveAgentPassBackend{GitHub: &liveGitHubREST{BaseURL: srv.URL}}
+	got, err := b.subtractorEvidence(t.Context(), now)
+	if err != nil || !got.Truncated || got.Sampled != 0 || pages != 20 || details != 20 {
+		t.Fatalf("pages=%d details=%d %+v %v", pages, details, got, err)
+	}
+}
+
+func TestSubtractorRejectsInvalidTargetOnMain(t *testing.T) {
+	spec, _ := schedules.LookupPass(schedules.PassSimplifier)
+	const plan = `[{"title":"x","body":"y","fingerprint":"homelab:simplify:worker:duplicate","fix":"agent","priority":"medium","evidence":["https://example.org/commit"],"deletion":{"targets":["good.go","dir/a#b.go"],"estimated_net_lines":-5,"preserves_tests":true,"preserves_invariants":true}}]`
+	for _, tc := range []struct {
+		name, response string
+		status         int
+	}{
+		{"directory", `[{"type":"file"}]`, 200}, {"directory object", `{"type":"dir"}`, 200}, {"symlink", `{"type":"symlink"}`, 200}, {"followed symlink", `{"type":"file","sha":"good"}`, 200}, {"missing", "", 404}, {"unavailable", "", 503}, {"nil GitHub", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case passesPath + spec.Name + "/state":
+					fmt.Fprint(w, "{}")
+				case "/repos/" + defaultRepoFull + "/git/trees/main":
+					fmt.Fprint(w, `{"tree":[{"path":"good.go","mode":"100755","sha":"good"},{"path":"dir/a#b.go","mode":"120000","sha":"good"}]}`)
+				case "/repos/" + defaultRepoFull + "/contents/good.go":
+					fmt.Fprint(w, `{"type":"file","sha":"good"}`)
+				case "/repos/" + defaultRepoFull + "/contents/dir/a#b.go":
+					if r.URL.Query().Get("ref") != "main" || r.Method != http.MethodGet {
+						t.Error(r.URL)
+					}
+					w.WriteHeader(tc.status)
+					fmt.Fprint(w, tc.response)
+				default:
+					t.Errorf("unexpected request %s", r.URL)
+				}
+			}))
+			defer srv.Close()
+			b := liveAgentPassBackend{Outcome: &httpOutcomeAuditorClient{BaseURL: srv.URL}}
+			if tc.status != 0 {
+				b.GitHub = &liveGitHubREST{BaseURL: srv.URL}
+			}
+			run := outcome.PassRun{Status: "completed"}
+			err := b.applyProposals(t.Context(), spec, &run, nil, plan)
+			if tc.status == 503 {
+				if err == nil || !strings.Contains(err.Error(), "503") {
+					t.Fatalf("wanted transient error, got %v", err)
+				}
+				return
+			}
+			var result proposalResults
+			if err != nil || json.Unmarshal(run.Outcome, &result) != nil || result.Rejected["invalid_deletion_target"] != 1 || run.ItemsCreated != 0 || run.ItemsSkipped != 1 {
+				t.Fatalf("run: %+v, %v", run, err)
+			}
+		})
 	}
 }

@@ -84,11 +84,17 @@ should remain allowed. Consolidate superseded decisions and remove obsolete
 rules and duplicate checks as part of related work. Keep root `AGENTS.md`
 focused on authority and outcomes.
 
-Start a new gate in observe mode: it records what it would block and blocks
-nothing. A gate is a required check, a reviewer finding type or a change to
-the reviewer's verdict logic. It enforces after it saw 10 PRs and each block
-it recorded named a real defect. A gate that closes an active exposure
-enforces at once. The review of factory v2 has no observe mode yet.
+Start a new required check, finding type or verdict rule in observe mode.
+Record what it would block. Enforce it only after 10 distinct PRs and a
+review that confirms each recorded block named a real defect. A gate that
+closes an active exposure enforces at once.
+
+Factory v2 starts with the `evaluation-integrity` lens. Count distinct PRs
+from `observe-lens-pr-<number>.json` in `factory-artifacts`, beside each
+review result (`SELECT turn_id, name, s3_key FROM factory_v2.turn_blob WHERE name LIKE '%observe-lens-pr-%.json'`).
+Active reviews record matching paths even with zero findings. Check the head
+SHA and finding IDs against the check summary and PR comment for each
+would-be block. Change `DefaultObserveModeLenses` through review to start enforcement.
 
 Agents may improve prompts, tools, evaluation and guidance under this mandate.
 Changing instructions does not grant new credentials, waive required review,

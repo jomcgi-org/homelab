@@ -184,6 +184,9 @@ func (g *liveGitHubREST) sendJSON(ctx context.Context, repo, method, relPath str
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if resp.StatusCode == http.StatusNotFound {
+			return fmt.Errorf("github %s %s: HTTP 404: %w", method, relPath, conflict.ErrNotFound)
+		}
 		if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden &&
 			(resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != "" || githubRateLimitMessage(string(raw)))) {
 			return fmt.Errorf("github %s %s: HTTP %d: %w", method, relPath, resp.StatusCode, schedules.ErrEscapeRateLimited)

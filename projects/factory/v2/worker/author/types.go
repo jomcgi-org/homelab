@@ -226,6 +226,7 @@ type InspectAuthorTurnResult struct {
 	RulesDigest         string   `json:"rules_digest,omitempty"`
 	InvariantBaseDigest string   `json:"invariant_base_digest,omitempty"`
 	TargetFiles         []string `json:"target_files,omitempty"`
+	ChangedPaths        []string `json:"changed_paths,omitempty"`
 	ChangedFileCount    int      `json:"changed_file_count,omitempty"`
 }
 
@@ -290,6 +291,7 @@ type EvaluatePrePushReviewInput struct {
 	RulesDigest         string   `json:"rules_digest"`
 	InvariantBaseDigest string   `json:"invariant_base_digest"`
 	TargetFiles         []string `json:"target_files,omitempty"`
+	ChangedPaths        []string `json:"changed_paths,omitempty"`
 	ManifestSHA256      string   `json:"manifest_sha256,omitempty"` // without it no review is stored
 	ExistingPRNum       int      `json:"existing_pr_number,omitempty"`
 }

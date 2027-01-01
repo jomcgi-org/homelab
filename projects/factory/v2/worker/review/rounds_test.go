@@ -89,7 +89,7 @@ func (l *laterHeads) reviews(report review.ReviewReport, cleared ...string) (rev
 		l.t.Fatal(err)
 	}
 	in := publishOf(fmt.Sprintf("turn-%d", l.turns), "")
-	in.ManifestSHA256 = seedValidBundle(l.t, l.store, in.TurnID, readAll("a.go"), string(text))
+	in.ManifestSHA256 = seedValidBundle(l.t, l.store, in.TurnID, readAll(l.gh.files[0].Path), string(text))
 	in.ClearedFindingIDs = cleared
 	return l.publishes(in)
 }
@@ -304,5 +304,54 @@ func TestTheCommentHasRoomForItsState(t *testing.T) {
 	_, state, _ := strings.Cut(body, "<!-- factory-review-v2:state ")
 	if strings.Count(state, "-->") != 1 || strings.Contains(state, "@") {
 		t.Error("the text of a finding ends the state, or names an account")
+	}
+}
+
+func TestObservedCandidateUsesPolicyAtPublish(t *testing.T) {
+	l := newLaterHeads(t)
+	l.gh.files[0].Path = "experiment.yaml"
+	l.acts.Artifacts = &writeOnce{fakeArtifactsStore: l.store}
+	f := finding("evaluation-integrity:stale", review.SeverityHigh, 11)
+	f.Path = "experiment.yaml"
+	check, open := l.reviews(found(f))
+	if !passes(check) || len(open) != 0 || !strings.Contains(check.Summary, f.ID) {
+		t.Fatalf("observation: %+v open=%v", check, open)
+	}
+	if stored := l.store.candidates[l.basis]; stored == nil || len(stored.Findings) != 1 || !stored.Findings[0].IsBlocking() {
+		t.Fatalf("candidate lost raw finding: %+v", stored)
+	}
+	first := string(l.store.blobs["turn-1/observe-lens-pr-7.json"])
+	if !strings.Contains(first, f.ID) {
+		t.Fatal(first)
+	}
+	l.publishes(review.VerifyAndPublishInput{Owner: "o", Repo: "r", PRNumber: 7, CandidateReused: true})
+	if string(l.store.blobs["turn-1/observe-lens-pr-7.json"]) != first || l.store.blobs["/observe-lens-pr-7.json"] != nil {
+		t.Fatal("reuse replaced the observation")
+	}
+	l.publishes(review.VerifyAndPublishInput{Owner: "o", Repo: "r", PRNumber: 8, CandidateReused: true})
+	if second := string(l.store.blobs["turn-1/observe-lens-pr-8.json"]); !strings.Contains(second, `"pr_number":8`) {
+		t.Fatalf("second PR reuse observation: %q", second)
+	}
+	l.acts.Policy.ObserveModeLenses = []string{}
+	again, open := l.publishes(review.VerifyAndPublishInput{Owner: "o", Repo: "r", PRNumber: 7, CandidateReused: true})
+	if passes(again) || len(open) != 1 || open[0].ID != f.ID {
+		t.Fatalf("enforcement: %+v open=%v", again, open)
+	}
+}
+
+func TestPublishRecordsCleanLensReviewsOnlyInActiveMode(t *testing.T) {
+	gh, store := onePR(), newFakeArtifactsStore()
+	gh.files[0].Path = "experiment.yaml"
+	a, writer := reviewerOf(gh, store)
+	in := publishOf("clean", seedValidBundle(t, store, "clean", readAll("experiment.yaml"), `{"summary":"OK","findings":[]}`))
+	in.ShadowMode = true
+	if _, err := a.VerifyAndPublishReview(t.Context(), in); err != nil || store.blobs["clean/observe-lens-pr-7.json"] != nil || len(writer.comments)+len(writer.checkRuns) != 0 {
+		t.Fatalf("shadow publish: %v", err)
+	}
+	in.ShadowMode = false
+	out, err := a.VerifyAndPublishReview(t.Context(), in)
+	raw := store.blobs["clean/observe-lens-pr-7.json"]
+	if err != nil || out.Verdict != review.VerdictApproved || !strings.Contains(string(raw), `"would_block_count":0`) || !strings.Contains(string(raw), `"matched_paths":["experiment.yaml"]`) {
+		t.Fatalf("active publish: %s %v", raw, err)
 	}
 }

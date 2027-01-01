@@ -66,7 +66,7 @@ func keyOf(f Finding) findingKey {
 
 // lineComments are the comments for the findings on an added line or a context
 // line of the diff, the worst ones first. The map has the finding of each place.
-func lineComments(findings []Finding, files []PullRequestFile) ([]LineComment, map[linePlace]findingKey) {
+func lineComments(findings, observed []Finding, files []PullRequestFile) ([]LineComment, map[linePlace]findingKey) {
 	hunks := map[string][]lineRange{}
 	for _, f := range files {
 		if f.Status != "removed" {
@@ -86,15 +86,19 @@ func lineComments(findings []Finding, files []PullRequestFile) ([]LineComment, m
 			continue
 		}
 		from[at] = key
-		out = append(out, LineComment{FindingID: f.ID, Path: at.path, Line: at.line, Side: "RIGHT", Body: lineBody(f)})
+		out = append(out, LineComment{FindingID: f.ID, Path: at.path, Line: at.line, Side: "RIGHT", Body: lineBody(f, slices.Contains(observed, f))})
 	}
 	return out, from
 }
 
 // lineBody is the title, the detail as normal Markdown and the ID in small text.
-func lineBody(f Finding) string {
+func lineBody(f Finding, observed bool) string {
+	label := f.Severity
+	if observed {
+		label += ", observe mode"
+	}
 	text := boundFindings([]Finding{f}, maxLineBodyBytes, maxSummaryDetailBytes, "\n", "\n", func(f Finding) string {
-		return fmt.Sprintf("**[%s]** %s", f.Severity, oneLine(f.Title, maxTitleBytes))
+		return fmt.Sprintf("**[%s]** %s", label, oneLine(f.Title, maxTitleBytes))
 	})[0]
 	return closeFence(text) + "\n\n<sub>`" + codeSpan(f.ID, maxFindingIDBytes) + "`</sub>"
 }
@@ -103,8 +107,8 @@ func lineBody(f Finding) string {
 // links of the comments that are on the PR. The review comment has each other
 // finding in full, so a failure of the broker loses none. Only ErrHeadChanged and
 // the end of ctx are errors.
-func (a *ReviewApplyActivities) publishLineComments(ctx context.Context, in VerifyAndPublishInput, headSHA string, findings []Finding, files []PullRequestFile) (map[findingKey]string, error) {
-	comments, from := lineComments(findings, files)
+func (a *ReviewApplyActivities) publishLineComments(ctx context.Context, in VerifyAndPublishInput, headSHA string, findings, observed []Finding, files []PullRequestFile) (map[findingKey]string, error) {
+	comments, from := lineComments(findings, observed, files)
 	if len(comments) == 0 {
 		return nil, nil
 	}
@@ -172,9 +176,13 @@ type reviewText struct {
 // one line, and each other finding gets its detail.
 func (r reviewText) format(room int) string {
 	var blocking, advisory []Finding
-	blocks := map[findingKey]bool{}
+	classified := map[findingKey]bool{}
+	observed := r.verdict.ObservedFindings
+	for _, f := range observed {
+		classified[keyOf(f)] = true
+	}
 	for _, f := range r.verdict.BlockingFindings {
-		blocks[keyOf(f)] = true
+		classified[keyOf(f)] = true
 		// The lead of this verdict has the reasons of the hold.
 		if r.verdict.Verdict != VerdictWaitingHumanGate || f.Title != approvalNeededTitle {
 			blocking = append(blocking, f)
@@ -183,7 +191,7 @@ func (r reviewText) format(room int) string {
 	var cleared []Finding
 	for _, f := range r.findings {
 		switch {
-		case blocks[keyOf(f)]:
+		case classified[keyOf(f)]:
 		case IsHumanGateFinding(f):
 			// It blocks until an approval or the authorship clears the gate.
 			cleared = append(cleared, f)
@@ -204,6 +212,9 @@ func (r reviewText) format(room int) string {
 		closed = append(closed, c.Finding)
 	}
 	status := fmt.Sprintf("**Open:** %d blocking, %d advisory.", len(blocking), len(advisory))
+	if len(observed) > 0 {
+		status += fmt.Sprintf(" **Observe mode (would block):** %d.", len(observed))
+	}
 	if r.since != "" {
 		status += fmt.Sprintf(" **Fixed** since `%s`: %d.", shortSHA(r.since), fixed)
 		if n := len(closed) - fixed; n > 0 {
@@ -254,7 +265,12 @@ func (r reviewText) format(room int) string {
 	room -= jsonLen(ended)
 	blocked := open("### Open findings (blocking)", blocking, room*2/3)
 	room -= jsonLen(blocked)
-	for _, s := range []string{blocked, open("### Advisory findings (non-blocking)", advisory, room), ended} {
+	var observation string
+	if len(observed) > 0 {
+		observation = open(observedHeading, observed, room/2)
+		room -= jsonLen(observation)
+	}
+	for _, s := range []string{blocked, observation, open("### Advisory findings (non-blocking)", advisory, room), ended} {
 		if s != "" {
 			parts = append(parts, s)
 		}

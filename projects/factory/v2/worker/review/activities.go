@@ -407,7 +407,7 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 	}
 
 	// Filter trusted comments in ID order for basis_hash and prompt.
-	talk := readDiscussion(a.Policy, comments, pr.HeadSHA)
+	talk := NewDiscussion(a.Policy, comments, pr.HeadSHA)
 	trusted, prior := talk.Trusted, talk.prior
 
 	// Build canonical candidate_review_v1 basis_hash. Each reviewer has its own.
@@ -632,7 +632,7 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 		return StageReviewInputsResult{}, baseRulesError(err)
 	}
 	rulesDigest := ComputeDigest(rulesMap)
-	talk := readDiscussion(a.Policy, comments, pr.HeadSHA)
+	talk := NewDiscussion(a.Policy, comments, pr.HeadSHA)
 	trusted, prior := talk.Trusted, talk.prior
 
 	// Only a PR of a maintainer needs the read of the shared head.
@@ -1016,6 +1016,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	var previous []PreviousAccount
 	var modelRuns []ModelRun
 	var candidateSaved bool
+	reviewTurn, reviewDir := in.TurnID, wakeDir(in.ManifestKey)
 	var findingsBlobKey string
 	var findingsSHA256 string
 	var noReport string
@@ -1052,6 +1053,9 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		if !found || !ok {
 			return superseded, nil // the stored review expired
 		}
+		// Reuse has no new turn grant. Write beside the original result,
+		// including its wake directory for a resident reviewer.
+		reviewTurn, reviewDir = cand.CandidateID, path.Dir(cand.FindingsBlobKey)
 		findings, previous, modelRuns = cand.Findings, cand.Previous, cand.ModelRuns
 	default:
 		scope := deltaScope{
@@ -1063,7 +1067,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		if err != nil {
 			return VerifyAndPublishResult{}, err
 		}
-		dir := wakeDir(in.ManifestKey)
+		dir := reviewDir
 		bundle, err := verifyTurnBundle(ctx, a.Artifacts, in.TurnID, dir, in.ManifestSHA256, func(m TurnManifest) []string {
 			if !plan.resumedBy(m) {
 				plan = nil // another session did not read the files of the last head
@@ -1098,6 +1102,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 
 	// A stored review keeps the findings of its report. Each publish applies the
 	// rules for a later head to them.
+	changedPaths := extractChangedPaths(files)
 	reported := findings
 	complete := in.NoReport == "" && !in.AuthorApproved && !in.GateOnly
 	if complete {
@@ -1108,7 +1113,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 			}
 		}
 		findings = round.settle(findings)
-		state = state.after(pr.HeadSHA, findings)
+		state = state.after(pr.HeadSHA, findings, a.Policy.ObserveModeLenses, changedPaths)
 	}
 
 	// Run model-verifier sidecar checks when configured and model runs exist.
@@ -1149,7 +1154,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	gateRes := EvaluateHumanGates(a.Policy, GateEvalInput{
 		Repository:      repoKey,
 		HeadSHA:         pr.HeadSHA,
-		ChangedPaths:    extractChangedPaths(files),
+		ChangedPaths:    changedPaths,
 		Labels:          pr.Labels,
 		WeakenedFiles:   weakened,
 		SharedHead:      sharedHead,
@@ -1164,8 +1169,10 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	mergeGroupHeadMatch := !mergeGroupActive || strings.TrimSpace(in.ExpectedHeadSHA) == "" || pr.HeadSHA == strings.TrimSpace(in.ExpectedHeadSHA)
 
 	verdict := ComputeVerdict(VerdictInput{
+		ChangedPaths:          changedPaths,
 		NoReport:              noReport,
 		Findings:              findings,
+		ObserveModeLenses:     a.Policy.ObserveModeLenses,
 		Gate:                  gateRes,
 		Semgrep:               semgrepSt,
 		ModelViolations:       modelViolations,
@@ -1287,6 +1294,17 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		Coverage:            coverage,
 	}
 
+	out.ObservedWouldBlockCount = len(verdict.ObservedFindings)
+	// Keep the extra receipt data within 1 KiB, including JSON escapes.
+	room := 1024
+	for _, f := range verdict.ObservedFindings {
+		if room -= jsonLen(f.ID) + 3; room < 0 {
+			break
+		}
+		out.ObservedWouldBlockIDs = append(out.ObservedWouldBlockIDs, f.ID)
+	}
+	out.ObservedWouldBlockIDs = BoundIDs(out.ObservedWouldBlockIDs)
+
 	// STRICT SHADOW MODE BOUNDARY: zero GitHub writes and zero tracker writes!
 	if shadowMode {
 		diffRec := ComputeShadowDiff(ShadowComparisonInput{
@@ -1329,7 +1347,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 
 	// settle puts the findings that the report left out at the end. Their lines are
 	// from an earlier head, so they get no line comment.
-	posted, err := a.publishLineComments(ctx, in, pr.HeadSHA, findings[:len(reported)], files)
+	posted, err := a.publishLineComments(ctx, in, pr.HeadSHA, findings[:len(reported)], verdict.ObservedFindings, files)
 	if errors.Is(err, ErrHeadChanged) {
 		// The run goes to the new head. If GitHub does not show it yet, a retry does.
 		moved, readErr := a.GitHubReader.GetPullRequest(ctx, in.Owner, in.Repo, in.PRNumber)
@@ -1407,7 +1425,77 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 			out.PublishedMergeGroupCheckRunID = id
 		}
 	}
+	if complete {
+		if err := a.recordObservation(ctx, reviewTurn, reviewDir, repoKey, in.PRNumber, changedPaths, out); err != nil {
+			return VerifyAndPublishResult{}, fmt.Errorf("record review observation: %w", err)
+		}
+	}
 	return out, nil
+}
+
+type lensObservation struct {
+	Lens            string    `json:"lens"`
+	Repository      string    `json:"repository"`
+	PRNumber        int       `json:"pr_number"`
+	HeadSHA         string    `json:"head_sha"`
+	Verdict         string    `json:"verdict"`
+	MatchedPaths    []string  `json:"matched_paths"`
+	WouldBlockCount int       `json:"would_block_count"`
+	WouldBlockIDs   []string  `json:"would_block_ids"`
+	RecordedAt      time.Time `json:"recorded_at"`
+}
+
+// Keep the first published observation for this report. The store is write-once
+// and a retry or candidate reuse can see a different clock or CI verdict.
+func (a *ReviewApplyActivities) recordObservation(ctx context.Context, turn, dir, repo string, pr int, paths []string, out VerifyAndPublishResult) error {
+	if !slices.Contains(observeLenses(a.Policy.ObserveModeLenses), evaluationLens) {
+		return nil
+	}
+	var matched []string
+	room := 4096
+	for _, p := range paths {
+		p = cleanRepoPath(p)
+		if !evaluationPath(p) {
+			continue
+		}
+		if room -= jsonLen(p) + 3; room < 0 {
+			if len(matched) == 0 {
+				matched = append(matched, BoundNote(p, 4096))
+			}
+			break
+		}
+		matched = append(matched, p)
+	}
+	if len(matched) == 0 {
+		return nil
+	}
+	obs := lensObservation{
+		Lens: evaluationLens, Repository: repo, PRNumber: pr, HeadSHA: out.HeadSHA, Verdict: out.Verdict,
+		MatchedPaths: matched, WouldBlockCount: out.ObservedWouldBlockCount,
+		WouldBlockIDs: append([]string{}, out.ObservedWouldBlockIDs...), RecordedAt: a.now(),
+	}
+	raw, err := json.Marshal(obs)
+	if err != nil {
+		return err
+	}
+	name := path.Join(dir, fmt.Sprintf("observe-lens-pr-%d.json", pr))
+	_, err = a.Artifacts.PutBlob(ctx, turn, name, raw, "application/json")
+	if !conflict.IsConflict(err) {
+		return err
+	}
+	data, readErr := a.Artifacts.GetBlob(ctx, turn, name)
+	if readErr != nil {
+		return readErr
+	}
+	var first lensObservation
+	if json.Unmarshal(data, &first) == nil && first.Lens == obs.Lens && first.Repository == repo && first.PRNumber == pr && first.HeadSHA == obs.HeadSHA && !first.RecordedAt.IsZero() {
+		return nil
+	}
+	if activity.IsActivity(ctx) {
+		activity.GetLogger(ctx).Warn("review lens observation conflict ignored after publish",
+			"turn", turn, "blob", name, "repo", repo, "pr", pr, "head_sha", obs.HeadSHA)
+	}
+	return nil
 }
 
 // publishGroupCheck gives the commit of a merge group the check of the PR's head,

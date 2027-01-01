@@ -1332,6 +1332,7 @@ rounds:
 				RulesDigest:         insp.RulesDigest,
 				InvariantBaseDigest: insp.InvariantBaseDigest,
 				TargetFiles:         insp.TargetFiles,
+				ChangedPaths:        insp.ChangedPaths,
 				ManifestSHA256:      revOutcome.commit.ManifestSHA256,
 				ExistingPRNum:       state.PRNumber,
 			}, &evalRes); err != nil {

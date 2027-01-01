@@ -819,3 +819,40 @@ func TestRecordTrackerReceiptCompletesIssueOnlyOnMergedRunReceipt(t *testing.T) 
 		t.Fatalf("completed = (%v, %v), want ([42], [HOME])", tr.completed, tr.projects)
 	}
 }
+
+func TestFirstPushHonorsObservePolicy(t *testing.T) {
+	for _, tc := range []struct {
+		lenses []string
+		pass   bool
+	}{{nil, true}, {[]string{}, false}} {
+		art := newMemArtifacts()
+		digest := seedReviewTurn(art, "r", `{"summary":"Check holdout","findings":[{"id":"experiment.yaml:evaluation-integrity:holdout","path":"experiment.yaml","severity":"high"}]}`, "experiment.yaml")
+		acts := AuthorApplyActivities{Artifacts: art, ReviewPolicy: review.GatePolicy{ObserveModeLenses: tc.lenses}}
+		got, err := acts.EvaluatePrePushReview(t.Context(), EvaluatePrePushReviewInput{ReviewTurnID: "r", BasisHash: "basis", ManifestSHA256: digest, TargetFiles: []string{"experiment.yaml"}})
+		if err != nil || got.Passed != tc.pass || (got.BlockingCount == 0) != tc.pass || len(art.candidates) != 1 {
+			t.Fatalf("pre-push: %+v err=%v candidates=%d", got, err, len(art.candidates))
+		}
+	}
+}
+
+func TestFirstPushObservesDeletedEvaluationFile(t *testing.T) {
+	const deleted = "projects/factory/v2/worker/experiment/holdout.go"
+	for _, tc := range []struct {
+		lenses []string
+		pass   bool
+	}{{nil, true}, {[]string{}, false}} {
+		art := newMemArtifacts()
+		digest := seedReviewTurn(art, "r-del", `{"summary":"Removed holdout","findings":[{"id":"evaluation-integrity:dropped-holdout","path":"`+deleted+`","severity":"high"}]}`, "main.go")
+		acts := AuthorApplyActivities{Artifacts: art, ReviewPolicy: review.GatePolicy{ObserveModeLenses: tc.lenses}}
+		got, err := acts.EvaluatePrePushReview(t.Context(), EvaluatePrePushReviewInput{
+			ReviewTurnID:   "r-del",
+			BasisHash:      "basis-del",
+			ManifestSHA256: digest,
+			TargetFiles:    []string{"main.go"},
+			ChangedPaths:   []string{"main.go", deleted},
+		})
+		if err != nil || got.Passed != tc.pass || (got.BlockingCount == 0) != tc.pass || len(art.candidates) != 1 {
+			t.Fatalf("deleted file pre-push: %+v err=%v candidates=%d", got, err, len(art.candidates))
+		}
+	}
+}

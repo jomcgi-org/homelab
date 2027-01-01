@@ -326,6 +326,8 @@ type VerifyAndPublishResult struct {
 	PublishedCheckRunID           int64          `json:"published_check_run_id,omitempty"`
 	PublishedMergeGroupCheckRunID int64          `json:"published_merge_group_check_run_id,omitempty"`
 	PublishedCommentID            int64          `json:"published_comment_id,omitempty"`
+	ObservedWouldBlockCount       int            `json:"observed_would_block_count,omitempty"`
+	ObservedWouldBlockIDs         []string       `json:"observed_would_block_ids,omitempty"`
 	BlockingCount                 int            `json:"blocking_count,omitempty"`
 	HumanGatePending              bool           `json:"human_gate_pending,omitempty"`
 	RequiredChecksGreen           bool           `json:"required_checks_green,omitempty"`

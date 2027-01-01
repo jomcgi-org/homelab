@@ -320,6 +320,8 @@ stateDiagram-v2
 
 - **Signals are only wakeups:** `review-apply` reads the PR from GitHub again before it reviews and before it publishes. If Temporal refuses a signal, the receiver sends it again for up to one hour, and `github-reconcile` finds a PR that changed by its `updated_at` ([repair of a lost signal](ARCHITECTURE.md#state-and-wakeups)).
 - **Checks first:** no turn starts while a required check of the head fails or runs. The run publishes nothing then, so the comment of the last review stays. The end of the check wakes the run, and so does each reconcile pass. With `v2.review.candidateCIEnabled`, a trusted record of `pr-checks` (below) starts the turn before GitHub has the result.
+- **Evaluation Integrity** checks experiment contracts, evaluators and rubrics. During the [10-PR observation window](../../docs/agents/evolution.md#learn-without-growing-the-instructions), the check and comment list findings that would block. Active reviews store `observe-lens.json` with matching paths and a bounded list of IDs, even when no finding would block. The findings stay out of pre-push blockers and open findings on later heads. Human gates, Semgrep and model verification still apply.
+- **Large additions** trigger a question about which path the change replaces. The prompt needs at least 400 additions and 300 net new lines after exclusions for generated files, locks, vendor code, Markdown, tests and test data. Redundant paths get advisory findings.
 - **Later heads ([rules](../../REVIEW.md)):** the review comment keeps the blocking findings in a hidden block, and only a comment of the reviewer App counts. The next head gets them in its prompt and its `basis_hash`. A finding stays open at its severity until the report says that it is fixed or justified. A new medium finding in lines that the head did not change becomes low and deferred (`v2/worker/review/rounds.go`). When GitHub cannot compare the two heads, it stays medium.
 - **Line comments:** `review-apply` posts at most 25 findings on lines of the diff as review threads, the worst ones first. `factory-review-broker` holds the write token. The review comment links these threads. It has each other finding in full: one outside the diff, one that GitHub refuses, or all of them when the broker fails. It also counts the open findings and those fixed since the last reviewed head. A second publish on one head adds no thread. If the head moved, the run publishes nothing for the old one (`v2/worker/review/inline.go`).
 - **Shared admission:** reviews before and after the push take the four slots of `reviewer-v2-systrap` from one table, so coders cannot starve other PRs. A waiting PR goes first after 600 seconds. A review that does not ask for five minutes loses its place, so a dead one blocks nobody.
@@ -476,7 +478,7 @@ flowchart LR
 
 ### `ScheduledPassWorkflow`
 
-`v2/worker/schedules/catalog.go` holds the 18 passes. Schedules are in UTC.
+`v2/worker/schedules/catalog.go` holds the 19 passes. Schedules are in UTC.
 
 | Pass | Schedule | Effect now |
 | --- | --- | --- |
@@ -486,7 +488,9 @@ flowchart LR
 | `orphan-sweep` | Every 2 minutes | Protocol rule 7 |
 | `escaped-defect-scan` | Hourly | Saves merges and Joe’s approval reviews. Reports seven-day step-ins per merged item and the 14-day escape rate for complete merge weeks |
 | `fix-verdicts` | Every 10 minutes | Compares delivery metrics before filing and after a verified deployment. Writes one verdict and one keyed HOME comment |
-| `delivery-metrics`, `trust-drift`, `documentation-drift`, `state-machines`, `fable` | Twice daily to weekly | Read bounded evidence. The apply worker checks the result and files eligible proposals. Delivery metrics includes the former delivery health checks |
+| `delivery-metrics`, `trust-drift`, `state-machines`, `fable` | Twice daily to weekly | Read bounded evidence. The apply worker checks the result and files eligible proposals. Delivery metrics includes the former delivery health checks |
+| `documentation-drift` | Daily 09:35 | The Doc Editor uses recent Markdown changes to find contradictions and compress repeated prose into tables, lists or diagrams. It keeps durable facts |
+| `simplifier` | Sunday 05:35 | The Subtractor scans 14 days on `main` (up to 2,000 commits). It skips automated chart and dependency bumps. It checks up to 20 large additions and ranks up to 15 by net growth without generated files. The evidence reports scan and sample counts and truncation. Each of its two possible proposals needs unprotected regular files on `main`, a negative net line estimate and commitments to keep tests and invariants |
 | `delivery-retrospective` | Paused | Needs a delivery channel for the public summary of the prior 24 hours |
 | `tla-checks`, `semgrep-sync` | Paused | CI runs TLC. The worker has no finding import configuration |
 | `arbiter`, `factory-memory-audit` | Paused | The arbiter needs a distinct model and queue. The audit needs Hindsight access |
@@ -554,7 +558,7 @@ Delete a row when its work is live.
 | Resident orchestrators | The code keeps an orchestrator parked between turns and `orchestrator-v2-r5` runs the seed with request markers, but no live park, suspend and wake cycle was verified yet | HOME-2784 |
 | Perf orchestrator | Nothing started it yet. `broker-meter` must have the perf pool first | HOME-2822 |
 | Experiment evaluator | Explorer seeds have no Rust compiler, so an explorer cannot build or measure its patch | [RFC 4](../../docs/rfc-004-verification-guided-optimization.md) section 7, Slice 4c |
-| Agent passes | `delivery-retrospective`, `arbiter` and `factory-memory-audit` stay paused until their downstream sinks or pipelines are active; active proposal passes (`delivery-metrics`, `trust-drift`, `documentation-drift`, `fable`, `state-machines`) stage evidence and persist applied outcomes | HOME-2910 |
+| Agent passes | The [scheduled passes](#scheduledpassworkflow) table lists paused agents. Active proposal passes stage evidence and save applied outcomes | HOME-2910, HOME-2911 |
 | Old seeds | No seed in use has the retries of protocol rule 8. The templates of all Systrap pools except `pilot-systrap` pin the seed of 2026-12-14. Its CLIs keep their own sandbox and permission prompts, so a turn there cannot write files | HOME-2509 |
 | Control-plane passes | `tla-checks` and `semgrep-sync` stay paused until their runners/secret imports exist; `escaped-defect-scan` and `fix-verdicts` are wired to `factory-artifacts`, GitHub, Argo CD and itsaplan | HOME-2910 |
 | INTSEC passes | No pass imports security findings, so new ones get no triage. An audit records nothing | HOME-2507 |
