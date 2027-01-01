@@ -23,7 +23,7 @@ This RFC generalizes `PerfOrchestratorWorkflow`, `ExperimentWorkflow`, and `expe
 
 - Run `perf`, `fuzz` (Ephyra-style inductive property testing and `perf_fuzz`), `fault` (Turbofan-style seeded fault simulation), and `security` (defensive guard audits and isolated adversarial testing) through one orchestrator design and one additive contract schema.
 - Audit editable code files of `experiment.yaml` contracts and security guards with mutation checks so Gate 1 blind spots surface during review and before live runs (`HOME-2933`).
-- Support a two-outcome evaluator for `fuzz`, `fault`, and `security` contracts: ratchet stronger generators and simulators into a PR when invariants hold, or halt cleanly and file a keyed bug issue with a deterministic shrunk reproducer when a valid harness breaks an invariant on unmodified `main`.
+- Support a two-outcome evaluator for `fuzz`, `fault`, and `security` contracts: ratchet stronger generators and simulators (`PR` for non-security `fuzz` and `fault`; private archive in `factory-intsec-bundles` for `security`) when invariants hold, or stop and file a keyed bug issue with a deterministic shrunk reproducer when a valid harness breaks an invariant on unmodified `main`.
 - Keep adversarial `security` findings strictly isolated inside Temporal namespace `factory-intsec` and `factory-intsec-bundles`, upholding `HOME-230` and feeding `intsec-triage` (`HOME-2507`).
 - Apply the same loop to existing Go, Python, Rust, and TypeScript services, third-party upstream-first forks, and greenfield Rust services inside offline gVisor Systrap sandboxes.
 
@@ -47,7 +47,7 @@ Every implementation and deployment must uphold `MESH-1` through `MESH-12`, `FAC
 | `HOME-2935-4` | **Editable-code mutation hygiene (`HOME-2933`):** Every checked-in `perf` contract runs a repeatable mutation audit over its Go and Rust files in `editable_paths` against its offline unit Gate 1 before running live, and a synthetic regression injected into those code files must fail Gate 1. Non-code prompt files (such as `skills/*.md` in `reviewer/eval`) are exempt from AST code mutation and rely on their public and private holdout defect rubrics (`HOME-2849`), while Go files in `reviewer/eval` (`basis.go`, `prompt.go`, `precheck_*.go`, and siblings) are still audited against `/opt/factory-eval/gate unit`. |
 | `HOME-2935-5` | **Post-win deep verification and mutant holdout before PR creation (`OPT-6`):** When a contract sets `post_win_sweep`, the isolated evaluator runs that deep seed, flake, or held-out mutant sweep on `best_sha` before `ExperimentWorkflow` opens a PR. A sweep failure blocks PR creation and records the failing seed or mutant digest in the ledger. In `fuzz`, `fault`, and `security` modes, a deterministic sweep violation against unmodified `main` runs through the same twice-replay check and keyed `bug_found` handling as Gate 1 (`HOME-2935-2`, `HOME-2935-3`). |
 | `HOME-2935-6` | **Userspace gVisor Systrap execution:** Every offline verification engine in `evaluator-v2` runs in userspace inside the isolated namespaces of [`isolate.go`](../projects/factory/v2/turn-agent/isolate.go) with loopback networking only, no hardware PMUs, and no `ptrace` container dependency. |
-| `HOME-2935-7` | **INTSEC lane isolation for adversarial security experiments (`HOME-230`):** Contracts with `mode: security` run only in Temporal namespace `factory-intsec` using `intsec-runner`, `intsec-apply`, `factory-artifacts-intsec`, and `factory-intsec-bundles` (zero trace relay, RLS-isolated DB, no push-guard URL). Verified `bug_found` outcomes file privately into the INTSEC tracker project and never create public `HOME` storyboard descriptions or public PRs containing unpatched proof-of-concept inputs. Defensive security-guard mutation audits (which produce no exploit) may run in the standard `factory` lane. |
+| `HOME-2935-7` | **INTSEC lane isolation and fail-closed security routing (`HOME-230`):** Contracts targeting security-boundary areas (`egress-scan`, `push-guard`, `bosun-fetch`, `bosun-pdf`, `broker`, `temporal-server`, `factory-artifacts` auth and grants, or other threat-model controls) must run `mode: security` whenever `on_invariant_failure: file_issue` is set; `author-apply` refuses to file public `HOME` reproducers for security-boundary areas. `mode: security` runs only in Temporal namespace `factory-intsec` using `intsec-runner`, `intsec-apply`, `factory-artifacts-intsec`, and `factory-intsec-bundles` (zero trace relay, RLS-isolated DB, no push-guard URL, no `broker-meter` egress), keeping both findings and winning security harnesses private until an operator promotes them after remediation. Defensive security-guard mutation audits (which produce no exploit) may run in the standard `factory` lane. |
 
 ## 3. Architecture and mode matrix
 
@@ -77,7 +77,8 @@ flowchart LR
 | **Gate 1 invariant fail** | Discard candidate | Shrink, verify twice on `main`, file `HOME` bug (`Todo`), halt and cool down | Shrink, verify `SIM_SEED` twice on `main`, file `HOME` bug (`Todo`), halt and cool down | Shrink, verify twice on `main`, file private `INTSEC` finding + `factory-intsec-bundles` PoC, halt and cool down |
 | **Gate 2 (hill-climb)** | Estimated cycles, tokens, or cost (`min`) | Branch or state coverage (`max`), or worst-case cycles for `perf_fuzz` (`max`) | Visible surviving mutants (`min`) and fault-path coverage (`max`) | Security-guard coverage (`max`), or worst-case resource cost (`perf_fuzz`, `max`) |
 | **Profile feedback (`PROFILE_JSON`)** | Cachegrind hot functions and Amdahl ceiling | Uncovered branches and functions (`go tool cover`, `llvm-cov`) | Visible surviving mutants and uncovered fault transitions | Uncovered guard branches and near-miss evasion metrics |
-| **Post-win sweep** | Deep `SIM_SEED` or holdout sweep on `best_sha` | Multi-minute fuzz and flake sweep on `best_sha` | 500 to 1,000 `SIM_SEED` swarm sweep + 30% held-out mutant check | Deep seed sweep in `factory-intsec`; no public PR with unpatched exploit |
+| **Budget control** | `broker-meter` elastic envelope | `broker-meter` elastic envelope | `broker-meter` elastic envelope | Fixed `max_trials`, `max_wall_clock_h`, and per-turn broker grant limits (keeps `intsec-apply` free of `broker-meter` egress) |
+| **Post-win sweep** | Deep `SIM_SEED` or holdout sweep on `best_sha` | Multi-minute fuzz and flake sweep on `best_sha` | 500 to 1,000 `SIM_SEED` swarm sweep + evaluator-salted 30% held-out mutant check | Deep seed sweep in `factory-intsec`; winning harness stays private in `factory-intsec-bundles` |
 
 ### Component ownership and trust boundaries
 
@@ -88,7 +89,7 @@ flowchart LR
 | Explorers (`coder-v2-systrap` or `intsec-v2`) | Edit allowed code or generators from `PROFILE_JSON` and trial history | Target repo, peer mesh notes, sanitized profiles | None (`FACT-1`, `OPT-1`) |
 | `evaluator-v2` (offline actor) | Runs Gate 1, Gate 2, mutation checks, Rust TCP fault proxy, and `post_win_sweep` in isolated namespaces | Candidate `patch.bundle`, target test output | `factory-artifacts` (or `factory-artifacts-intsec`) actor JWT only; candidate subprocesses hold none (`HOME-2806-7`) |
 | `author-apply` | Enforces `editable_paths` and mode rules for `factory` namespace, verifies digests (`FACT-10`), files keyed `HOME` bug issues in `Todo` on `bug_found`, pushes winning PRs | Committed bundles, shrunk failure payloads | Author App token, `factory-coordinator` tracker key, `broker-meter` token, pod certificate |
-| `intsec-apply` | Enforces `editable_paths` for `factory-intsec` namespace, stores shrunk PoCs in `factory-intsec-bundles`, files private INTSEC findings (no push-guard URL) | Committed bundles, shrunk PoC payloads | `factory-artifacts-intsec` token, `homelab-intsec` tracker key, pod certificate |
+| `intsec-apply` | Enforces `editable_paths` for `factory-intsec` namespace, stores shrunk PoCs and winning security harnesses in `factory-intsec-bundles`, files private INTSEC findings (no push-guard URL, no `broker-meter` egress) | Committed bundles, shrunk PoC payloads | `factory-artifacts-intsec` token, `homelab-intsec` tracker key, pod certificate |
 
 ## 4. Contract schema extensions
 
@@ -99,19 +100,18 @@ Additive fields for `experiment_contract_v1` (added in Slice 3, [`HOME-2935`](ht
 ```yaml
 schema: experiment_contract_v1
 issue_key: HOME-2935
-target_area: projects/factory/v2/artifacts
+target_area: projects/factory/v2/worker/workflows
 mode: fault                     # perf (default) | fuzz | fault | security
 on_invariant_failure: file_issue # discard (perf default) | file_issue (fuzz/fault/security default)
 profile_kind: mutants           # cachegrind (perf default) | coverage | mutants
 
 editable_paths:
-  - projects/factory/v2/artifacts/store/grants_sim_test.go
+  - projects/factory/v2/worker/workflows/work_item_delivery_sim_test.go
 immutable_paths:
-  - projects/factory/v2/artifacts/experiment.yaml
-  - projects/factory/v2/artifacts/evaluator/**
-  - projects/factory/v2/artifacts/store/store.go
-  - projects/factory/v2/artifacts/server/**
-  - projects/factory/v2/artifacts/migrations/**
+  - projects/factory/v2/worker/workflows/experiment.yaml
+  - projects/factory/v2/worker/workflows/evaluator/**
+  - projects/factory/v2/worker/workflows/work_item.go
+  - projects/factory/v2/worker/specs/work_item_delivery/**
 
 correctness_gate:
   timeout_s: 300
@@ -126,14 +126,14 @@ benchmark_gate:
   cmd: "/opt/factory-fault-oracle/gate score --mutant-split visible-70"
   metric: surviving_mutants
   direction: min
-  single_arm: true              # compare deterministic count against stored best_metrics
+  single_arm: true              # allowed only when primary and all guards are deterministic
   min_delta_abs: 1              # absolute delta (mutually exclusive with min_delta_pct)
-  target_value: 0               # ends cleanly with target_met when all visible mutants die
+  target_value: 0               # ends with target_met when all visible mutants die
   confirm_runs: 1
   guard_metrics:
-    - metric: sim_duration_ms
+    - metric: sim_allocs
       direction: min
-      max_regression_pct: 25.0
+      max_regression_pct: 10.0
     - metric: flake_count
       direction: min
       max_regression_pct: 0.0
@@ -153,9 +153,9 @@ execution:
 ### Contract validation and lifecycle rules
 
 - **`mode: perf`:** requires `on_invariant_failure: discard` and forbids editing any `*_test.go`, `*_test.rs`, `specs/**`, or `INVARIANTS.yaml` file.
-- **`mode: fuzz`, `fault`, and `security`:** `editable_paths` may match only generator, simulator, or fuzz harness files declared in the contract. The apply worker rejects edits outside those paths (`HOME-2935-1`). `mode: security` contracts are rejected by the standard `factory` orchestrator and admitted only in `factory-intsec` (`HOME-2935-7`).
-- **Deterministic single-arm and absolute-delta ratchets:** When `single_arm: true`, `ExperimentWorkflow` runs Gate 2 only on the candidate and compares against stored `best_metrics`, avoiding redundant baseline runs inside the 3,000-second turn cap. `min_delta_abs` handles zero baselines cleanly in [`ratchet.go`](../projects/factory/v2/worker/experiment/ratchet.go), and `target_value: 0` terminates the loop cleanly with `target_met` when `surviving_mutants` reaches `0`.
-- **Anti-Goodharting on editable harnesses:** Fault-injector interfaces and invariant checkers stay in `immutable_paths` so explorers cannot synthesize impossible states. Mutation-scoring contracts partition mutants deterministically by `sha256(file:line:kind)`: 70% visible in Gate 2 and 30% held out for `post_win_sweep` (`HOME-2935-5`).
+- **`mode: fuzz`, `fault`, and `security`:** `editable_paths` may match only generator, simulator, or fuzz harness files declared in the contract. The apply worker rejects edits outside those paths (`HOME-2935-1`). Security-boundary targets (such as `egress-scan`, `push-guard`, `bosun-fetch`, `bosun-pdf`, `broker`, `temporal-server`, and `factory-artifacts` auth and grants) must use `mode: security` when `on_invariant_failure: file_issue` is set; `author-apply` rejects `file_issue` for those areas in `factory` (`HOME-2935-7`). `mode: security` contracts run only in `factory-intsec`.
+- **Deterministic single-arm vs paired timing ratchets:** `single_arm: true` (with `confirm_runs: 1`) is valid only when both the primary metric and every guard metric are deterministic (counts, allocations, or exact coverage). Any contract with noisy wall-clock or timing metrics keeps paired A/B confirmation (`single_arm: false`, `confirm_runs >= 3`). `min_delta_abs` handles zero baselines in [`ratchet.go`](../projects/factory/v2/worker/experiment/ratchet.go), and `target_value: 0` terminates the loop with `target_met` when `surviving_mutants` reaches `0`.
+- **Anti-Goodharting on editable harnesses:** Fault-injector interfaces and invariant checkers stay in `immutable_paths` so explorers cannot synthesize impossible states. Mutation-scoring contracts partition mutants 70% visible in Gate 2 and 30% held out for `post_win_sweep` using `hmac_sha256(evaluator_salt, file:line:kind)`, where `evaluator_salt` lives only inside the immutable evaluator image or worker-only ledger so explorers cannot compute the split. `post_win_sweep` passes only when `best_sha`'s held-out surviving mutant count is less than or equal to baseline (no held-out regression) and improves by at least 1 when baseline held-out survivors exceed zero (`HOME-2935-5`).
 - **`bug_found` halt, cooldown, and reproducer handoff:** When a `fuzz`, `fault`, or `security` Gate 1 invariant check or `post_win_sweep` fails with `BUG_REPORT_JSON`, the evaluator re-runs the command and seed twice in a fresh namespace against unmodified `main` (`HOME-2935-2`). On confirmation:
   1. For `fuzz` and `fault`, `author-apply` files one keyed `HOME` bug issue in `Todo` (for `FactoryOrchestratorWorkflow` to prioritize) containing the exact reproducer command, `SIM_SEED`, and shrunk step sequence (capped at 4 KiB) directly in the description so a `WorkItemWorkflow` coder can read it without attachments, and stores the full shrunk harness in `factory-artifacts`.
   2. For `security`, `intsec-apply` files privately into the INTSEC tracker project and stores the shrunk PoC only in `factory-intsec-bundles` (`HOME-2935-7`).
@@ -205,8 +205,8 @@ Static scanners (`Semgrep`) and one-shot LLM audits produce unverified alerts. I
 
 ### Two security lanes
 
-1. **Defensive guard hardening (standard `factory` lane):** Run `projects/factory/v2/mutation-audit/` on fail-closed security code (`auth.go`, `verifier.go`, `policy.go`, `isolate.go`, `fetch.go`, `egress-scan`) to find guards whose deletion or inversion still passes CI. Surviving mutants expose missing negative tests without generating any exploit.
-2. **Adversarial bug-hunting against `main` (`factory-intsec` lane, `HOME-2946`):** Run `mode: security` contracts exclusively in Temporal namespace `factory-intsec` with `intsec-runner`, `intsec-apply`, `factory-artifacts-intsec`, and `factory-intsec-bundles` (zero trace relay, RLS-isolated DB, no push-guard URL). Verified `bug_found` findings file privately into the INTSEC tracker project, feeding `intsec-triage` (`HOME-2507`). Once fixed through a neutral-worded `HOME` ticket, the shrunk PoC graduates into a permanent regression test on `main`.
+1. **Defensive guard hardening (standard `factory` lane):** Run `projects/factory/v2/mutation-audit/` (extended with a guard-audit mode that accepts explicit target paths outside `experiment.yaml`, including `turn-agent/isolate.go`) on fail-closed security code (`auth.go`, `verifier.go`, `policy.go`, `isolate.go`, `fetch.go`, `egress-scan`) to find guards whose deletion or inversion still passes CI. Surviving mutants expose missing negative tests without generating any exploit.
+2. **Adversarial bug-hunting against `main` (`factory-intsec` lane, `HOME-2946`):** Run `mode: security` contracts exclusively in Temporal namespace `factory-intsec` with `intsec-runner`, `intsec-apply`, `factory-artifacts-intsec`, and `factory-intsec-bundles` (zero trace relay, RLS-isolated DB, no push-guard URL, no `broker-meter` egress; bounded by `max_trials`, `max_wall_clock_h`, and per-turn broker grant limits). Verified `bug_found` findings file privately into the INTSEC tracker project, feeding `intsec-triage` (`HOME-2507`). Winning security harnesses stay archived in `factory-intsec-bundles` for operator review rather than opening a public PR. Once a vulnerability is fixed through a neutral-worded `HOME` ticket, the shrunk PoC and harness graduate into permanent regression tests on `main`.
 
 ```mermaid
 flowchart LR
@@ -214,7 +214,7 @@ flowchart LR
   EW --> EX["Adversarial Explorers (0 creds)"]
   EX -->|generator patch| EV["Offline evaluator-v2<br/>(factory-intsec-bundles, no trace relay)"]
   EV -->|evasion / bypass verified twice| IA["intsec-apply: private INTSEC finding + shrunk PoC + halt"]
-  EV -->|no bypass + higher guard coverage| RAT["Ratchet stronger security harness"]
+  EV -->|no bypass + higher guard coverage| RAT["Archive stronger harness in factory-intsec-bundles"]
 ```
 
 ### Concrete security targets from the threat model
@@ -237,8 +237,8 @@ Wrap existing services at the process and loopback boundary so they benefit with
 
 | Target class | Homelab examples | Best experiment modes | Boundary |
 | --- | --- | --- | --- |
-| **Stateful control planes** | `factory-artifacts` grants, `v2/worker` delivery/stop, `broker-meter` ([`bridge_stateful_test.go`](../projects/session-mesh/homelab/broker-meter/bridge_stateful_test.go)), `broker/meshmeter` ([`meter_fuzz_test.go`](../projects/factory/broker/meshmeter/meter_fuzz_test.go)), `t3-ate`, `factory-github-receiver` | `fault` + `fuzz` | Seeded Go simulator or Rust TCP fault proxy + linearizability and TLA+ invariants |
-| **Parsers, scanners, renderers** | `egress-scan`, `discord/render`, `clinical-calc` ([`fuzz_test.rs`](../projects/clinical-calc/rust/tests/fuzz_test.rs)), `push-guard`, `trips/ingest`, `bosun-fetch`, `bosun-pdf` | `perf` + `fuzz` + `perf_fuzz` + `security` | CLI or in-process harness + Cachegrind/DHAT + coverage feedback |
+| **Stateful control planes** | `v2/worker` delivery/stop, `broker-meter` ([`bridge_stateful_test.go`](../projects/session-mesh/homelab/broker-meter/bridge_stateful_test.go)), `broker/meshmeter` ([`meter_fuzz_test.go`](../projects/factory/broker/meshmeter/meter_fuzz_test.go)), `t3-ate`, `factory-github-receiver`; security-boundary state (`factory-artifacts` grants, `temporal-server` auth) runs under `mode: security` in `factory-intsec` | `fault` + `fuzz` (`security` for auth/grant boundaries) | Seeded Go simulator or Rust TCP fault proxy + linearizability and TLA+ invariants |
+| **Parsers, scanners, renderers** | Non-security renderers and parsers (`discord/render`, `clinical-calc` [`fuzz_test.rs`](../projects/clinical-calc/rust/tests/fuzz_test.rs), `trips/ingest`) run `perf`/`fuzz`/`perf_fuzz`; security scanners and fetchers (`egress-scan`, `push-guard`, `bosun-fetch`, `bosun-pdf`) run `perf` in `factory` and evasion/SSRF fuzzing under `mode: security` in `factory-intsec` | `perf` + `fuzz` + `perf_fuzz` (`security` for scanners/fetchers) | CLI or in-process harness + Cachegrind/DHAT + coverage feedback |
 | **Checked-in `perf` contracts (code files)** | `discord/render`, `egress-scan`, `v2/worker/review`, and the Go files of `reviewer/eval` (`basis.go`, `prompt.go`, `precheck_*.go`, and siblings) | `perf` + mutation audit | `v2/mutation-audit` against offline unit Gate 1 (`skills/*.md` in `reviewer/eval` stays covered by public and private holdout defect rubrics) |
 
 ### Third-party services and upstream-first forks
@@ -261,6 +261,7 @@ Build new services so the experiment orchestrator works from PR 1:
 
 | Path | Change |
 | --- | --- |
+| [`projects/factory/v2/mutation-audit/`](../projects/factory/v2/mutation-audit/README.md) | Add a check selector (`--check unit`) and `broker_replay` offline-unit support so `reviewer/eval`'s Go `editable_paths` can be audited without calling live models, plus an explicit guard-audit target mode for security files outside `experiment.yaml` (including `turn-agent/isolate.go`). |
 | [`projects/factory/v2/worker/experiment/contract.go`](../projects/factory/v2/worker/experiment/contract.go) | Add optional `Mode` (`perf`, `fuzz`, `fault`, `security`), `OnInvariantFailure`, `ProfileKind`, `PostWinSweep`, `BenchmarkGate.SingleArm`, and `BenchmarkGate.MinDeltaAbs` with strict validation and backward-compatible defaults (`perf`). |
 | [`projects/factory/v2/worker/experiment/ratchet.go`](../projects/factory/v2/worker/experiment/ratchet.go) | Support single-arm scoring against stored `best_metrics`, `min_delta_abs` comparisons, and zero-baseline handling when `target_value: 0` or `min_delta_abs` is set. |
 | [`projects/factory/v2/worker/experiment/trial.go`](../projects/factory/v2/worker/experiment/trial.go), [`workflows/experiment.go`](../projects/factory/v2/worker/workflows/experiment.go), and `turn-agent/evaluate.go` | Support `bug_found` outcome (twice-replay verification on unmodified `main`, shrunk `BUG_REPORT_JSON` capture, immediate workflow halt without incrementing plateau, budget reclaim) and `post_win_sweep` execution on `best_sha` before PR creation. |
@@ -276,8 +277,8 @@ Rollout validates the mutation audit and one fault-simulation pilot before chang
 
 | Slice | Tracking | Depends on | Scope | Exit gate |
 | --- | --- | --- | --- | --- |
-| **1. Editable-path mutation audit** | [HOME-2933](https://factory-plan.jomcgi.dev/factory/issue/HOME-2933) (`HOME-2936` shipped runner) | None | Wire [`projects/factory/v2/mutation-audit/`](../projects/factory/v2/mutation-audit/README.md) (`mutation_audit_test`) onto `discord/render`, `egress-scan`, `v2/worker/review`, and the Go `editable_paths` of `reviewer/eval` (plus optional defensive security-guard targets); update `evaluation_integrity.md`. | Audit runs reproducibly on all four targets, reports surviving mutants per file, and fails when a synthetic bug survives Gate 1. |
-| **2. Seeded fault-simulation pilot** | [HOME-2934](https://factory-plan.jomcgi.dev/factory/issue/HOME-2934) | None | Build one `SIM_SEED` swarm-fault simulator and a current-schema `experiment_contract_v1` contract (using existing fields only, with `target_value: 0` if minimizing `surviving_mutants`, locked fault-injector interface in `immutable_paths`, 70/30 deterministic mutant split, and held from autonomous perf scheduling until Slice 3 lands) on a Go state machine (`factory-artifacts` grants or `v2/worker` delivery/stop); update `state-machines.json`. | Deterministic simulator reproduces failures from `SIM_SEED`, runs zero-flake in `evaluator-v2` via manual `worker experiment start`, and beats baseline on a synthetic missing-branch test. |
+| **1. Editable-path mutation audit** | [HOME-2933](https://factory-plan.jomcgi.dev/factory/issue/HOME-2933) (`HOME-2936` shipped runner) | None | Extend [`projects/factory/v2/mutation-audit/`](../projects/factory/v2/mutation-audit/README.md) with a `--check` selector for `broker_replay` unit-only audits and an explicit guard-audit mode (for security files outside `experiment.yaml`), wire `mutation_audit_test` onto `discord/render`, `egress-scan`, `v2/worker/review`, and the Go `editable_paths` of `reviewer/eval`, and update `evaluation_integrity.md`. | Audit runs reproducibly on all four targets, reports surviving mutants per file, and fails when a synthetic bug survives Gate 1. |
+| **2. Seeded fault-simulation pilot** | [HOME-2934](https://factory-plan.jomcgi.dev/factory/issue/HOME-2934) | None | Build one `SIM_SEED` swarm-fault simulator and a current-schema `experiment_contract_v1` contract (using existing fields only, with `target_value: 0` if minimizing `surviving_mutants`, locked fault-injector interface in `immutable_paths`, evaluator-salted 70/30 mutant split, and held from autonomous perf scheduling until Slice 3 lands) on `v2/worker` work-item delivery; update `state-machines.json`. | Deterministic simulator reproduces failures from `SIM_SEED`, runs zero-flake in `evaluator-v2` via manual `worker experiment start`, and beats baseline on a synthetic missing-branch test. |
 | **3. Generalized config-driven orchestrator** | [HOME-2935](https://factory-plan.jomcgi.dev/factory/issue/HOME-2935) | `HOME-2933`, `HOME-2934`, `HOME-2822` | Extend `experiment_contract_v1` (additive fields, deployed before new contracts), `ratchet.go` (`single_arm`, `min_delta_abs`, zero-baseline), `ExperimentWorkflow` (`bug_found` halt + cooldown + keyed `HOME` filing in `Todo`), `PROFILE_JSON` coverage/mutant feedback, and `post_win_sweep`. | Replay tests and TLA+ specs verify `perf` backward compatibility, single-arm and absolute-delta ratcheting, deterministic `bug_found` halt and deduplication, `post_win_sweep` PR gating, and shared budget and area locks. |
 | **4. Rust TCP fault proxy and Ephyra/LibAFL bridge** | Follow-on | `HOME-2935` | Package the Rust loopback TCP fault proxy, linearizability checker, and Ephyra/LibAFL coverage bridge in `evaluator-v2`; add one existing-service fault contract and one third-party differential fuzz contract (`everystate` or `ate-mesh`). | Unmodified service fails cleanly under injected TCP fault with a deterministic seed, and differential fuzzing runs offline in Systrap. |
 | **5. Adversarial security loop on `factory-intsec`** | [HOME-2946](https://factory-plan.jomcgi.dev/factory/issue/HOME-2946) | `HOME-2935`, `HOME-2507` | Enable `mode: security` contracts in Temporal namespace `factory-intsec` (`intsec-runner`, `intsec-apply`, `factory-artifacts-intsec`, `factory-intsec-bundles`, zero trace relay), filing verified PoCs privately into INTSEC; pilot on `egress-scan` evasion, `bosun-fetch` SSRF, or `review/prompt.go` quoting. | Verified bypass files privately into INTSEC with a shrunk replay PoC in `factory-intsec-bundles`, leaves zero public traces or `HOME` descriptions, and halts cleanly into cooldown. |
