@@ -1,5 +1,5 @@
 /* The places of the figures of /blog/perf-loop. The figures are in
- * components/experiment-plots.css, and the spread is in blog.css. */
+ * components/perf-loop-figures.css, and the spread is in blog.css. */
 @media (min-width: 62rem) {
   .post-room:has(.perf-loop) .post-sections ol {
     display: flex;
@@ -7,9 +7,9 @@
     gap: 0 var(--spacing-6);
   }
 }
-/* A figure of the full sheet belongs to the spread above it. */
+/* A figure of the full sheet belongs to the passage above it. */
 .perf-loop > .perf-wide {
-  margin-top: var(--spacing-8);
+  margin-top: var(--spacing-6);
 }
 
 /* The targets: a plain table on the edge of its column. */

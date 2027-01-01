@@ -2,22 +2,20 @@ import { Fragment } from "react";
 import post from "virtual:blog/perf-loop";
 import { BlogPost } from "./blog-post";
 import {
-  BoundaryRows,
-  Contract,
-  ExperimentFigure,
-  NoisePlot,
-  Scorecard,
-  To,
-  TrialLedger,
-  type LedgerTrial,
-} from "./components/ExperimentPlots";
+  Code,
+  LoopDiagram,
+  MetricStrip,
+  NoiseChart,
+  OptFigure,
+  RatchetChart,
+  type RatchetTrial,
+} from "./components/PerfLoopFigures";
 import "./perf-loop.css";
 
 const REPO = "https://github.com/jomcgi-org/homelab";
 const PR_NUMBER = 11294;
 const PR = `${REPO}/pull/${PR_NUMBER}`;
 const RFC = `${REPO}/blob/main/docs/rfc-004-verification-guided-optimization.md`;
-const CONTRACT = "projects/factory/discord/render/experiment.yaml";
 
 // The blog renderer supplies the trusted HTML. A passage is a heading with its
 // text, and it stays whole beside or above its figure.
@@ -40,20 +38,14 @@ export function PostPerfLoopPage() {
   return (
     <BlogPost post={post}>
       <div id="post-body" className="blog-prose perf-loop">
-        <section className="post-spread">
-          <Prose id="intro" />
-          <Result />
-        </section>
-        <section className="post-spread">
-          <Prose id="how-it-works" />
-          <ContractFile />
-        </section>
-        <Trials />
+        <Prose id="intro" />
+        <Ratchet />
+        <Prose id="how-it-works" />
+        <Loop />
         <section className="post-spread">
           <Prose id="what-i-can-run-it-on" />
           <Targets />
         </section>
-        <Sandboxes />
         <section className="post-spread">
           <Prose id="a-microsecond-off-envoys-fast-path" />
           <Noise />
@@ -65,19 +57,116 @@ export function PostPerfLoopPage() {
 }
 
 const pr = <a href={PR}>PR #{PR_NUMBER}</a>;
+const rfc = <a href={RFC}>RFC 4</a>;
 
-function Result() {
+const BASELINE = 71474.9;
+const trials: RatchetTrial[] = [
+  {
+    explorer: "e1",
+    value: 42913.1,
+    label: "bearer SipHash cache",
+    detail: "bearer token SipHash cache",
+  },
+  {
+    explorer: "e2",
+    detail: "rebase conflict: trial 1 landed first",
+    stop: ["conflict"],
+  },
+  {
+    explorer: "e1",
+    value: 40188.5,
+    label: "cookie cache",
+    detail: "session cookie cache",
+  },
+  {
+    explorer: "e2",
+    value: 37344.2,
+    detail: "−7.1% cycles, rejected by wall-time guard",
+    stop: ["wall-time", "guard"],
+    callout: ["−7.1% cycles", "rejected by wall-time guard"],
+  },
+  {
+    explorer: "e1",
+    value: 35292.8,
+    label: "borrow principal",
+    detail: (
+      <>
+        borrow cached principal; write traceparent without <code>format!</code>
+      </>
+    ),
+  },
+  {
+    explorer: "e2",
+    detail: "rebase conflict: trial 5 landed before grading",
+    stop: ["conflict"],
+  },
+  {
+    explorer: "e2",
+    value: 32501.9,
+    label: <Code>{"Arc<Identity>"}</Code>,
+    detail: (
+      <>
+        rebuilt on trial 5: share one <code>{"Arc<Identity>"}</code>
+      </>
+    ),
+  },
+  {
+    explorer: "e1",
+    value: 30443.3,
+    label: "zero-alloc JSON + poly hash",
+    detail: (
+      <>
+        zero-alloc JSON <code>iss</code> visitor + keyed polynomial hash
+      </>
+    ),
+  },
+  {
+    explorer: "e1",
+    detail: "Gate 1: conformance check failed (custom map hash)",
+    stop: ["Gate 1:", "conformance"],
+  },
+];
+
+function Ratchet() {
   return (
-    <ExperimentFigure
-      claim="Cycles fell 57.4%; wall time fell only 26.9%"
-      source={<>{pr} · Rust fast path of the Envoy module, for each request</>}
+    <OptFigure
+      className="perf-wide"
+      claim={
+        <>
+          Five of nine patches ratcheted the fast path from 71,475 to 30,443
+          cycles: <em>−57.4%</em>
+        </>
+      }
+      source={
+        <>
+          {pr} · Rust fast path of the Envoy module · estimated cycles for each
+          request, on a scale from zero · 9 trials, stopped on budget
+        </>
+      }
     >
-      <Scorecard
-        before="Baseline, 100%"
-        after="After five kept trials"
-        scores={[
+      <RatchetChart
+        metric="fast_path_est_cycles"
+        max={75000}
+        ticks={[0, 25000, 50000, 75000]}
+        baseline={BASELINE}
+        trials={trials}
+        total="−57.4%"
+        label={
+          "Estimated cycles of the fast path after each of nine trials, on a " +
+          "scale from zero. The baseline is 71,475. Five patches were kept: " +
+          "trial 1 at 42,913 (bearer SipHash cache), trial 3 at 40,189 " +
+          "(cookie cache), trial 5 at 35,293 (borrow principal), trial 7 at " +
+          "32,502 (shared Arc of Identity) and trial 8 at 30,443 (zero-alloc " +
+          "JSON and polynomial hash), 57.4% under the baseline. Trial 4 " +
+          "measured 37,344, 7.1% under trial 3, and the wall-time guard " +
+          "rejected it. Trials 2 and 6 had a rebase conflict. Trial 9 failed " +
+          "the conformance check of Gate 1."
+        }
+      />
+      <MetricStrip
+        metrics={[
           {
-            metric: "fast_path_est_cycles",
+            name: "fast_path_est_cycles",
             role: "primary",
             before: "71,475",
             after: "30,443",
@@ -86,7 +175,7 @@ function Result() {
             key: true,
           },
           {
-            metric: "fast_path_ns",
+            name: "fast_path_ns",
             role: "guard, 5% limit",
             before: "3.58",
             after: "2.62 µs",
@@ -94,7 +183,7 @@ function Result() {
             share: 73.1,
           },
           {
-            metric: "fast_path_allocs",
+            name: "fast_path_allocs",
             role: "guard, 0% limit",
             before: "49.8",
             after: "27.2",
@@ -104,147 +193,23 @@ function Result() {
         ]}
         note="Cachegrind has no SHA extensions, so hashing weighs more than on hardware."
       />
-    </ExperimentFigure>
+    </OptFigure>
   );
 }
 
-const clauses = [
-  {
-    code: `editable_paths:
-  - projects/factory/discord/render/src/chart.rs
-  - projects/factory/discord/render/src/table.rs
-  - projects/factory/discord/render/src/theme.rs`,
-    note: "An explorer may edit these files and no others.",
-  },
-  {
-    code: `immutable_paths:
-  - projects/factory/discord/render/experiment.yaml
-  - projects/factory/discord/render/evaluator
-  - projects/factory/discord/render/goldens
-  # 17 more`,
-    note: "Locked: the contract, the evaluator and the expected output.",
-  },
-  {
-    code: `correctness_gate:
-  timeout_s: 900
-  checks:
-    - { name: unit, cmd: /opt/…/gate unit }
-    - { name: verify, cmd: /opt/…/gate verify }`,
-    note: "Gate 1. Each check must pass before a benchmark runs.",
-  },
-  {
-    code: `benchmark_gate:
-  cmd: /opt/…/gate microbench
-  metric: render_est_cycles
-  direction: min
-  min_delta_pct: 2
-  confirm_runs: 3`,
-    note: "Gate 2. One metric, a 2% threshold and 3 confirm runs.",
-  },
-  {
-    code: `  guard_metrics:
-    - { metric: render_ns, max_regression_pct: 5 }
-    - { metric: render_allocs, max_regression_pct: 0 }`,
-    note: "Guards, inside benchmark_gate. Wall time may slip 5%, allocations not at all.",
-  },
-  {
-    code: `execution:
-  max_parallel_explorers: 2
-  max_trials: 12
-  plateau_limit: 4
-  max_wall_clock_h: 4
-  budget_microdollars: 15000000`,
-    note: "Stop limits: trials, a plateau, hours and a budget of $15.",
-  },
-];
-
-function ContractFile() {
+function Loop() {
   return (
-    <ExperimentFigure
-      claim="One file points the loop at a target"
+    <OptFigure
+      className="perf-wide"
+      claim="Explorers never grade their own patches: two locked gates decide what ratchets"
       source={
         <>
-          <a href={`${REPO}/blob/main/${CONTRACT}`}>{CONTRACT}</a> · abridged
+          {rfc} · <code>ExperimentWorkflow</code> on <code>main</code>
         </>
       }
     >
-      <Contract clauses={clauses} />
-    </ExperimentFigure>
-  );
-}
-
-const GATES = ["Applies", "Gate 1", "Gate 2 cycles", "Guards"];
-const trials: LedgerTrial[] = [
-  {
-    explorer: "e1",
-    idea: "Cache verified bearer tokens behind a SipHash tag",
-    measured: 42913.1,
-  },
-  {
-    explorer: "e2",
-    idea: "Started on the baseline; trial 1 landed first",
-    stop: { gate: 0, word: "conflict" },
-  },
-  {
-    explorer: "e1",
-    idea: "Cache verified session cookies the same way",
-    measured: 40188.5,
-  },
-  {
-    explorer: "e2",
-    idea: "Cut cycles 7.1% but slowed fast_path_ns",
-    stop: { gate: 3, word: "wall time" },
-    measured: 37344.2,
-  },
-  {
-    explorer: "e1",
-    idea: "Borrow the cached principal; write traceparent without format!",
-    measured: 35292.8,
-  },
-  {
-    explorer: "e2",
-    idea: "Trial 5 landed before it was graded",
-    stop: { gate: 0, word: "conflict" },
-  },
-  {
-    explorer: "e2",
-    idea: "Rebuilt on trial 5: share one Arc<Identity>",
-    measured: 32501.9,
-  },
-  {
-    explorer: "e1",
-    idea: "Zero-alloc JSON iss visitor and a keyed polynomial hash",
-    measured: 30443.3,
-  },
-  {
-    explorer: "e1",
-    idea: "A custom map hash",
-    stop: { gate: 1, word: "conformance" },
-  },
-];
-
-function Trials() {
-  return (
-    <ExperimentFigure
-      className="perf-wide"
-      claim="Nine patches, five kept: two conflicts, one slow patch, one failed check"
-      source={
-        <>{pr} · fast_path_est_cycles for each request, on a scale from zero</>
-      }
-    >
-      <TrialLedger
-        className="perf-trials"
-        gates={GATES}
-        baseline={71474.9}
-        trials={trials}
-        tally={
-          <>
-            9 submitted · 7 applied · 6 correct · 5 kept <To /> 1 PR · stopped
-            on budget
-          </>
-        }
-      />
-    </ExperimentFigure>
+      <LoopDiagram />
+    </OptFigure>
   );
 }
 
@@ -269,7 +234,7 @@ const targets = [
   },
   {
     name: "reviewer/eval",
-    gate: "unit, live replay of 14 PRs (holdout staged)",
+    gate: "unit, live replay of 14 PRs via the broker (holdout staged)",
     metric: "microdollars_per_pr",
     guards: ["control_false_blocks"],
   },
@@ -323,144 +288,71 @@ function Targets() {
   );
 }
 
-function Sandboxes() {
-  return (
-    <ExperimentFigure
-      className="perf-wide"
-      claim="A patch goes in; only a score comes out"
-      source={
-        <>
-          <a href={RFC}>RFC 4</a> · the sandboxes of the two kinds of evaluator
-        </>
-      }
-    >
-      <BoundaryRows
-        rows={[
-          {
-            name: (
-              <>
-                Offline: <code>discord/render</code>, <code>egress-scan</code>,{" "}
-                <code>v2/worker/review</code>
-              </>
-            ),
-            parts: [
-              { name: "Explorer sandbox", detail: "edits the listed files" },
-              {
-                name: "Evaluator, no network",
-                detail: "locked tests, INVARIANTS.yaml, TLA+",
-              },
-              { name: "Controller", detail: "compares paired runs" },
-            ],
-            crossings: ["patch", "score"],
-          },
-          {
-            name: (
-              <>
-                Live model replay: <code>reviewer/eval</code>
-              </>
-            ),
-            parts: [
-              {
-                name: "Candidate, offline",
-                detail: "cannot read the rubric or the answers",
-              },
-              { name: "Image runner", detail: "14 PRs, one sandbox each" },
-              {
-                name: "Controller",
-                detail: "rubric (0 misses) and cost per PR",
-              },
-            ],
-            crossings: ["prompts.json", "live model via broker"],
-          },
-        ]}
-      />
-    </ExperimentFigure>
-  );
-}
-
 function Noise() {
   return (
-    <ExperimentFigure
-      claim="Loopback flipped −18.6% to +9.0%; Cachegrind repeated 152,189.1 six times"
+    <OptFigure
+      claim={
+        <>
+          Loopback flipped <em>−18.6% to +9.0%</em>; Cachegrind repeated
+          152,189.1 six times
+        </>
+      }
       source={
         <>
-          <a href={RFC}>RFC 4</a> · change from the baseline of each row in % ·
-          loopback 29 Dec 2026, Cachegrind 30 Dec 2026 · Cachegrind rows use
-          probe patches, not explorer trials
+          {rfc} · change from the baseline of each row in % · loopback 29 Dec
+          2026, Cachegrind 30 Dec 2026 · Cachegrind rows use probe patches, not
+          explorer trials
         </>
       }
     >
-      <NoisePlot
+      <NoiseChart
         domain={[-22, 18]}
         ticks={[-20, -10, 0, 10]}
-        axis="Change from own baseline"
-        groups={[
-          {
-            name: "Loopback p99, whole proxy request",
-            rows: [
-              {
-                name: "Baseline, 3 runs",
-                label: "Loopback baseline, 3 runs: −7.2%, 0% and +7.1%",
-                baseline: true,
-                dots: [
-                  { at: -7.2, label: "−7.2%", side: "left" },
-                  { at: 0 },
-                  { at: 7.1, label: "+7.1%" },
-                ],
-              },
-              {
-                name: "Pilot trial 4, first run",
-                label: "Pilot trial 4, first run: −18.6%",
-                dots: [{ at: -18.6, label: "−18.6%", key: true }],
-              },
-              {
-                name: "Pilot trial 4, 3 paired runs",
-                label:
-                  "Pilot trial 4, 3 paired runs: −7.6%, +9.0% and +12.8%, median +9.0%",
-                dots: [
-                  { at: -7.6, label: "−7.6%", side: "left" },
-                  { at: 9, label: "median +9.0%", side: "left", key: true },
-                  { at: 12.8, label: "+12.8%" },
-                ],
-              },
-            ],
+        noisy={{
+          name: "Loopback p99, whole proxy request",
+          baseline: { name: "Baseline, 3 runs", runs: [-7.2, 0, 7.1] },
+          first: { name: "Pilot trial 4, first run", at: -18.6 },
+          paired: {
+            name: "Pilot trial 4, 3 paired runs",
+            runs: [-7.6, 9, 12.8],
+            median: 9,
           },
-          {
-            name: "Cachegrind estimated cycles, Rust fast path",
-            rows: [
-              {
-                name: "Baseline, 6 runs",
-                label: "Cachegrind baseline, 6 runs: 0% in each run",
-                baseline: true,
-                dots: [{ at: 0, label: "×6 identical", key: true }],
-              },
-              {
-                name: "Unused function added",
-                label: "Unused function added: +0.09%",
-                dots: [{ at: 0.09, label: "+0.09%" }],
-              },
-              {
-                name: (
-                  <>
-                    Batch <code>getrandom</code>
-                  </>
-                ),
-                label: "Batch getrandom: −6.3%",
-                dots: [{ at: -6.3, label: "−6.3%", side: "left" }],
-              },
-              {
-                name: (
-                  <>
-                    <code>hex()</code> without <code>format!</code>
-                  </>
-                ),
-                label: "hex() without format!: −8.2%",
-                dots: [{ at: -8.2, label: "−8.2%", side: "left" }],
-              },
-            ],
-          },
-        ]}
+        }}
+        exact={{
+          name: "Cachegrind estimated cycles, Rust fast path",
+          rows: [
+            { name: "Baseline, 6 runs", at: 0, says: "152,189.1 ×6 identical" },
+            { name: "Unused function added", at: 0.09 },
+            {
+              name: (
+                <>
+                  Batch <Code>getrandom</Code>
+                </>
+              ),
+              at: -6.3,
+            },
+            {
+              name: (
+                <>
+                  <Code>hex()</Code> without <Code>format!</Code>
+                </>
+              ),
+              at: -8.2,
+            },
+          ],
+        }}
+        label={
+          "Change from the own baseline of each benchmark, on one scale from " +
+          "−22% to +18%. Loopback p99 of a whole proxy request: the 3 runs " +
+          "of the baseline are at −7.2%, 0% and +7.1%, a spread of 14.3 " +
+          "points. Pilot trial 4 was at −18.6% in its first run and at " +
+          "−7.6%, +9.0% and +12.8% in 3 paired runs, median +9.0%: a " +
+          "reversal of 27.6 points. Cachegrind estimated cycles of the Rust " +
+          "fast path: the 6 runs of the baseline are identical at 152,189.1. " +
+          "An unused function added +0.09%, batch getrandom gave −6.3% and " +
+          "hex() without format! gave −8.2%."
+        }
       />
-    </ExperimentFigure>
+    </OptFigure>
   );
 }
