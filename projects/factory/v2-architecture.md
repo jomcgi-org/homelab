@@ -476,20 +476,38 @@ flowchart LR
 
 ### `ScheduledPassWorkflow`
 
-`v2/worker/schedules/catalog.go` holds the 20 passes. Schedules are in UTC.
+`v2/worker/schedules/catalog.go` holds the 18 passes. Schedules are in UTC.
 
 | Pass | Schedule | Effect now |
 | --- | --- | --- |
 | `github-reconcile` | Every 10 minutes | Starts or signals `PRReviewWorkflow` for each open PR, and names its merge group when that has no check |
-| `itsaplan-reconcile` | Every 10 minutes | Starts work items |
+| `itsaplan-reconcile` | Every 10 minutes | Starts work items only when the factory orchestrator is off. Otherwise Temporal pauses it |
 | `session-merge-closes` | Every 10 minutes | Moves the open issues in the `Closes` lines of a merged session PR to Done. It does not keep every rule of `HOME-1572-1` (HOME-2523) |
 | `orphan-sweep` | Every 2 minutes | Protocol rule 7 |
-| `fix-verdicts`, `escaped-defect-scan`, `tla-checks` | Every 10 to 60 minutes | None. Each one reports `completed` (HOME-2508) |
-| `semgrep-sync` | Every 15 minutes | None, and it reports `completed` (HOME-2507) |
-| `delivery-health`, `delivery-metrics`, `delivery-retrospective`, `trust-drift`, `documentation-drift`, `state-machines` | Every 4 hours to weekly | A Codex turn on `planner-v2` that gets no input data. Nothing reads its answer (HOME-2509) |
-| `arbiter`, `factory-memory-audit`, `storyboard-narrative`, `fable` | Every 6 hours to weekly | The same, each on its own pool (HOME-2509) |
+| `escaped-defect-scan` | Hourly | Saves merges and Joe’s approval reviews. Reports seven-day step-ins per merged item and the 14-day escape rate for complete merge weeks |
+| `fix-verdicts` | Every 10 minutes | Compares delivery metrics before filing and after a verified deployment. Writes one verdict and one keyed HOME comment |
+| `delivery-metrics`, `trust-drift`, `documentation-drift`, `state-machines`, `fable` | Twice daily to weekly | Read bounded evidence. The apply worker checks the result and files eligible proposals. Delivery metrics includes the former delivery health checks |
+| `delivery-retrospective` | Paused | Needs a delivery channel for the public summary of the prior 24 hours |
+| `tla-checks`, `semgrep-sync` | Paused | CI runs TLC. The worker has no finding import configuration |
+| `arbiter`, `factory-memory-audit` | Paused | The arbiter needs a distinct model and queue. The audit needs Hindsight access |
 | `intsec-triage` | Every 30 minutes | Finds no new finding, because no pass imports them (HOME-2507) |
 | `intsec-audit` | Sunday 02:00 | Runs its turns and records no finding (HOME-2507) |
+
+The standard artifacts service stores agent inputs, skips, results and proposal keys.
+Only internal callers can use the Outcome Auditor API. Standard artifacts can
+read only the `software-factory` Application in `argocd`. The worker requires
+Synced and Healthy status. It checks chart receipts and Git ancestry against
+deployment history. The first deployment in the latest uninterrupted sequence
+that contains the fix starts the observation window (`HOME-1522-1`).
+
+The auditor estimates revision rounds from commits where `factory review` or
+`pr-checks` failed. Only `pr-checks` failures count as CI fixes. Incomplete
+check history and unavailable rebase counts do not contribute to samples.
+
+To activate `delivery-retrospective` at 00:35 UTC, map the `homelab` channel
+in Bosun, configure `BOSUN_NOTIFY_URL` and the notify token for `author-apply`,
+and verify delivery. Then remove the default pause in the catalog. A storyboard
+reader can replace Bosun once the worker checks for that reader at preparation.
 
 A pass of the `factory` namespace starts no turn while its provider is above the quota limit in `deploy/values.yaml`.
 
@@ -536,9 +554,9 @@ Delete a row when its work is live.
 | Resident orchestrators | The code keeps an orchestrator parked between turns and `orchestrator-v2-r5` runs the seed with request markers, but no live park, suspend and wake cycle was verified yet | HOME-2784 |
 | Perf orchestrator | Nothing started it yet. `broker-meter` must have the perf pool first | HOME-2822 |
 | Experiment evaluator | Explorer seeds have no Rust compiler, so an explorer cannot build or measure its patch | [RFC 4](../../docs/rfc-004-verification-guided-optimization.md) section 7, Slice 4c |
-| Agent passes | Ten passes have no effect, so no daily summary or drift finding reaches the tracker or Discord | HOME-2509 |
+| Agent passes | `delivery-retrospective`, `arbiter` and `factory-memory-audit` stay paused until their downstream sinks or pipelines are active; active proposal passes (`delivery-metrics`, `trust-drift`, `documentation-drift`, `fable`, `state-machines`) stage evidence and persist applied outcomes | HOME-2910 |
 | Old seeds | No seed in use has the retries of protocol rule 8. The templates of all Systrap pools except `pilot-systrap` pin the seed of 2026-12-14. Its CLIs keep their own sandbox and permission prompts, so a turn there cannot write files | HOME-2509 |
-| Control-plane passes | Three passes have no effect | HOME-2508 |
+| Control-plane passes | `tla-checks` and `semgrep-sync` stay paused until their runners/secret imports exist; `escaped-defect-scan` and `fix-verdicts` are wired to `factory-artifacts`, GitHub, Argo CD and itsaplan | HOME-2910 |
 | INTSEC passes | No pass imports security findings, so new ones get no triage. An audit records nothing | HOME-2507 |
 | Tools in a turn | No turn can read the tracker or GitHub. Coder and reviewer turns reach the code runner and the cluster reads of `factory-observe`, and only the coder gets the CI reads | HOME-2512 |
 | Shared memory | No turn reads or writes Hindsight | HOME-1717 |

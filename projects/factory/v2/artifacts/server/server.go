@@ -24,6 +24,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/s3"
 	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/sse"
 	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/store"
+	"github.com/jomcgi/homelab/projects/factory/v2/outcome"
 )
 
 const (
@@ -50,6 +51,7 @@ const (
 
 // Config configures a Server instance.
 type Config struct {
+	ArgoReleases             func(context.Context) (*outcome.ArgoRelease, error)
 	Mode                     string
 	Store                    *store.Store
 	Objects                  s3.ObjectStore
@@ -81,6 +83,7 @@ type Config struct {
 
 // Server serves both internal control-plane endpoints and actor outbound endpoints.
 type Server struct {
+	argoReleases  func(context.Context) (*outcome.ArgoRelease, error)
 	mode          string
 	store         *store.Store
 	objects       s3.ObjectStore
@@ -104,6 +107,9 @@ type Server struct {
 func New(cfg Config) (*Server, error) {
 	if cfg.Mode != ModeStandard && cfg.Mode != ModeIntsec {
 		return nil, fmt.Errorf("invalid mode %q: must be %q or %q", cfg.Mode, ModeStandard, ModeIntsec)
+	}
+	if cfg.Mode == ModeIntsec && cfg.ArgoReleases != nil {
+		return nil, errors.New("Argo CD access is forbidden in intsec mode")
 	}
 	if cfg.Mode == ModeIntsec && strings.TrimSpace(cfg.OTLPEndpoint) != "" {
 		return nil, errors.New("otlp relay is forbidden in intsec mode")
@@ -154,6 +160,7 @@ func New(cfg Config) (*Server, error) {
 	s := &Server{
 		mode:          cfg.Mode,
 		store:         cfg.Store,
+		argoReleases:  cfg.ArgoReleases,
 		objects:       cfg.Objects,
 		actorVerifier: cfg.ActorVerifier,
 		internalAuth:  &InternalAuth{Reviewer: cfg.TokenReviewer, Logger: logger},
@@ -197,6 +204,7 @@ func New(cfg Config) (*Server, error) {
 
 	// Review admission, candidate_review_v1, and shadow-diff API: strictly standard mode only.
 	if s.mode == ModeStandard {
+		s.registerOutcomeRoutes(func(h http.HandlerFunc) http.Handler { return auth.RefuseActors(logger, internal(h)) })
 		s.mux.Handle("POST /internal/v1/review/admission/acquire", internal(s.handleReviewAdmissionAcquire))
 		s.mux.Handle("POST /internal/v1/review/admission/wait", internal(s.handleReviewAdmissionWait))
 		s.mux.Handle("POST /internal/v1/review/admission/{admission_id}/release", internal(s.handleReviewAdmissionRelease))

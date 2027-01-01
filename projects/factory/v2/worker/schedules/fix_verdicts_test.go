@@ -368,7 +368,9 @@ func TestFixVerdictRunnerFullLifecycleAndSettlement(t *testing.T) {
 
 	// Step 7: decided -> posts deterministic comment once.
 	res, err = runner.Step(context.Background())
-	if err != nil || res.Commented != 1 || len(tracker.comments) != 1 || !strings.Contains(tracker.comments[0], schedules.FixCommentMarker("HOME-1522")) {
+	if err != nil || res.Commented != 1 || len(tracker.comments) != 1 ||
+		!strings.Contains(tracker.comments[0], schedules.FixCommentMarker("HOME-1522")) ||
+		!strings.Contains(tracker.comments[0], "Rollout: Argo CD deployment `1.2.3@rev-live` of PR #9100, not the merge.") {
 		t.Fatalf("step 7 (comment): res=%+v err=%v comments=%v", res, err, tracker.comments)
 	}
 }

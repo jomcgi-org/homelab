@@ -446,7 +446,7 @@ func TestBuildPassAndIntsecActivitiesWireAllLiveCollaborators(t *testing.T) {
 		IntsecItsaplanKeyFile:  "/var/run/secrets/itsaplan/apiKey",
 		HomeFixItsaplanKeyFile: "/var/run/secrets/itsaplan-fix/apiKey",
 	}
-	passActs := buildAuthorApplyPassActivities(cfg, &fakeWorkflowStarter{}, nil)
+	passActs := buildAuthorApplyPassActivities(cfg, &fakeWorkflowStarter{}, nil, nil)
 	if passActs.GitHubReconciler == nil ||
 		passActs.ItsaplanReconciler == nil ||
 		passActs.SessionMerges == nil ||
@@ -572,14 +572,19 @@ func TestLiveBrokerQuotaGuardrailsSkipBeforeDispatch(t *testing.T) {
 }
 
 func TestLiveAgentPassStatusNeedsManifest(t *testing.T) {
-	code, manifest := http.StatusOK, `{"exit_code":1}`
+	code := http.StatusOK
+	result := []byte(`{"turn_id":"t1","exit_code":1}`)
+	manifest, err := json.Marshal(review.TurnManifest{TurnID: "t1", ExitCode: 1, Artifacts: []review.ArtifactEntry{{Name: "result.json", SHA256: digest(result), Size: int64(len(result))}}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(code)
-		_, _ = w.Write([]byte(manifest))
+		_, _ = w.Write(manifest)
 	}))
 	defer srv.Close()
 	backend := &liveAgentPassBackend{Artifacts: &review.HTTPArtifactsStore{BaseURL: srv.URL}}
-	in := schedules.ApplyAgentPassInput{TurnID: "t1", Outcome: "succeeded"}
+	in := schedules.ApplyAgentPassInput{TurnID: "t1", Outcome: "succeeded", ManifestSHA256: digest(manifest)}
 
 	if got, err := backend.ApplyOutcome(context.Background(), schedules.PassSpec{}, in); err != nil || got.Status != "failed" {
 		t.Errorf("a turn with exit code 1: %+v, %v, want failed", got, err)
@@ -589,8 +594,8 @@ func TestLiveAgentPassStatusNeedsManifest(t *testing.T) {
 		t.Errorf("an outage gave %+v, want an error and another attempt", got)
 	}
 	code = http.StatusNotFound
-	if got, err := backend.ApplyOutcome(context.Background(), schedules.PassSpec{}, in); err != nil || got.Status != "completed" {
-		t.Errorf("a turn without a manifest: %+v, %v, want its outcome", got, err)
+	if got, err := backend.ApplyOutcome(context.Background(), schedules.PassSpec{}, in); err != nil || got.Status != "failed" || got.ItemsProcessed != 0 {
+		t.Errorf("a turn without a manifest: %+v, %v, want failure", got, err)
 	}
 }
 

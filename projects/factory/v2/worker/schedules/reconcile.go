@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -147,6 +148,7 @@ type PassActivities struct {
 	DefaultAtespaces   []string
 	SessionMerges      *SessionMergeScanner
 	EscapedDefects     *EscapeDefectScanner
+	SyncOutcomes       func(context.Context) error
 	FixVerdicts        *FixVerdictRunner
 	TLAChecker         TLAChecker
 	SemgrepSyncer      SemgrepSyncer
@@ -238,6 +240,11 @@ func (a *PassActivities) ExecuteControlPlanePass(ctx context.Context, in Control
 		if a.EscapedDefects == nil {
 			return ControlPlanePassResult{}, errors.New("escaped-defect-scan: scanner not configured")
 		}
+		if a.SyncOutcomes != nil && in.Cursor == "" {
+			if err := a.SyncOutcomes(ctx); err != nil {
+				return ControlPlanePassResult{}, err
+			}
+		}
 		escRes, err := a.EscapedDefects.Scan(ctx)
 		if err != nil {
 			return ControlPlanePassResult{}, err
@@ -250,6 +257,7 @@ func (a *PassActivities) ExecuteControlPlanePass(ctx context.Context, in Control
 			ItemsCreated:   escRes.FindingsRecorded,
 			ItemsSkipped:   escRes.PartialScans,
 			HasMore:        escRes.HasMore,
+			NextCursor:     "scanning",
 		}, nil
 
 	case PassFixVerdicts:
@@ -431,6 +439,7 @@ type ReconcileSchedulesOptions struct {
 	Namespace    string
 	WorkflowName string
 	Paused       bool
+	PausedPasses []string
 	Passes       []PassSpec
 }
 
@@ -494,7 +503,18 @@ func ReconcileSchedules(ctx context.Context, sc ScheduleClient, opts ReconcileSc
 			return res, fmt.Errorf("reconcile schedules: factory pass %q cannot target atespace %q", spec.Name, AtespaceIntsec)
 		}
 
-		schedOpts := buildScheduleOptions(spec, wfName, opts.Paused)
+		paused := opts.Paused || spec.DefaultPaused || slices.Contains(opts.PausedPasses, spec.Name)
+		schedOpts := buildScheduleOptions(spec, wfName, paused)
+		if paused {
+			reason := spec.PauseReason
+			if reason == "" {
+				reason = "worker_config"
+			}
+			if slices.Contains(opts.PausedPasses, spec.Name) && spec.Name == PassItsaplanReconcile {
+				reason = "factory_orchestrator_enabled"
+			}
+			schedOpts.Note += " paused=" + reason
+		}
 		handle := sc.GetHandle(ctx, schedOpts.ID)
 		_, descErr := handle.Describe(ctx)
 		switch {
@@ -512,7 +532,7 @@ func ReconcileSchedules(ctx context.Context, sc ScheduleClient, opts ReconcileSc
 						if sched.State == nil {
 							sched.State = &client.ScheduleState{}
 						}
-						sched.State.Paused = opts.Paused
+						sched.State.Paused = paused
 						sched.State.Note = schedOpts.Note
 					}
 					return &client.ScheduleUpdate{Schedule: &sched}, nil

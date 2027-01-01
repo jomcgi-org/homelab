@@ -53,11 +53,13 @@ when deployment matters. A merged PR establishes delivery. The window verdict
 records whether the measure moved as predicted, with confounders named beside
 it.
 
-A verdict is final once its window ends and its attempts settle: accepted,
-regressed or inconclusive. Record an inconclusive window once; nobody extends
-or restarts it by hand. The delivery owner records the verdict, because the
-pass `fix-verdicts` has no effect yet
-([HOME-2508](https://factory-plan.jomcgi.dev/factory/issue/HOME-2508)).
+For a fix from `delivery-metrics`, `fix-verdicts` records one final verdict
+and comments on its HOME issue. It checks that Argo CD reports `software-factory`
+as Synced and Healthy. The 72-hour window starts at the first deployment in
+the latest uninterrupted sequence that contains the fix. Argo CD history
+supplies the time. The chart receipt and Git ancestry identify the fix.
+A small sample extends the window by 24 hours at a time, up to 168 hours.
+The pass waits for the revert scan and other fixes to the same metric.
 
 Retain improvements supported by evidence. Revert or revise changes that fail
 their condition within existing authority. Repeated failures need a different
@@ -99,10 +101,10 @@ budgets and workflow policies need no routine human approval.
 The [scheduled
 passes](../../projects/factory/v2-architecture.md#scheduledpassworkflow) of
 factory v2 are the runtime for recurring work. Do not start another scheduler
-beside them. No pass files improvement work now: `delivery-health`,
-`delivery-metrics` and the other agent passes run, but nothing reads their
-answers ([HOME-2509](https://factory-plan.jomcgi.dev/factory/issue/HOME-2509)).
-A session or a person files it.
+beside them. The apply worker saves each agent pass's evidence and result.
+It checks proposals against the catalogue and files them with a stable key.
+`delivery-metrics` also checks delivery failures. The daily retrospective
+stays paused until it has a reader for the public summary.
 
 Read deployed policy, receipt state and quota evidence before claiming that a
 producer is active. This document grants a work mandate; it does not enable a
@@ -119,8 +121,11 @@ no longer help the goals.
 The measure `step_ins_per_merged_item` is a north star. Each seven-day window
 counts recorded interventions during the window, including interventions on
 still-open issues, divided by distinct factory work items merged in that window.
-A window without merges reports null. v1 reported it, and no pass of v2 does
-yet ([HOME-2509](https://factory-plan.jomcgi.dev/factory/issue/HOME-2509)).
+A window without merges reports null. The hourly `escaped-defect-scan` counts
+Joe's GitHub approvals on factory PRs, including open PRs. It counts each
+merged HOME key once and uses the PR node when the key is missing.
+The same pass reports a 14-day escape rate by UTC merge week. A partial scan
+or a candidate that awaits judgment keeps that week's rate null.
 
 The view `step_in` of the v1 database counted Joe's GitHub approval reviews that
 matched a recorded human-gate head, and applied Joe decisions that reverted

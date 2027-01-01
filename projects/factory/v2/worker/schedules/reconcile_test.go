@@ -3,6 +3,7 @@ package schedules_test
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,8 +98,12 @@ func TestReconcileSchedulesDeletesRetiredPasses(t *testing.T) {
 	}
 	sc := newFakeScheduleClient()
 	sc.store[retired] = client.ScheduleOptions{ID: retired}
+	for _, name := range []string{"delivery-health", "storyboard-narrative"} {
+		id := "factory-schedule-" + name
+		sc.store[id] = client.ScheduleOptions{ID: id}
+	}
 	sc.store["another-schedule"] = client.ScheduleOptions{ID: "another-schedule"}
-	for i, want := range [][]string{{"triage"}, nil} {
+	for i, want := range [][]string{{"triage", "delivery-health", "storyboard-narrative"}, nil} {
 		res, err := schedules.ReconcileSchedules(t.Context(), sc, schedules.ReconcileSchedulesOptions{Namespace: roles.NamespaceFactory})
 		if err != nil || !slices.Equal(res.Retired, want) {
 			t.Fatalf("reconcile %d = %+v, %v, want retired %v", i, res, err, want)
@@ -306,5 +311,23 @@ func TestPassActivitiesDispatchAndIntsecRejection(t *testing.T) {
 	})
 	if err != nil || prep.Action != "run" || prep.Atespace != schedules.AtespaceFable {
 		t.Fatalf("PrepareAgentPass(fable) = (%+v, %v)", prep, err)
+	}
+}
+
+func TestManagedPerPassPause(t *testing.T) {
+	sc := newFakeScheduleClient()
+	opts := schedules.ReconcileSchedulesOptions{Namespace: roles.NamespaceFactory, PausedPasses: []string{"itsaplan-reconcile"}}
+	for i := range 2 {
+		res, err := schedules.ReconcileSchedules(t.Context(), sc, opts)
+		if err != nil || len(res.PausedByPerson) != 0 {
+			t.Fatalf("%+v %v", res, err)
+		}
+		for _, p := range schedules.PassesForNamespace(roles.NamespaceFactory) {
+			got := sc.store[p.ScheduleID()]
+			if got.Paused != (p.DefaultPaused || i == 0 && p.Name == "itsaplan-reconcile") || p.DefaultPaused && !strings.Contains(got.Note, p.PauseReason) {
+				t.Errorf("%s paused=%v note=%s", p.Name, got.Paused, got.Note)
+			}
+		}
+		opts.PausedPasses = nil
 	}
 }

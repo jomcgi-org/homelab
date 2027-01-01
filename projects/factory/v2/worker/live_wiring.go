@@ -5,8 +5,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,7 +25,7 @@ import (
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 
-	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/factory/v2/outcome"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/intsec"
@@ -38,12 +36,13 @@ import (
 )
 
 const (
-	defaultRepoOwner   = "jomcgi-org"
-	defaultRepoName    = "homelab"
-	defaultRepoFull    = "jomcgi-org/homelab"
-	defaultBaseBranch  = "main"
-	defaultHomeProject = "HOME"
-	maxLiveHTTPBytes   = 4 << 20
+	defaultRepoOwner     = "jomcgi-org"
+	defaultRepoName      = "homelab"
+	defaultRepoFull      = "jomcgi-org/homelab"
+	defaultBaseBranch    = "main"
+	defaultHomeProject   = "HOME"
+	maxLiveHTTPBytes     = 4 << 20
+	maxItsaplanListBytes = 16 << 20
 )
 
 // authorRunnerEditorAtespaces lists the atespaces where author-runner holds
@@ -147,13 +146,20 @@ type liveGitHubREST struct {
 }
 
 func (g *liveGitHubREST) doJSON(ctx context.Context, repo, method, relPath string, out any) error {
+	return g.sendJSON(ctx, repo, method, relPath, nil, out)
+}
+
+func (g *liveGitHubREST) sendJSON(ctx context.Context, repo, method, relPath string, body io.Reader, out any) error {
 	base := strings.TrimRight(strings.TrimSpace(g.BaseURL), "/")
 	if base == "" {
 		base = "https://api.github.com"
 	}
-	req, err := http.NewRequestWithContext(ctx, method, base+relPath, nil)
+	req, err := http.NewRequestWithContext(ctx, method, base+relPath, body)
 	if err != nil {
 		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
@@ -233,9 +239,16 @@ func (c *liveItsaplanREST) doJSON(ctx context.Context, method, relPath string, r
 		return err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxLiveHTTPBytes))
+	limit := maxLiveHTTPBytes
+	if method == http.MethodGet && (strings.HasSuffix(req.URL.Path, "/issues") || strings.HasSuffix(req.URL.Path, "/issues/search") || strings.HasSuffix(req.URL.Path, "/factory-completed")) {
+		limit = maxItsaplanListBytes
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil {
 		return err
+	}
+	if len(raw) > limit {
+		return fmt.Errorf("itsaplan %s response exceeds %d bytes", req.URL.Path, limit)
 	}
 	if err := conflict.WrapHTTPStatus(resp.StatusCode, "itsaplan "+method+" "+relPath, strings.TrimSpace(string(raw))); err != nil {
 		return err
@@ -432,17 +445,18 @@ func (p itsaplanProjectWire) labelMap() map[int64]string {
 }
 
 type itsaplanIssueWire struct {
-	ID             int64   `json:"id"`
-	Identifier     string  `json:"identifier"`
-	Title          string  `json:"title"`
-	Description    string  `json:"description"`
-	ColumnID       int64   `json:"columnId"`
-	Priority       *string `json:"priority"`
-	AssigneeUserID *string `json:"assigneeUserId"`
-	DelegateUserID *string `json:"delegateUserId"`
-	Archived       bool    `json:"archived"`
-	ArchivedAt     *string `json:"archivedAt"`
-	LabelIDs       []int64 `json:"labelIds"`
+	UpdatedAt      time.Time `json:"updatedAt"`
+	ID             int64     `json:"id"`
+	Identifier     string    `json:"identifier"`
+	Title          string    `json:"title"`
+	Description    string    `json:"description"`
+	ColumnID       int64     `json:"columnId"`
+	Priority       *string   `json:"priority"`
+	AssigneeUserID *string   `json:"assigneeUserId"`
+	DelegateUserID *string   `json:"delegateUserId"`
+	Archived       bool      `json:"archived"`
+	ArchivedAt     *string   `json:"archivedAt"`
+	LabelIDs       []int64   `json:"labelIds"`
 	Labels         []struct {
 		ID   int64  `json:"id"`
 		Name string `json:"name"`
@@ -1244,106 +1258,13 @@ func (t *liveSessionMergeTracker) CloseIssueDone(ctx context.Context, issueID in
 
 // --- 4. EscapeDefectScanner, FixVerdictRunner, TLAChecker, SemgrepSyncer ----
 
-type noopEscapeStore struct{}
-
-func (noopEscapeStore) NextDueScan(context.Context, time.Time) (*schedules.DueEscapeScan, error) {
-	return nil, nil
-}
-
-func (noopEscapeStore) PersistScanBound(context.Context, string, time.Time, time.Time) error {
-	return nil
-}
-
-func (noopEscapeStore) CommitEscapePage(context.Context, string, []schedules.EscapeFinding, time.Time, string, bool, bool, time.Time) error {
-	return nil
-}
-func (noopEscapeStore) RecordScanFailure(context.Context, string, time.Time) error { return nil }
-
-type noopEscapeGitHub struct{}
-
-func (noopEscapeGitHub) GetCommit(context.Context, string, string) (*schedules.EscapeCommitDetail, error) {
-	return nil, nil
-}
-
-func (noopEscapeGitHub) ListPathCommits(context.Context, string, string, string, time.Time, time.Time) ([]schedules.EscapeCommitSummary, error) {
-	return nil, nil
-}
-
-func (noopEscapeGitHub) GetBlame(context.Context, string, string, string) ([]schedules.BlameRange, error) {
-	return nil, nil
-}
-
-type noopFixVerdictStore struct{}
-
-func (noopFixVerdictStore) ListDueFixes(context.Context, string, time.Time, int) ([]schedules.FixRecord, error) {
-	return nil, nil
-}
-
-func (noopFixVerdictStore) FindMergedPR(context.Context, string) (*schedules.MergedFixPR, error) {
-	return nil, nil
-}
-
-func (noopFixVerdictStore) IsPRReverted(context.Context, string, int) (bool, error) {
-	return false, nil
-}
-
-func (noopFixVerdictStore) ReadSettlement(context.Context, schedules.FixRecord) (schedules.FixSettlementStatus, error) {
-	return schedules.FixSettlementStatus{}, nil
-}
-
-func (noopFixVerdictStore) MeasureMetric(context.Context, string, string, time.Time, time.Time) (schedules.MetricMeasurement, error) {
-	return schedules.MetricMeasurement{}, nil
-}
-
-func (noopFixVerdictStore) MarkMerged(context.Context, string, schedules.MergedFixPR) error {
-	return nil
-}
-func (noopFixVerdictStore) MarkDropped(context.Context, string, string, string) error { return nil }
-func (noopFixVerdictStore) MarkObserving(context.Context, string, time.Time, string, time.Time) error {
-	return nil
-}
-
-func (noopFixVerdictStore) ExtendWindow(context.Context, string, time.Time, time.Time) error {
-	return nil
-}
-
-func (noopFixVerdictStore) WriteVerdictOnce(context.Context, string, time.Time, schedules.FixOutcome, schedules.MetricMeasurement, schedules.MetricMeasurement, time.Time) (bool, error) {
-	return false, nil
-}
-func (noopFixVerdictStore) MarkCommented(context.Context, string, time.Time) error { return nil }
-func (noopFixVerdictStore) TouchChecked(context.Context, string, time.Time) error  { return nil }
-
-type noopFixReleases struct{}
-
-func (noopFixReleases) GetRelease(context.Context) (*schedules.ArgoRelease, error) { return nil, nil }
-
-type noopFixGitHub struct{}
-
-func (noopFixGitHub) ChartPublication(context.Context, string, string, string) (*schedules.ChartPublicationReceipt, error) {
-	return nil, nil
-}
-
-func (noopFixGitHub) IsAncestor(context.Context, string, string, string) (bool, error) {
-	return false, nil
-}
-
-type noopFixTracker struct{}
-
-func (noopFixTracker) GetIssueStatus(context.Context, int64) (schedules.FixIssueStatus, error) {
-	return schedules.FixIssueStatus{}, nil
-}
-
-func (noopFixTracker) PostVerdictComment(context.Context, int64, string, string, string) error {
-	return nil
-}
-
 type liveDeterministicPassRunner struct{}
 
 func (liveDeterministicPassRunner) RunTLAChecks(_ context.Context, bucket string) (schedules.ControlPlanePassResult, error) {
 	return schedules.ControlPlanePassResult{
 		PassName: schedules.PassTLAChecks,
 		Bucket:   bucket,
-		Status:   "completed",
+		Status:   "skipped:paused_no_runner",
 	}, nil
 }
 
@@ -1351,13 +1272,20 @@ func (liveDeterministicPassRunner) SyncSemgrepFindings(_ context.Context, bucket
 	return schedules.ControlPlanePassResult{
 		PassName: schedules.PassSemgrepSync,
 		Bucket:   bucket,
-		Status:   "completed",
+		Status:   "skipped:paused_no_sync_config",
 	}, nil
 }
 
 // --- 5. LiveAgentPassBackend (8 planners + Fable + Arbiter + Memory Audit) --
 
 type liveAgentPassBackend struct {
+	Outcome        *httpOutcomeAuditorClient
+	Metrics        *outcomeAuditorMetrics
+	GitHub         *liveGitHubREST
+	Tracker        *liveItsaplanREST
+	Keyed          *author.ItsaplanClient
+	BosunNotifyURL string
+
 	Artifacts           *review.HTTPArtifactsStore
 	Quota               *liveBrokerQuotaClient
 	CodexMaxUsedPercent int
@@ -1366,23 +1294,39 @@ type liveAgentPassBackend struct {
 
 var _ schedules.AgentPassBackend = (*liveAgentPassBackend)(nil)
 
-func (b *liveAgentPassBackend) Prepare(ctx context.Context, spec schedules.PassSpec, _ schedules.PrepareAgentPassInput) (schedules.PrepareAgentPassResult, error) {
+func (b *liveAgentPassBackend) Prepare(ctx context.Context, spec schedules.PassSpec, in schedules.PrepareAgentPassInput) (schedules.PrepareAgentPassResult, error) {
+	skip := func(reason string) (schedules.PrepareAgentPassResult, error) {
+		err := b.record(ctx, outcome.PassRun{TurnID: in.TurnID, PassName: spec.Name, Bucket: in.Bucket, Status: "skipped:" + reason, SkipReason: reason})
+		return schedules.PrepareAgentPassResult{Action: "skip", SkipReason: reason}, err
+	}
+	if spec.Name == schedules.PassDeliveryRetrospective && strings.TrimSpace(b.BosunNotifyURL) == "" {
+		return skip("no_delivery_sink")
+	}
+	if spec.DefaultPaused {
+		return skip("paused:" + spec.PauseReason)
+	}
 	if b.Quota != nil {
 		switch strings.ToLower(strings.TrimSpace(spec.CLI)) {
 		case "codex":
 			if allowed, reason := b.Quota.AllowCodex(ctx, b.CodexMaxUsedPercent); !allowed {
-				return schedules.PrepareAgentPassResult{
-					Action:     "skip",
-					SkipReason: reason,
-				}, nil
+				return skip(reason)
 			}
 		case "claude":
 			if allowed, reason := b.Quota.AllowClaude(ctx, b.ClaudeShedOnWarning); !allowed {
-				return schedules.PrepareAgentPassResult{
-					Action:     "skip",
-					SkipReason: reason,
-				}, nil
+				return skip(reason)
 			}
+		}
+	}
+	if b.Outcome != nil {
+		state, err := b.Outcome.GetPassState(ctx, spec.Name)
+		if err != nil {
+			return schedules.PrepareAgentPassResult{}, err
+		}
+		if state.LastRun != nil && time.Since(*state.LastRun) < spec.MinInterval {
+			return skip("min_interval")
+		}
+		if why := passLimit(spec, state); why != "" {
+			return skip(why)
 		}
 	}
 	var modelAllow []string
@@ -1401,66 +1345,6 @@ func (b *liveAgentPassBackend) Prepare(ctx context.Context, spec schedules.PassS
 		MaxTurnSeconds:  spec.MaxTurnSeconds,
 		MaxTurns:        spec.MaxTurns,
 		ModelAllowlist:  modelAllow,
-	}, nil
-}
-
-func (b *liveAgentPassBackend) StageInputs(ctx context.Context, spec schedules.PassSpec, in schedules.StagePassInputsInput) (schedules.StagePassInputsResult, error) {
-	if b.Artifacts == nil {
-		return schedules.StagePassInputsResult{}, errors.New("stage pass inputs: artifacts store not configured")
-	}
-	var sb strings.Builder
-	sb.WriteString("# Scheduled Pass: ")
-	sb.WriteString(spec.Name)
-	sb.WriteString("\nBucket: ")
-	sb.WriteString(in.Bucket)
-	sb.WriteString("\n\n")
-	if strings.TrimSpace(spec.Instructions) != "" {
-		sb.WriteString(strings.TrimSpace(spec.Instructions))
-		sb.WriteString("\n\n")
-	}
-	if strings.TrimSpace(spec.StaticPrompt) != "" {
-		sb.WriteString(strings.TrimSpace(spec.StaticPrompt))
-		sb.WriteString("\n")
-	}
-	promptBytes := []byte(sb.String())
-	ref, err := b.Artifacts.PutInput(ctx, in.TurnID, "prompt.md", promptBytes, "text/markdown; charset=utf-8")
-	if err != nil {
-		return schedules.StagePassInputsResult{}, err
-	}
-	sum := sha256.Sum256(promptBytes)
-	if ref.SHA256 == "" {
-		ref.SHA256 = hex.EncodeToString(sum[:])
-	}
-	return schedules.StagePassInputsResult{
-		StagedInputs: []activities.InputRef{ref},
-	}, nil
-}
-
-func (b *liveAgentPassBackend) ApplyOutcome(ctx context.Context, _ schedules.PassSpec, in schedules.ApplyAgentPassInput) (schedules.ApplyAgentPassResult, error) {
-	status := "completed"
-	if in.Outcome != "" && in.Outcome != "succeeded" {
-		status = in.Outcome
-	}
-	if b.Artifacts != nil && strings.TrimSpace(in.TurnID) != "" {
-		raw, err := b.Artifacts.GetBlob(ctx, in.TurnID, "manifest.json")
-		if err != nil && !errors.Is(err, conflict.ErrRefused) {
-			return schedules.ApplyAgentPassResult{}, fmt.Errorf("read the manifest of %s: %w", in.TurnID, err)
-		}
-		if len(raw) > 0 {
-			var manifest review.TurnManifest
-			if json.Unmarshal(raw, &manifest) == nil {
-				switch {
-				case manifest.TimedOut:
-					status = "timed_out"
-				case manifest.ExitCode != 0:
-					status = "failed"
-				}
-			}
-		}
-	}
-	return schedules.ApplyAgentPassResult{
-		Status:         status,
-		ItemsProcessed: 1,
 	}, nil
 }
 

@@ -333,12 +333,15 @@ func TestRegisterRoleHandlersAllSixRoles(t *testing.T) {
 func TestReconcileWorkerSchedulesIsolation(t *testing.T) {
 	scFactory := &fakeScheduleClient{created: map[string]client.ScheduleOptions{}}
 	if err := reconcileWorkerSchedules(context.Background(), scFactory, roles.Config{
-		Role:               roles.RoleAuthorRunner,
-		Namespace:          roles.NamespaceFactory,
-		ReconcileSchedules: true,
-		SchedulesPaused:    true,
+		Role:                       roles.RoleAuthorRunner,
+		Namespace:                  roles.NamespaceFactory,
+		ReconcileSchedules:         true,
+		FactoryOrchestratorEnabled: true,
 	}, nil); err != nil {
 		t.Fatalf("reconcile factory schedules: %v", err)
+	}
+	if !scFactory.created["factory-schedule-itsaplan-reconcile"].Paused || scFactory.created["factory-schedule-delivery-metrics"].Paused {
+		t.Fatal("orchestrator pause must only affect itsaplan")
 	}
 	wantFactory := len(schedules.PassesForNamespace(roles.NamespaceFactory))
 	if len(scFactory.created) != wantFactory {
