@@ -359,11 +359,16 @@ per line.
 
 ## Gate 1 mutation audit
 
-Run the full [audit](../../v2/mutation-audit/README.md) from the repository root.
+Run the full [audit](../../v2/mutation-audit/README.md) on the revision under
+review. Use BuildBuddy because NativeLink and ATE filter out manual tests.
 
 ```sh
-ci test -- //projects/factory/discord/render/evaluator:mutation_audit_test
+CI_TEST_BACKEND=bb ci test -- //projects/factory/discord/render/evaluator:mutation_audit_test
 ```
+
+PR checks run `gate_test`, including the synthetic regression. The full audit
+runs separately because an experiment can change edit counts and line numbers
+but cannot update the immutable inventory.
 
 Each of the 48 shards runs the unchanged renderer first. It then runs
 `gate unit` and, if that passes, `gate verify` for each assigned edit to

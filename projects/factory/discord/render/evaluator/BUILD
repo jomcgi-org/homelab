@@ -86,7 +86,8 @@ sh_test(
     target_compatible_with = LINUX_AMD64,
 )
 
-# Check the inventory before passing the reviewed IDs to the audit runner.
+# The inventory pins edit counts and source positions. Experiment PRs can
+# change both, but cannot update the inventory. Build it only for the audit.
 genrule(
     name = "accepted",
     testonly = True,
@@ -111,6 +112,7 @@ for f in files:
     accepted.extend(f["accepted"])
 json.dump(accepted, sys.stdout)
 PY""",
+    tags = ["manual"],
     target_compatible_with = LINUX_AMD64,
     tools = ["//projects/factory/v2/mutation-audit:mutator"],
 )
@@ -125,4 +127,5 @@ mutation_audit_test(
     layer = ":layer",
     # Each edit rebuilds the test binary. A hung mutant uses up to 900 s.
     shard_count = 48,
+    tags = ["manual"],
 )
