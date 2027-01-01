@@ -32,7 +32,8 @@ type BundleVerifyRequest struct {
 	AllowMergeCommits      bool
 	KeepBareRepo           bool
 	// WithDiffs adds the diff and the line counts to each changed file.
-	WithDiffs bool
+	WithDiffs     bool
+	WithPRContext bool
 	// Diff receives the unified diff of the verified commits before cleanup.
 	Diff io.Writer
 }
@@ -48,6 +49,8 @@ type VerifiedBundle struct {
 	ChangedFiles     []review.PullRequestFile
 	ChangedFilePaths []string
 	EmptyPatch       bool
+	CommitMessage    string
+	ShortStat        string
 }
 
 // ClassifyTurnArtifactOutcome replaces HOME-1524-1 blind idle retries with
@@ -276,6 +279,21 @@ func VerifyBundle(ctx context.Context, req BundleVerifyRequest) (*VerifiedBundle
 		ChangedFiles:     changedFiles,
 		ChangedFilePaths: changedPaths,
 		EmptyPatch:       emptyPatch,
+	}
+	if req.WithPRContext {
+		// A formatter can add a mechanical commit after the coder's change.
+		args := []string{"log", "-1", "--format=%B"}
+		if req.Manifest.PreBundle.Status == "repaired" {
+			args = append(args, "--skip=1")
+		}
+		res.CommitMessage, err = runGit(ctx, bareDir, append(args, baseSHA+".."+actualHead)...)
+		if err != nil {
+			return nil, fmt.Errorf("bundle verify: commit message: %w", err)
+		}
+		res.ShortStat, err = runGit(ctx, bareDir, "diff", "--shortstat", "--no-ext-diff", "--no-textconv", baseSHA, actualHead)
+		if err != nil {
+			return nil, fmt.Errorf("bundle verify: shortstat: %w", err)
+		}
 	}
 	if req.KeepBareRepo {
 		keepDir = true

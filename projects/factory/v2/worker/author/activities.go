@@ -398,6 +398,7 @@ func (a *AuthorApplyActivities) InspectAuthorTurn(ctx context.Context, in Inspec
 		ExpectedBaseSHA:   in.BaseSHA,
 		ExpectedRef:       "refs/heads/" + strings.TrimPrefix(in.Branch, "refs/heads/"),
 		AllowMergeCommits: in.AllowMerge,
+		WithPRContext:     true,
 	})
 	if err != nil {
 		res.ArtifactOutcome = TurnOutcomeFailedManifest
@@ -417,10 +418,7 @@ func (a *AuthorApplyActivities) InspectAuthorTurn(ctx context.Context, in Inspec
 	if frozenTitle == "" {
 		frozenTitle = fmt.Sprintf("feat(factory): implement %s", in.IssueKey)
 	}
-	frozenBody := normalizeLineEndings(fmt.Sprintf(
-		"Factory delivery for %s.\n\nRefs %s\n",
-		strings.TrimSpace(in.IssueKey), strings.TrimSpace(in.IssueKey),
-	))
+	frozenBody := deliveryBody(in.IssueKey, verified.CommitMessage, verified.ShortStat, manifest.PreBundle.Status)
 	bodySum := sha256.Sum256([]byte(frozenBody))
 	bodySHA := hex.EncodeToString(bodySum[:])
 	bodyKey := "frozen_pr_body.md"
