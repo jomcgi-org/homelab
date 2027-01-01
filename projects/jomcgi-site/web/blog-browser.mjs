@@ -388,27 +388,78 @@ test("the perf-loop sheet is static and fits a phone and a wide page", async (t)
   for (const size of [PHONE, WIDE]) {
     const { page, errors } = await open(t, "/blog/perf-loop", size);
     const body = page.locator("#post-body");
-    // Five framed figures and one table, and no control in them.
-    assert.equal(await body.locator("figure").count(), 5);
+    // Three figures and one table, and no control in them.
+    assert.equal(await body.locator("figure").count(), 3);
     assert.equal(await body.locator("table").count(), 1);
     assert.equal(await body.locator("button, [role=tab], input").count(), 0);
-    assert.equal(await page.locator(".perf-trials li").count(), 9);
     assert.equal(await body.locator("[style]").count(), 0);
     for (const words of [
-      "Cycles fell 57.4%",
-      "One file points the loop at a target",
-      "Nine patches, five kept",
-      "A patch goes in; only a score comes out",
+      "Five of nine patches ratcheted the fast path",
+      "Explorers never grade their own patches",
       "Loopback flipped −18.6% to +9.0%",
-      "37,344 not kept",
-      "median +9.0%",
+      "Cachegrind has no SHA extensions",
     ])
       assert.ok(await page.getByText(words).first().isVisible(), words);
-    // A label beside a dot that is not in the claim needs a wide figure.
+    // Each figure shows one of its two drawings: the loop and the ratchet on
+    // the full sheet, and the noise in two thirds of it.
+    const drawings = await body.locator("svg.opt-art").evaluateAll((all) =>
+      all
+        .filter((svg) => svg.getBoundingClientRect().width > 0)
+        .map((svg) => {
+          const box = svg.getBoundingClientRect();
+          const scale = box.width / svg.viewBox.baseVal.width;
+          const texts = [...svg.querySelectorAll("text")].map((text) => ({
+            words: text.textContent,
+            box: text.getBoundingClientRect(),
+          }));
+          const overlaps = [];
+          for (let a = 0; a < texts.length; a++)
+            for (let b = a + 1; b < texts.length; b++) {
+              const [p, q] = [texts[a].box, texts[b].box];
+              // The box of a line is higher than its letters.
+              if (
+                p.left < q.right - 1 &&
+                q.left < p.right - 1 &&
+                p.top + 3 < q.bottom - 3 &&
+                q.top + 3 < p.bottom - 3
+              )
+                overlaps.push(`${texts[a].words} / ${texts[b].words}`);
+            }
+          return {
+            width: svg.viewBox.baseVal.width,
+            overlaps,
+            // A word that ends outside its drawing.
+            out: texts
+              .filter(
+                ({ box: text }) =>
+                  text.left < box.left - 1 ||
+                  text.right > box.right + 1 ||
+                  text.bottom > box.bottom + 1,
+              )
+              .map(({ words }) => words),
+            // The size on the screen of each piece of text.
+            small: [...svg.querySelectorAll("text, tspan")]
+              .map((el) => parseFloat(getComputedStyle(el).fontSize) * scale)
+              .filter((px) => px < 13.95),
+          };
+        }),
+    );
+    assert.deepEqual(
+      drawings.map(({ width }) => width),
+      size === WIDE ? [1104, 1104, 704] : [340, 340, 340],
+    );
+    for (const { width, overlaps, out, small } of drawings) {
+      assert.deepEqual(overlaps, [], `${width}: text on text`);
+      assert.deepEqual(out, [], `${width}: text outside`);
+      assert.deepEqual(small, [], `${width}: text under 14 px`);
+    }
+    // The wide ratchet has its labels on the marks. The narrow one has a key.
     assert.equal(
-      await page.getByText("+12.8%", { exact: true }).isVisible(),
+      await body.getByText("T1 bearer SipHash cache").isVisible(),
       size === WIDE,
     );
+    assert.equal(await body.locator(".opt-key").isVisible(), size === PHONE);
+    assert.equal(await body.locator(".opt-key li").count(), 9);
     const layout = await page.evaluate(() => {
       const box = (element) => element.getBoundingClientRect();
       const body = document.querySelector("#post-body");
@@ -433,6 +484,10 @@ test("the perf-loop sheet is static and fits a phone and a wide page", async (t)
         wide: [...body.querySelectorAll(":scope > figure")].map(
           (figure) => box(figure).width / box(body).width,
         ),
+        // The three metrics of the result.
+        metrics: [...body.querySelectorAll(".opt-metric")].map(
+          (metric) => box(metric).top,
+        ),
         next: [...body.querySelectorAll(".perf-next li")].map(
           (item) => box(item).top,
         ),
@@ -444,7 +499,7 @@ test("the perf-loop sheet is static and fits a phone and a wide page", async (t)
     assert.ok(layout.page <= size.viewport.width, `${layout.page} px`);
     assert.deepEqual(layout.scrollers, []);
     assert.deepEqual(layout.out, []);
-    assert.equal(layout.spreads.length, 4);
+    assert.equal(layout.spreads.length, 2);
     assert.deepEqual(layout.wide, [1, 1]);
     const rows = (tops) => new Set(tops.map(Math.round)).size;
     if (size === WIDE) {
@@ -453,6 +508,7 @@ test("the perf-loop sheet is static and fits a phone and a wide page", async (t)
         assert.ok(beside);
         assert.ok(share > 0.6 && share < 0.68, `${share}`);
       }
+      assert.equal(rows(layout.metrics), 1);
       assert.equal(rows(layout.next), 1);
       assert.equal(rows(layout.sections), 1);
     } else {
@@ -460,6 +516,7 @@ test("the perf-loop sheet is static and fits a phone and a wide page", async (t)
         assert.ok(!beside);
         assert.equal(share, 1);
       }
+      assert.equal(rows(layout.metrics), 3);
       assert.equal(rows(layout.next), 3);
     }
     assert.deepEqual(errors, []);

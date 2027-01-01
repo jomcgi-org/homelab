@@ -23,8 +23,13 @@ const framed = (claim: RegExp) =>
     .closest<HTMLElement>("figure")!;
 const figure = (claim: RegExp) => within(framed(claim));
 
+/** The wide and the narrow drawing of a figure, in that order. */
+const drawings = (claim: RegExp) => [
+  ...framed(claim).querySelectorAll<SVGSVGElement>("svg.opt-art"),
+];
+
 describe("the performance loop", () => {
-  it("keeps the Markdown in order, beside or above its six visuals", () => {
+  it("keeps the Markdown in order, beside or above its four visuals", () => {
     const body = page().querySelector("#post-body")!;
     const source = document.createElement("div");
     source.innerHTML = post.html;
@@ -33,19 +38,19 @@ describe("the performance loop", () => {
     expect(blocks(body, ".blog-passage > *")).toEqual(
       blocks(source, ":scope > *"),
     );
-    // A spread has one passage and one visual. A figure of the full sheet and
-    // the last passage are children of the body.
+    // A drawing of the full sheet follows its passage. A spread has one
+    // passage and one visual. The last passage is a child of the body.
     const parts = [...body.children].map((part) =>
       part.matches(".post-spread")
         ? [...part.children].map((child) => child.tagName).join(" + ")
         : part.tagName,
     );
     expect(parts).toEqual([
-      "DIV + FIGURE",
-      "DIV + FIGURE",
+      "DIV",
+      "FIGURE",
+      "DIV",
       "FIGURE",
       "DIV + TABLE",
-      "FIGURE",
       "DIV + FIGURE",
       "DIV",
     ]);
@@ -54,10 +59,8 @@ describe("the performance loop", () => {
         .getAllByRole("figure")
         .map((each) => each.querySelector("figcaption")!.textContent),
     ).toEqual([
-      "Cycles fell 57.4%; wall time fell only 26.9%",
-      "One file points the loop at a target",
-      "Nine patches, five kept: two conflicts, one slow patch, one failed check",
-      "A patch goes in; only a score comes out",
+      "Five of nine patches ratcheted the fast path from 71,475 to 30,443 cycles: −57.4%",
+      "Explorers never grade their own patches: two locked gates decide what ratchets",
       "Loopback flipped −18.6% to +9.0%; Cachegrind repeated 152,189.1 six times",
     ]);
     expect(
@@ -83,136 +86,177 @@ describe("the performance loop", () => {
     expect(within(body as HTMLElement).queryAllByRole("tab")).toEqual([]);
     const html = prerender("blog/perf-loop.html");
     expect(html).not.toContain(" style=");
-    expect(html).not.toContain('viewBox="0 0 320');
-    // The page of the server has each mark at its final place.
+    // The page of the server has each drawing at both widths, with each mark
+    // at its final place.
+    for (const box of ["0 0 1104 470", "0 0 340 384", "0 0 1104 440"])
+      expect(html).toContain(`viewBox="${box}"`);
+    expect(html).toContain(
+      'd="M112.8 56.9H210.4V194H405.6V207.1H600.8V230.6H796V244H893.6V253.9H1040"',
+    );
     expect(html).toContain('width="42.6%"');
-    expect(html).toContain("37,344 not kept");
+  });
+
+  it("steps the ratchet down from 71,475 to 30,443 at the five kept trials", () => {
+    page();
+    const card = figure(/^Five of nine patches/);
+    expect(
+      card.getByRole("link", { name: "PR #11294" }).getAttribute("href"),
+    ).toBe(PR);
+    const [wide, narrow] = drawings(/^Five of nine patches/);
+    expect(wide!.getAttribute("aria-label")).toMatch(
+      /^Estimated cycles of the fast path after each of nine trials/,
+    );
+    // A scale from zero: 0 at 400, 75,000 at 40.
+    expect(wide!.querySelector(".opt-axis")!.getAttribute("d")).toBe(
+      "M64 400H1040",
+    );
+    expect(wide!.textContent).toContain("75,000");
+    // The kept trials 1, 3, 5, 7 and 8, each at its value.
+    const kept = [...wide!.querySelectorAll('.opt-dot[data-role="focal"]')];
+    expect(kept.map((dot) => dot.getAttribute("cy"))).toEqual([
+      "194",
+      "207.1",
+      "230.6",
+      "244",
+      "253.9",
+    ]);
+    for (const words of [
+      "71,475 baseline",
+      "42,913T1 bearer SipHash cache",
+      "40,189T3 cookie cache",
+      "35,293T5 borrow principal",
+      "32,502T7 Arc<Identity>",
+      "30,443T8 zero-alloc JSON + poly hash",
+      "−57.4%",
+    ])
+      expect(wide!.textContent, words).toContain(words);
+    // The marker stands under the number of the claim only.
+    const marked = framed(/^Five of nine patches/).querySelectorAll("em");
+    expect([...marked].map((mark) => mark.textContent)).toEqual(["−57.4%"]);
+    for (const drawing of [wide!, narrow!])
+      expect(
+        drawing.querySelectorAll('.opt-dot[data-role="focal"]'),
+      ).toHaveLength(5);
+  });
+
+  it("shows trial 4 under the step of trial 3, and why each dropped patch stopped", () => {
+    page();
+    const [wide] = drawings(/^Five of nine patches/);
+    // 37,344 is lower on the sheet than the step of 40,189 at 207.1.
+    const dropped = wide!.querySelector('.opt-dot[data-role="hollow"]')!;
+    expect(dropped.getAttribute("cx")).toBe("503.2");
+    expect(dropped.getAttribute("cy")).toBe("220.7");
+    expect(wide!.textContent).toContain("37,344 −7.1% cycles");
+    expect(wide!.textContent).toContain("T4 rejected by wall-time guard");
+    for (const words of [
+      "T2 · e2× conflict",
+      "T4 · e2× wall-timeguard",
+      "T6 · e2× conflict",
+      "T9 · e1× Gate 1:conformance",
+    ])
+      expect(wide!.textContent, words).toContain(words);
+    // The narrow drawing has a key with each trial.
+    const key = figure(/^Five of nine patches/).getByRole("list");
+    const rows = within(key).getAllByRole("listitem");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "T142,913 bearer token SipHash cache",
+      "T2rebase conflict: trial 1 landed first",
+      "T340,189 session cookie cache",
+      "T437,344 −7.1% cycles, rejected by wall-time guard",
+      "T535,293 borrow cached principal; write traceparent without format!",
+      "T6rebase conflict: trial 5 landed before grading",
+      "T732,502 rebuilt on trial 5: share one Arc<Identity>",
+      "T830,443 zero-alloc JSON iss visitor + keyed polynomial hash",
+      "T9Gate 1: conformance check failed (custom map hash)",
+    ]);
+    expect(rows.map((row) => row.getAttribute("data-state"))).toEqual([
+      "kept",
+      "dropped",
+      "kept",
+      "dropped",
+      "kept",
+      "dropped",
+      "kept",
+      "kept",
+      "dropped",
+    ]);
+    expect(
+      figure(/^Five of nine patches/).getByText(/stopped on budget/),
+    ).toBeTruthy();
   });
 
   it("scores the three metrics of the pull request on the scale of their baselines", () => {
     page();
-    const card = figure(/^Cycles fell 57\.4%/);
-    expect(
-      card.getByRole("link", { name: "PR #11294" }).getAttribute("href"),
-    ).toBe(PR);
+    const card = figure(/^Five of nine patches/);
     const rows = [
       [
         "fast_path_est_cycles",
         "primary",
-        "71,475  to  30,443",
+        "71,475 to 30,443",
         "−57.4%",
         "42.6%",
+        "focal",
       ],
       [
         "fast_path_ns",
         "guard, 5% limit",
-        "3.58  to  2.62 µs",
+        "3.58 to 2.62 µs",
         "−26.9%",
         "73.1%",
+        "context",
       ],
       [
         "fast_path_allocs",
         "guard, 0% limit",
-        "49.8  to  27.2",
+        "49.8 to 27.2",
         "−45.5%",
         "54.5%",
+        "context",
       ],
     ];
-    for (const [metric, role, values, delta, share] of rows) {
-      const row = card.getByText(metric!).closest(".experiment-score")!;
+    for (const [metric, role, values, delta, share, hue] of rows) {
+      const row = card
+        .getByText(metric!, { selector: "code" })
+        .closest(".opt-metric")!;
       expect(row.textContent).toContain(role);
-      expect(row.querySelector(".experiment-score-values")!.textContent).toBe(
-        values,
-      );
-      expect(row.querySelector(".experiment-delta")!.textContent).toBe(delta);
-      expect(
-        row.querySelector('[data-role="focal"]')!.getAttribute("width"),
-      ).toBe(share);
+      expect(row.querySelector(".opt-metric-values")!.textContent).toBe(values);
+      expect(row.querySelector(".opt-metric-delta")!.textContent).toBe(delta);
+      const bar = row.querySelector(".opt-bar-now")!;
+      expect(bar.getAttribute("width")).toBe(share);
+      expect(bar.getAttribute("data-role")).toBe(hue);
     }
-    // The marker stands under the number of the claim only.
-    const marked = framed(/^Cycles fell/).querySelectorAll("em");
-    expect([...marked].map((mark) => mark.textContent)).toEqual(["−57.4%"]);
     expect(card.getByText(/Cachegrind has no SHA extensions/)).toBeTruthy();
   });
 
-  it("shows the contract of the renderer in six parts, each with a note", () => {
+  it("draws the loop: explorers, the boundary, two gates, the ratchet and one PR", () => {
     page();
-    const contract = framed(/^One file/);
-    const blocks = [...contract.querySelectorAll("pre")];
+    const loop = figure(/^Explorers never grade/);
     expect(
-      blocks.map((block) => block.textContent!.trim().split(":")[0]),
-    ).toEqual([
-      "editable_paths",
-      "immutable_paths",
-      "correctness_gate",
-      "benchmark_gate",
-      "guard_metrics",
-      "execution",
+      loop.getByRole("link", { name: "RFC 4" }).getAttribute("href"),
+    ).toContain("rfc-004-verification-guided-optimization.md");
+    const both = drawings(/^Explorers never grade/);
+    expect(both.map((svg) => svg.getAttribute("viewBox"))).toEqual([
+      "0 0 1104 440",
+      "0 0 340 664",
     ]);
-    for (const block of blocks)
-      expect(block.previousElementSibling!.className).toContain("commentary");
-    expect(blocks[3]!.textContent).toContain("min_delta_pct: 2");
-    expect(blocks[3]!.textContent).toContain("confirm_runs: 3");
-    expect(
-      within(contract)
-        .getByRole("link", {
-          name: "projects/factory/discord/render/experiment.yaml",
-        })
-        .getAttribute("href"),
-    ).toBe(
-      "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/discord/render/experiment.yaml",
-    );
-    expect(contract.textContent).toContain("abridged");
-  });
-
-  it("lists all nine trials with the gate that stopped each dropped patch", () => {
-    page();
-    const ledger = figure(/^Nine patches, five kept/);
-    expect(
-      ledger.getByRole("link", { name: "PR #11294" }).getAttribute("href"),
-    ).toBe(PR);
-    const list = ledger.getByRole("list");
-    expect(list.className).toContain("perf-trials");
-    const rows = within(list).getAllByRole("listitem");
-    expect(rows).toHaveLength(9);
-    const stop = (row: Element) =>
-      row.querySelector('[data-state="stop"]')?.textContent ?? "kept";
-    expect(rows.map(stop)).toEqual([
-      "kept",
-      "Applies:  conflict",
-      "kept",
-      "Guards:  wall time",
-      "kept",
-      "Applies:  conflict",
-      "kept",
-      "kept",
-      "Gate 1:  conformance",
-    ]);
-    expect(
-      rows.map(
-        (row) => row.querySelector(".experiment-ledger-value")!.textContent,
-      ),
-    ).toEqual([
-      "42,913",
-      "",
-      "40,189",
-      "37,344 not kept",
-      "35,293",
-      "",
-      "32,502",
-      "30,443",
-      "",
-    ]);
-    // Trial 4 keeps the bar of trial 3, with a hollow point at its own value.
-    expect(rows[3]!.querySelector("rect")!.getAttribute("width")).toBe("56.2%");
-    expect(rows[3]!.querySelector("circle")!.getAttribute("cx")).toBe("52.2%");
-    expect(rows[7]!.querySelector("rect")!.getAttribute("width")).toBe("42.6%");
-    expect(ledger.getByText("71,475")).toBeTruthy();
-    expect(
-      ledger.getByText(/^9 submitted/).textContent!.replace(/\s+/g, " "),
-    ).toBe(
-      "9 submitted · 7 applied · 6 correct · 5 kept to 1 PR · stopped on budget",
-    );
+    for (const svg of both) {
+      expect(svg.getAttribute("aria-label")).toMatch(
+        /share dead ends over ate-mesh.*trust boundary.*Gate 1.*Gate 2.*ratchet.*1 PR/s,
+      );
+      expect(svg.querySelectorAll(".opt-box")).toHaveLength(6);
+      for (const words of [
+        "Explorer e1",
+        "Explorer e2",
+        "trust boundary",
+        "Correctness",
+        "Benchmark",
+        "Ratchet",
+        "1 stacked PR",
+      ])
+        expect(svg.textContent!.toLowerCase(), words).toContain(
+          words.toLowerCase(),
+        );
+    }
   });
 
   it("names the gates and the guards of four targets in a plain table", () => {
@@ -235,60 +279,58 @@ describe("the performance loop", () => {
     ]);
     expect(table.textContent).toContain("render_est_cycles");
     expect(table.textContent).toContain("microdollars_per_pr");
+    // The one target with a live model, and its holdout is not on yet.
+    expect(table.textContent).toContain(
+      "unit, live replay of 14 PRs via the broker (holdout staged)",
+    );
     for (const cell of within(table).getAllByRole("cell"))
       expect(cell.getAttribute("data-label")).toMatch(/^G/);
-  });
-
-  it("draws the offline and the live evaluator with the same three compartments", () => {
-    page();
-    const rows = figure(/^A patch goes in/).getAllByRole("list");
-    expect(rows).toHaveLength(2);
-    const parts = (row: HTMLElement) =>
-      within(row)
-        .getAllByRole("listitem")
-        .map((part) => part.textContent);
-    expect(parts(rows[0]!)).toEqual([
-      "Explorer sandboxedits the listed files",
-      "patch",
-      "Evaluator, no networklocked tests, INVARIANTS.yaml, TLA+",
-      "score",
-      "Controllercompares paired runs",
-    ]);
-    expect(parts(rows[1]!)).toEqual([
-      "Candidate, offlinecannot read the rubric or the answers",
-      "prompts.json",
-      "Image runner14 PRs, one sandbox each",
-      "live model via broker",
-      "Controllerrubric (0 misses) and cost per PR",
-    ]);
   });
 
   it("plots the noise of loopback and of Cachegrind on one scale", async () => {
     const container = page();
     const noise = figure(/^Loopback flipped/);
-    const plots = noise.getAllByRole("img");
-    expect(plots.map((plot) => plot.getAttribute("aria-label"))).toEqual([
-      "Loopback baseline, 3 runs: −7.2%, 0% and +7.1%",
-      "Pilot trial 4, first run: −18.6%",
-      "Pilot trial 4, 3 paired runs: −7.6%, +9.0% and +12.8%, median +9.0%",
-      "Cachegrind baseline, 6 runs: 0% in each run",
-      "Unused function added: +0.09%",
-      "Batch getrandom: −6.3%",
-      "hex() without format!: −8.2%",
-    ]);
-    // −22 to +18: zero is at 55% of each row.
-    for (const plot of plots)
-      expect(plot.querySelector(".experiment-zero")!.getAttribute("x1")).toBe(
-        "55.00%",
-      );
-    expect(plots[1]!.querySelector("circle")!.getAttribute("cx")).toBe("8.50%");
-    // A phone shows only the numbers of the claim.
-    const kept = [...container.querySelectorAll(".experiment-value[data-key]")];
-    expect(kept.map((label) => label.textContent)).toEqual([
-      "−18.6%",
-      "median +9.0%",
-      "×6 identical",
-    ]);
+    const [wide, narrow] = drawings(/^Loopback flipped/);
+    expect(wide!.getAttribute("aria-label")).toMatch(
+      /spread of 14\.3 points.*reversal of 27\.6 points.*identical at 152,189\.1.*\+0\.09%.*−6\.3%.*−8\.2%/s,
+    );
+    // −22 to +18: zero is at 55% of the track of each drawing.
+    expect(wide!.querySelector(".opt-zero")!.getAttribute("d")).toMatch(
+      /^M475\.8 /,
+    );
+    expect(narrow!.querySelector(".opt-zero")!.getAttribute("d")).toMatch(
+      /^M186\.4 /,
+    );
+    for (const drawing of [wide!, narrow!])
+      for (const words of [
+        "Loopback p99, whole proxy request",
+        "baseline jitter, 14.3 pp",
+        "−7.2%",
+        "+7.1%",
+        "−18.6%",
+        "27.6 pp reversal",
+        "−7.6%",
+        "median +9.0%",
+        "+12.8%",
+        "Cachegrind estimated cycles, Rust fast path",
+        "152,189.1 ×6 identical",
+        "+0.09%",
+        "Batch getrandom",
+        "−6.3%",
+        "hex() without format!",
+        "−8.2%",
+      ])
+        expect(drawing.textContent, words).toContain(words);
+    // The swing runs from the first run at −18.6 to the median at +9.0.
+    expect(
+      wide!.querySelector('.opt-flow[data-role="focal"]')!.getAttribute("d"),
+    ).toMatch(/^M254\.5 [\d.]+H582\.9V/);
+    // The two probes that cut cycles stand left of zero, as stems.
+    expect(
+      [...wide!.querySelectorAll(".opt-stem")].map(
+        (stem) => stem.getAttribute("d")!.split("H")[1],
+      ),
+    ).toEqual(["400.8", "378.2"]);
     expect(noise.getByText(/29 Dec 2026/).textContent).toMatch(
       /30 Dec 2026.*Cachegrind rows use probe patches, not explorer trials/s,
     );

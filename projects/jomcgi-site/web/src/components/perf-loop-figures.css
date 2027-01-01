@@ -1,0 +1,376 @@
+/* The drawings of an optimisation loop (PerfLoopFigures.tsx). A drawing has a
+ * wide and a narrow layout with fixed coordinates, and the width of its figure
+ * shows one of the two. A size in a drawing is in the units of its viewBox,
+ * which is one CSS pixel at 1360px and a little more at 390px. */
+.opt-figure {
+  container: optfig / inline-size;
+  min-width: 0;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+/* The claim and the source line have the look of the figure of the house. */
+.opt-figure .opt-claim {
+  max-width: 56ch;
+  margin-bottom: var(--spacing-4);
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+.opt-figure .opt-source {
+  max-width: none;
+  margin: var(--spacing-3) 0 0;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+}
+.opt-figure .opt-note {
+  max-width: none;
+  margin: var(--spacing-3) 0 0;
+  font-family: var(--font-family-heading);
+  font-size: 1rem;
+  font-style: italic;
+  line-height: 1.4;
+  color: var(--color-text-secondary);
+}
+/* The marker of the house under the number of the claim, in the lower half of
+ * the line: 24% of the focal hue by day and 30% by night. */
+.opt-claim em {
+  position: relative;
+  z-index: 0;
+  font-style: normal;
+  font-weight: inherit;
+}
+.opt-claim em::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: auto -0.12em 0.165em;
+  height: 0.42em;
+  background: var(--data-focal);
+  opacity: 0.24;
+}
+@media (prefers-color-scheme: dark) {
+  .opt-claim em::before {
+    opacity: 0.3;
+  }
+}
+@media (forced-colors: active) {
+  .opt-claim em::before {
+    content: none;
+  }
+}
+.opt-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* One of the two layouts. The narrow one does not grow past the size at which
+ * its text is large. */
+.opt-art {
+  display: block;
+  width: 100%;
+  max-width: 26rem;
+  height: auto;
+  overflow: visible;
+}
+.opt-art[data-from] {
+  display: none;
+  max-width: none;
+}
+@container optfig (width >= 42rem) {
+  .opt-art[data-from="42"] {
+    display: block;
+  }
+  [data-until="42"] {
+    display: none;
+  }
+}
+@container optfig (width >= 66rem) {
+  .opt-art[data-from="66"] {
+    display: block;
+  }
+  .opt-figure [data-until="66"] {
+    display: none;
+  }
+}
+
+/* Text. Labels are ink and a note is the commentary of the house. No text is
+ * under 14: the tick class of the house kit cannot stand in a post. */
+.opt-t {
+  font-family: var(--font-family-body);
+  font-size: 14px;
+  fill: var(--color-text-primary);
+}
+.opt-t[data-kind="strong"] {
+  font-size: 16px;
+  font-weight: 600;
+}
+.opt-t[data-kind="muted"] {
+  fill: var(--color-text-secondary);
+}
+.opt-t[data-kind="tick"] {
+  fill: var(--color-text-secondary);
+}
+.opt-t[data-kind="note"] {
+  font-family: var(--font-family-heading);
+  font-size: 15px;
+  font-style: italic;
+  fill: var(--color-text-secondary);
+}
+.opt-t[data-kind="value"] {
+  font-size: 16px;
+  font-weight: 600;
+}
+.opt-t[data-kind="total"] {
+  font-size: 30px;
+  font-weight: 600;
+}
+.opt-art:not([data-from]) .opt-t[data-kind="total"] {
+  font-size: 24px;
+}
+.opt-t[data-halo] {
+  paint-order: stroke;
+  stroke: var(--color-background-body);
+  stroke-width: 6px;
+  stroke-linejoin: round;
+}
+.opt-code {
+  font-family: var(--font-family-code);
+  font-size: 14px;
+  font-style: normal;
+}
+.opt-plain {
+  font-size: 14px;
+  font-weight: 400;
+  fill: var(--color-text-secondary);
+}
+.opt-name {
+  font-family: var(--font-family-body);
+  font-size: 14px;
+  font-style: normal;
+  font-weight: 600;
+  fill: var(--color-text-primary);
+}
+
+/* The parts of the loop are ink. The path of a patch that wins is the one hue,
+ * and it is heavier too. */
+.opt-box {
+  fill: var(--color-background-surface);
+  stroke: var(--color-text-primary);
+  stroke-width: 1.25;
+}
+.opt-flow {
+  fill: none;
+  stroke: var(--color-text-primary);
+  stroke-width: 1.5;
+}
+.opt-flow[data-role="focal"] {
+  stroke: var(--data-focal);
+  stroke-width: 2.75;
+}
+.opt-flow[data-role="soft"] {
+  stroke: var(--color-text-secondary);
+  stroke-dasharray: 4 4;
+}
+.opt-flow[data-role="drop"] {
+  stroke: var(--color-context);
+}
+.opt-head {
+  fill: var(--color-text-primary);
+}
+.opt-head[data-role="focal"] {
+  fill: var(--data-focal);
+}
+.opt-head[data-role="soft"] {
+  fill: var(--color-text-secondary);
+}
+.opt-cross {
+  fill: none;
+  stroke: var(--color-text-primary);
+  stroke-width: 1.75;
+}
+.opt-wall {
+  fill: none;
+  stroke: var(--color-text-primary);
+  stroke-width: 1.5;
+  stroke-dasharray: 7 5;
+}
+/* The wash of a boundary: the focal hue at 8%. */
+.opt-wall-tint {
+  fill: var(--data-focal);
+  fill-opacity: 0.08;
+}
+
+/* The marks of a plot. */
+.opt-grid {
+  fill: none;
+  stroke: var(--color-border);
+}
+.opt-axis,
+.opt-zero {
+  fill: none;
+  stroke: var(--color-context);
+}
+.opt-ref {
+  fill: none;
+  stroke: var(--color-context);
+  stroke-width: 1.25;
+  stroke-dasharray: 5 4;
+}
+.opt-step {
+  fill: none;
+  stroke: var(--data-focal);
+  stroke-width: 3;
+}
+.opt-leader {
+  fill: none;
+  stroke: var(--color-context);
+}
+.opt-stem {
+  fill: none;
+  stroke: var(--color-text-primary);
+  stroke-width: 2.5;
+}
+.opt-dot {
+  stroke: var(--color-background-body);
+  stroke-width: 2;
+}
+.opt-dot[data-role="focal"],
+.opt-dot[data-role="start"] {
+  fill: var(--data-focal);
+}
+.opt-dot[data-role="key"] {
+  fill: var(--data-focal);
+  stroke: none;
+}
+.opt-dot[data-role="ink"] {
+  fill: var(--color-text-primary);
+}
+.opt-dot[data-role="hollow"] {
+  fill: var(--color-background-body);
+  stroke: var(--color-text-secondary);
+  stroke-width: 1.75;
+}
+/* The spread of a noisy baseline: the second ink at 10%. */
+.opt-band {
+  fill: var(--color-text-secondary);
+  fill-opacity: 0.1;
+}
+
+/* The key of the narrow ratchet: one line for each trial. */
+.opt-figure .opt-key {
+  max-width: 26rem;
+  margin: var(--spacing-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.opt-key > li {
+  display: grid;
+  grid-template-columns: 1.75rem 1rem minmax(0, 1fr);
+  column-gap: var(--spacing-2);
+  align-items: baseline;
+  padding-block: var(--spacing-1);
+  border-top: 1px solid var(--color-border);
+  line-height: 1.4;
+}
+.opt-key > li[data-state="dropped"] {
+  color: var(--color-text-secondary);
+}
+.opt-key-name {
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+.opt-key-mark {
+  align-self: center;
+  width: 1rem;
+  height: 1rem;
+  overflow: visible;
+}
+/* Between a phone and the wide drawing, the key stands beside the plot. */
+@container optfig (width >= 46rem) {
+  .opt-ratchet {
+    display: grid;
+    grid-template-columns: minmax(0, 26rem) minmax(0, 1fr);
+    column-gap: var(--spacing-8);
+    align-items: center;
+  }
+}
+
+/* The result: each metric on the scale of its own baseline. */
+.opt-metrics {
+  display: grid;
+  gap: var(--spacing-4);
+  margin-top: var(--spacing-5);
+}
+.opt-metric {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--spacing-3);
+  align-items: end;
+  padding-top: var(--spacing-3);
+  border-top: 1px solid var(--color-border);
+}
+.opt-figure .opt-metric > p {
+  max-width: none;
+  margin: 0;
+  line-height: 1.4;
+}
+.opt-metric-name {
+  overflow-wrap: anywhere;
+}
+.opt-metric-name > code {
+  font-weight: 600;
+}
+.opt-metric-name > span {
+  font-size: 0.875rem;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+.opt-metric .opt-metric-delta {
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.opt-metric > .opt-bar {
+  display: block;
+  grid-column: 1 / -1;
+  margin-block: var(--spacing-2);
+  overflow: visible;
+}
+.opt-bar-base {
+  fill: none;
+  stroke: var(--color-context);
+  stroke-width: 1.5;
+}
+.opt-bar-now[data-role="focal"] {
+  fill: var(--data-focal);
+}
+.opt-bar-now[data-role="context"] {
+  fill: var(--color-text-secondary);
+}
+.opt-metric .opt-metric-values {
+  grid-column: 1 / -1;
+  font-size: 0.875rem;
+  color: var(--color-text-secondary);
+}
+.opt-to {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-inline: 0.3em;
+  vertical-align: -0.125em;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+}
+@container optfig (width >= 60rem) {
+  .opt-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: var(--spacing-8);
+  }
+}

@@ -745,8 +745,10 @@ them. Only the row of the views stays at the top of the screen.
   from the experiment ledger. Four key numbers sum the ledger. The address
   holds the target and the outcome (`?target=...&outcome=...`). A run page
   shows the pull request or the stop reason, the score of each metric of the
-  contract, and each trial with the gate that dropped it. The run page reuses
-  the plots of `/blog/perf-loop` (`web/src/components/ExperimentPlots.tsx`).
+  contract, and each trial with the gate that dropped it. The run page uses
+  the plots of `web/src/components/ExperimentPlots.tsx`. The post
+  `/blog/perf-loop` has its own drawings
+  (`web/src/components/PerfLoopFigures.tsx`).
 - **Metrics.** One claim, three key numbers and three chapters: Speed, Cost
   and Quality. Each chapter has one lead chart with a line of comment, and the
   title of each chart is its finding. `web/src/factory/measures.ts` writes each
