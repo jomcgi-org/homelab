@@ -157,6 +157,11 @@ func TestAPriorFindingStaysUntilTheReviewAccountsForIt(t *testing.T) {
 	says := func(status, note string) []review.PreviousAccount {
 		return []review.PreviousAccount{{ID: id, Status: status, Note: note}}
 	}
+	duplicates := func(first, second, note string) review.ReviewReport {
+		return review.ReviewReport{Previous: []review.PreviousAccount{
+			{ID: id, Status: first, Note: note}, {ID: " " + id + " ", Status: second, Note: " " + note + " "},
+		}}
+	}
 	decision := review.Comment{ID: 42, Author: "jomcgi", Body: "Accept " + id + "."}
 	for _, tc := range []struct {
 		name     string
@@ -166,6 +171,15 @@ func TestAPriorFindingStaysUntilTheReviewAccountsForIt(t *testing.T) {
 		open     string // the severity that stays open
 	}{
 		{name: "left out", severity: "medium", open: "medium"},
+		{name: "open then fixed", severity: "medium", report: duplicates("open", "fixed", ""), open: "medium"},
+		{name: "fixed then open", severity: "medium", report: duplicates("fixed", "open", ""), open: "medium"},
+		{name: "justified then open", severity: "medium", report: duplicates("justified", "open", "By design."), open: "medium"},
+		{name: "open then justified", severity: "medium", report: duplicates("open", "justified", "By design."), open: "medium"},
+		{name: "conflicting notes stay conflicted", severity: "medium", report: review.ReviewReport{Previous: []review.PreviousAccount{
+			{ID: id, Status: "justified", Note: "By design."}, {ID: id, Status: "justified", Note: "Withdrawn."}, {ID: id, Status: "justified", Note: "By design."},
+		}}, open: "medium"},
+		{name: "same fix twice", severity: "high", report: duplicates("fixed", " FIXED ", "Done.")},
+		{name: "same justification twice", severity: "medium", report: duplicates("justified", "justified", "By design.")},
 		{name: "open", severity: "medium", report: review.ReviewReport{Previous: says("open", "")}, open: "medium"},
 		{name: "reported as low", severity: "high", report: found(finding(id, "low", 3)), open: "high"},
 		{name: "deferred", severity: "medium", report: found(review.Finding{ID: id, Severity: "medium", Path: "a.go", Line: 3, Title: "t", Defer: true}), open: "medium"},
@@ -355,5 +369,39 @@ func TestPublishRecordsCleanLensReviewsOnlyInActiveMode(t *testing.T) {
 	raw := store.blobs["clean/observe-lens-pr-7.json"]
 	if err != nil || out.Verdict != review.VerdictApproved || !strings.Contains(string(raw), `"would_block_count":0`) || !strings.Contains(string(raw), `"matched_paths":["experiment.yaml"]`) {
 		t.Fatalf("active publish: %s %v", raw, err)
+	}
+}
+
+func TestPriorUnconfirmedRoundTripsAndDropsUnderStateCap(t *testing.T) {
+	l := newLaterHeads(t)
+	f := finding("a.go:correctness", review.SeverityHigh, 3)
+	f.Unconfirmed = "Could not verify whether caller checks nil."
+	_, open := l.reviews(found(f))
+	if len(open) != 1 || open[0].Unconfirmed != f.Unconfirmed {
+		t.Fatalf("stored open findings = %+v", open)
+	}
+	l.push("head-2")
+	l.reads()
+	if !strings.Contains(l.prompt, "Unconfirmed: Could not verify whether caller checks nil.") {
+		t.Fatalf("next-round prompt omitted Unconfirmed:\n%s", l.prompt)
+	}
+
+	// Overflow the open-findings state cap and confirm Unconfirmed is dropped alongside Detail.
+	big := newLaterHeads(t)
+	var many []review.Finding
+	for i := range 40 {
+		item := finding(fmt.Sprintf("a.go:correctness-%d", i), review.SeverityHigh, 3)
+		item.Detail = strings.Repeat("d", 600)
+		item.Unconfirmed = "Unverified caller path."
+		many = append(many, item)
+	}
+	_, stored := big.reviews(found(many...))
+	if len(stored) == 0 {
+		t.Fatal("expected stored findings")
+	}
+	for _, s := range stored {
+		if s.Detail != "" || s.Unconfirmed != "" {
+			t.Fatalf("expected Detail and Unconfirmed dropped under cap, got %+v", s)
+		}
 	}
 }

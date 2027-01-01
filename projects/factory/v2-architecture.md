@@ -470,7 +470,7 @@ flowchart LR
   EX -->|end and outcome| PO
 ```
 
-- **Gates (`HOME-2822-1`):** `author-apply` checks each gate in the snapshot and again at the start. A contract is a standing goal, so its issue can be `Done`. The issue must have no hold, no assigned person, no delivery run, and must not be canceled or archived. No open run or known mesh peer can work in the target area. Treasury must permit elastic work for Codex. The perf pool must hold the full budget of the contract.
+- **Gates (`HOME-2822-1`):** `author-apply` checks each gate in the snapshot and again at the start. A contract is a standing goal, so its issue can be `Done`. The issue must have no hold, no assigned person, no delivery run, and must not be canceled or archived. No open run or known mesh peer can work in the target area. Treasury must permit elastic work for Codex, and for the orchestrator CLI when it uses a different provider. The perf pool must hold the full budget of the contract.
 - **One experiment:** `PerfOrchestratorWorkflow` runs one experiment at a time (`HOME-2822-1`). `QueryPacing` reports `elastic_concurrency` for future elastic consumers. All experiments have the workflow ID `exp/{binding}`, also those of `worker experiment start`. Temporal keeps one open run of an ID, so two starts at the same time give one experiment.
 - **Explorers:** [Joe chose Codex](https://factory-plan.jomcgi.dev/factory/issue/HOME-2873#comment-42491) with `gpt-6.3-astra` on `coder-v2-systrap-r5`. The experiment orchestrator stays on `claude-opus-5-6`.
   In the contract, `execution.explorer_cli: claude` selects `claude-opus-5-6` on `coder-v2-systrap-claude-r5`. Use `execution.explorer_model` to select another model for that CLI.

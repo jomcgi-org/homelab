@@ -86,6 +86,9 @@ func boundFindings(findings []Finding, total, maxDetail int, gap, indent string,
 		// Blank lines in a row become one, and none is at the start or the end.
 		var block strings.Builder
 		before := gap
+		if note := oneLine(findings[i].Unconfirmed, maxTitleBytes); note != "" {
+			block.WriteString(before + indent + "Unconfirmed: " + note)
+		}
 		for line := range strings.Lines(clean(findings[i].Detail)) {
 			if line = strings.TrimRight(line, " \t\n"); line == "" {
 				before = "\n"

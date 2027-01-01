@@ -1,6 +1,7 @@
 package clusterop_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,6 +39,8 @@ type github struct {
 	checks        []review.CheckRun
 	comments      []review.Comment
 	reviews       []review.PullRequestReview
+	activity      []review.RefActivity
+	sharedHead    bool
 
 	writeErr error
 	// loses makes the next writes of the capacity review succeed without an answer.
@@ -105,10 +108,13 @@ func (g *github) GetFileContent(_ context.Context, _, _, path, ref string) ([]by
 }
 
 func (g *github) ListHeadRefActivity(context.Context, string, string, string) ([]review.RefActivity, error) {
-	return nil, nil
+	return g.activity, g.fail("activity")
 }
 
 func (g *github) ListOpenPRsForHead(context.Context, string, string, string) ([]int, error) {
+	if g.sharedHead {
+		return []int{g.pr.Number, g.pr.Number + 1}, nil
+	}
 	return []int{g.pr.Number}, nil
 }
 
@@ -362,7 +368,7 @@ func (f *fixture) prepare(t *testing.T, st *store) {
 	}
 	head := f.gh.pr.HeadSHA
 	st.candidate = &review.CandidateReview{
-		CandidateID: "t", BasisHash: prep.BasisHash, Repository: "o/r", AuthorApp: f.gh.pr.AuthorApp, Branch: "feat/x", CommitSHA: head,
+		CandidateID: "t", BasisHash: prep.BasisHash, Repository: "o/r", AuthorApp: cmp.Or(f.gh.pr.AuthorApp, f.gh.pr.Author), Branch: "feat/x", CommitSHA: head,
 		TreeSHA: "tree", MergeBase: "mb", RulesDigest: prep.RulesDigest, InvariantDigest: prep.InvariantBaseDigest, CoverageComplete: true,
 	}
 	f.in = review.VerifyAndPublishInput{
@@ -748,6 +754,62 @@ func TestEnforceModeBlocksUntilTheClusterHasRoom(t *testing.T) {
 	if check, _ := f.gh.last(clusterop.CheckName); check.Conclusion != "neutral" || !strings.Contains(f.gh.comment(), "has room") {
 		t.Errorf("got %+v and\n%s", check, f.gh.comment())
 	}
+}
+
+func TestEnforceModeChecksAuthorship(t *testing.T) {
+	maintainer := func(t *testing.T, held bool) *fixture {
+		t.Helper()
+		f := newFixture(t, true)
+		f.gh.pr.Author, f.gh.pr.AuthorApp = "jomcgi", ""
+		f.gh.activity = []review.RefActivity{{Ref: "refs/heads/feat/x", Type: "branch_creation", After: "head", ActorLogin: "jomcgi"}}
+		f.rev.Policy.HumanGateLabels = []string{"hold"}
+		if held {
+			f.gh.pr.Labels = []string{"hold"}
+		}
+		f.prepare(t, f.rev.Artifacts.(*store))
+		return f
+	}
+	t.Run("waiver without skipping the model review", func(t *testing.T) {
+		f := maintainer(t, false)
+		f.publish(t, review.VerdictApproved)
+		check, _ := f.gh.last(clusterop.CheckName)
+		if check.Conclusion != "neutral" || !strings.Contains(check.Summary, "This does not block the merge.") {
+			t.Errorf("capacity check = %+v", check)
+		}
+		if err := testutil.GatherAndCompare(f.reg, strings.NewReader(`
+# HELP factory_v2_capacity_reviews_total Capacity reviews of pull request heads, by mode and outcome.
+# TYPE factory_v2_capacity_reviews_total counter
+factory_v2_capacity_reviews_total{mode="enforce",outcome="would_block"} 1
+`), "factory_v2_capacity_reviews_total"); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Run("a hold needs approval", func(t *testing.T) {
+		f := maintainer(t, true)
+		f.publish(t, review.VerdictWaitingHumanGate)
+		if check, _ := f.gh.last(clusterop.CheckName); check.Conclusion != review.ConclusionFailure {
+			t.Errorf("capacity check = %+v", check)
+		}
+		f.gh.reviews = []review.PullRequestReview{{ID: 1, Author: "jomcgi", State: "APPROVED", CommitSHA: "head"}}
+		f.publish(t, review.VerdictApproved)
+	})
+	t.Run("a shared head needs approval", func(t *testing.T) {
+		f := maintainer(t, false)
+		f.gh.sharedHead = true
+		f.prepare(t, f.rev.Artifacts.(*store))
+		f.publish(t, review.VerdictWaitingHumanGate)
+		if check, _ := f.gh.last(clusterop.CheckName); check.Conclusion != review.ConclusionFailure {
+			t.Errorf("capacity check = %+v", check)
+		}
+	})
+	t.Run("evidence read fails", func(t *testing.T) {
+		f := maintainer(t, false)
+		f.gh.fails = "activity"
+		f.fails(t)
+		if f.gh.checkWrites != 0 || f.gh.textWrites != 0 {
+			t.Error("capacity review published without authorship evidence")
+		}
+	})
 }
 
 func TestApprovalOfTheHeadEndsABlock(t *testing.T) {

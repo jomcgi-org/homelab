@@ -164,7 +164,7 @@ The report has two to four choices that free the resource that is full. For memo
 | Mode | `v2.review.clusterOperatorEnforce` | Effect |
 | --- | --- | --- |
 | Observe | `false`, chart default | The `cluster capacity` check is neutral, and a comment has the choices. Errors and missing data block nothing |
-| Enforce | `true`, factory deployment | `factory review` waits until the cluster has room, the pull request is smaller, or a human approver approves the head |
+| Enforce | `true`, factory deployment | `factory review` waits until the cluster has room, the pull request is smaller, a human approver approves the head, or the maintainer authorship waiver applies |
 
 Enforce fails closed. The worker does not start without Prometheus or the record of the write intents. A failed call is an error that Temporal retries, and no review is published. Unknown demand and missing data of a node, disk or bucket block. A node without complete data never counts as room.
 

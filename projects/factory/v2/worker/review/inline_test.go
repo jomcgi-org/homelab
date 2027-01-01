@@ -100,6 +100,18 @@ func TestAFindingInTheDiffGetsALineComment(t *testing.T) {
 	}, []string{"Two writers", "A detail of a.go:first", "**Fixed**"})
 }
 
+func TestUnconfirmedEvidenceStaysVisibleWithALineLink(t *testing.T) {
+	l := inlineHeads(t)
+	f := finding("a.go:race", "high", 11)
+	f.Unconfirmed = "No reply\nfrom @ops."
+	l.reviews(found(f))
+	const note = "Unconfirmed: No reply from ＠ops."
+	if len(l.writer.last) != 1 || !strings.Contains(l.writer.last[0].Body, note) {
+		t.Fatalf("line comments = %+v", l.writer.last)
+	}
+	wants(t, l.visible(), []string{"([line comment](", note}, []string{f.Detail})
+}
+
 func TestAFindingWithoutALineCommentStaysInFull(t *testing.T) {
 	for name, change := range map[string]func(*lineBroker){
 		"GitHub refuses the line": func(b *lineBroker) { b.rejects = map[string]bool{"a.go:race": true} },

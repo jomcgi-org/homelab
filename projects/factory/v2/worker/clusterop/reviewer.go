@@ -47,6 +47,9 @@ type PRReviewer struct {
 // answer goes to the verdict in this process. The check run on GitHub is only for
 // people, because another App can write one with the same name.
 func (p *PRReviewer) VerifyAndPublishReview(ctx context.Context, in review.VerifyAndPublishInput) (review.VerifyAndPublishResult, error) {
+	if p.ReviewApplyActivities == nil {
+		return review.VerifyAndPublishResult{}, errors.New("review activities are not configured")
+	}
 	blocks, err := p.reviewCapacity(ctx, in)
 	if err != nil {
 		p.Metrics.Record(prKey(in), p.mode(), OutcomeUnknown)
@@ -149,11 +152,17 @@ func (p *PRReviewer) reviewCapacity(ctx context.Context, in review.VerifyAndPubl
 	result := Assess(change, headroom)
 	blocks := false
 	if (result.Tight || len(result.Unknown) > 0) && p.Enforce && !in.AuthorApproved {
-		accepted, err := p.accepted(ctx, in, pr.HeadSHA)
+		waived, err := review.CheckAuthorshipWaiver(ctx, p.ReviewApplyActivities, in.Owner, in.Repo, pr)
 		if err != nil {
 			return false, err
 		}
-		blocks = !accepted
+		if !waived {
+			accepted, err := p.accepted(ctx, in, pr.HeadSHA)
+			if err != nil {
+				return false, err
+			}
+			blocks = !accepted
+		}
 	}
 	outcome := OutcomeFits
 	switch {
