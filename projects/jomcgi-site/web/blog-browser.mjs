@@ -384,60 +384,16 @@ test("the walkthrough scrolls as one post and Back returns to the section list",
   }
 });
 
-test("the Envoy replay and evaluator work with keys and touch", async (t) => {
+test("the perf-loop figures render statically with no horizontal overflow", async (t) => {
   for (const size of [PHONE, WIDE]) {
     const { page, errors } = await open(t, "/blog/perf-loop", size);
-    const step = page.getByRole("button", { name: "Next", exact: true });
-    await step.focus();
-    await page.keyboard.press("ArrowRight");
-    assert.match(
-      await page.locator(".perf-copy").first().innerText(),
-      /Rebase conflict/,
-    );
-    await page.keyboard.press("ArrowLeft");
-    assert.equal(await page.getByText("Trial 1 of 9").count(), 1);
-    const select = async (name) => {
-      const control = page.getByRole("radio", { name });
-      if (size === PHONE) await control.tap();
-      else {
-        await control
-          .locator("..")
-          .getByRole("radio", { checked: true })
-          .press("ArrowRight");
-      }
-      assert.equal(await control.getAttribute("aria-checked"), "true");
-    };
-    for (let i = 0; i < 8; i++) {
-      if (size === PHONE) await step.tap();
-      else await step.press("ArrowRight");
-      if (i === 2)
-        assert.ok(
-          await page.getByText("fast_path_ns", { exact: true }).isVisible(),
-        );
-    }
-    assert.ok(await page.getByText("Trial 9 of 9").isVisible());
-    await select("Loopback p99 pilot");
-    const batch = page.getByRole("button", { name: /Batched getrandom/ });
-    if (size === PHONE) await batch.tap();
-    else await batch.press("Enter");
-    assert.equal(await batch.getAttribute("aria-pressed"), "true");
-    assert.ok(await page.getByText(/9252 ns/).isVisible());
-    await select("Live model replay");
-    assert.ok(await page.getByText(/blocks no extra good PRs/).isVisible());
-    const faults = await page
-      .locator(".perf-figure button")
-      .evaluateAll((buttons) =>
-        buttons
-          .filter((button) => {
-            const { width, height } = button.getBoundingClientRect();
-            return (
-              Math.min(width, height) < 44 ||
-              button.scrollWidth > button.clientWidth
-            );
-          })
-          .map((button) => button.textContent),
-      );
-    assert.deepEqual(faults, []);
+    assert.equal(await page.locator(".perf-figure").count(), 3);
+    assert.equal(await page.locator(".perf-figure button").count(), 0);
+    assert.equal(await page.locator(".perf-trials li").count(), 9);
+    assert.ok(await page.getByText(/fast_path_ns/).isVisible());
+    assert.ok(await page.getByText(/Offline benchmarks/).isVisible());
+    assert.ok(await page.getByText(/Live model replay/).isVisible());
+    assert.ok(await page.getByText(/First Envoy pilot/).isVisible());
     assert.ok(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,

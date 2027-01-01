@@ -26,7 +26,7 @@ it("puts the endpoints on the same scale even when the patch is slower", () => {
   expect(screen.getByText("+20.0%")).toBeTruthy();
 });
 
-it("does not lower the best line when a faster candidate fails a guard", () => {
+it("plots a rejected faster cycle measurement as an open dot without lowering the line", () => {
   const trials = [
     {
       explorer: "e1",
@@ -53,19 +53,15 @@ it("does not lower the best line when a faster candidate fails a guard", () => {
       result: "Kept",
     },
   ];
-  const { rerender, container } = render(
-    <BranchPlot trials={trials} step={0} />,
-  );
+  const { container } = render(<BranchPlot trials={trials} />);
   const plot = screen.getByRole("img");
-  const marker = () =>
-    container.querySelector("circle.experiment-cursor")!.getAttribute("cy");
-  const start = marker();
-  expect(plot.getAttribute("aria-label")).not.toContain("37000");
-  rerender(<BranchPlot trials={trials} step={1} />);
   expect(plot.getAttribute("aria-label")).toContain(
-    "37000 cycles. Best so far 42000.",
+    "Trial 2, e2. Wall time regressed at 37000 cycles.",
   );
-  expect(marker()).toBe(start);
-  rerender(<BranchPlot trials={trials} step={2} />);
-  expect(Number(marker())).toBeGreaterThan(Number(start));
+  expect(plot.getAttribute("aria-label")).toContain("Final best 31000.");
+  // Baseline open dot + rejected measured open dot on trial 2
+  expect(container.querySelectorAll("circle.experiment-base")).toHaveLength(2);
+  // Two kept trials, each with one dot on the curve and one on its explorer lane
+  expect(container.querySelectorAll("circle.experiment-dot")).toHaveLength(4);
+  expect(container.querySelectorAll("path.experiment-cross")).toHaveLength(1);
 });

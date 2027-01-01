@@ -41,33 +41,3 @@
   stroke: var(--color-text-primary);
   stroke-width: 2;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .experiment-reveal {
-    transition: opacity var(--site-motion-base) var(--site-ease-out);
-  }
-  .experiment-wall {
-    transition:
-      stroke var(--site-motion-base) var(--site-ease-out),
-      stroke-width var(--site-motion-base) var(--site-ease-out);
-  }
-  .experiment-cursor {
-    transition:
-      cx var(--site-motion-base) var(--site-ease-out),
-      cy var(--site-motion-base) var(--site-ease-out);
-  }
-  .experiment-drawing path:not(.experiment-trace) {
-    transition: d var(--site-motion-base) var(--site-ease-out);
-  }
-  .experiment-trace {
-    stroke-dasharray: 1;
-    transition: stroke-dashoffset var(--site-motion-base) var(--site-ease-out);
-  }
-  .experiment-reveal[opacity="0"] .experiment-trace {
-    stroke-dashoffset: 1;
-  }
-  @starting-style {
-    .experiment-trace {
-      stroke-dashoffset: 1;
-    }
-  }
-}

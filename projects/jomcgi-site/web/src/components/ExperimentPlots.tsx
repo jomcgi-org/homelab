@@ -46,14 +46,12 @@ export function PairedPlot({
   ticks,
   unit,
   reference,
-  summary,
 }: {
   rows: Sample[];
   domain: [number, number];
   ticks: number[];
   unit: string;
   reference: number;
-  summary?: string;
 }) {
   const label = rows
     .map(
@@ -65,7 +63,7 @@ export function PairedPlot({
     <Drawing height={230} label={`${unit}. ${label}.`}>
       {(width) => {
         const x = (v: number) =>
-          58 + ((width - 68) * (v - domain[0])) / (domain[1] - domain[0]);
+          62 + ((width - 78) * (v - domain[0])) / (domain[1] - domain[0]);
         return (
           <>
             {ticks.map((tick) => (
@@ -98,16 +96,6 @@ export function PairedPlot({
               className="experiment-guide"
               strokeDasharray="3 4"
             />
-            {summary && (
-              <text
-                x={width / 2}
-                textAnchor="middle"
-                y="181"
-                className="experiment-key"
-              >
-                {summary}
-              </text>
-            )}
             {rows.map(({ name, base, trial }, i) => {
               const y = 34 + i * 48;
               return (
@@ -121,8 +109,7 @@ export function PairedPlot({
                   )}
                   {trial != null && (
                     <line
-                      className="experiment-path experiment-trace"
-                      pathLength="1"
+                      className="experiment-path"
                       x1={x(base)}
                       x2={x(trial)}
                       y1={y}
@@ -177,20 +164,12 @@ type Trial = {
 
 const rounded = (v: number) => Math.round(v).toLocaleString("en-US");
 
-/** The two lanes identify the author. Only accepted commits move the line. */
-export function BranchPlot({
-  trials,
-  step,
-}: {
-  trials: Trial[];
-  step: number;
-}) {
+/** All nine trials at once. Only kept commits lower the line. */
+export function BranchPlot({ trials }: { trials: Trial[] }) {
   const first = trials[0]!.before;
   const last = trials[trials.length - 1]!.best;
-  const current = trials[step]!;
   const authors = [...new Set(trials.map((t) => t.explorer))];
   const label = trials
-    .slice(0, step + 1)
     .map(
       ({ explorer, result, measured }, i) =>
         `Trial ${i + 1}, ${explorer}. ${result}${measured == null ? "" : ` at ${measured} cycles`}.`,
@@ -199,10 +178,10 @@ export function BranchPlot({
   return (
     <Drawing
       height={252}
-      label={`Estimated cycles per request. Baseline ${first}. ${label} Best so far ${current.best}.`}
+      label={`Estimated cycles per request. Baseline ${first}. ${label} Final best ${last}.`}
     >
       {(width) => {
-        const x = (i: number) => 36 + ((width - 48) * (i + 1)) / trials.length;
+        const x = (i: number) => 40 + ((width - 56) * (i + 1)) / trials.length;
         const y = (v: number) => 36 + ((first - v) * 110) / (first - last);
         const path = (i: number) =>
           `M${x(i - 1)} ${y(trials[i]!.before)} L${x(i)} ${y(trials[i]!.best)}`;
@@ -212,16 +191,14 @@ export function BranchPlot({
             <text x={x(-1)} y="20" className="experiment-key">
               {rounded(first)} cycles
             </text>
-            {current.best !== last && (
-              <text
-                x={width - 4}
-                y="170"
-                textAnchor="end"
-                className="experiment-key"
-              >
-                {rounded(last)}
-              </text>
-            )}
+            <text
+              x={width - 4}
+              y={y(last) + 20}
+              textAnchor="end"
+              className="experiment-key"
+            >
+              {rounded(last)} (−{((1 - last / first) * 100).toFixed(1)}%)
+            </text>
             {[60000, 45000, 30000].map((tick) => (
               <g key={tick}>
                 <text y={y(tick) + 4} className="experiment-tick">
@@ -248,17 +225,11 @@ export function BranchPlot({
                 <text y={row(i) + 4}>{author}</text>
               </g>
             ))}
-            <text y="248">Trial</text>
-            <line
-              className="experiment-guide experiment-cursor"
-              x1={x(step)}
-              x2={x(step)}
-              y1="36"
-              y2="231"
-              strokeDasharray="3 4"
-            />
+            <text y="248" className="experiment-tick">
+              Trial
+            </text>
             <path
-              className="experiment-guide"
+              className="experiment-path"
               d={trials.map((_, i) => path(i)).join(" ")}
             />
             <circle
@@ -275,67 +246,44 @@ export function BranchPlot({
                     y="248"
                     x={x(i)}
                     textAnchor="middle"
-                    className={
-                      i === step ? "experiment-key" : "experiment-tick"
-                    }
+                    className={kept ? "experiment-key" : "experiment-tick"}
                   >
                     {i + 1}
                   </text>
-                  <g className="experiment-reveal" opacity={i <= step ? 1 : 0}>
-                    <path
-                      className="experiment-path experiment-trace"
-                      pathLength="1"
-                      d={path(i)}
-                    />
-                    {kept ? (
-                      <>
+                  {kept ? (
+                    <>
+                      <circle
+                        className="experiment-dot"
+                        cx={x(i)}
+                        cy={y(best)}
+                        r="4"
+                      />
+                      <circle
+                        className="experiment-dot"
+                        cx={x(i)}
+                        cy={cy}
+                        r="4"
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <path
+                        className="experiment-cross"
+                        d={`M${x(i) - 4} ${cy - 4} l8 8 m0 -8 l-8 8`}
+                      />
+                      {measured != null && (
                         <circle
-                          className="experiment-dot"
+                          className="experiment-base"
                           cx={x(i)}
-                          cy={y(best)}
+                          cy={y(measured)}
                           r="4"
                         />
-                        <circle
-                          className="experiment-dot"
-                          cx={x(i)}
-                          cy={cy}
-                          r="4"
-                        />
-                      </>
-                    ) : (
-                      <>
-                        <path
-                          className="experiment-cross"
-                          d={`M${x(i) - 4} ${cy - 4} l8 8 m0 -8 l-8 8`}
-                        />
-                        {measured != null && (
-                          <circle
-                            className="experiment-base"
-                            cx={x(i)}
-                            cy={y(measured)}
-                            r="4"
-                          />
-                        )}
-                      </>
-                    )}
-                  </g>
+                      )}
+                    </>
+                  )}
                 </g>
               );
             })}
-            <circle
-              className="experiment-dot experiment-cursor"
-              r="5"
-              cx={x(step)}
-              cy={y(current.best)}
-            />
-            <text
-              x={x(step)}
-              y={y(current.best) - 14}
-              textAnchor={step >= trials.length - 2 ? "end" : "middle"}
-              className="experiment-key"
-            >
-              {rounded(current.best)}
-            </text>
           </>
         );
       }}
@@ -347,16 +295,16 @@ export function BoundaryPlot({ live }: { live: boolean }) {
   const parts = live
     ? [
         "A · Offline candidate",
-        "Cannot read /var, the rubric or answers",
+        "Cannot read /var, rubric or answers",
         "Writes prompts.json only",
         "B · Image runner",
-        "Calls the model in one sandbox per PR",
+        "Calls live model in one sandbox per PR",
         "Broker settles each charge",
-        "Controller reads cost per PR",
+        "Controller compares cost per PR",
       ]
     : [
         "Explorer",
-        "Edits only the listed source files",
+        "Edits only listed source files",
         "Submits a patch",
         "Offline evaluator",
         "Locked tests · INVARIANTS.yaml · TLA+",
@@ -364,12 +312,12 @@ export function BoundaryPlot({ live }: { live: boolean }) {
         "Controller compares paired runs",
       ];
   return (
-    <Drawing height={272} label={parts.join(". ")}>
+    <Drawing height={268} label={parts.join(". ")}>
       {(width) => {
         const mid = width / 2;
         return (
           <>
-            {[2, 118].map((y, i) => (
+            {[2, 116].map((y, i) => (
               <g key={y}>
                 <rect
                   className="experiment-wall"
@@ -377,7 +325,7 @@ export function BoundaryPlot({ live }: { live: boolean }) {
                   x="2"
                   y={y}
                   width={width - 4}
-                  height="65"
+                  height="64"
                   rx="2"
                 />
                 <text
@@ -388,16 +336,16 @@ export function BoundaryPlot({ live }: { live: boolean }) {
                 >
                   {parts[i * 3]}
                 </text>
-                <text x={mid} textAnchor="middle" y={y + 47}>
+                <text x={mid} textAnchor="middle" y={y + 46}>
                   {parts[i * 3 + 1]}
                 </text>
               </g>
             ))}
-            {[67, 183].map((y, i) => (
+            {[66, 180].map((y, i) => (
               <g key={y}>
                 <path
                   className="experiment-path"
-                  d={`M${mid} ${y} v12 m0 24 v13 m-5 -6 l5 6 5 -6`}
+                  d={`M${mid} ${y} v12 m0 24 v12 m-5 -6 l5 6 5 -6`}
                 />
                 <text x={mid} textAnchor="middle" y={y + 30}>
                   {parts[2 + i * 3]}
@@ -406,7 +354,7 @@ export function BoundaryPlot({ live }: { live: boolean }) {
             ))}
             <text
               x={mid}
-              y="256"
+              y="254"
               className="experiment-key"
               textAnchor="middle"
             >
