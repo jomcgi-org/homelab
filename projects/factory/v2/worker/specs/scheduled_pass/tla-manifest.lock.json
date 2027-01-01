@@ -26,7 +26,7 @@
       "kind": "action",
       "file": "projects/factory/v2/worker/workflows/scheduled_pass.go",
       "symbol": "runIntsecPass",
-      "body": "sha256:d7c7f2bbfa364345c74a5c086c1bc8a5a1dc41c1683bb4c6336dff26a2e65009",
+      "body": "sha256:6be1c40ab42955b6a15f4b45962c3631adbe0cdf5fe963315876f6c47167ae1b",
       "callee_slice": "sha256:abda55e8d086e2c73b2c3d87c42da921f4bc3361083e3ccd25918bb7515a0d36",
       "callees": {
         "DrainHandlersAndSignals": "sha256:789c117f204cd97b649ea7f5e230b51ebaa63a6632bdd0b0ef930a1bad3c6c8d",
@@ -67,7 +67,7 @@
       "kind": "action",
       "file": "projects/factory/v2/worker/schedules/reconcile.go",
       "symbol": "ReconcileSchedules",
-      "body": "sha256:7138fa53ff451b786cddae13bce625b99817dfea1b8cb3fc996a5261fd33f898",
+      "body": "sha256:288ac4719579f3e77cf7c979473b8a11726342f4cbecd1ac78afdb20b3583425",
       "callee_slice": "sha256:6d8a580880f7b3903362f2a2051f28633af73dfc212932e94f35b3b0868ff245",
       "callees": {
         "PassesForNamespace": "sha256:2ee2a8fcdb5ca5e48461959db1ba953be33e906747d860669ccab8ecc921466d",
@@ -129,11 +129,14 @@
       "kind": "action",
       "file": "projects/factory/v2/worker/activities/activities.go",
       "symbol": "RunnerActivities.AwaitTurnCommit",
-      "body": "sha256:e6a8cd673ac7a2e29692291e408994883be7eb6d4e5fbf0e11261baec11e7e13",
-      "callee_slice": "sha256:8b09610cc9eaaf6635a787eb670c2803976efe009ac6eea105f4b6912fbc45c1",
+      "body": "sha256:06349963458c8b98c6f07d4100e0f07be5d36e71a44ee0e024174acdd7b02741",
+      "callee_slice": "sha256:3d4e3a2565c4110e57ec35a9ec8ba1fdab8d7bc30d432a4d23ac05c6c17932f9",
       "callees": {
-        "RunnerActivities.actorEnded": "sha256:b6a2cd531ce2867296e909b360081ebc14962482d2fd05004bb1d09d42a0d4ca",
-        "RunnerActivities.getArtifactsJSON": "sha256:1b54941000b87b4e3a3a913784092304496e2dfb0a0addab06a1365637d7f0dd"
+        "ResidentAssignment": "sha256:1c0ff0a3c3b45d9c50ef3f5a52226dde25b4b077c3c5793057e70293c78df95e",
+        "RunnerActivities.ResumeActor": "sha256:83374bc41dafc77f4a3306e1fa330a95f717b531a62ea3064bd7456c20ef8531",
+        "RunnerActivities.actorState": "sha256:f4615ffd385e9a51f40ff46de92b0bab54fccd0952e89eb02bdbb1d8a748995a",
+        "RunnerActivities.getArtifactsJSON": "sha256:1b54941000b87b4e3a3a913784092304496e2dfb0a0addab06a1365637d7f0dd",
+        "newEventWaiter": "sha256:5d99eeaf2fcb433ea3149fd928e0c3d5f490e2b44dd80da5ba50578d6177ba79"
       }
     },
     {
@@ -142,9 +145,9 @@
       "file": "projects/factory/v2/worker/activities/activities.go",
       "symbol": "RunnerActivities.ResumeActor",
       "body": "sha256:83374bc41dafc77f4a3306e1fa330a95f717b531a62ea3064bd7456c20ef8531",
-      "callee_slice": "sha256:05cdbd6533c2944a07c5a6834dbd4059857a6608641d380fe65df2b9ecd05e0a",
+      "callee_slice": "sha256:4608e987b8ff8aa4f537070dd74ff36b10481e850eb07959e540aa0fb02df6ca",
       "callees": {
-        "RunnerActivities.actorEnded": "sha256:b6a2cd531ce2867296e909b360081ebc14962482d2fd05004bb1d09d42a0d4ca"
+        "RunnerActivities.actorEnded": "sha256:d340d6e9e9865574360d8b0c52c82468227ced5ebbd86efb379f45296df081f0"
       }
     },
     {
@@ -173,14 +176,14 @@
       "file": "projects/factory/v2/worker/intsec/apply.go",
       "symbol": "ApplyActivities.VerifyAndApplyIntsecPass",
       "body": "sha256:0b97b08c52207b555eb793a8947d99aa213b8602d74eec7dcadd76db5d11d6f5",
-      "callee_slice": "sha256:21e1498d0b3641c1b16756e7526055c412b4baa804a5311103089d0ecc120672",
+      "callee_slice": "sha256:98f2a5c9794b6b8a399852727e505650fbd175478bc58823e6a10fe81e295dd4",
       "callees": {
         "ApplyActivities.applyFalsePositive": "sha256:9716e2d161bab5c0a19390bcf63406b4d0df948fe4934c8f729882e6f2a4a292",
-        "ApplyActivities.applyTicket": "sha256:0d8f6d0ed08a316a0a692f14b83ce28e2a8dd6a466e8291dbd8dab53c499158e",
+        "ApplyActivities.applyTicket": "sha256:5a2fc0c85aa852a3dd0a8715886d80fb36cf4308df44862bf8743330948b55d3",
         "ApplyActivities.validateDomain": "sha256:9d9688f09f822332d19a33236b3c9cc8b019e94479e96696e6b47eb742ab7727",
         "ParseFinding": "sha256:ea827fc1d5ec4dd9c9423c623b4fd84a23c452b38eb5792ce8828fe6acaf67c7",
         "ParseTriageVerdicts": "sha256:a8dc0c1b7a34ebafc467c52a058f495e2796a4753f5afd25f8c6ebf654b2665f",
-        "VerifyIntsecBundle": "sha256:64b34d16573851cfa8db83ae874b373b4772d66e7624e1859e1a9020d1582b34",
+        "VerifyIntsecBundle": "sha256:70620fa738979466afb66e9e3ce203a63128b60d95d683d987c7b747eb8a4e94",
         "rejects": "sha256:865694172b80532329a0119b9c561223eecb56d22af091e3062b2ca296142791"
       }
     },

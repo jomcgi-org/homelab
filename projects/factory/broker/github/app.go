@@ -1,4 +1,5 @@
 // invariant: FACT-3
+// invariant: FACT-10
 // invariant: HOME-2121-1
 // Package github mints GitHub App installation tokens downscoped to one
 // repository: agent tokens written to each binding's git Secret, and

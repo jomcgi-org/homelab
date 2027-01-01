@@ -1,3 +1,5 @@
+// invariant: HOME-193-1
+
 package review_test
 
 import (
@@ -63,6 +65,60 @@ func TestComputeBasisHashFailClosedAndDeterminism(t *testing.T) {
 				t.Fatalf("expected empty basis hash for %s, got %q", tc.name, got)
 			}
 		})
+	}
+}
+
+func TestTrustedCommentChangesRequireANewReview(t *testing.T) {
+	gh, store := onePR(), newFakeArtifactsStore()
+	acts, writer := reviewerOf(gh, store)
+	acts.Policy.TrustedCommenters = []string{"reviewer"}
+	original := review.Comment{ID: 1, Author: "reviewer", Body: "Check the retry."}
+	gh.comments = []review.Comment{original}
+	first, err := acts.PrepareReview(t.Context(), prepareOf(""))
+	if err != nil || first.BasisHash == "" {
+		t.Fatalf("prepare review: %+v, %v", first, err)
+	}
+	in := publishOf("t", seedValidBundle(t, store, "t", readAll("a.go"), `{"summary":"ok","findings":[]}`))
+	in.BasisHash = first.BasisHash
+	if pub, err := acts.VerifyAndPublishReview(t.Context(), in); err != nil || !pub.CandidateSaved {
+		t.Fatalf("save review: %+v, %v", pub, err)
+	}
+
+	added := review.Comment{ID: 2, Author: original.Author, Body: "Also check the timer."}
+	edited := review.Comment{ID: original.ID, Author: original.Author, Body: added.Body, Editor: original.Author}
+	for name, tc := range map[string]struct {
+		comments []review.Comment
+		action   string
+	}{
+		"unchanged": {[]review.Comment{original}, review.ActionReuse},
+		"new":       {[]review.Comment{original, added}, review.ActionReview},
+		"edited":    {[]review.Comment{edited}, review.ActionReview},
+		"untrusted": {[]review.Comment{original, {ID: 2, Author: "visitor", Body: added.Body}}, review.ActionReuse},
+		"CI diff":   {[]review.Comment{original, {ID: 2, Author: "reviewer", Body: "<!-- helm-manifest-diff -->"}}, review.ActionReuse},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gh.comments = tc.comments
+			next, err := acts.PrepareReview(t.Context(), prepareOf(first.BasisHash))
+			if err != nil || next.Action != tc.action || next.BasisHash == "" || (next.BasisHash == first.BasisHash) != (tc.action == review.ActionReuse) {
+				t.Fatalf("got %+v, %v, want %s on the same head", next, err, tc.action)
+			}
+			if tc.action == review.ActionReview {
+				old := in
+				old.CandidateReused = true
+				if pub, err := acts.VerifyAndPublishReview(t.Context(), old); err != nil || !pub.Superseded || len(writer.checkRuns) != 1 {
+					t.Errorf("publish with the old comments: %+v, %v", pub, err)
+				}
+			}
+		})
+	}
+}
+
+func TestEmptyTrustListsIgnoreComments(t *testing.T) {
+	gh := onePR()
+	gh.comments = []review.Comment{{ID: 1, Author: "visitor", Body: "Check the timer."}}
+	talk, err := review.ReadDiscussion(t.Context(), gh, review.GatePolicy{}, "o", "r", 7, gh.pr.HeadSHA)
+	if err != nil || len(talk.Trusted) != 0 {
+		t.Fatalf("trusted comments with no trusted accounts: %v, %v", talk.Trusted, err)
 	}
 }
 

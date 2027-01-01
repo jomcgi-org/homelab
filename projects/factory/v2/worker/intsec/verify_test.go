@@ -1,3 +1,4 @@
+// invariant: FACT-10
 package intsec_test
 
 import (
@@ -96,6 +97,11 @@ func TestVerifyIntsecBundleFACT10FailClosed(t *testing.T) {
 
 	if _, err := intsec.VerifyIntsecBundle(context.Background(), store, "turn-ok", manSHA, []string{"sast/101"}); err != nil {
 		t.Fatalf("valid bundle failed verification: %v", err)
+	}
+	for _, digest := range []string{"", "  "} {
+		if bundle, err := intsec.VerifyIntsecBundle(t.Context(), store, "turn-ok", digest, []string{"sast/101"}); err == nil || bundle != nil {
+			t.Errorf("accepted a valid bundle without a committed digest (%q)", digest)
+		}
 	}
 
 	// Wrong manifest SHA fails closed.

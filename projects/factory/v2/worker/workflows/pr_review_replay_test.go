@@ -1,3 +1,5 @@
+// invariant: HOME-193-1
+
 package workflows_test
 
 import (
@@ -237,6 +239,10 @@ func TestPRReviewReplay(t *testing.T) {
 		}},
 		{name: "drops_input/a person comments during the turn, and the webhook gets lost", want: approved, turns: 2, steps: reviewSteps{
 			"AwaitTurnCommit 1": lost((*reviewWorld).remarksOn),
+		}},
+		{name: "drops_input/a trusted person adds and edits a comment on the same head", want: approved, turns: 3, steps: reviewSteps{
+			"rest 1": inTurn(waitsFor(approved, 1), (*reviewWorld).remarksOn),
+			"rest 2": inTurn(waitsFor(approved, 2), (*reviewWorld).editsRemark),
 		}},
 		{name: "drops_input/a person edits the body during the publish", want: approved, turns: 2, steps: reviewSteps{
 			"after github.pr 3": (*reviewWorld).edits,

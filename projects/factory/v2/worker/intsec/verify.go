@@ -110,6 +110,11 @@ func VerifyIntsecBundle(
 		return nil, errors.New("FACT-10 verify intsec bundle: turn_id is required")
 	}
 
+	want := strings.TrimSpace(expectedManifestSHA256)
+	if want == "" {
+		return nil, errors.New("FACT-10 verify intsec bundle: a committed manifest digest is required")
+	}
+
 	getBlob := func(name string) ([]byte, error) {
 		data, err := store.GetBlob(ctx, turnID, name)
 		if err != nil && !errors.Is(err, conflict.ErrRefused) {
@@ -122,7 +127,7 @@ func VerifyIntsecBundle(
 		return nil, fmt.Errorf("FACT-10 fetch manifest.json: %w", err)
 	}
 	actualSHA := sha256Hex(manifestRaw)
-	if want := strings.TrimSpace(expectedManifestSHA256); want != "" && !strings.EqualFold(actualSHA, want) {
+	if !strings.EqualFold(actualSHA, want) {
 		return nil, fmt.Errorf("FACT-10 manifest.json sha256 mismatch: got %s, want %s", actualSHA, want)
 	}
 
