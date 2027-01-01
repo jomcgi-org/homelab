@@ -153,6 +153,10 @@ func TestGalleryImageScopeAndPaging(t *testing.T) {
 	older := imageRow("c")
 	older.MessageID = id(0)
 	createImage(t, s, older)
+	// Discord IDs had 18 digits until 2022. They still sort by number.
+	oldest := older
+	oldest.ObjectKey, oldest.MessageID = "d", "999999999999999999"
+	createImage(t, s, oldest)
 	hidden := older
 	hidden.ObjectKey, hidden.ChannelID = "private", random
 	createImage(t, s, hidden)
@@ -170,7 +174,7 @@ func TestGalleryImageScopeAndPaging(t *testing.T) {
 	}
 	a := ImageSearchArgs{GuildID: guild, AllowedChannels: allowed, Query: "lighthouse", BeforeMessage: last.MessageID, BeforeID: last.ID}
 	rows, err := viewer.SearchImages(ctx, a)
-	if err != nil || len(rows) != 2 || rows[0].ID != first.ID || rows[1].ObjectKey != "c" {
+	if err != nil || len(rows) != 3 || rows[0].ID != first.ID || rows[1].ObjectKey != "c" || rows[2].ObjectKey != "d" {
 		t.Fatalf("page after newest attachment: %+v, %v", rows, err)
 	}
 	a.BeforeMessage = ""
@@ -247,6 +251,7 @@ func TestImageViewerReadsOnlyImages(t *testing.T) {
 		"discord_message", "discord_turn_failure", "discord_turn_usage", "discord_reminder",
 		"discord_feature_request", "discord_ticket_thread", "discord_decision_proposal",
 		"bosun_app", "discord_note", "discord_image_object", "discord_image_tag_budget",
+		"discord_image_tag_merge_run",
 	} {
 		denied(db, "SELECT * FROM "+table)
 	}
@@ -484,4 +489,67 @@ func TestScopedImageSearchAndTagChildren(t *testing.T) {
 	paths(allowed, "places/%")
 	paths([]string{}, "")
 	paths(nil, "")
+}
+
+// A channel match widens the text match, never the scope.
+// invariant: HOME-2855-1
+func TestImageSearchMatchesNamedChannels(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	viewer := &Store{DB: pgtest.AsRole(t, s.DB, imageViewer)}
+	const closed = "1501965852042339999"
+	for n, i := range []struct{ key, guild, channel, caption string }{
+		{"cat", guild, general, "Cat"},
+		{"memes-cat", guild, random, "Cat"},
+		{"memes-dog", guild, random, "Dog"},
+		{"text", guild, general, "Memes about a cat"},
+		{"closed", guild, closed, "Memes about a cat"},
+		{"foreign", other, random, "Memes about a cat"},
+	} {
+		row := imageRow(i.key)
+		row.GuildID, row.ChannelID, row.Caption, row.MessageID = i.guild, i.channel, i.caption, id(n)
+		createImage(t, s, row)
+	}
+	allowed, memes := []string{general, random}, []string{random}
+	for _, tc := range []struct {
+		name string
+		a    ImageSearchArgs
+		want []string
+	}{
+		{"text only", ImageSearchArgs{Query: "memes"}, []string{"text"}},
+		{"whole query", ImageSearchArgs{Query: "memes", MatchChannels: memes}, []string{"text", "memes-dog", "memes-cat"}},
+		{"word and text", ImageSearchArgs{Query: "memes cat", ChannelQueries: []ChannelQuery{{memes, "cat"}}}, []string{"text", "memes-cat"}},
+		{
+			"both",
+			ImageSearchArgs{Query: "memes cat", MatchChannels: []string{general}, ChannelQueries: []ChannelQuery{{memes, "dog"}}},
+			[]string{"text", "memes-dog", "cat"},
+		},
+		{"with a date", ImageSearchArgs{Query: "memes", MatchChannels: memes, To: "2026-11-19"}, nil},
+		{"with a cursor", ImageSearchArgs{Query: "memes", MatchChannels: memes, BeforeMessage: id(2), BeforeID: 1}, []string{"memes-cat"}},
+	} {
+		tc.a.GuildID, tc.a.AllowedChannels = guild, allowed
+		rows, err := viewer.SearchImages(ctx, tc.a)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		var keys []string
+		for _, r := range rows {
+			keys = append(keys, r.ObjectKey)
+		}
+		if !slices.Equal(keys, tc.want) {
+			t.Errorf("%s: got %q, want %q", tc.name, keys, tc.want)
+		}
+	}
+	for name, a := range map[string]ImageSearchArgs{
+		"closed channel":    {AllowedChannels: allowed, MatchChannels: []string{random, closed}},
+		"closed in a query": {AllowedChannels: allowed, ChannelQueries: []ChannelQuery{{[]string{closed}, "cat"}}},
+		"no scope":          {MatchChannels: memes},
+		"empty scope":       {AllowedChannels: []string{}, MatchChannels: memes},
+		"too many queries":  {AllowedChannels: allowed, ChannelQueries: make([]ChannelQuery, MaxChannelQueries+1)},
+	} {
+		a.GuildID, a.Query = guild, "memes"
+		if rows, err := viewer.SearchImages(ctx, a); err == nil {
+			t.Errorf("%s: accepted, %+v", name, rows)
+		}
+	}
 }

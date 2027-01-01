@@ -66,7 +66,6 @@ form > label:first-child {
   flex-grow: 2;
 }
 input,
-select,
 button {
   display: block;
   width: 100%;
@@ -99,15 +98,21 @@ form > a {
   align-items: center;
   height: 2.8rem;
 }
-select {
-  text-overflow: ellipsis;
-}
 details {
   width: 100%;
 }
 .more,
 nav {
   margin-top: 1rem;
+}
+#active-filters:empty {
+  display: none;
+}
+#active-filters a {
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  padding: 0.3rem 0.7rem;
+  text-decoration: none;
 }
 .servers {
   display: grid;

@@ -347,7 +347,7 @@ WHERE guild_id = $1::bigint AND channel_id = $2::bigint AND NOT deleted
 }
 
 // Purge deletes every row of a server, its failed turns, turn usage, reminders,
-// apps, notes and image metadata included. It returns the message rows deleted.
+// apps, notes, image metadata and tag merge state included. It returns the message rows deleted.
 // It queues image objects for deletion. It leaves app routes in session-mesh.
 func (s *Store) Purge(ctx context.Context, guildID string) (int64, error) {
 	if !snowflake(guildID) {
@@ -375,6 +375,10 @@ func (s *Store) Purge(ctx context.Context, guildID string) (int64, error) {
 		return 0, err
 	}
 	if _, err := s.DB.ExecContext(ctx, `DELETE FROM discord_image WHERE guild_id = $1::bigint`, guildID); err != nil {
+		return 0, err
+	}
+	// The budget is shared by all servers, so a purge never resets it.
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM discord_image_tag_merge_run WHERE guild_id = $1::bigint`, guildID); err != nil {
 		return 0, err
 	}
 	res, err := s.DB.ExecContext(ctx, `DELETE FROM discord_message WHERE guild_id = $1::bigint`, guildID)

@@ -2,6 +2,7 @@ package archive
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -227,4 +228,315 @@ func TestImageTagRetriesAndAbandonedLeases(t *testing.T) {
 			t.Errorf("lost=%t, cost=%d", lost, cost)
 		}
 	}
+}
+
+// Tags of a closed channel, another server or an unfinished image never count
+// and never change.
+// invariant: HOME-2580-2
+func TestImageTagCountsAndMergesStayInScope(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	ids := map[string]int64{}
+	for _, i := range []struct {
+		key, guild, channel, status string
+		tags                        []string
+	}{
+		{"a", guild, general, "tagged", []string{"animals/cats", "food/ramen"}},
+		{"b", guild, general, "tagged", []string{"animals/cats/tabby", "objects/box", "animals/cats", "animals/cat"}},
+		{"c", guild, general, "tagged", []string{"animals/cat", "food/ramen", "animals/cats"}},
+		{"d", guild, general, "tagged", []string{"weather/fog"}},
+		{"pending", guild, general, "pending", []string{"art/unfinished", "animals/cat"}},
+		{"closed", guild, random, "tagged", []string{"animals/cat", "art/closed"}},
+		{"foreign", other, general, "tagged", []string{"animals/cat", "art/foreign"}},
+	} {
+		row := imageRow(i.key)
+		row.GuildID, row.ChannelID, row.Status, row.Tags = i.guild, i.channel, i.status, i.tags
+		ids[i.key] = createImage(t, s, row).ID
+	}
+	open := []string{general}
+	counts, err := s.ImageTagCounts(ctx, guild, open, 10)
+	want := []TagCount{{"animals/cats", 3}, {"animals/cat", 2}, {"food/ramen", 2}, {"animals/cats/tabby", 1}, {"objects/box", 1}, {"weather/fog", 1}}
+	if err != nil || !reflect.DeepEqual(counts, want) {
+		t.Fatalf("counts %v, %v, want %v", counts, err, want)
+	}
+	if counts, err := s.ImageTagCounts(ctx, guild, open, 2); err != nil || !reflect.DeepEqual(counts, want[:2]) {
+		t.Errorf("limited counts %v, %v", counts, err)
+	}
+	top, err := s.TopImageTags(ctx, guild, open, 4)
+	if err != nil || !slices.Equal(top, []string{"animals/cats", "animals/cat", "food/ramen", "objects/box"}) {
+		t.Errorf("top tags %q, %v", top, err)
+	}
+
+	merges := map[string]string{"animals/cats/tabby": "animals/cats", "animals/cat": "animals/cats"}
+	// An empty list must return before it uses the database.
+	none := &Store{}
+	if counts, err := none.ImageTagCounts(ctx, guild, nil, 10); counts != nil || err != nil {
+		t.Errorf("counts without channels: %v, %v", counts, err)
+	}
+	if top, err := none.TopImageTags(ctx, guild, nil, 10); top == nil || len(top) != 0 || err != nil {
+		t.Errorf("top tags without channels: %v, %v", top, err)
+	}
+	if n, err := none.MergeImageTags(ctx, guild, nil, merges); n != 0 || err != nil {
+		t.Errorf("merge without channels: %d, %v", n, err)
+	}
+	if n, err := none.MergeImageTags(ctx, guild, open, nil); n != 0 || err != nil {
+		t.Errorf("merge without pairs: %d, %v", n, err)
+	}
+
+	if n, err := s.MergeImageTags(ctx, guild, open, merges); n != 2 || err != nil {
+		t.Fatalf("merged %d images, %v", n, err)
+	}
+	if n, err := s.MergeImageTags(ctx, guild, open, merges); n != 0 || err != nil {
+		t.Errorf("second merge changed %d images, %v", n, err)
+	}
+	for key, want := range map[string][]string{
+		"a": {"animals/cats", "food/ramen"}, "b": {"animals/cats", "objects/box"}, "c": {"animals/cats", "food/ramen"},
+		"d": {"weather/fog"}, "pending": {"art/unfinished", "animals/cat"}, "closed": {"animals/cat", "art/closed"}, "foreign": {"animals/cat", "art/foreign"},
+	} {
+		server := guild
+		if key == "foreign" {
+			server = other
+		}
+		if got, err := s.GetImage(ctx, server, ids[key]); err != nil || !slices.Equal(got.Tags, want) {
+			t.Errorf("%s: got %q, %v, want %q", key, got.Tags, err, want)
+		}
+	}
+	// The search index follows the new tags.
+	search := ImageSearchArgs{GuildID: guild, AllowedChannels: open, Query: "tabby"}
+	if rows, err := s.SearchImages(ctx, search); err != nil || len(rows) != 0 {
+		t.Errorf("old tag still searchable: %+v, %v", rows, err)
+	}
+}
+
+// mergeChecks wraps the merge methods with the limit 150 and the hold 100.
+type mergeChecks struct {
+	*testing.T
+	s *Store
+}
+
+func (m mergeChecks) due(server string, want bool) time.Time {
+	m.Helper()
+	day, due, err := m.s.ImageTagMergeDue(m.Context(), server, 150, 100)
+	if err != nil || due != want {
+		m.Fatalf("due for %s = %t, %v, want %t", server, due, err, want)
+	}
+	return day
+}
+
+func (m mergeChecks) claim(server string, want bool) ImageTagMergeClaim {
+	m.Helper()
+	// A new store has no memory of an earlier claim.
+	c, err := (&Store{DB: m.s.DB}).ClaimImageTagMerge(m.Context(), server, 150, 100)
+	if err != nil || (c.GuildID != "") != want {
+		m.Fatalf("claim for %s = %+v, %v, want %t", server, c, err, want)
+	}
+	return c
+}
+
+func (m mergeChecks) current(c ImageTagMergeClaim, want bool) {
+	m.Helper()
+	if ok, err := m.s.ImageTagMergeCurrent(m.Context(), c); err != nil || ok != want {
+		m.Fatalf("current = %t, %v, want %t", ok, err, want)
+	}
+}
+
+func (m mergeChecks) spent(want int64) {
+	m.Helper()
+	if got := tagSpend(m.T, m.s); got != want {
+		m.Fatalf("spent %d, want %d", got, want)
+	}
+}
+
+func (m mergeChecks) ok(err error) {
+	m.Helper()
+	if err != nil {
+		m.Fatal(err)
+	}
+}
+
+func (m mergeChecks) exec(query string) {
+	m.Helper()
+	_, err := m.s.DB.ExecContext(m.Context(), query)
+	m.ok(err)
+}
+
+func TestImageTagMergeRunsOncePerDayAndServer(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	m := mergeChecks{t, s}
+	c := m.claim(guild, true)
+	m.current(c, true)
+	m.due(guild, false)
+	m.claim(guild, false)
+	m.spent(100)
+	// A replay must neither settle the hold again nor release the day.
+	for range 2 {
+		m.ok(s.FinishImageTagMerge(ctx, c, 30))
+		m.ok(s.ReleaseImageTagMerge(ctx, c))
+		m.spent(30)
+		m.current(c, false)
+		m.due(guild, false)
+		m.claim(guild, false)
+	}
+	m.ok(s.MarkImageTagMergeDone(ctx, other, m.due(other, true)))
+	m.due(other, false)
+	m.claim(other, false)
+	m.spent(30)
+	m.exec(`UPDATE discord_image_tag_merge_run SET day = day - 1`)
+	m.due(other, true)
+	m.due(guild, true)
+	m.claim(guild, true)
+	m.spent(130)
+}
+
+func TestImageTagMergeCrashNeverPaysTwice(t *testing.T) {
+	s, _, _ := setup(t)
+	m := mergeChecks{t, s}
+	c := m.claim(guild, true)
+	// The process stops here. Its lease ends, but the day stays used.
+	m.exec(`UPDATE discord_image_tag_merge_run SET lease_until = now() - interval '1 minute'`)
+	m.current(c, false)
+	m.due(guild, false)
+	m.claim(guild, false)
+	m.ok(s.MarkImageTagMergeDone(t.Context(), guild, c.day))
+	var status string
+	m.ok(s.DB.QueryRowContext(t.Context(), `SELECT status FROM discord_image_tag_merge_run`).Scan(&status))
+	if status != "running" {
+		t.Errorf("a pass without a claim changed it to %q", status)
+	}
+	m.spent(100)
+	m.exec(`UPDATE discord_image_tag_merge_run SET day = day - 1`)
+	m.exec(`UPDATE discord_image_tag_budget SET day = day - 1`)
+	m.claim(guild, true)
+}
+
+func TestImageTagMergeOutageReturnsTheDayAndTheHoldOnce(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	m := mergeChecks{t, s}
+	old := m.claim(guild, true)
+	for range 2 {
+		m.ok(s.ReleaseImageTagMerge(ctx, old))
+		m.spent(0)
+	}
+	m.due(guild, true)
+	next := m.claim(guild, true)
+	// The old claim cannot settle or release the new one.
+	m.ok(s.ReleaseImageTagMerge(ctx, old))
+	m.ok(s.FinishImageTagMerge(ctx, old, 0))
+	m.current(old, false)
+	m.current(next, true)
+	m.spent(100)
+	m.ok(s.FinishImageTagMerge(ctx, next, 40))
+	m.spent(40)
+}
+
+// The database has no test clock. To cross midnight, move the claim and its
+// budget to the day before.
+func TestImageTagMergeAcrossMidnightSettlesItsOwnDay(t *testing.T) {
+	for _, finish := range []bool{true, false} {
+		s, _, _ := setup(t)
+		ctx := t.Context()
+		m := mergeChecks{t, s}
+		c := m.claim(guild, true)
+		m.exec(`UPDATE discord_image_tag_merge_run SET day = day - 1`)
+		m.exec(`UPDATE discord_image_tag_budget SET day = day - 1`)
+		c.day = c.day.AddDate(0, 0, -1)
+		m.current(c, false)
+		m.exec(`INSERT INTO discord_image_tag_budget VALUES ((now() AT TIME ZONE 'UTC')::date, 7)`)
+		want := int64(0)
+		if finish {
+			want = 30
+			m.ok(s.FinishImageTagMerge(ctx, c, 30))
+		} else {
+			m.ok(s.ReleaseImageTagMerge(ctx, c))
+		}
+		var yesterday int64
+		m.ok(s.DB.QueryRowContext(ctx, `SELECT cost_micros FROM discord_image_tag_budget WHERE day = $1::date`, c.day).Scan(&yesterday))
+		if yesterday != want {
+			t.Errorf("finish=%t: yesterday cost %d, want %d", finish, yesterday, want)
+		}
+		m.spent(7)
+		m.ok(s.MarkImageTagMergeDone(ctx, guild, c.day))
+		m.due(guild, true)
+		next := m.claim(guild, true)
+		// A late reply for yesterday cannot change the claim of today.
+		m.ok(s.FinishImageTagMerge(ctx, c, 30))
+		m.ok(s.MarkImageTagMergeDone(ctx, guild, c.day))
+		m.current(next, true)
+		m.spent(107)
+	}
+}
+
+func TestImageTagBudgetIsSharedWithMerges(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	m := mergeChecks{t, s}
+	createImage(t, s, imageRow("one"))
+	for _, tc := range []struct{ limit, hold int64 }{{99, 100}, {100, 0}} {
+		if c, err := s.ClaimImageTagMerge(ctx, guild, tc.limit, tc.hold); err != nil || c.GuildID != "" {
+			t.Fatalf("claim %d of %d: %+v, %v", tc.hold, tc.limit, c, err)
+		}
+	}
+	// Two workers compete for one server, then two servers for the last hold.
+	var wg sync.WaitGroup
+	var claims [3]ImageTagMergeClaim
+	for i, server := range []string{guild, guild, other} {
+		wg.Go(func() {
+			var err error
+			if claims[i], err = s.ClaimImageTagMerge(ctx, server, 150, 100); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	m.spent(100)
+	var c ImageTagMergeClaim
+	for _, got := range claims {
+		if got.GuildID != "" {
+			if c.GuildID != "" {
+				t.Fatalf("two claims: %+v", claims)
+			}
+			c = got
+		}
+	}
+	// A claim without room in the budget must not use up the server's day.
+	for _, server := range []string{guild, other} {
+		m.due(server, false)
+		m.claim(server, false)
+	}
+	if c, err := s.ClaimImageTag(ctx, []string{general}, 150, 51); err != nil || c.ID != 0 {
+		t.Fatalf("image claim over the shared limit: %+v, %v", c, err)
+	}
+	m.ok(s.FinishImageTagMerge(ctx, c, 30))
+	rest := guild
+	if c.GuildID == guild {
+		rest = other
+	}
+	m.due(rest, true)
+	if c, err := s.ClaimImageTag(ctx, []string{general}, 150, 100); err != nil || c.ID == 0 {
+		t.Fatalf("image claim after settlement: %+v, %v", c, err)
+	}
+	m.due(rest, false)
+	m.claim(rest, false)
+	m.spent(130)
+}
+
+func TestPurgeRemovesTheMergeStateButNotTheBudget(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	m := mergeChecks{t, s}
+	c := m.claim(guild, true)
+	m.ok(s.MarkImageTagMergeDone(ctx, other, c.day))
+	if _, err := s.Purge(ctx, guild); err != nil {
+		t.Fatal(err)
+	}
+	var left string
+	m.ok(s.DB.QueryRowContext(ctx, `SELECT string_agg(guild_id::text, ',') FROM discord_image_tag_merge_run`).Scan(&left))
+	if left != other {
+		t.Errorf("merge state after the purge: %s", left)
+	}
+	m.current(c, false)
+	m.ok(s.ReleaseImageTagMerge(ctx, c))
+	m.spent(100)
 }

@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -145,6 +147,14 @@ func TestRoutes(t *testing.T) {
 		}
 	}
 	js := request(t, h, "GET", base+"_static/app.js", "", 200).Body.String()
+	for _, want := range []string{`<input type="hidden" name="channel" />`, `<datalist id="channel-list"></datalist>`, `list="channel-list"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("gallery page has no %s", want)
+		}
+	}
+	if strings.Contains(page, "<select") {
+		t.Error("gallery page still has a channel list box")
+	}
 	if strings.Contains(page, "<style") || strings.Contains(page, " style=") || !strings.Contains(page, `<script src="_static/app.js" defer></script>`) ||
 		!strings.Contains(js, ".textContent") || strings.Contains(js, "innerHTML") || strings.Contains(js, "insertAdjacentHTML") {
 		t.Fatal("gallery must use external styles, scripts and text-only rendering")
@@ -207,18 +217,17 @@ func TestChannelListHasCountsAndAStableOrder(t *testing.T) {
 	// A count for a closed channel must not add it to the list.
 	f.counts = map[string]int{beta: 2, alpha: 1, twin: 4, thread: 5, apple: 3, closed: 9}
 	all := []channel{{alpha, "Alpha", 1}, {beta, "beta", 2}, {twin, "beta", 4}, {apple, "Alpha / apple", 3}, {thread, "alpha / Zebra", 5}}
-	withEmpty := slices.Insert(slices.Clone(all), 3, channel{empty, "quiet", 0})
-	for _, tc := range []struct {
-		filter string
-		want   []channel
-	}{{"", all}, {beta, all}, {"zebra", all}, {empty, withEmpty}, {"%23Quiet", withEmpty}} {
+	// Two channels share the name beta, so that filter has no single name.
+	for _, tc := range []struct{ filter, active string }{
+		{"", ""}, {beta, "beta"}, {"beta", ""}, {"zebra", "alpha / Zebra"}, {empty, "quiet"}, {"%23Quiet", "quiet"},
+	} {
 		w := request(t, h, "GET", base+"api/images?channel="+tc.filter, "", 200)
 		var out results
 		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(out.Channels, tc.want) {
-			t.Errorf("channels for %q: got %v, want %v", tc.filter, out.Channels, tc.want)
+		if !slices.Equal(out.Channels, all) || out.ActiveChannel != tc.active {
+			t.Errorf("channels for %q: got %v, %q, want %v, %q", tc.filter, out.Channels, out.ActiveChannel, all, tc.active)
 		}
 		if f.countServer != guild || !slices.Equal(f.countChannels, f.names.Open) {
 			t.Errorf("count scope: %s %v", f.countServer, f.countChannels)
@@ -226,8 +235,111 @@ func TestChannelListHasCountsAndAStableOrder(t *testing.T) {
 	}
 }
 
+// invariant: HOME-2855-1
+func TestQueryNamesChannels(t *testing.T) {
+	const (
+		memes  = "1501965852042331010"
+		pets   = "1501965852042331011"
+		thread = "1501965852042331012"
+	)
+	all := []string{memes, pets, thread}
+	type matches = []archive.ChannelQuery
+	for _, tc := range []struct {
+		q, channel string
+		allowed    []string
+		query      string
+		named      []string
+		parts      matches
+	}{
+		{q: "cat", allowed: all, query: "cat"},
+		{q: "  sleeping   cat ", allowed: all, query: "sleeping cat"},
+		// Explicit filters.
+		{q: "#memes", allowed: []string{memes}},
+		{q: "cat #MEMES sleeping", allowed: []string{memes}, query: "cat sleeping"},
+		{q: "in:pets cat", allowed: []string{pets}, query: "cat"},
+		{q: "IN:#Pets cat", allowed: []string{pets}, query: "cat"},
+		{q: "#" + pets, allowed: []string{pets}},
+		{q: "cat in:" + pets, allowed: []string{pets}, query: "cat"},
+		{q: `cat in:"best of 2026"`, allowed: []string{thread}, query: "cat"},
+		{q: `in:"#memes / Best of 2026" cat`, allowed: []string{thread}, query: "cat"},
+		{q: "#memes in:memes", allowed: []string{memes}},
+		{q: "#memes cat", channel: memes, allowed: []string{memes}, query: "cat"},
+		// Phrases and incomplete filters stay text.
+		{q: `"see #memes in:pets" cat`, allowed: all, query: `"see #memes in:pets" cat`},
+		{q: `cat "see #memes`, allowed: all, query: `cat "see #memes`},
+		{q: `# in: in:"" cat`, allowed: all, query: `# in: in:"" cat`},
+		{q: "cat -#memes", allowed: all, query: "cat -#memes"},
+		// Plain words that name a channel.
+		{q: "Memes", allowed: all, query: "Memes", named: []string{memes}},
+		{q: "best of 2026", allowed: all, query: "best of 2026", named: []string{thread}},
+		{q: `"memes"`, allowed: all, query: `"memes"`},
+		{q: "secret", allowed: all, query: "secret"},
+		{q: "secret cat", allowed: all, query: "secret cat"},
+		{q: "memes cat", allowed: all, query: "memes cat", parts: matches{{Channels: []string{memes}, Query: "cat"}}},
+		{
+			q: `"fishing boat" memes -dog`, allowed: all, query: `"fishing boat" memes -dog`,
+			parts: matches{{Channels: []string{memes}, Query: `"fishing boat" -dog`}},
+		},
+		{
+			q: "pets memes", allowed: all, query: "pets memes",
+			parts: matches{{Channels: []string{pets}, Query: "memes"}, {Channels: []string{memes}, Query: "pets"}},
+		},
+		{q: "memes cat", channel: "pets", allowed: []string{pets}, query: "memes cat"},
+		{q: "#pets memes cat", allowed: []string{pets}, query: "memes cat"},
+	} {
+		h, f := newViewer()
+		f.names.Open = all
+		f.names.Channels = map[string]string{memes: "memes", pets: "pets", thread: "memes / Best of 2026", closed: "secret"}
+		request(t, h, "GET", base+"api/images?"+url.Values{"q": {tc.q}, "channel": {tc.channel}}.Encode(), "", 200)
+		a := f.search
+		if !slices.Equal(a.AllowedChannels, tc.allowed) || a.Query != tc.query || !slices.Equal(a.MatchChannels, tc.named) ||
+			!reflect.DeepEqual(a.ChannelQueries, tc.parts) || !slices.Equal(f.tagChannels, tc.allowed) {
+			t.Errorf("q=%q channel=%q: %+v", tc.q, tc.channel, a)
+		}
+	}
+	h, f := newViewer()
+	request(t, h, "GET", base+"api/images?q="+strings.Repeat("harbour+", 50), "", 200)
+	if len(f.search.ChannelQueries) != archive.MaxChannelQueries {
+		t.Errorf("got %d channel queries", len(f.search.ChannelQueries))
+	}
+}
+
+// The suggestions of app.js use in:<id> where a name is not enough.
+// invariant: HOME-2855-1
+func TestAmbiguousNamesNeedTheChannelID(t *testing.T) {
+	const (
+		beta   = "1501965852042331010"
+		twin   = "1501965852042331011"
+		digits = "1501965852042331012"
+		thread = "1501965852042331013"
+		name   = "123456789012345"
+	)
+	h, f := newViewer()
+	f.names.Open = []string{beta, twin, digits, thread}
+	f.names.Channels = map[string]string{beta: "beta", twin: "Beta", digits: name, thread: "chat / beta"}
+	for q, want := range map[string][]string{
+		"#beta": {beta, twin, thread}, `in:"chat / beta"`: {thread},
+		"in:" + beta: {beta}, "in:" + twin: {twin}, "in:" + digits: {digits},
+	} {
+		request(t, h, "GET", base+"api/images?"+url.Values{"q": {q}}.Encode(), "", 200)
+		if !slices.Equal(f.search.AllowedChannels, want) {
+			t.Errorf("%s: got %q, want %q", q, f.search.AllowedChannels, want)
+		}
+	}
+	// A name of 15 digits or more is always read as an ID.
+	h, f = newViewer()
+	f.names.Open, f.names.Channels = []string{digits}, map[string]string{digits: name}
+	request(t, h, "GET", base+"api/images?q=%23"+name, "", 200)
+	if f.search.GuildID != "" {
+		t.Errorf("the name %s reached the archive: %+v", name, f.search)
+	}
+}
+
 func TestEmptyOrClosedScopeNeverQueriesTheArchive(t *testing.T) {
-	for _, channel := range []string{"", closed, "secret+room"} {
+	for _, channel := range []string{
+		"", closed, "secret+room", "&q=%23" + closed, "&q=boat+in:%22secret+room%22", "&q=%23typo", "&q=%23harbour+IN:typo",
+		"harbour&q=in:%23secret", closed + "&q=%23harbour",
+	} {
 		h, f := newViewer()
 		if channel == "" {
 			f.names.Open = []string{}
