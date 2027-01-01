@@ -61,6 +61,27 @@ render_crates.from_cargo(
 )
 use_repo(render_crates, "discord_gif_crates", "discord_render_crates")
 
+# The mutator parses source without the target project's build system.
+audit_crates = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate", isolate = True)
+audit_crates.spec(
+    package = "serde_json",
+    version = "=1.0.145",
+)
+audit_crates.spec(
+    package = "tree-sitter",
+    version = "=0.25.10",
+)
+audit_crates.spec(
+    package = "tree-sitter-go",
+    version = "=0.25.0",
+)
+audit_crates.spec(
+    package = "tree-sitter-rust",
+    version = "=0.24.0",
+)
+audit_crates.from_specs()
+use_repo(audit_crates, mutation_audit_crates = "crates")
+
 bazel_dep(name = "rules_shell", version = "0.6.1")
 bazel_dep(name = "rules_oci", version = "2.2.6")
 bazel_dep(name = "rules_apko", version = "1.5.52")

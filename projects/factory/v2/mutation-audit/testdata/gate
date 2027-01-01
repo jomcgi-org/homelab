@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+
+[ "$1" = unit ]
+rust=$(dirname "$0")/rust
+"$rust/bin/rustc" --sysroot "$rust" --edition=2021 -Clinker=gcc -Clinker-features=-lld \
+	projects/factory/v2/mutation-audit/testdata/less.rs -o "$TMPDIR/less"
+"$TMPDIR/less"

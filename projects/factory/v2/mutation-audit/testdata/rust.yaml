@@ -1,0 +1,7 @@
+schema: experiment_contract_v1
+editable_paths:
+  - projects/factory/v2/mutation-audit/testdata/*.rs
+correctness_gate:
+  timeout_s: 60
+  checks:
+    - { name: unit, cmd: /opt/fixture/gate unit }
