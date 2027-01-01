@@ -24,6 +24,7 @@ type GuildNames struct {
 // maxOpenAge is how long the viewer uses a server's open channels after the
 // bridge last confirmed them. A deploy of the bridge takes up to 7 minutes.
 // invariant: HOME-2580-1
+// invariant: HOME-2855-1
 const maxOpenAge = 15 * time.Minute
 
 // PlacesProvider returns current Discord server and channel display names.
@@ -50,6 +51,26 @@ type PlacesCache struct {
 type knownGuild struct {
 	GuildNames
 	at time.Time
+}
+
+// Poll keeps a snapshot available during a bridge rollout even when nobody
+// has visited the viewer recently. Guild also refreshes on demand.
+func (p *PlacesCache) Poll(ctx context.Context) {
+	for ctx.Err() == nil {
+		p.refreshIfStale(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(p.ttl()):
+		}
+	}
+}
+
+func (p *PlacesCache) ttl() time.Duration {
+	if p.TTL > 0 {
+		return p.TTL
+	}
+	return time.Minute
 }
 
 // Guild returns the cached display name and channel map for server.
@@ -81,10 +102,7 @@ func (p *PlacesCache) now() time.Time {
 func (p *PlacesCache) refreshIfStale(ctx context.Context) {
 	p.fetch.Lock()
 	defer p.fetch.Unlock()
-	ttl := p.TTL
-	if ttl <= 0 {
-		ttl = time.Minute
-	}
+	ttl := p.ttl()
 	now := p.now()
 
 	p.mu.Lock()
@@ -153,10 +171,7 @@ func (p *PlacesCache) refreshIfStale(ctx context.Context) {
 func (p *PlacesCache) markAttempt(at time.Time) {
 	// Back off briefly (15s) after a failed fetch so traffic does not hammer
 	// an unavailable bridge on every request.
-	ttl := p.TTL
-	if ttl <= 0 {
-		ttl = time.Minute
-	}
+	ttl := p.ttl()
 	retryIn := min(15*time.Second, ttl)
 	p.mu.Lock()
 	p.fetched = at.Add(-(ttl - retryIn))

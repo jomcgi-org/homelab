@@ -8,8 +8,8 @@ metadata:
       behind it. Both admit factory-operators and authentik Admins, and every sign-in
       needs a second factor. The edge also admits household, which the edge
       authorizes on home.jomcgi.dev only, and the discord-<server-id> groups,
-      which it authorizes on artifact.jomcgi.dev/<server-id>/ and
-      hindsight.jomcgi.dev/<server-id>/ only.
+      which it authorizes on their server's paths on artifact.jomcgi.dev,
+      hindsight.jomcgi.dev and gallery.jomcgi.dev and on the viewer indexes.
 entries:
   - model: authentik_core.group
     identifiers:
@@ -27,13 +27,12 @@ entries:
       is_superuser: false
 
   # One group per Discord server in the bridge allowlist
-  # (projects/factory/deploy/values.yaml discord.bridge.policy.guilds).
+  # (projects/bosun/deploy/values.yaml bridge.policy.guilds).
   # Discord sign-in (factory-social.yaml) sets a member's groups to match
   # the servers they are in, at enrollment and at every sign-in. The
   # discord_server_id attribute marks a group for that sync. The edge-app
   # binding lets members sign in; the edge allows each group on
-  # artifact.jomcgi.dev/<server-id>/ and hindsight.jomcgi.dev/<server-id>/
-  # only, and every other route denies it.
+  # its artifact, memory and gallery paths and the viewer indexes.
   - model: authentik_core.group
     identifiers:
       name: discord-185442367703220224
@@ -94,7 +93,7 @@ entries:
             "nickname": request.user.username,
             "groups": groups,
             # Scalar copy for Envoy Gateway claimToHeaders (which rejects arrays),
-            # used by hindsight.jomcgi.dev/ to list only the caller's servers.
+            # used by both viewer indexes to list only the caller's servers.
             "edge_groups": ",".join(groups),
         }
 
@@ -150,6 +149,8 @@ entries:
           url: https://artifact.jomcgi.dev/oauth2/callback
         - matching_mode: strict
           url: https://hindsight.jomcgi.dev/oauth2/callback
+        - matching_mode: strict
+          url: https://gallery.jomcgi.dev/oauth2/callback
         - matching_mode: strict
           url: https://grimoire.jomcgi.dev/library/oauth2/callback
         - matching_mode: strict

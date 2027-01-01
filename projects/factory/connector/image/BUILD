@@ -30,6 +30,8 @@ PROGRAMS = {
     # The members' read-only Hindsight memory viewer
     # (projects/factory/discord/hindsightview).
     "bosun-hindsight-view": "//projects/factory/discord/cmd/bosun-hindsight-view",
+    # The read-only gallery of indexed Discord images.
+    "bosun-gallery": "//projects/factory/discord/cmd/bosun-gallery",
     # The read-only cluster observe MCP server (projects/factory/observe).
     "factory-observe": "//projects/factory/observe/cmd/factory-observe",
     # The Discord bridge (projects/factory/discord).

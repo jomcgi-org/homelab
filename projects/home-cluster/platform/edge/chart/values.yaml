@@ -148,7 +148,15 @@ hindsight:
   service: bosun-hindsight-view
   namespace: factory-discord
   port: 8080
-  contentSecurityPolicy: "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+  contentSecurityPolicy: &viewerCSP "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+
+# All viewers, including admins, have the same open-channel image scope.
+gallery:
+  hostname: gallery.jomcgi.dev
+  service: bosun-gallery
+  namespace: factory-discord
+  port: 8080
+  contentSecurityPolicy: *viewerCSP
 
 # Isolated Stage R0 Pi Roam host (templates/roam-route.yaml, projects/roam).
 # Admins-only Authentik OIDC sign-in, strict widget frame CSP, zero pod egress.

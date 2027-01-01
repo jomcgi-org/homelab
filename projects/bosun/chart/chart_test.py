@@ -311,7 +311,13 @@ def test_bridge_consumes_factory_artifacts_sse_and_has_scoped_netpol() -> None:
                         "k8s:io.kubernetes.pod.namespace": "factory-discord",
                         "app.kubernetes.io/name": "bosun-hindsight-view",
                     }
-                }
+                },
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "factory-discord",
+                        "app.kubernetes.io/name": "bosun-gallery",
+                    }
+                },
             ],
             "toPorts": [
                 {
@@ -347,6 +353,7 @@ def test_bridge_consumes_factory_artifacts_sse_and_has_scoped_netpol() -> None:
         "bridge.operatorTools.enabled=false",
         "bridge.policy.operator.session=false",
         "hindsightView.enabled=false",
+        "gallery.enabled=false",
         use_deploy_values=True,
     )
     no_notify_cnp = _one(
@@ -833,6 +840,109 @@ def test_argocd_application_ignores_hpa_owned_workerpool_replicas() -> None:
         and entry.get("jsonPointers") == ["/spec/replicas"]
     }
     assert ignored == set(_EXPECTED_POOLS)
+
+
+def test_gallery_is_opt_in_and_reads_only_images_and_places() -> None:
+    ns = "factory-discord"
+    name = "bosun-gallery"
+    for docs in (
+        _render("bridge.policy.guilds.123.history=true"),
+        _render("gallery.enabled=false", use_deploy_values=True),
+        _render("gallery.enabled=true"),
+    ):
+        assert name not in yaml.safe_dump_all(docs)
+        assert "bosun-images-viewer" not in yaml.safe_dump_all(docs)
+
+    docs = _render(use_deploy_values=True)
+    labels = {"app.kubernetes.io/name": name}
+    deploy = _one(docs, "Deployment", name, namespace=ns)
+    assert deploy["spec"]["replicas"] == 1
+    template = deploy["spec"]["template"]
+    assert template["metadata"]["labels"]["factory.jomcgi.dev/garage-client"] == "true"
+    pod = template["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    assert pod["enableServiceLinks"] is False
+    assert pod["securityContext"]["runAsNonRoot"] is True
+    (container,) = pod["containers"]
+    assert container["command"] == ["/usr/local/bin/bosun-gallery"]
+    assert container["image"] == _bridge(docs)[0]["containers"][0]["image"]
+    assert container["securityContext"] == {
+        "allowPrivilegeEscalation": False,
+        "readOnlyRootFilesystem": True,
+        "capabilities": {"drop": ["ALL"]},
+    }
+    assert container["envFrom"] == [{"secretRef": {"name": "bosun-images-viewer-s3"}}]
+    assert container["env"] == [
+        {
+            "name": "DATABASE_URL",
+            "valueFrom": {
+                "secretKeyRef": {
+                    "name": "bosun-images-viewer-db",
+                    "key": "DATABASE_URL",
+                }
+            },
+        },
+        {"name": "GALLERY_SERVERS", "value": ",".join(sorted(_policy(docs)["guilds"]))},
+        {
+            "name": "PLACES_URL",
+            "value": "http://discord-bridge.factory-discord.svc:8080/places",
+        },
+    ]
+    assert "volumes" not in pod
+    assert _one(docs, "Service", name, namespace=ns)["spec"] == {
+        "selector": labels,
+        "ports": [{"name": "http", "port": 8080, "targetPort": "http"}],
+    }
+    assert _one(docs, "ReferenceGrant", "edge-" + name, namespace=ns)["spec"] == {
+        "from": [
+            {
+                "group": "gateway.networking.k8s.io",
+                "kind": "HTTPRoute",
+                "namespace": "edge",
+            }
+        ],
+        "to": [{"group": "", "kind": "Service", "name": name}],
+    }
+    cnp = _one(docs, "CiliumNetworkPolicy", name, namespace=ns)["spec"]
+    assert cnp["endpointSelector"] == {"matchLabels": labels}
+    assert cnp["ingress"] == [
+        {
+            "fromEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "edge",
+                        "gateway.envoyproxy.io/owning-gateway-name": "edge",
+                        "gateway.envoyproxy.io/owning-gateway-namespace": "edge",
+                    }
+                }
+            ],
+            "toPorts": _port("8080"),
+        }
+    ]
+    assert cnp["egress"] == [
+        {
+            "toEndpoints": _peer("factory-db", "cnpg.io/cluster", "factory-db"),
+            "toPorts": _port("5432"),
+        },
+        {
+            "toEndpoints": _peer("garage", "app.kubernetes.io/name", "garage"),
+            "toPorts": _port("3900"),
+        },
+        {
+            "toEndpoints": _peer(ns, "app.kubernetes.io/name", "factory-discord-bridge"),
+            "toPorts": _port("8080"),
+        },
+    ]
+    result = _helm(
+        "--set",
+        "bridge.policy.guilds.123.history=true",
+        "--set",
+        "gallery.enabled=true",
+        "--set",
+        "networkPolicy.cilium=false",
+    )
+    assert result.returncode != 0
+    assert "gallery.enabled needs networkPolicy.cilium" in result.stderr
 
 
 def test_hindsight_view_deployment_grant_and_netpol() -> None:
@@ -1538,6 +1648,7 @@ def test_the_bridge_serves_the_peer_tools_when_they_are_on() -> None:
         *_NO_OPERATOR_TOOLS,
         "bridge.notify.enabled=false",
         "hindsightView.enabled=false",
+        "gallery.enabled=false",
         use_deploy_values=True,
     )
     assert policy_of(alone)["ingress"] == [gateway]
@@ -1587,6 +1698,7 @@ def test_openrouter_turns_get_the_peer_tools_without_the_mcp_path() -> None:
         "bridge.peers.enabled=true",
         *_NO_OPERATOR_TOOLS,
         "networkPolicy.cilium=false",
+        "gallery.enabled=false",
         "webFetch.enabled=false",
         "pdfRead.enabled=false",
         use_deploy_values=True,
@@ -1656,6 +1768,7 @@ def test_wrong_values_of_the_peer_tools_fail_the_render() -> None:
                 *_PEERS_ON,
                 "bridge.operatorTools.enabled=false",
                 "networkPolicy.cilium=false",
+                "gallery.enabled=false",
                 "pages.gateMode=off",
                 "webFetch.enabled=false",
                 "pdfRead.enabled=false",
@@ -2033,6 +2146,7 @@ def test_wrong_values_of_web_fetch_fail_the_render() -> None:
         (
             (
                 "networkPolicy.cilium=false",
+                "gallery.enabled=false",
                 "pages.gateMode=off",
                 "pdfRead.enabled=false",
             ),
@@ -2174,6 +2288,8 @@ def test_the_pdf_reader_never_runs_without_its_policy() -> None:
         str(_DEPLOY_VALUES),
         "--set",
         "networkPolicy.cilium=false",
+        "--set",
+        "gallery.enabled=false",
         "--set",
         "pages.gateMode=off",
         "--set",
@@ -2361,6 +2477,7 @@ def test_wrong_values_of_the_artifact_service_fail_the_render() -> None:
                 "pages.pools={agent}",
                 *_GATE_BLOCK,
                 "networkPolicy.cilium=false",
+                "gallery.enabled=false",
                 "webFetch.enabled=false",
                 "pdfRead.enabled=false",
             ),

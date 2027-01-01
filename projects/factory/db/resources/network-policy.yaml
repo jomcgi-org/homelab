@@ -66,6 +66,10 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory-discord
             app.kubernetes.io/name: factory-discord-bridge
+        # The gallery login can select only discord_image.
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory-discord
+            app.kubernetes.io/name: bosun-gallery
         # factory-observe's triage tool (HOME-386) in the connector database.
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory-discord

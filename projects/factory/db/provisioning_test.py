@@ -911,6 +911,8 @@ def test_factory_v2_database_and_rls_roles():
         ("trips", "trips", "5432", True),
         ("factory-discord", "factory-discord-bridge", "5432", True),
         ("factory", "factory-discord-bridge", "5432", False),
+        ("factory-discord", "bosun-gallery", "5432", True),
+        ("factory", "bosun-gallery", "5432", False),
         ("factory-discord", "factory-observe", "5432", True),
         ("factory-discord", "bosun-artifacts", "5432", False),
         ("cnpg-system", "cloudnative-pg", "5432", False),

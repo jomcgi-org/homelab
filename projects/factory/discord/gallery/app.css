@@ -1,0 +1,66 @@
+:root {
+  color-scheme: light dark;
+  --ground: light-dark(#fcfcfa, #0d1420);
+  --ink: light-dark(#14181f, #e8eef6);
+  --ink2: light-dark(#4d5663, #a4b3c6);
+  --line: light-dark(#73808f, #7f8fa6);
+  --hairline: light-dark(#dbe4ee, #223046);
+  --band: light-dark(#eef3f8, #18243a);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  color: var(--ink);
+  background: var(--ground);
+  font: 1rem/1.5 "Source Sans 3", system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+main { max-width: 90rem; margin: auto; padding: clamp(1rem, 4vw, 4rem); }
+h1 { margin: .5em 0; font: 600 clamp(2rem, 5vw, 3.5rem)/1.12 "Source Serif 4", Georgia, serif; }
+a { color: inherit; text-underline-offset: .2em; }
+a:hover { text-decoration-thickness: .15em; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+form, .more, nav, figcaption div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .6rem 1rem;
+}
+form { align-items: end; border-block: 1px solid var(--hairline); padding: 1rem 0; }
+label { flex: 1 1 12rem; min-width: 0; font-weight: 600; }
+form > label:first-child { flex-grow: 2; }
+input, select, button {
+  display: block;
+  width: 100%;
+  margin-top: .3rem;
+  background: var(--ground);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  padding: .6rem;
+  font: inherit;
+  font-weight: 400;
+  height: 2.8rem;
+}
+input[type="hidden"] { display: none; }
+button { width: auto; padding-inline: 1.4rem; background: var(--ink); color: var(--ground); font-weight: 600; }
+button, summary { cursor: pointer; }
+form a { padding-block: .6rem; }
+details { width: 100%; }
+.more, nav { margin-top: 1rem; }
+.servers { display: grid; font-size: 1.25rem; }
+[aria-current] { font-weight: 700; text-decoration: none; }
+#photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+  gap: 2.5rem 1.5rem;
+  margin-block: 1.5rem;
+}
+figure { margin: 0; min-width: 0; }
+figure > a, img { display: block; }
+img { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: var(--band); }
+figcaption { margin-top: .75rem; font-size: .9375rem; }
+figcaption p { margin: .35rem 0; white-space: pre-wrap; }
+figcaption div { gap: .25rem .75rem; margin-block: .5rem; }
+figcaption span, .summary, #status { color: var(--ink2); }
+#pages { justify-content: space-between; }

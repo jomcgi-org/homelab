@@ -259,6 +259,21 @@ func (s *Store) GetImage(ctx context.Context, guildID string, id int64) (ImageRe
 WHERE guild_id = $1 AND id = $2`, guildID, id))
 }
 
+// OpenImage reads only the fields needed to locate a display copy. An empty
+// or unknown channel list matches nothing.
+// invariant: HOME-2855-1
+func (s *Store) OpenImage(ctx context.Context, guild string, channels []string, id int64) (ImageRecord, error) {
+	var i ImageRecord
+	err := s.DB.QueryRowContext(ctx, `
+SELECT id, guild_id::text, channel_id::text, message_id::text, object_key
+FROM discord_image WHERE guild_id = $1 AND channel_id = ANY($2::bigint[]) AND id = $3`,
+		guild, pq.Array(channels), id).Scan(&i.ID, &i.GuildID, &i.ChannelID, &i.MessageID, &i.ObjectKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ImageRecord{}, ErrNotFound
+	}
+	return i, err
+}
+
 // UpdateImage replaces the caption and classification. The Discord IDs and
 // the stored object stay the same.
 func (s *Store) UpdateImage(ctx context.Context, i ImageRecord) (ImageRecord, error) {
@@ -286,6 +301,9 @@ type ImageSearchArgs struct {
 	From            string   `json:"from"`
 	To              string   `json:"to"`
 	Limit           int      `json:"limit"`
+	// The gallery pages by the full sort key. A message can have several images.
+	BeforeMessage string `json:"-"`
+	BeforeID      int64  `json:"-"`
 }
 
 // SearchImages returns the newest matches first. The viewer needs no join
@@ -301,6 +319,13 @@ func (s *Store) SearchImages(ctx context.Context, a ImageSearchArgs) ([]ImageRec
 		return nil, err
 	}
 	f := &statFilter{args: []any{limit}}
+	if a.BeforeMessage != "" || a.BeforeID != 0 {
+		if !snowflake(a.BeforeMessage) || a.BeforeID <= 0 {
+			return nil, &ParamError{"before", "invalid image cursor"}
+		}
+		f.where = append(f.where, "(message_id, id) < ($2::bigint, $3::bigint)")
+		f.args = append(f.args, a.BeforeMessage, a.BeforeID)
+	}
 	f.add("guild_id = $?::bigint", a.GuildID)
 	if a.AllowedChannels != nil {
 		f.add("channel_id = ANY($?::bigint[])", pq.Array(a.AllowedChannels))

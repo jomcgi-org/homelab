@@ -682,8 +682,10 @@ spec:
   endpointSelector:
     matchLabels:
       app.kubernetes.io/name: factory-discord-bridge
-  {{- $hindsightViewEnabled := and (.Values.hindsightView | default dict).enabled (gt (len ($b.policy.guilds | default dict)) 0) }}
-  {{- if or (and $b.notify.enabled $b.notify.allowedCallers) $hindsightViewEnabled $mcpPeers $op.enabled }}
+  {{- $hasServers := gt (len ($b.policy.guilds | default dict)) 0 }}
+  {{- $hindsightViewEnabled := and (.Values.hindsightView | default dict).enabled $hasServers }}
+  {{- $galleryEnabled := and .Values.gallery.enabled $b.archive.enabled $hasServers }}
+  {{- if or (and $b.notify.enabled $b.notify.allowedCallers) $hindsightViewEnabled $galleryEnabled $mcpPeers $op.enabled }}
   ingress:
     {{- if and $b.notify.enabled $b.notify.allowedCallers }}
     - fromEndpoints:
@@ -701,11 +703,18 @@ spec:
               - method: POST
                 path: "^/notify$"
     {{- end }}
-    {{- if $hindsightViewEnabled }}
+    {{- if or $hindsightViewEnabled $galleryEnabled }}
     - fromEndpoints:
+        {{- if $hindsightViewEnabled }}
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ $ns }}
             app.kubernetes.io/name: bosun-hindsight-view
+        {{- end }}
+        {{- if $galleryEnabled }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app.kubernetes.io/name: bosun-gallery
+        {{- end }}
       toPorts:
         - ports:
             - port: "8080"
