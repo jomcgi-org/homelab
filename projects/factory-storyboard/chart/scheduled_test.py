@@ -15,6 +15,10 @@ T3_USAGE_KEY = {
     "prefix": "T3_USAGE_",
     "secretRef": {"name": "factory-storyboard-storyboard-t3-usage-s3"},
 }
+EXPERIMENTS_KEY = {
+    "prefix": "EXPERIMENTS_",
+    "secretRef": {"name": "factory-storyboard-factory-experiments-s3"},
+}
 
 
 def buckets(docs):
@@ -106,6 +110,7 @@ def test_scheduled_writer():
             "secretName": f"factory-storyboard-{name}-s3",
         }
         for name, bucket, access in (
+            ("factory-experiments", "factory-experiments", "readwrite"),
             ("factory-public", "factory-public", "readwrite"),
             ("storyboard-state", "storyboard-state", "readwrite"),
             # The ingest pod only writes the T3 usage, and the publisher only
@@ -262,7 +267,7 @@ def test_github_source():
     }
     # The pod gets the key of the private bucket under its own names, and no
     # credential of GitHub.
-    assert container["envFrom"] == [STATE_KEY, T3_USAGE_KEY]
+    assert container["envFrom"] == [EXPERIMENTS_KEY, STATE_KEY, T3_USAGE_KEY]
     assert {d["metadata"]["name"] for d in docs if d["kind"] == "Secret"} == {
         claim["secretName"] for claim in claims(docs)
     }
@@ -383,15 +388,20 @@ def test_t3_usage_off_leaves_no_trace():
     assert "t3-usage" not in yaml.safe_dump_all(docs)
     container = container_of(docs)
     assert not [v for v in container["env"] if v["name"].startswith("T3_")]
-    # The GitHub source still has its private bucket.
-    assert container["envFrom"] == [STATE_KEY]
-    assert buckets(docs) == ["factory-public", "storyboard-state"]
+    # The GitHub source and experiments ledger keep their buckets.
+    assert container["envFrom"] == [EXPERIMENTS_KEY, STATE_KEY]
+    assert buckets(docs) == [
+        "factory-experiments",
+        "factory-public",
+        "storyboard-state",
+    ]
 
 
 def test_t3_usage_alone_needs_no_state_bucket():
     docs = render("--set", "githubSource.enabled=false")
-    assert container_of(docs)["envFrom"] == [T3_USAGE_KEY]
+    assert container_of(docs)["envFrom"] == [EXPERIMENTS_KEY, T3_USAGE_KEY]
     assert buckets(docs) == [
+        "factory-experiments",
         "factory-public",
         "storyboard-t3-usage",
         "storyboard-t3-usage",
@@ -405,8 +415,11 @@ def test_both_sources_off_leave_no_trace():
     )
     container = container_of(docs)
     assert not [v for v in container["env"] if v["name"].startswith("GITHUB_")]
-    assert "envFrom" not in container
-    assert [claim["bucket"] for claim in claims(docs)] == ["factory-public"]
+    assert container["envFrom"] == [EXPERIMENTS_KEY]
+    assert sorted(claim["bucket"] for claim in claims(docs)) == [
+        "factory-experiments",
+        "factory-public",
+    ]
     assert outside(docs) == []
     assert "api.github.com" not in yaml.safe_dump_all(docs)
 
@@ -420,12 +433,17 @@ def test_narrative_and_github_share_one_bucket():
             f"githubSource.enabled={github}",
         )
         assert buckets(docs) == [
+            "factory-experiments",
             "factory-public",
             "storyboard-state",
             "storyboard-t3-usage",
             "storyboard-t3-usage",
         ]
-        assert container_of(docs)["envFrom"] == [STATE_KEY, T3_USAGE_KEY]
+        assert container_of(docs)["envFrom"] == [
+            EXPERIMENTS_KEY,
+            STATE_KEY,
+            T3_USAGE_KEY,
+        ]
         assert len(outside(docs)) == (github == "true")
 
 

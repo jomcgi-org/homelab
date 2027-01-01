@@ -58,9 +58,11 @@ def test_public_consumer():
         "factory-public",
         "factory-health",
         "weather-warnings",
+        "factory-experiments",
     ]
     assert "public" not in config["buckets"][1]
     assert config["buckets"][2] == {"name": "weather-warnings", "access": "read"}
+    assert config["buckets"][3] == {"name": "factory-experiments", "access": "read"}
     result = subprocess.run(
         [
             os.environ["HELM_BIN"],
@@ -145,6 +147,20 @@ def test_public_consumer():
             "factory-public",
             "factory-public-copy-keys-mirror-weather-warnings-s3",
             "weather-warnings",
+            "read",
+        ),
+        # The storyboard publisher writes factory-experiments; this release
+        # and its copyKeys mirror only read it (HOME-2806).
+        (
+            "factory-public",
+            "factory-public-factory-experiments-s3",
+            "factory-experiments",
+            "read",
+        ),
+        (
+            "factory-public",
+            "factory-public-copy-keys-mirror-factory-experiments-s3",
+            "factory-experiments",
             "read",
         ),
         # The source mirrors read the writers' buckets and write none (HOME-492).
@@ -345,12 +361,14 @@ def test_copy_keys_mirror_publishes_only_the_health_and_warnings_files():
         f"{name}-r2",
         f"{name}-factory-health-s3",
         f"{name}-weather-warnings-s3",
+        f"{name}-factory-experiments-s3",
     }
     assert "GARAGE" not in json.dumps(container)
     script = container["command"][2]
     for source, key in (
         ("SRC0:factory-health", "health.json"),
         ("SRC1:weather-warnings", "warnings.json"),
+        ("SRC2:factory-experiments", "experiments.json"),
     ):
         assert (
             f'run cat "{source}/{key}" > "$scratch/{key}"\n'
@@ -360,7 +378,7 @@ def test_copy_keys_mirror_publishes_only_the_health_and_warnings_files():
             "  fi"
         ) in script
         assert f'run deletefile "R2:$R2_BUCKET/{key}"' in script
-    assert script.count("run copyto") == script.count("run deletefile") == 2
+    assert script.count("run copyto") == script.count("run deletefile") == 3
     # No command that lists R2: rclone sends a HEAD for each named object.
     assert 'run cat "${1%/*}" --files-from-raw "$scratch/name" --no-traverse' in script
     for command in ("copy", "delete", "sync"):
@@ -377,7 +395,13 @@ def test_root_mirror_leaves_out_the_copied_keys_and_the_sources():
     assert "SRC" not in json.dumps(container)
     assert "--exclude /health.json" in script
     assert "--exclude /warnings.json" in script
-    assert script.count("health.json") == script.count("warnings.json") == 1
+    assert "--exclude /experiments.json" in script
+    assert (
+        script.count("health.json")
+        == script.count("warnings.json")
+        == script.count("experiments.json")
+        == 1
+    )
     # The sources own these prefixes; the root sync keeps them.
     assert "  --exclude '/stars-forecast/**' \\\n" in script
     assert "  --exclude '/hikes/**' \\\n" in script

@@ -60,6 +60,7 @@ COUNT_CHARTS = ("shippedPerWeek",)
 # The first part of the names of the settings of each private bucket.
 STATE = "STATE_"
 T3_USAGE = "T3_USAGE_"
+EXPERIMENTS = "EXPERIMENTS_"
 
 # Factory v1 stopped, so the story says that its data is old until HOME-2498 adds v2.
 LATE_AFTER = timedelta(hours=48)
@@ -636,9 +637,8 @@ def withdraw(boto3, s3):
         allowed = {item["identifier"] for item in allowed_issues(key, *read_board(key))}
         if os.environ.get("EXPERIMENTS_API_URL"):
             try:
-                withdraw_experiments(
-                    s3, os.environ["BUCKET"], allowed, last_facts(boto3)
-                )
+                exp_s3, exp_bucket = private_store(boto3, EXPERIMENTS)
+                withdraw_experiments(exp_s3, exp_bucket, allowed, last_facts(boto3))
             except Exception as error:
                 LOG.warning("experiment withdrawal failed: %s", type(error).__name__)
         issues, sessions = withdrawal.withdraw(
@@ -735,11 +735,12 @@ def main():
     if (url := os.environ.get("EXPERIMENTS_API_URL")) and experiment_facts is not None:
         allowed = {item["identifier"] for item in allowed_issues(key, project, board)}
         users = [entry["userId"] for entry in project["assignees"]]
+        exp_s3, exp_bucket = private_store(boto3, EXPERIMENTS)
         try:
             ledger = experiments_source.document(
                 experiments_source.reader(url), allowed, users, experiment_facts, now
             )
-            publish_experiments(s3, os.environ["BUCKET"], ledger)
+            publish_experiments(exp_s3, exp_bucket, ledger)
         except Exception as error:
             # An error can include YAML or trial text. Keep it out of the log.
             raise RuntimeError(

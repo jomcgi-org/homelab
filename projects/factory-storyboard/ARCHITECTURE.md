@@ -109,24 +109,28 @@ state and the faults.
 ## Experiment Explorer
 
 The publisher writes [experiments.json](schema/v1/experiments.schema.json)
-beside the manifest in `factory-public`. The manifest and story keep their
-existing schema. The publisher commits the snapshot first. The experiment
-write has no effect on the retention of objects in the manifest.
+to Garage bucket `factory-experiments`, and `factory-public` mirrors that key
+to R2 root (`https://factory-data.jomcgi.dev/experiments.json`) via
+`public.copyKeys` with `Cache-Control: public, max-age=60`. The manifest and
+story keep their existing schema. The publisher commits the snapshot first.
+The experiment write has no effect on the retention of objects in the manifest.
 
 The CronJob reads `EXPERIMENTS_API_URL` with a projected token for
 `factory-artifacts`. Only the standard service lists experiment IDs and serves
 `contract.yaml`, `log.jsonl` and `outcome.json` on the storyboard routes.
 The ID pattern excludes the replay holdout. The reader cannot fetch bundles,
 patches or traces. The publisher checks the ID and contract against the live
-public HOME issues. It redacts text and scans each run with gitleaks. It
-checks the schema and scans the final document before the write.
-Withdrawal can only drop runs and keeps the previous timestamp.
+public HOME issues and rejects any case-insensitive `INTSEC` key reference. It
+redacts text and scans each run with gitleaks. It checks the schema and scans
+the final document before the write. Withdrawal can only drop runs and keeps
+the previous timestamp.
 
 The controller writes one immutable outcome at the end of the workflow.
 Across continuations, it counts kept trials and sums the spend in the log.
-The first read after upgrade scans GitHub from the configured start date.
-Existing story facts stay available. Experiment publication waits for the
-scan to finish. An exact `factory/exp-<lowercase ID>` branch identifies a PR,
+On upgrade, the incremental story cursor stays moving while a separate
+`experimentPass` scans GitHub from the configured start date using remaining
+request budget per cycle. Experiment publication waits for that backfill pass
+to finish. An exact `factory/exp-<lowercase ID>` branch identifies a PR,
 including one closed without a merge. Every HOME key it names must be public.
 
 For a ledger without an outcome, the publisher uses the first measured

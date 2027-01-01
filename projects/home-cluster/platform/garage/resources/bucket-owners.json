@@ -9,6 +9,7 @@
   "factory-bundles": {},
   "factory-db-backups": {},
   "factory-evidence": {},
+  "factory-experiments": { "factory-public": "read", "factory": "readwrite" },
   "factory-health": { "factory-public": "readwrite" },
   "factory-intsec-bundles": {},
   "factory-itsaplan": {},

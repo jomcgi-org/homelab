@@ -174,13 +174,16 @@ def test_unmeasured_terminal_run_has_no_invented_points(outcome):
 def test_visibility_must_agree_across_all_sources():
     assert document(contract=CONTRACT.replace(b"issue_key: HOME-7", b""))["runs"] == []
     assert document(receipt={"schema": "experiment_outcome_v1"})["runs"] == []
-    for other in ("HOME-8", "INTSEC-1"):
-        assert (
-            document(contract=CONTRACT.replace(b"HOME-7", other.encode()))["runs"] == []
-        )
-        assert (
-            document(receipt=dict(RECEIPT, issue_key=other), pulls=[PR])["runs"] == []
-        )
+    for other in ("HOME-8", "INTSEC-1", "intsec-12", "INTSEC-012"):
+        if other.isupper() and "-0" not in other:
+            assert (
+                document(contract=CONTRACT.replace(b"HOME-7", other.encode()))["runs"]
+                == []
+            )
+            assert (
+                document(receipt=dict(RECEIPT, issue_key=other), pulls=[PR])["runs"]
+                == []
+            )
         assert document(trials=[dict(TRIAL, hypothesis=other)])["runs"] == []
     assert document(pulls=[dict(PR, names=["HOME-7", "HOME-8"])])["runs"] == []
     assert (

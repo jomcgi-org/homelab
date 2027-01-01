@@ -2653,7 +2653,7 @@ def test_experiments_use_the_live_board_and_a_separate_write(monkeypatch, full_c
     assert calls == ["", "/HOME-4-a/contract.yaml"]
     assert written == [
         (
-            "bucket",
+            "private",
             {
                 "version": 1,
                 "kind": "experiments",

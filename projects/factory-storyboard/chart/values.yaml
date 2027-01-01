@@ -6,6 +6,10 @@ buckets:
     # The publisher reads the last manifest and lists the objects to write
     # only what changed and to expire what no manifest references.
     access: readwrite
+  - name: factory-experiments
+    # Standalone mutable experiments.json, mirrored via factory-public copyKeys
+    # with Cache-Control: public, max-age=60.
+    access: readwrite
 workloads:
   factory-storyboard:
     kind: CronJob

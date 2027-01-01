@@ -311,6 +311,42 @@ def fetch(chosen, page, now, deadline):
         raise Unavailable(f"wrong form in {len(body)} bytes ({name})") from None
 
 
+def _record_pulls(state, pulls, floor):
+    for number, updated, fact in pulls:
+        key = str(number)
+        known = state["pulls"].get(key) or state["experimentPulls"].get(key)
+        if updated < floor or (known and updated < known["updatedAt"]):
+            continue
+        state["pulls"].pop(key, None)
+        state["experimentPulls"].pop(key, None)
+        if fact:
+            # Older publishers require a Closes line on each entry in pulls.
+            table = "pulls" if fact["closes"] else "experimentPulls"
+            state[table][key] = fact
+
+
+def _read_backfill(state, chosen, now, deadline, budget):
+    """Continue the one-time experiment backfill without moving the story cursor."""
+    backfill = state.get("experimentPass")
+    if backfill is None or budget <= 0:
+        return 0, None
+    first, floor = backfill["page"], backfill["floor"]
+    for page in range(first, first + budget):
+        if time.monotonic() > deadline:
+            return page - first, None
+        try:
+            pulls = fetch(chosen, page, now, deadline)
+        except Unavailable as fault:
+            return page - first, fault
+        _record_pulls(state, pulls, floor)
+        if not pulls or pulls[-1][1] < floor:
+            state["experimentPass"] = None
+            state["experimentsComplete"] = True
+            return page - first + 1, None
+        state["experimentPass"] = dict(page=max(page, first + 1), floor=floor)
+    return budget, None
+
+
 def _read(state, chosen, now):
     """Read at most ten pages, and go on where the last read stopped.
 
@@ -343,27 +379,22 @@ def _read(state, chosen, now):
             # A time after now would hide each later change.
             newest = min(pulls[0][1], _stamp(now)) if pulls else state["cursor"]
             newest = max(newest, state["cursor"])
-        for number, updated, fact in pulls:
-            key = str(number)
-            known = state["pulls"].get(key) or state["experimentPulls"].get(key)
-            if updated < floor or (known and updated < known["updatedAt"]):
-                continue
-            state["pulls"].pop(key, None)
-            state["experimentPulls"].pop(key, None)
-            if fact:
-                # Older publishers require a Closes line on each entry in pulls.
-                table = "pulls" if fact["closes"] else "experimentPulls"
-                state[table][key] = fact
+        _record_pulls(state, pulls, floor)
         if not pulls or pulls[-1][1] < floor:
             state.update(
                 {
                     "cursor": newest,
                     "pass": None,
                     "complete": True,
-                    "experimentsComplete": True,
                 }
             )
-            return page - first + 1, None
+            if state.get("experimentPass") is None:
+                state["experimentsComplete"] = True
+            used = page - first + 1
+            extra, fault = _read_backfill(
+                state, chosen, now, deadline, MAX_REQUESTS - used
+            )
+            return used + extra, fault
         state["pass"] = dict(page=max(page, first + 1), newest=newest)
     return MAX_REQUESTS, None
 
@@ -390,6 +421,10 @@ def _check(state):
         if _typed(state["pass"]["page"], int) < 1:
             raise ValueError("unknown page")
     _typed(state.get("experimentsComplete", False), bool)
+    if state.get("experimentPass") is not None:
+        _utc(state["experimentPass"]["floor"])
+        if _typed(state["experimentPass"]["page"], int) < 1:
+            raise ValueError("unknown backfill page")
     for number, fact in _all_pulls(state).items():
         if not re.fullmatch(r"[1-9][0-9]{0,15}", number):
             raise ValueError("unknown number")
@@ -443,13 +478,17 @@ def _load(store, bucket, chosen):
     if state is not None:
         if state["settings"] == wanted:
             if "experimentPulls" not in state:
-                # Keep the story available during the first full experiment read.
+                # Keep the incremental story cursor moving while backfilling older
+                # experiment pull requests in a separate pass.
                 state.update(
                     {
-                        "cursor": chosen.since,
-                        "pass": None,
                         "experimentPulls": {},
                         "experimentsComplete": False,
+                        "experimentPass": (
+                            dict(page=1, floor=chosen.since)
+                            if state["complete"]
+                            else None
+                        ),
                     }
                 )
             return state
@@ -465,6 +504,7 @@ def _load(store, bucket, chosen):
         "pulls": {},
         "experimentPulls": {},
         "experimentsComplete": False,
+        "experimentPass": None,
     }
 
 

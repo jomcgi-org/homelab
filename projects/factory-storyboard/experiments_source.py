@@ -209,9 +209,6 @@ def _redacted(value, users):
     return value
 
 
-_PRIVATE_KEY = re.compile(r"(?<![A-Za-z0-9])INTSEC-[1-9][0-9]*(?![A-Za-z0-9])")
-
-
 def visible(run, allowed):
     """Check references in free text too, including titles from an older cycle."""
     text = "\n".join(_strings(run))
@@ -220,7 +217,7 @@ def visible(run, allowed):
         and ID.fullmatch(run["id"])
         and run["id"].rsplit("-", 1)[0] == run["issueKey"]
         and github_source.named_keys("HOME", text) <= allowed
-        and _PRIVATE_KEY.search(text) is None
+        and not github_source.named_keys("INTSEC", text)
     )
 
 

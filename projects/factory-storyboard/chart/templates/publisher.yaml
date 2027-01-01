@@ -26,6 +26,7 @@ automountServiceAccountToken: false
 {{- $projected := dict "sources" (list (dict "serviceAccountToken" $token)) }}
 {{- $_ := set $pod "volumes" (append $pod.volumes (dict "name" "artifacts" "projected" $projected)) }}
 {{- $_ := set $container "volumeMounts" (append $container.volumeMounts (dict "name" "artifacts" "mountPath" "/var/run/factory-artifacts" "readOnly" true)) }}
+{{- $_ := set $container "envFrom" (append ($container.envFrom | default (list)) (dict "prefix" "EXPERIMENTS_" "secretRef" (dict "name" (printf "%s-factory-experiments-s3" $.Release.Name)))) }}
 {{- if $state }}
 {{- $_ := set $container "envFrom" (append ($container.envFrom | default (list)) (dict "prefix" "STATE_" "secretRef" (dict "name" (printf "%s-storyboard-state-s3" $.Release.Name)))) }}
 {{- end }}
