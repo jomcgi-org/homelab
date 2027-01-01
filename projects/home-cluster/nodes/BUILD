@@ -59,6 +59,7 @@ py_test(
         "install-node.sh",
         "k3s-agent-pool.yaml",
         "k3s-config.yaml",
+        "k3s-workstation-pool.yaml",
     ],
     deps = [
         "@pip//pytest",
@@ -180,6 +181,7 @@ py_test(
         "bootstrap-nodes.sh",
         "factory-firewall.nft",
         "factory-journald.conf",
+        "factory-rsyslog-k3s.conf",
         "install-node.sh",
     ],
     deps = ["@pip//pytest"],

@@ -284,6 +284,20 @@ To apply only the journal cap on a running node, copy the file and run
 `sudo systemctl restart systemd-journald`. To undo, remove the drop-in and
 restart `systemd-journald`.
 
+`nodes/factory-rsyslog-k3s.conf` (`/etc/rsyslog.d/10-factory-k3s.conf`) stops
+rsyslog from copying the k3s logs to `/var/log/syslog`. That copy wrote about
+60 GB each day to a 256 GB SSD. Read the k3s logs with `journalctl -u k3s` (or
+`-u k3s-agent` on an agent). To apply only this rule on a running node, run
+these commands from `nodes/`:
+
+```bash
+cat factory-rsyslog-k3s.conf /etc/rsyslog.conf | rsyslogd -N1 -f /dev/stdin &&
+  sudo install -m 0644 factory-rsyslog-k3s.conf /etc/rsyslog.d/10-factory-k3s.conf &&
+  sudo systemctl restart rsyslog
+```
+
+To undo, remove the drop-in and restart `rsyslog`.
+
 To change only the host firewall, check the new `nodes/factory-firewall.nft` on
 each node with `sudo nft -c -f factory-firewall.nft`. Then copy it to
 `/etc/factory/firewall.nft` and run `sudo systemctl reload factory-firewall`;
@@ -322,11 +336,11 @@ single NVMe disk, which also serves etcd, a two-copy Garage replica and a
 Postgres replica. etcd slowed, and `kubectl exec`, `port-forward` and
 API-to-kubelet calls failed.
 
-The agent nodes are the joining servers and dedicated k3s agents (`worker-1`, `worker-2`). Dedicated storage nodes (`storage-1`) join as k3s agents labelled `factory.jomcgi.dev/storage=true` and tainted `factory.jomcgi.dev/storage=true:PreferNoSchedule` without the agent-pool label (`FACTORY_AGENT_NODE=false FACTORY_STORAGE_NODE=true`), keeping coder, Bazel, and ordinary Deployment workloads off storage disks. The first server, the operator workstation node, is not an agent node. The three servers stay k3s servers and embedded etcd members; dedicated agents and storage nodes join via `install-node.sh agent` with `nodes/k3s-agent-config.yaml` and systemd drop-ins under `/etc/systemd/system/k3s-agent.service.d/`.
+The agent nodes are the joining servers and dedicated k3s agents (`worker-1`, `worker-2`). Dedicated storage nodes (`storage-1`) join as k3s agents labelled `factory.jomcgi.dev/storage=true` and tainted `factory.jomcgi.dev/storage=true:PreferNoSchedule` without the agent-pool label (`FACTORY_AGENT_NODE=false FACTORY_STORAGE_NODE=true`), keeping coder, Bazel, and ordinary Deployment workloads off storage disks. The first server, the operator workstation node, is not an agent node and has the taint `factory.jomcgi.dev/workstation=true:PreferNoSchedule`. The three servers stay k3s servers and embedded etcd members; dedicated agents and storage nodes join via `install-node.sh agent` with `nodes/k3s-agent-config.yaml` and systemd drop-ins under `/etc/systemd/system/k3s-agent.service.d/`.
 
 ```mermaid
 flowchart LR
-  subgraph WS["operator workstation node (no label)"]
+  subgraph WS["operator workstation node (no label, workstation taint)"]
     ws1[k3s server + etcd]
     ws2[Postgres replicas]
     ws3[T3 relay, operator sessions]
@@ -340,9 +354,9 @@ flowchart LR
   subgraph ST["storage node: factory.jomcgi.dev/storage=true"]
     st1[Both Garage stores, DaemonSets]
   end
-  CP[Substrate API, controller, PostgreSQL; factory services] -.->|any node| WS
+  CP[Substrate API, controller, PostgreSQL; factory services] -.->|last choice| WS
   CP -.->|any node| AG
-  CP -.->|any node| ST
+  CP -.->|last choice| ST
 ```
 
 | Workload | Placement | Set in |
@@ -354,25 +368,28 @@ flowchart LR
 | Substrate spike pools (`microvm-spike`, `gvisor-fork`) | required label | [microvm-spike.yaml](platform/substrate/resources/microvm-spike.yaml), [kvm-pool.yaml](platform/substrate/gvisor-fork/kvm-pool.yaml) |
 | atelet DaemonSet | every node | Substrate terminates an actor through the atelet on the node it last ran on. Without one there, `DeleteActor` fails with `no atelet pod found on node` and the actor stays DELETING (HOME-1516). With no worker on the node, the atelet starts no actor |
 | Snapshot Garage (`garage-snapshots`) | required storage label (`storage-1`) | [garage-snapshots.yaml](platform/garage/resources/garage-snapshots.yaml) |
-| ate-api-server, ate-controller, Substrate PostgreSQL, factory services | any node. A pod with a `local-path` volume stays on the node of that volume | no change |
+| ate-api-server, ate-controller, Substrate PostgreSQL, factory services | any node, with the agent nodes preferred. A pod with a `local-path` volume stays on the node of that volume | no change |
 | ate-exporter | every node | It reads `/var/lib/ate`, which keeps old state on a node that left the pool |
 | drive-exporter | every node | It reads the health of the node's own drives |
 
-A label, not a taint on the workstation node: a taint keeps out every pod
-without a toleration, so the Postgres replicas and each
-DaemonSet there would need one. The label limits only the agent workloads,
-which this repository owns. The affinity is
+The label keeps agent workloads off the workstation node. The
+`PreferNoSchedule` taint steers ordinary Deployments and CronJobs to the other
+nodes when they have room. DaemonSets, pods pinned to the workstation node and
+pods with a `local-path` volume there still run on it without a toleration. The
+scheduler reads the taint only when it places a pod, so a running pod stays
+until something replaces it. The label affinity is
 `requiredDuringSchedulingIgnoredDuringExecution`: with no agent node, agent
 pods stay Pending; they never fall back to the workstation node.
 
-The labels and storage taint in Git: `nodes/k3s-agent-pool.yaml` and
-`nodes/k3s-storage-pool.yaml` are k3s drop-ins. `install-node.sh` installs them
-to `/etc/rancher/k3s/config.yaml.d/` when `FACTORY_AGENT_NODE=true` or
-`FACTORY_STORAGE_NODE=true`. k3s applies `node-label` and `node-taint` only
+The labels and taints in Git: `nodes/k3s-agent-pool.yaml`,
+`nodes/k3s-storage-pool.yaml` and `nodes/k3s-workstation-pool.yaml` are k3s
+drop-ins. `install-node.sh` installs them to `/etc/rancher/k3s/config.yaml.d/`
+when `FACTORY_AGENT_NODE=true`, when `FACTORY_STORAGE_NODE=true` and on the
+first server (`init`). k3s applies `node-label` and `node-taint` only
 when a node registers, so a node that is already in the cluster gets the live
 label and taint from `kubectl`.
 
-Make the live labels and storage taint match Git. Run this on the operator
+Make the live labels and taints match Git. Run this on the operator
 workstation node, with a kubeconfig that can patch nodes:
 
 ```bash
@@ -380,6 +397,8 @@ ws="$(hostname -s)"
 kubectl get nodes -l '!factory.jomcgi.dev/storage' -o name | grep -vx "node/${ws}" |
   xargs -I{} kubectl label {} factory.jomcgi.dev/agents=true --overwrite
 kubectl label node "${ws}" factory.jomcgi.dev/agents-
+kubectl taint node "${ws}" \
+  factory.jomcgi.dev/workstation=true:PreferNoSchedule --overwrite
 kubectl taint nodes -l factory.jomcgi.dev/storage=true \
   factory.jomcgi.dev/storage=true:PreferNoSchedule --overwrite
 kubectl get nodes -L factory.jomcgi.dev/agents,factory.jomcgi.dev/storage \
@@ -526,8 +545,8 @@ recently used files, and idle Claude Code session directories held 43 GiB.
 On 2026-12-31 (83%), the Bazel repository cache held 22 GiB. The script did not
 read that cache at that time.
 [`nodes/node-disk-gc.sh`](nodes/node-disk-gc.sh) removes only Go build cache
-files, Bazel disk cache files, Bazel repository cache entries, old test
-directories (`/tmp/pgdata*` and `/tmp/tmp*`), and idle Claude Code session directories
+files, Bazel disk cache files, Bazel repository cache entries, idle Bazel output
+bases, old test directories (`/tmp/pgdata*` and `/tmp/tmp*`), and idle Claude Code session directories
 (`/tmp/claude-<uid>/<project>/<session>`). It does nothing until you pass
 `--apply`. Run it as the node operator, never as root:
 
@@ -548,14 +567,14 @@ journalctl -u node-disk-gc@"$USER" -n 20   # the last run
 ```
 
 Options `--go-days` (3), `--tmp-hours` (12), `--bazel-days` (7),
-`--bazel-repo-days` (7) and `--scratch-days` (3) set the age limits. A session directory goes only when no
+`--bazel-repo-days` (7), `--bazel-output-days` (2) and `--scratch-days` (3) set the age limits. A session directory goes only when no
 file in it changed in `--scratch-days`. `--go-max-gib` (4) caps the Go cache:
 Go refreshes a file's time each time a build uses it, so the script then
 removes the oldest files until the cache fits. Each option is a whole number of
 at most 6 digits, and `--tmp-hours` and `--scratch-days` must be at least 1.
 The check is exact: with `--go-days 3`, a file 2.9 days old stays. The Go fuzz
 corpus (`fuzz/`) always stays. `GOCACHE`, `BAZEL_DISK_CACHE`, `BAZEL_REPO_CACHE`,
-`GC_TMP_DIR` and `GC_SCRATCH_DIR` (default `<GC_TMP_DIR>/claude-<uid>`) set the paths. A session
+`BAZEL_OUTPUT_USER_ROOT` (default `~/.cache/bazel/_bazel_<user>`), `GC_TMP_DIR` and `GC_SCRATCH_DIR` (default `<GC_TMP_DIR>/claude-<uid>`) set the paths. A session
 root that is missing, not owned by the caller, or holds the home directory is
 skipped. Only `<project>/<session>` directories match, with a project name that
 starts with `-` and a UUID session name, so other trees in the root (such as
@@ -575,6 +594,15 @@ extracted repositories. Bazel fetches a removed entry again at the next build
 that needs it. The script takes Bazel's own lock (`contents/gc_lock`) with
 `python3`. If a Bazel command runs, or a process uses the entry, the entry stays
 until a later run.
+
+`--bazel-output-max-gib` (8) caps the idle Bazel output bases together. Bazel
+makes one output base for each worktree and never removes it. The script removes
+each one that no Bazel command used for `--bazel-output-days`, and then the
+oldest idle ones until the rest fit. An output base stays when its Bazel server
+is alive, when a Bazel command holds its `lock`, or when a process or a mount
+uses it (the checks below). Only directories with a name of 32 hex digits and
+Bazel's `README` match, so `install/` stays. The next Bazel command in that
+worktree builds the output base again.
 
 A test directory stays when any of these is true. The script checks every
 process that the caller can read:

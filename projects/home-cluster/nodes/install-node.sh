@@ -74,6 +74,19 @@ bash "${HERE}/watchdog-load.sh"
 install -D -m 0644 "${HERE}/factory-journald.conf" /etc/systemd/journald.conf.d/factory-journald.conf
 systemctl restart systemd-journald
 
+# Keep k3s messages out of /var/log/syslog (factory-rsyslog-k3s.conf). The check
+# reads the rule together with the node's own configuration, so a rule that does
+# not load never replaces the installed file. rsyslog's AppArmor profile lets it
+# read a pipe, but no file in /tmp.
+if [[ -d /etc/rsyslog.d ]] && command -v rsyslogd >/dev/null; then
+	cat "${HERE}/factory-rsyslog-k3s.conf" /etc/rsyslog.conf | rsyslogd -N1 -f /dev/stdin
+	install -m 0644 "${HERE}/factory-rsyslog-k3s.conf" /etc/rsyslog.d/10-factory-k3s.conf
+	# Ubuntu's unit has no ExecReload, so this restarts rsyslog and reads the rule.
+	if systemctl is-active --quiet rsyslog; then
+		systemctl reload-or-restart rsyslog
+	fi
+fi
+
 # Host firewall: only nodes, pods and the tailnet reach host ports. Rules that
 # do not load must not replace the file that the next boot reads. That file
 # includes the peers, so the check reads them too.
@@ -178,6 +191,12 @@ if [[ "${FACTORY_STORAGE_NODE:-false}" == true ]]; then
 	install -m 0600 "${HERE}/k3s-storage-pool.yaml" /etc/rancher/k3s/config.yaml.d/50-storage-pool.yaml
 else
 	rm -f /etc/rancher/k3s/config.yaml.d/50-storage-pool.yaml
+fi
+# The first server is the operator workstation node.
+if [[ "${MODE}" == init ]]; then
+	install -m 0600 "${HERE}/k3s-workstation-pool.yaml" /etc/rancher/k3s/config.yaml.d/50-workstation-pool.yaml
+else
+	rm -f /etc/rancher/k3s/config.yaml.d/50-workstation-pool.yaml
 fi
 # A drop-in, not a config-v3.toml.tmpl, so k3s's generated config stays whole.
 rm -f /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl
