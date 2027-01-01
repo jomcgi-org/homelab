@@ -146,7 +146,7 @@ func (c liveOpenWork) active(ctx context.Context, id string, now time.Time, age 
 	switch {
 	case strings.HasPrefix(id, "feature/"):
 		s, err := queryFeature(ctx, c.Temporal, id)
-		return !s.WaitingForHuman() && s.ActiveChildren() == 0 && !waits(s.TurnSince), err
+		return !s.WaitingForHumanAnswer() && s.ActiveChildren() == 0 && !waits(s.TurnSince), err
 	case strings.HasPrefix(id, "pr-review/"):
 		// An idle review stays open for a day, and a round can be one short poll.
 		s, err := queryStatus[workflows.PRReviewStatus](ctx, c.Temporal, id, workflows.QueryReviewStatus)

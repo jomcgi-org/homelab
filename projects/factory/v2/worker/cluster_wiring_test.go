@@ -117,21 +117,23 @@ func TestOpenWork(t *testing.T) {
 		review any // of the PR of the item
 		active bool
 	}{
-		"a feature":                             {id: feature, status: workflows.FeatureStatus{State: workflows.FeatureExecute}, active: true},
-		"a feature that waits for a person":     {id: feature, status: waiting},
-		"a feature that waits for its children": {id: feature, status: workflows.FeatureStatus{State: workflows.FeatureExecute, Children: []workflows.FeatureChildState{{Status: "running"}}}},
-		"a turn of a feature":                   {id: feature, status: workflows.FeatureStatus{State: workflows.FeaturePlan, TurnSince: ago(20)}},
-		"a turn that hangs":                     {id: feature, status: workflows.FeatureStatus{State: workflows.FeaturePlan, TurnSince: ago(80)}, active: true},
-		"a review":                              {id: pr, status: workflows.PRReviewStatus{WorkingSince: ago(20)}, active: true},
-		"an idle review":                        {id: pr, status: workflows.PRReviewStatus{LastVerdict: review.VerdictApproved}},
-		"a short round of an idle review":       {id: pr, status: workflows.PRReviewStatus{WorkingSince: ago(1)}},
-		"an item, also before its admission":    {id: item, status: workflows.WorkItemStatus{Repository: "o/r"}, active: true},
-		"an item in CI":                         {id: item, status: workflows.WorkItemStatus{Repository: "o/r", OutsideSince: ago(40)}},
-		"CI that hangs":                         {id: item, status: workflows.WorkItemStatus{Repository: "o/r", OutsideSince: ago(80)}, active: true},
-		"a PR that does not move":               {id: item, status: delivery, review: workflows.PRReviewStatus{LastVerdict: review.VerdictWaitingCI}, active: true},
-		"a PR that waits for a person":          {id: item, status: delivery, review: workflows.PRReviewStatus{LastVerdict: review.VerdictWaitingHumanGate}},
-		"a PR without a review":                 {id: item, status: delivery, active: true},
-		"no worker answers":                     {id: item, status: errors.New("deadline exceeded"), active: true},
+		"a feature":                                       {id: feature, status: workflows.FeatureStatus{State: workflows.FeatureExecute}, active: true},
+		"a feature that waits for a person":               {id: feature, status: waiting},
+		"a feature with a budget escalation for a person": {id: feature, status: workflows.FeatureStatus{State: workflows.FeatureAwaitChoice, Escalation: &workflows.FeatureEscalation{RequestKey: "r-1"}, AskedHuman: true}},
+		"a feature with a budget escalation for factory":  {id: feature, status: workflows.FeatureStatus{State: workflows.FeatureAwaitChoice, Escalation: &workflows.FeatureEscalation{RequestKey: "r-1"}}, active: true},
+		"a feature that waits for its children":           {id: feature, status: workflows.FeatureStatus{State: workflows.FeatureExecute, Children: []workflows.FeatureChildState{{Status: "running"}}}},
+		"a turn of a feature":                             {id: feature, status: workflows.FeatureStatus{State: workflows.FeaturePlan, TurnSince: ago(20)}},
+		"a turn that hangs":                               {id: feature, status: workflows.FeatureStatus{State: workflows.FeaturePlan, TurnSince: ago(80)}, active: true},
+		"a review":                                        {id: pr, status: workflows.PRReviewStatus{WorkingSince: ago(20)}, active: true},
+		"an idle review":                                  {id: pr, status: workflows.PRReviewStatus{LastVerdict: review.VerdictApproved}},
+		"a short round of an idle review":                 {id: pr, status: workflows.PRReviewStatus{WorkingSince: ago(1)}},
+		"an item, also before its admission":              {id: item, status: workflows.WorkItemStatus{Repository: "o/r"}, active: true},
+		"an item in CI":                                   {id: item, status: workflows.WorkItemStatus{Repository: "o/r", OutsideSince: ago(40)}},
+		"CI that hangs":                                   {id: item, status: workflows.WorkItemStatus{Repository: "o/r", OutsideSince: ago(80)}, active: true},
+		"a PR that does not move":                         {id: item, status: delivery, review: workflows.PRReviewStatus{LastVerdict: review.VerdictWaitingCI}, active: true},
+		"a PR that waits for a person":                    {id: item, status: delivery, review: workflows.PRReviewStatus{LastVerdict: review.VerdictWaitingHumanGate}},
+		"a PR without a review":                           {id: item, status: delivery, active: true},
+		"no worker answers":                               {id: item, status: errors.New("deadline exceeded"), active: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			temporal := &openRuns{status: map[string]any{"feature/idle": waiting, tc.id: tc.status}}
