@@ -229,6 +229,18 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $_ := set $workerCfg "reviewerCli" $rev.cli }}
 {{- $_ := set $workerCfg "semgrepCheckName" $rev.semgrepCheckName }}
 {{- $_ := set $workerCfg "semgrepAppId" (int64 $rev.semgrepAppId) }}
+{{- $bases := dict }}
+{{- range $.Values.repositories }}
+{{- $_ := set $bases (lower (printf "%s/%s" .owner .repo)) .baseBranch }}
+{{- end }}
+{{- $_ := set $workerCfg "reviewBaseBranches" $bases }}
+{{- $_ := set $workerCfg "reviewAuthors" $rev.reviewAuthors }}
+{{- $_ := set $workerCfg "skipLabels" $rev.skipLabels }}
+{{- $_ := set $workerCfg "generatedPaths" $rev.generatedPaths }}
+{{- $_ := set $workerCfg "maxDiffLines" $rev.maxDiffLines }}
+{{- $_ := set $workerCfg "maxDiffFiles" $rev.maxDiffFiles }}
+{{- $_ := set $workerCfg "requiredCheckAppId" (int64 $rev.requiredCheckAppId) }}
+{{- $_ := set $workerCfg "reviewAppId" (int64 $.Values.reviewBroker.appId) }}
 {{- $_ := set $workerCfg "authorApproved" $rev.authorApproved }}
 {{- $_ := set $workerCfg "humanApprovers" $rev.humanApprovers }}
 {{- $_ := set $workerCfg "humanGatePaths" $rev.humanGatePaths }}

@@ -38,6 +38,8 @@ const (
 	ActionAuthorApproved = "author_approved"
 	ActionSkipClosed     = "skip_closed"
 	ActionSkipDraft      = "skip_draft"
+	ActionSkipScope      = "skip_scope"
+	ActionSplit          = "split"
 	ActionSuperseded     = "superseded"
 )
 
@@ -306,6 +308,9 @@ type VerifyAndPublishInput struct {
 	NoReport   string    `json:"no_report,omitempty"`
 	NextTurnAt time.Time `json:"next_turn_at,omitzero"`
 
+	// Split asks for a failing check without a turn. The activity checks the size again.
+	Split bool `json:"split,omitempty"`
+
 	// GateOnly publishes no review. The check fails when the PR needs a person
 	// now. Otherwise the activity writes nothing and gives no verdict.
 	GateOnly bool `json:"gate_only,omitempty"`
@@ -323,6 +328,9 @@ type VerifyAndPublishInput struct {
 
 // VerifyAndPublishResult is the compact (< 4 KiB) receipt returned by VerifyAndPublishReview.
 type VerifyAndPublishResult struct {
+	// Split means the current diff exceeded the budget, even if it fit at preparation.
+	Split bool `json:"split,omitempty"`
+
 	HeadSHA    string `json:"head_sha"`
 	Verdict    string `json:"verdict"`
 	Conclusion string `json:"conclusion"`

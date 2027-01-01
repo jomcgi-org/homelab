@@ -36,14 +36,22 @@ _HELM = os.environ.get("HELM_BIN", "helm")
 # review-apply fields that set the gate or a verdict.
 _REVIEW_APPLY_POLICY = {
     "authorApproved",
+    "generatedPaths",
     "humanApprovers",
     "humanGateLabels",
     "humanGatePaths",
+    "maxDiffFiles",
+    "maxDiffLines",
+    "requiredCheckAppId",
     "requiredChecks",
+    "reviewAppId",
+    "reviewAuthors",
+    "reviewBaseBranches",
     "reviewCheckName",
     "reviewShadowMode",
     "semgrepAppId",
     "semgrepCheckName",
+    "skipLabels",
     "trustedCommenters",
 }
 

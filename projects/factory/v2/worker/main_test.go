@@ -76,6 +76,21 @@ func (c *fakeScheduleClient) GetHandle(_ context.Context, id string) schedules.S
 	return &fakeScheduleHandle{id: id, created: c.created}
 }
 
+func TestReviewApplyReceivesTheLimits(t *testing.T) {
+	cfg := roles.Config{
+		ReviewBaseBranches: map[string]string{"o/r": "release"}, ReviewAuthors: []string{"author"},
+		SkipLabels: []string{"paused"}, GeneratedPaths: []string{"**/*.lock"},
+		MaxDiffLines: 40, MaxDiffFiles: 3, RequiredChecks: []string{"ci"}, RequiredCheckAppID: 42, ReviewAppID: 43,
+	}
+	p := buildReviewApplyActivities(cfg).Policy
+	if !reflect.DeepEqual(p.ReviewBaseBranches, cfg.ReviewBaseBranches) || !slices.Equal(p.ReviewAuthors, cfg.ReviewAuthors) ||
+		!slices.Equal(p.SkipLabels, cfg.SkipLabels) || !slices.Equal(p.GeneratedPaths, cfg.GeneratedPaths) ||
+		p.MaxDiffLines != cfg.MaxDiffLines || p.MaxDiffFiles != cfg.MaxDiffFiles || !slices.Equal(p.RequiredChecks, cfg.RequiredChecks) ||
+		p.RequiredCheckAppID != cfg.RequiredCheckAppID || p.ReviewAppID != cfg.ReviewAppID {
+		t.Errorf("review-apply got the wrong limits: %+v", p)
+	}
+}
+
 func TestBuildReviewApplyActivitiesWiring(t *testing.T) {
 	cfg := roles.Config{
 		BrokerURL:             "http://factory-broker.example.test/",

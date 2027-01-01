@@ -103,6 +103,14 @@ semgrepApiKeyFile: /var/run/secrets/semgrep/api-key
 semgrepCheckName: Semgrep
 semgrepAppId: 12345
 authorApproved: true
+reviewBaseBranches: {o/r: release}
+reviewAuthors: [maintainer]
+skipLabels: [paused]
+generatedPaths: ["**/generated/*"]
+maxDiffLines: 40
+maxDiffFiles: 3
+requiredCheckAppId: 42
+reviewAppId: 43
 humanApprovers:
   - jomcgi
 humanGatePaths:
@@ -132,6 +140,11 @@ requiredChecks:
 	if !cfg.ReviewResidentEnabled || cfg.ReviewResidentPool != "reviewer-v2-systrap" || cfg.ReviewResidentTemplate != "reviewer-v2-systrap-claude" {
 		t.Fatalf("resident reviewer fields not parsed: %+v", cfg)
 	}
+	if cfg.ReviewBaseBranches["o/r"] != "release" || !slices.Equal(cfg.ReviewAuthors, []string{"maintainer"}) ||
+		!slices.Equal(cfg.SkipLabels, []string{"paused"}) || !slices.Equal(cfg.GeneratedPaths, []string{"**/generated/*"}) ||
+		cfg.MaxDiffLines != 40 || cfg.MaxDiffFiles != 3 || cfg.RequiredCheckAppID != 42 || cfg.ReviewAppID != 43 {
+		t.Fatalf("review limits not parsed: %+v", cfg)
+	}
 	if cfg.SemgrepAppID != 12345 || len(cfg.HumanApprovers) != 1 || len(cfg.RequiredChecks) != 1 {
 		t.Fatalf("review policy fields not parsed: %+v", cfg)
 	}
@@ -156,8 +169,39 @@ func TestPRChecksRequireHumanReview(t *testing.T) {
 	}
 }
 
+func reviewConfig() roles.Config {
+	return roles.Config{
+		Role: roles.RoleReviewApply, TemporalAddress: "127.0.0.1:7233",
+		ReviewBaseBranches: map[string]string{"o/r": "main"}, ReviewAuthors: []string{"maintainer"},
+		MaxDiffLines: 40, MaxDiffFiles: 3, RequiredChecks: []string{"ci"}, RequiredCheckAppID: 42, ReviewAppID: 43,
+	}
+}
+
+func TestReviewApplyRequiresLimits(t *testing.T) {
+	for name, change := range map[string]func(*roles.Config){
+		"missing binding":     func(c *roles.Config) { c.ReviewBaseBranches = nil },
+		"missing base":        func(c *roles.Config) { c.ReviewBaseBranches["o/r"] = "" },
+		"missing owner":       func(c *roles.Config) { c.ReviewBaseBranches["r"] = "main" },
+		"empty author list":   func(c *roles.Config) { c.ReviewAuthors = []string{} },
+		"empty login":         func(c *roles.Config) { c.ReviewAuthors = []string{" "} },
+		"no line limit":       func(c *roles.Config) { c.MaxDiffLines = 0 },
+		"negative file limit": func(c *roles.Config) { c.MaxDiffFiles = -1 },
+		"bad glob":            func(c *roles.Config) { c.GeneratedPaths = []string{"**/["} },
+		"no CI":               func(c *roles.Config) { c.RequiredChecks = nil },
+		"empty check":         func(c *roles.Config) { c.RequiredChecks = []string{" "} },
+		"no CI App":           func(c *roles.Config) { c.RequiredCheckAppID = 0 },
+		"no reviewer App":     func(c *roles.Config) { c.ReviewAppID = 0 },
+	} {
+		c := reviewConfig()
+		change(&c)
+		if err := c.NormalizeAndValidate(); err == nil {
+			t.Errorf("%s: review-apply accepted invalid limits", name)
+		}
+	}
+}
+
 func TestDefaultGateProtectsReviewApply(t *testing.T) {
-	cfg := roles.Config{Role: roles.RoleReviewApply, TemporalAddress: "127.0.0.1:7233"}
+	cfg := reviewConfig()
 	if err := cfg.NormalizeAndValidate(); err != nil {
 		t.Fatal(err)
 	}
@@ -191,10 +235,7 @@ func TestDefaultGateProtectsReviewApply(t *testing.T) {
 
 func TestReviewApplyHumanGateDefaults(t *testing.T) {
 	t.Run("populates default paths and labels when empty", func(t *testing.T) {
-		cfg := roles.Config{
-			Role:            roles.RoleReviewApply,
-			TemporalAddress: "127.0.0.1:7233",
-		}
+		cfg := reviewConfig()
 		if err := cfg.NormalizeAndValidate(); err != nil {
 			t.Fatalf("NormalizeAndValidate: %v", err)
 		}
@@ -244,12 +285,8 @@ func TestReviewApplyHumanGateDefaults(t *testing.T) {
 	t.Run("preserves non-empty explicit paths and labels verbatim", func(t *testing.T) {
 		wantPaths := []string{"custom/path.go", "other/**"}
 		wantLabels := []string{"custom-hold"}
-		cfg := roles.Config{
-			Role:            roles.RoleReviewApply,
-			TemporalAddress: "127.0.0.1:7233",
-			HumanGatePaths:  slices.Clone(wantPaths),
-			HumanGateLabels: slices.Clone(wantLabels),
-		}
+		cfg := reviewConfig()
+		cfg.HumanGatePaths, cfg.HumanGateLabels = slices.Clone(wantPaths), slices.Clone(wantLabels)
 		if err := cfg.NormalizeAndValidate(); err != nil {
 			t.Fatalf("NormalizeAndValidate: %v", err)
 		}
@@ -438,6 +475,10 @@ func TestIntsecSourceFieldsByRole(t *testing.T) {
 		for _, role := range roles.AllRoles() {
 			t.Run(string(role)+"/"+field.key, func(t *testing.T) {
 				c := cfg
+				if role == roles.RoleReviewApply && field.key == "semgrepApiKeyFile" {
+					c = reviewConfig()
+					c.SemgrepAPIKeyFile = cfg.SemgrepAPIKeyFile
+				}
 				c.Role = role
 				c.TemporalAddress = "127.0.0.1:7233"
 				allowed := role == roles.RoleIntsecApply || (role == roles.RoleReviewApply && field.key == "semgrepApiKeyFile")

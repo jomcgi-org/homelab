@@ -315,6 +315,10 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 		res.Action = ActionSkipDraft
 		return res, nil
 	}
+	if !a.Policy.InScope(repoKey, pr) {
+		res.Action = ActionSkipScope
+		return res, nil
+	}
 	if expected := strings.TrimSpace(in.ExpectedHeadSHA); expected != "" && pr.HeadSHA != expected {
 		res.Action = ActionSuperseded
 		return res, nil
@@ -323,6 +327,10 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 	files, err := a.GitHubReader.ListPullRequestFiles(ctx, in.Owner, in.Repo, in.PRNumber)
 	if err != nil {
 		return PrepareReviewResult{}, fmt.Errorf("list PR files: %w", err)
+	}
+	if a.Policy.splitReason(files) != "" {
+		res.Action = ActionSplit
+		return res, nil
 	}
 	comments, err := a.GitHubReader.ListPullRequestComments(ctx, in.Owner, in.Repo, in.PRNumber)
 	if err != nil {
@@ -373,7 +381,8 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 	res.SemgrepUnavailableReason = semgrepSt.UnavailableReason
 
 	// Evaluate required checks & merge group.
-	reqGreen, pendingChecks := EvaluateRequiredChecks(a.Policy.RequiredChecks, pr.HeadSHA, checks)
+	ciChecks := appChecks(checks, a.Policy.RequiredCheckAppID)
+	reqGreen, pendingChecks := EvaluateRequiredChecks(a.Policy.RequiredChecks, pr.HeadSHA, ciChecks)
 	res.RequiredChecksGreen = reqGreen
 	res.PendingRequiredChecks = pendingChecks
 	if strings.TrimSpace(in.MergeGroupHead) != "" {
@@ -512,7 +521,7 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 	if slices.Contains(res.PendingRequiredChecks, candidateCICheck) {
 		if ci := a.attestedCI(ctx, in.Owner, in.Repo, CandidateCIKey{
 			Repository: repoKey, MergeBase: mergeBase, HeadSHA: pr.HeadSHA, TreeSHA: treeSHA,
-		}, checks); ci != nil {
+		}, ciChecks); ci != nil {
 			res.CandidateCIAttestationID = ci.AttestationID
 			res.PendingRequiredChecks = slices.DeleteFunc(res.PendingRequiredChecks, func(name string) bool { return name == candidateCICheck })
 		}
@@ -585,6 +594,9 @@ func (a *ReviewApplyActivities) latestCheck(checks []CheckRun, sha string) *Chec
 	var latest *CheckRun
 	for i := range checks {
 		c := &checks[i]
+		if a.Policy.ReviewAppID != 0 && (c.IsStatus || c.AppID != a.Policy.ReviewAppID) {
+			continue
+		}
 		if c.Name == a.checkName() && c.HeadSHA == sha && c.Status == "completed" && (latest == nil || c.ID > latest.ID) {
 			latest = c
 		}
@@ -642,7 +654,7 @@ func (a *ReviewApplyActivities) stageInputs(ctx context.Context, in StageReviewI
 	if err != nil {
 		return StageReviewInputsResult{}, fmt.Errorf("reread PR %s#%d: %w", repoKey, in.PRNumber, err)
 	}
-	if pr.Closed() || pr.Draft {
+	if !a.Policy.InScope(repoKey, pr) {
 		return StageReviewInputsResult{HeadSHA: pr.HeadSHA, Superseded: true}, nil
 	}
 	if expected := strings.TrimSpace(in.ExpectedHeadSHA); expected != "" && pr.HeadSHA != expected {
@@ -652,6 +664,9 @@ func (a *ReviewApplyActivities) stageInputs(ctx context.Context, in StageReviewI
 	files, err := a.GitHubReader.ListPullRequestFiles(ctx, in.Owner, in.Repo, in.PRNumber)
 	if err != nil {
 		return StageReviewInputsResult{}, fmt.Errorf("list PR files: %w", err)
+	}
+	if a.Policy.splitReason(files) != "" {
+		return StageReviewInputsResult{HeadSHA: pr.HeadSHA, Superseded: true}, nil
 	}
 	mergeBase, err := a.reviewMergeBase(ctx, in.Owner, in.Repo, pr)
 	if err != nil {
@@ -980,7 +995,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		CurrentHeadSHA: pr.HeadSHA,
 		ShadowMode:     shadowMode,
 	}
-	if pr.Closed() || pr.HeadSHA != in.ExpectedHeadSHA {
+	if !a.Policy.InScope(repoKey, pr) || pr.HeadSHA != in.ExpectedHeadSHA {
 		return superseded, nil
 	}
 
@@ -992,13 +1007,26 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	if err != nil {
 		return VerifyAndPublishResult{}, fmt.Errorf("list PR comments: %w", err)
 	}
-	reviews, err := a.GitHubReader.ListPullRequestReviews(ctx, in.Owner, in.Repo, in.PRNumber)
-	if err != nil {
-		return VerifyAndPublishResult{}, fmt.Errorf("list PR reviews: %w", err)
-	}
 	checks, err := a.GitHubReader.ListCheckRuns(ctx, in.Owner, in.Repo, pr.HeadSHA)
 	if err != nil {
 		return VerifyAndPublishResult{}, fmt.Errorf("list check runs: %w", err)
+	}
+	pub := publication{pr: pr, files: files, comments: comments, checks: checks, state: readReviewState(comments)}
+	// A policy change or a new base can change the budget on the same head.
+	// A split never consumes a report or replaces the last complete review.
+	if reason := a.Policy.splitReason(files); reason != "" {
+		verdict := VerdictResult{Verdict: VerdictChangesRequested, Conclusion: ConclusionFailure, Title: "Split this PR", Summary: reason}
+		return a.publish(ctx, in, pub, verdict, VerifyAndPublishResult{
+			HeadSHA: pr.HeadSHA, UpdatedAt: pr.UpdatedAt, ShadowMode: shadowMode,
+			Split: true, Verdict: verdict.Verdict, Conclusion: verdict.Conclusion,
+		})
+	}
+	if in.Split || (in.AuthorApproved && !a.Policy.AuthorApprovedEnabled) {
+		return superseded, nil
+	}
+	reviews, err := a.GitHubReader.ListPullRequestReviews(ctx, in.Owner, in.Repo, in.PRNumber)
+	if err != nil {
+		return VerifyAndPublishResult{}, fmt.Errorf("list PR reviews: %w", err)
 	}
 	mergeBase, err := a.reviewMergeBase(ctx, in.Owner, in.Repo, pr)
 	if err != nil {
@@ -1031,8 +1059,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	// The PR, and its rules on the base branch (FACT-9), can change after the
 	// reviewer read them. The check speaks about both as they are now, so this
 	// reads them again and does not use the digests of the input.
-	state := readReviewState(comments)
-	prior := state.prior(pr.HeadSHA)
+	prior := pub.state.prior(pr.HeadSHA)
 	var rulesDigest, invariantDigest string
 	if in.BasisHash != "" && !in.AuthorApproved {
 		rules, _, err := a.readBaseRules(ctx, in.Owner, in.Repo, pr.BaseRef, files)
@@ -1170,7 +1197,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 			}
 		}
 		findings = round.settle(findings)
-		state = state.after(pr.HeadSHA, findings, a.Policy.ObserveModeLenses, changedPaths)
+		pub.state = pub.state.after(pr.HeadSHA, findings, a.Policy.ObserveModeLenses, changedPaths)
 
 		// The goal is fresh evidence for this publish only. A retry can use
 		// the same code review even if the issue or its verdict changed.
@@ -1220,7 +1247,8 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	// Fresh evaluation of human gates, Joe exact-head approval, Semgrep, required
 	// CI, and merge-group on the exact pushed head_sha.
 	semgrepSt := EvaluateSemgrep(a.Policy.Semgrep, pr.HeadSHA, checks, comments)
-	reqGreen, pendingChecks := EvaluateRequiredChecks(a.Policy.RequiredChecks, pr.HeadSHA, checks)
+	ciChecks := appChecks(checks, a.Policy.RequiredCheckAppID)
+	reqGreen, pendingChecks := EvaluateRequiredChecks(a.Policy.RequiredChecks, pr.HeadSHA, ciChecks)
 	if len(in.PendingGates) > 0 {
 		reqGreen, pendingChecks = false, append(pendingChecks, in.PendingGates...)
 	}
@@ -1254,7 +1282,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		PendingRequiredChecks: pendingChecks,
 		MergeGroupActive:      mergeGroupActive,
 		MergeGroupHeadMatch:   mergeGroupHeadMatch,
-		AuthorApproved:        in.AuthorApproved,
+		AuthorApproved:        in.AuthorApproved && reqGreen,
 		AuthorApprovedReason:  in.AuthorApprovedReason,
 		VerifiedMaintainer:    authorWaiver && !gateRes.ReviewRequired,
 	})
@@ -1382,8 +1410,40 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	}
 	out.ObservedWouldBlockIDs = BoundIDs(out.ObservedWouldBlockIDs)
 
+	pub.sharedHead = sharedHead
+	if complete {
+		pub.text = &reviewText{verdict: verdict, findings: findings, closed: closedFindings(prior.Open, previous, findings), since: prior.Head}
+		// settle appends findings from an earlier head. They get no line comment.
+		pub.inline = findings[:len(reported)]
+	}
+	out, err = a.publish(ctx, in, pub, verdict, out)
+	if err == nil && complete && !out.Superseded && !shadowMode {
+		if err := a.recordObservation(ctx, reviewTurn, reviewDir, repoKey, in.PRNumber, changedPaths, out); err != nil {
+			return VerifyAndPublishResult{}, fmt.Errorf("record review observation: %w", err)
+		}
+	}
+	return out, err
+}
+
+// publication holds the GitHub facts and review text for one verdict. A
+// refusal to review uses the same final head check and merge group writes.
+type publication struct {
+	pr         *PullRequest
+	files      []PullRequestFile
+	comments   []Comment
+	checks     []CheckRun
+	state      reviewState
+	sharedHead bool
+	text       *reviewText
+	inline     []Finding
+}
+
+func (a *ReviewApplyActivities) publish(ctx context.Context, in VerifyAndPublishInput, pub publication, verdict VerdictResult, out VerifyAndPublishResult) (VerifyAndPublishResult, error) {
+	pr := pub.pr
+	repoKey := in.Owner + "/" + in.Repo
+	mergeGroupHead := strings.TrimSpace(in.MergeGroupHead)
 	// STRICT SHADOW MODE BOUNDARY: zero GitHub writes and zero tracker writes!
-	if shadowMode {
+	if out.ShadowMode {
 		diffRec := ComputeShadowDiff(ShadowComparisonInput{
 			Repository:       repoKey,
 			PRNumber:         in.PRNumber,
@@ -1391,10 +1451,10 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 			BasisHash:        in.BasisHash,
 			CheckName:        a.checkName(),
 			V2Verdict:        verdict,
-			SharedHead:       sharedHead,
-			MergeGroupActive: mergeGroupActive,
-			RoundBlockers:    roundBlockers,
-			V1CheckRuns:      checks,
+			SharedHead:       pub.sharedHead,
+			MergeGroupActive: mergeGroupHead != "",
+			RoundBlockers:    out.RoundBlockers,
+			V1CheckRuns:      appChecks(pub.checks, a.Policy.ReviewAppID),
 			Now:              a.now(),
 		})
 		out.ShadowParityMatch = diffRec.ParityMatch
@@ -1413,7 +1473,11 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	if err != nil {
 		return VerifyAndPublishResult{}, fmt.Errorf("final exact-head reread before publish: %w", err)
 	}
-	if finalPR.Closed() || finalPR.HeadSHA != in.ExpectedHeadSHA {
+	superseded := VerifyAndPublishResult{
+		HeadSHA: in.ExpectedHeadSHA, Verdict: VerdictSuperseded, Conclusion: ConclusionCancelled, Superseded: true,
+	}
+	if !a.Policy.InScope(repoKey, finalPR) || finalPR.HeadSHA != in.ExpectedHeadSHA ||
+		finalPR.BaseRef != pr.BaseRef || finalPR.BaseSHA != pr.BaseSHA {
 		superseded.CurrentHeadSHA = finalPR.HeadSHA
 		return superseded, nil
 	}
@@ -1422,9 +1486,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		return VerifyAndPublishResult{}, errors.New("verify and publish review: GitHubWriter not configured for active publisher mode")
 	}
 
-	// settle puts the findings that the report left out at the end. Their lines are
-	// from an earlier head, so they get no line comment.
-	posted, err := a.publishLineComments(ctx, in, pr.HeadSHA, findings[:len(reported)], verdict.ObservedFindings, files)
+	posted, err := a.publishLineComments(ctx, in, pr.HeadSHA, pub.inline, verdict.ObservedFindings, pub.files)
 	if errors.Is(err, ErrHeadChanged) {
 		// The run goes to the new head. If GitHub does not show it yet, a retry does.
 		moved, readErr := a.GitHubReader.GetPullRequest(ctx, in.Owner, in.Repo, in.PRNumber)
@@ -1438,7 +1500,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	}
 
 	checkName := a.checkName()
-	latestExistingRun := a.latestCheck(checks, pr.HeadSHA)
+	latestExistingRun := a.latestCheck(pub.checks, pr.HeadSHA)
 	if latestExistingRun != nil &&
 		latestExistingRun.Conclusion == verdict.Conclusion &&
 		latestExistingRun.Title == verdict.Title &&
@@ -1465,13 +1527,12 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		}
 	}
 
-	var text *reviewText
-	if complete {
-		text = &reviewText{verdict: verdict, findings: findings, posted: posted, closed: closedFindings(prior.Open, previous, findings), since: prior.Head}
+	if pub.text != nil {
+		pub.text.posted = posted
 	}
-	commentBody := reviewComment(verdict, pr.HeadSHA, state, text)
+	commentBody := reviewComment(verdict, pr.HeadSHA, pub.state, pub.text)
 	var existingCommentID int64
-	for _, c := range comments {
+	for _, c := range pub.comments {
 		if strings.Contains(c.Body, reviewCommentMarker) && strings.TrimSpace(c.Body) == strings.TrimSpace(commentBody) {
 			existingCommentID = c.ID
 			break
@@ -1500,11 +1561,6 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		}
 		if group == mergeGroupHead {
 			out.PublishedMergeGroupCheckRunID = id
-		}
-	}
-	if complete {
-		if err := a.recordObservation(ctx, reviewTurn, reviewDir, repoKey, in.PRNumber, changedPaths, out); err != nil {
-			return VerifyAndPublishResult{}, fmt.Errorf("record review observation: %w", err)
 		}
 	}
 	return out, nil

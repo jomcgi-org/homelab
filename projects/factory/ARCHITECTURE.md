@@ -772,13 +772,20 @@ charts, publishes images and charts, and writes back chart versions.
 
 ### Verdict
 
-`review-apply` reads the PR from GitHub again before it publishes. It skips a
-closed or draft PR, and a newer head replaces the review. It reads the rules
-from the base branch and treats the PR as untrusted input. The turn reports
-findings, and the code computes the verdict:
+`review-apply` reviews open PRs from the authors in `reviewAuthors` to the
+base branch of the bound repository. It skips drafts and PRs with a label
+in `skipLabels`. It checks the scope and size before it starts a turn or
+reuses a review, and again before it publishes. A newer head replaces the
+review.
+
+The size limit counts added and deleted lines. It excludes files that match
+`generatedPaths` at their new path, whole-file deletions and unchanged moves.
+The review still covers these files. The turn reads the rules from the base
+branch and treats the PR as untrusted input. The code computes the verdict.
 
 | `factory review` | Title | Condition |
 | --- | --- | --- |
+| Failure | `Split this PR` | The diff exceeds `maxDiffLines` or `maxDiffFiles`, or the file list reaches GitHub's limit of 3,000 files |
 | Failure | `N blocking finding(s)` | A critical, high or medium finding is open. On a [verified maintainer PR](#verified-maintainer-prs), only critical and high block. A low, deferred or advisory finding never blocks |
 | Failure | `Waiting for human approval on this exact head` | A human gate applies, and nothing clears it |
 | Failure | `Waiting for required checks` | `pr-checks` did not pass on this head |

@@ -581,6 +581,23 @@ v2:
     modelVerifierPort: 8085
     semgrepCheckName: "semgrep-cloud-platform/scan"
     semgrepAppId: 0
+    # Only these PR authors get a review on the bound base branch.
+    reviewAuthors: ["jomcgi", "jomcgi-factory[bot]", "jomcgi-factory-renovate[bot]"]
+    skipLabels: []
+    # These paths still need review. They do not count towards the size limit.
+    generatedPaths:
+      - "**/*.lock"
+      - "**/*.lock.json"
+      - "**/*-lock.json"
+      - "**/*-lock.yaml"
+      - "**/go.sum"
+      - "**/render.sha256"
+      - "**/BUILD"
+      - "**/BUILD.bazel"
+      - "**/charts/*.tgz"
+    maxDiffLines: 2500
+    maxDiffFiles: 150
+    requiredCheckAppId: 15368 # GitHub Actions
     authorApproved: false
     humanApprovers: ["jomcgi"]
     humanGatePaths: []
