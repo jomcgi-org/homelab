@@ -88,8 +88,8 @@ type githubCommit struct {
 	}
 	Parents []struct{ SHA string }
 	Files   []struct {
-		Filename, Patch string
-		Changes         int
+		Filename, Patch               string
+		Changes, Additions, Deletions int
 	}
 }
 
@@ -113,7 +113,7 @@ func (g *liveGitHubREST) commitDetail(ctx context.Context, repo, sha string) (*s
 		d.ParentSHA = c.Parents[0].SHA
 	}
 	for _, f := range c.Files {
-		d.Files = append(d.Files, schedules.EscapeCommitFile{Path: f.Filename, Patch: f.Patch, Changes: f.Changes})
+		d.Files = append(d.Files, schedules.EscapeCommitFile{Path: f.Filename, Patch: f.Patch, Changes: f.Changes, Additions: f.Additions, Deletions: f.Deletions})
 	}
 	return d, nil
 }

@@ -351,3 +351,26 @@ func TestPRReviewWakesTheWorkItemOfThePR(t *testing.T) {
 		})
 	}
 }
+
+func TestPRReviewWorkflowObservesEvaluationIntegrity(t *testing.T) {
+	const id = "experiment.yaml:evaluation-integrity:holdout"
+	w := newReviewWorld(t)
+	w.passesAtOnce()
+	w.files = []worldFile{{path: "experiment.yaml", data: []byte("editable_paths: [holdout]")}}
+	w.observations = []review.Finding{{ID: id, Path: "experiment.yaml", Severity: review.SeverityHigh, Title: "Holdout is editable"}}
+	reviewSteps{}.play(w)
+	w.check(t)
+	got := w.published
+	if got.Verdict != review.VerdictApproved || got.Conclusion != review.ConclusionSuccess || got.BlockingCount != 0 || len(got.BlockingIDs) != 0 || got.ObservedWouldBlockCount != 1 || !slices.Equal(got.ObservedWouldBlockIDs, []string{id}) {
+		t.Fatalf("publish receipt: %+v", got)
+	}
+	if len(w.checks) == 0 || !strings.Contains(w.checks[0].Summary, id) || len(w.comments) == 0 || !strings.Contains(w.comments[0].Body, "**Observe mode (would block):** 1.") {
+		t.Fatalf("check or comment missing observation: %+v %+v", w.checks, w.comments)
+	}
+	for key, raw := range w.blob {
+		if strings.HasSuffix(key, "/prompt.md") && strings.Contains(string(raw), "## Evaluation Integrity") {
+			return
+		}
+	}
+	t.Fatal("the staged assignment lacks the lens")
+}

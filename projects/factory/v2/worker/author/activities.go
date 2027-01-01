@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -469,8 +470,23 @@ func (a *AuthorApplyActivities) InspectAuthorTurn(ctx context.Context, in Inspec
 	res.RulesDigest = rulesDigest
 	res.InvariantBaseDigest = invDigest
 	res.TargetFiles = verified.ChangedFilePaths
+	res.ChangedPaths = changedPathsOf(verified.ChangedFiles)
 	res.ChangedFileCount = len(verified.ChangedFiles)
 	return res, nil
+}
+
+func changedPathsOf(files []review.PullRequestFile) []string {
+	var paths []string
+	for _, f := range files {
+		if f.Path != "" {
+			paths = append(paths, f.Path)
+		}
+		if f.PreviousPath != "" && f.PreviousPath != f.Path {
+			paths = append(paths, f.PreviousPath)
+		}
+	}
+	slices.Sort(paths)
+	return slices.Compact(paths)
 }
 
 // candidateBasis gives the basis_hash of a review before the push. PrepareReview
@@ -493,7 +509,7 @@ func (a *AuthorApplyActivities) candidateBasis(in review.BasisInput, files []rev
 // is empty for the first push.
 func (a *AuthorApplyActivities) discussion(ctx context.Context, repository string, prNumber int, headSHA string) (review.Discussion, error) {
 	if a.Comments == nil || prNumber <= 0 {
-		return review.Discussion{}, nil
+		return review.NewDiscussion(a.ReviewPolicy, nil, headSHA), nil
 	}
 	owner, repo, err := splitRepository(repository)
 	if err != nil {
@@ -720,7 +736,11 @@ func (a *AuthorApplyActivities) EvaluatePrePushReview(ctx context.Context, in Ev
 	if err != nil {
 		return EvaluatePrePushReviewResult{}, err
 	}
-	findings := talk.BeforePush(report.Findings, report.Previous)
+	changedPaths := in.ChangedPaths
+	if len(changedPaths) == 0 {
+		changedPaths = in.TargetFiles
+	}
+	findings := talk.BeforePush(report.Findings, report.Previous, changedPaths)
 
 	unresolvedHold := false
 	blockingCount := 0

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -47,13 +48,31 @@ type deliveryEvidence struct {
 	ToJudge []judgeEvidence `json:"to_judge"`
 }
 
+type LineStats struct {
+	Additions int `json:"additions"`
+	Deletions int `json:"deletions"`
+	NetLines  int `json:"net_lines"`
+}
+
+type fileChange struct {
+	Path string `json:"path"`
+	LineStats
+	Links []string `json:"commit_links,omitempty"`
+}
+
+func byGrowth(a, b fileChange) int {
+	return cmp.Or(cmp.Compare(b.NetLines, a.NetLines), cmp.Compare(b.Additions+b.Deletions, a.Additions+a.Deletions), strings.Compare(a.Path, b.Path))
+}
+
 type commitEvidence struct {
+	*LineStats
+	Files       []fileChange `json:"files,omitempty"`
 	committedAt time.Time
 	Patches     []patchEvidence `json:"patches,omitempty"`
 	SHA         string          `json:"sha"`
 	Subject     string          `json:"subject"`
 	Link        string          `json:"link"`
-	Paths       []string        `json:"paths"`
+	Paths       []string        `json:"paths,omitempty"`
 }
 type checkEvidence struct {
 	Name       string `json:"name"`
@@ -256,7 +275,7 @@ func (b *liveAgentPassBackend) deliveryEvidence(ctx context.Context, limit int) 
 
 func (b *liveAgentPassBackend) collectEvidence(ctx context.Context, spec schedules.PassSpec, now time.Time) (any, error) {
 	var paths []string
-	days := 7
+	days, limit := 7, 30
 	data := map[string]any{}
 	if b.GitHub == nil {
 		return nil, errors.New("evidence requires GitHub")
@@ -281,6 +300,8 @@ func (b *liveAgentPassBackend) collectEvidence(ctx context.Context, spec schedul
 		paths = []string{""}
 	case schedules.PassTrustDrift:
 		paths = []string{"AGENTS.md", "REVIEW.md", "projects/factory/REVIEW.md", ".github/CODEOWNERS", ".github/workflows"}
+	case schedules.PassSimplifier:
+		return b.subtractorEvidence(ctx, now)
 	case schedules.PassDocumentationDrift:
 		paths = []string{""}
 	case schedules.PassStateMachines:
@@ -296,7 +317,7 @@ func (b *liveAgentPassBackend) collectEvidence(ctx context.Context, spec schedul
 	var commits []commitEvidence
 	var checks []checkEvidence
 	for _, path := range paths {
-		q := url.Values{"sha": {"main"}, "since": {utcParam(since)}, "until": {utcParam(now)}, "per_page": {strconv.Itoa(30 / len(paths))}}
+		q := url.Values{"sha": {"main"}, "since": {utcParam(since)}, "until": {utcParam(now)}, "per_page": {strconv.Itoa(limit / len(paths))}}
 		if path != "" {
 			q.Set("path", path)
 		}
@@ -305,7 +326,7 @@ func (b *liveAgentPassBackend) collectEvidence(ctx context.Context, spec schedul
 			return nil, err
 		}
 		for _, c := range rows {
-			if seen[c.SHA] || len(commits) >= 30 {
+			if seen[c.SHA] || len(commits) >= limit {
 				continue
 			}
 			seen[c.SHA] = true
@@ -329,9 +350,10 @@ func (b *liveAgentPassBackend) collectEvidence(ctx context.Context, spec schedul
 	}
 	if spec.Name != schedules.PassDeliveryMetrics {
 		slices.SortStableFunc(commits, func(a, b commitEvidence) int { return b.committedAt.Compare(a.committedAt) })
+		docs := map[string]fileChange{}
 		remaining := 24 << 10
 		for i := range commits {
-			// Documentation drift also needs file names outside the five excerpts.
+			// The Doc Editor ranks changes beyond the five excerpts.
 			if i >= 5 && spec.Name != schedules.PassDocumentationDrift {
 				break
 			}
@@ -341,12 +363,22 @@ func (b *liveAgentPassBackend) collectEvidence(ctx context.Context, spec schedul
 				return nil, err
 			}
 			rec.Paths = nil
+			if spec.Name == schedules.PassDocumentationDrift {
+				rec.Subject = excerpt(rec.Subject, 512)
+				addDocChanges(docs, detail.Files, rec.Link)
+			}
 			for _, f := range detail.Files[:min(40, len(detail.Files))] {
 				rec.Paths = append(rec.Paths, f.Path)
 			}
 			if i < 5 {
 				rec.Patches = patchExcerpts(detail.Files, nil, &remaining)
 			}
+		}
+		if spec.Name == schedules.PassDocumentationDrift {
+			changes := slices.SortedFunc(maps.Values(docs), byGrowth)
+			data["doc_changes"] = boundedRows(changes[:min(40, len(changes))], 96<<10)
+			// Reserve 96 KiB for doc_changes and 16 KiB for the envelope.
+			commits = boundedRows(commits, 400<<10)
 		}
 	}
 	data["commits"] = commits
@@ -356,11 +388,166 @@ func (b *liveAgentPassBackend) collectEvidence(ctx context.Context, spec schedul
 	return data, nil
 }
 
+// Count JSON escapes as well as file names. Keep the highest ranked rows.
+func boundedRows[T any](rows []T, room int) []T {
+	for i, row := range rows {
+		raw, err := json.Marshal(row)
+		if err != nil || len(raw)+1 > room {
+			return rows[:i]
+		}
+		room -= len(raw) + 1
+	}
+	return rows
+}
+
+func addDocChanges(docs map[string]fileChange, files []schedules.EscapeCommitFile, link string) {
+	for _, f := range files {
+		if !strings.HasSuffix(strings.ToLower(f.Path), ".md") {
+			continue
+		}
+		change := docs[f.Path]
+		change.Path = f.Path
+		change.Additions += f.Additions
+		change.Deletions += f.Deletions
+		change.NetLines = change.Additions - change.Deletions
+		if len(change.Links) < 3 {
+			change.Links = append(change.Links, link)
+		}
+		docs[f.Path] = change
+	}
+}
+
+type growthCommit struct {
+	OID, MessageHeadline string
+	CommittedDate        time.Time
+	Additions, Deletions int
+}
+
+type growthWindow struct {
+	Since            time.Time        `json:"since"`
+	Scanned          int              `json:"window_commits_scanned"`
+	Truncated        bool             `json:"window_truncated"`
+	Automated        int              `json:"skipped_automated_commits"`
+	SkippedTruncated int              `json:"skipped_truncated_commits"`
+	Sampled          int              `json:"sampled_commits"`
+	Commits          []commitEvidence `json:"commits"`
+}
+
+var automatedGrowth = regexp.MustCompile(`(?i)^(chore|build|fix)\((charts|deps|deps-dev)\)!?:`)
+
+// Rank the window before spending the detail budget. Only the file list
+// lets us remove generated changes from the final ranking.
+func (b *liveAgentPassBackend) subtractorEvidence(ctx context.Context, now time.Time) (growthWindow, error) {
+	const query = `query Growth($owner:String!,$name:String!,$since:GitTimestamp!,$until:GitTimestamp!,$after:String){
+ repository(owner:$owner,name:$name){defaultBranchRef{target{... on Commit{
+ history(since:$since,until:$until,first:100,after:$after){
+ pageInfo{hasNextPage endCursor} nodes{oid committedDate messageHeadline additions deletions}
+ }}}}}}`
+	window := growthWindow{Since: now.AddDate(0, 0, -14)}
+	vars := map[string]any{"owner": defaultRepoOwner, "name": defaultRepoName, "since": utcParam(window.Since), "until": utcParam(now), "after": nil}
+	var candidates []growthCommit
+	for range 20 {
+		var data struct {
+			Repository struct {
+				DefaultBranchRef struct {
+					Target struct {
+						History struct {
+							Nodes    []growthCommit
+							PageInfo pageInfo
+						}
+					}
+				}
+			}
+		}
+		if err := b.GitHub.graphql(ctx, defaultRepoFull, query, vars, &data); err != nil {
+			return window, err
+		}
+		h := data.Repository.DefaultBranchRef.Target.History
+		if h.Nodes == nil {
+			return window, errors.New("missing GitHub growth history")
+		}
+		window.Truncated = h.PageInfo.HasNextPage
+		for _, c := range h.Nodes {
+			if c.OID == "" || c.CommittedDate.IsZero() {
+				return window, errors.New("incomplete GitHub growth commit")
+			}
+			if c.CommittedDate.Before(window.Since) {
+				window.Truncated = false
+				break
+			}
+			window.Scanned++
+			if automatedGrowth.MatchString(c.MessageHeadline) {
+				window.Automated++
+				continue
+			}
+			if c.Additions > c.Deletions {
+				candidates = append(candidates, c)
+			}
+		}
+		if !window.Truncated {
+			break
+		}
+		if h.PageInfo.EndCursor == "" || h.PageInfo.EndCursor == vars["after"] {
+			return window, errors.New("GitHub growth history cursor did not advance")
+		}
+		vars["after"] = h.PageInfo.EndCursor
+	}
+	slices.SortStableFunc(candidates, func(a, b growthCommit) int { return cmp.Compare(b.Additions-b.Deletions, a.Additions-a.Deletions) })
+	for _, c := range candidates[:min(len(candidates), 20)] {
+		detail, err := b.GitHub.commitDetail(ctx, defaultRepoFull, c.OID)
+		if err != nil {
+			return window, err
+		}
+		if detail.Truncated {
+			window.SkippedTruncated++
+			continue
+		}
+		rec := commitEvidence{SHA: c.OID, Subject: excerpt(c.MessageHeadline, 512), Link: "https://github.com/" + defaultRepoFull + "/commit/" + c.OID}
+		rec.setGrowth(detail)
+		if rec.NetLines > 0 {
+			window.Commits = append(window.Commits, rec)
+		}
+	}
+	slices.SortStableFunc(window.Commits, func(a, b commitEvidence) int { return cmp.Compare(b.NetLines, a.NetLines) })
+	window.Commits = window.Commits[:min(len(window.Commits), 15)]
+	for i := 5; i < len(window.Commits); i++ {
+		window.Commits[i].Patches = nil
+	}
+	window.Commits = boundedRows(window.Commits, 400<<10)
+	window.Sampled = len(window.Commits)
+	return window, nil
+}
+
+// Rank before taking excerpts so small files do not hide the largest addition.
+func (rec *commitEvidence) setGrowth(detail *schedules.EscapeCommitDetail) {
+	rec.LineStats = &LineStats{}
+	detail.Files = slices.DeleteFunc(detail.Files, func(f schedules.EscapeCommitFile) bool {
+		return schedules.IsGeneratedFile(f.Path) || strings.HasSuffix(f.Path, ".pb.go") ||
+			strings.HasSuffix(f.Path, "_generated.go") || strings.Contains("/"+f.Path, "/generated/")
+	})
+	for _, f := range detail.Files {
+		rec.Additions += f.Additions
+		rec.Deletions += f.Deletions
+	}
+	rec.NetLines = rec.Additions - rec.Deletions
+	slices.SortStableFunc(detail.Files, func(a, b schedules.EscapeCommitFile) int {
+		return cmp.Compare(b.Additions-b.Deletions, a.Additions-a.Deletions)
+	})
+	for _, f := range detail.Files[:min(40, len(detail.Files))] {
+		rec.Files = append(rec.Files, fileChange{Path: f.Path, LineStats: LineStats{f.Additions, f.Deletions, f.Additions - f.Deletions}})
+	}
+	remaining := 4 << 10
+	rec.Patches = patchExcerpts(detail.Files, nil, &remaining)
+}
+
 func passContract(spec schedules.PassSpec) string {
 	if spec.Name == schedules.PassDeliveryRetrospective {
 		return `Return only a JSON array of up to ten {"index":0,"project":"Factory","outcome":"Short public summary"} entries. Use distinct zero-based items indices. Use plain letters, numbers, spaces and simple punctuation only, at most 48 bytes for project and 180 for outcome. No secrets, mentions, private text, links or logs. Return [] if merges is zero.`
 	}
 	text := fmt.Sprintf(`Return only a JSON array (64 KiB maximum) with up to %d proposals. Return [] if none qualify. Each object requires title (1-200 bytes), body (1-2000 bytes), fingerprint (%s:object:cause with lowercase segments), fix ("agent" or "human"), priority ("low","medium","high","urgent") and evidence (1-8 HTTPS URLs). No other fields except as specified below.`, spec.PerRun, spec.PlannerNamespace)
+	if spec.NetDeletionGate {
+		text += ` Require deletion like {"targets":["src/old.go"],"estimated_net_lines":-10,"preserves_tests":true,"preserves_invariants":true}. List 1-10 clean relative file paths of at most 256 bytes without whitespace or globs. Use existing regular files on main. Exclude tests, INVARIANTS.yaml, REVIEW.md, AGENTS.md, experiment.yaml, evaluators, holdouts and rubrics. The estimate must be negative and both flags true.`
+	}
 	if spec.ReproGate {
 		text += ` Require verdict ("CONFIRMED_BUG","FALSE_POSITIVE","NEEDS_INVESTIGATION"). For CONFIRMED_BUG only, require repro with test (//package:target) and commit (40 hex digits).`
 	}

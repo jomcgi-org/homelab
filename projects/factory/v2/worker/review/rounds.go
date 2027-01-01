@@ -55,8 +55,8 @@ func (s reviewState) prior(head string) headReview {
 }
 
 // after is the state after a completed review of head.
-func (s reviewState) after(head string, findings []Finding) reviewState {
-	return reviewState{Last: headReview{Head: head, Open: openFindings(findings)}, Before: s.prior(head)}
+func (s reviewState) after(head string, findings []Finding, lenses, changedPaths []string) reviewState {
+	return reviewState{Last: headReview{Head: head, Open: openFindings(findings, lenses, changedPaths)}, Before: s.prior(head)}
 }
 
 func readReviewState(comments []Comment) reviewState {
@@ -86,10 +86,10 @@ func stateJSON(v any) string {
 // openFindings are the findings that the next head must account for, the worst
 // ones first. A list that is too large loses its details, and then its last
 // findings.
-func openFindings(findings []Finding) []Finding {
+func openFindings(findings []Finding, lenses, changedPaths []string) []Finding {
 	var open []Finding
 	for _, f := range findings {
-		if f.IsBlocking() || IsHumanGateFinding(f) {
+		if IsHumanGateFinding(f) || f.IsBlocking() && !IsObserveOnlyFinding(f, lenses, changedPaths) {
 			open = append(open, Finding{
 				ID: f.ID, Severity: f.Severity, Path: f.Path, Line: f.Line,
 				Title: oneLine(f.Title, maxTitleBytes), Detail: BoundNote(f.Detail, maxStoredDetailBytes),
@@ -146,7 +146,8 @@ type Discussion struct {
 	policy   GatePolicy
 }
 
-func readDiscussion(policy GatePolicy, comments []Comment, headSHA string) Discussion {
+// NewDiscussion applies the review policy even before the first push, when there are no comments.
+func NewDiscussion(policy GatePolicy, comments []Comment, headSHA string) Discussion {
 	return Discussion{
 		Trusted: filterTrustedComments(policy, comments), prior: readReviewState(comments).prior(headSHA),
 		comments: comments, policy: policy,
@@ -165,7 +166,7 @@ func ReadDiscussion(ctx context.Context, gh CommentLister, policy GatePolicy, ow
 	if err != nil {
 		return Discussion{}, fmt.Errorf("list PR comments: %w", err)
 	}
-	return readDiscussion(policy, comments, headSHA), nil
+	return NewDiscussion(policy, comments, headSHA), nil
 }
 
 // PriorFindings are the findings that the last review of an earlier head left open.
@@ -179,9 +180,12 @@ func (d Discussion) BasisPriorFindings() []BasisPriorFinding { return basisPrior
 // for it. A human gate from before is not in the result: only a person clears it,
 // so it must not keep the author from the push. No new finding becomes low here,
 // because GitHub cannot compare a commit that it does not have.
-func (d Discussion) BeforePush(reported []Finding, account []PreviousAccount) []Finding {
+func (d Discussion) BeforePush(reported []Finding, account []PreviousAccount, changedPaths []string) []Finding {
 	settled := laterRound{prior: d.prior.Open, account: account, decided: decidedBy(d.policy, d.comments)}.settle(reported)
 	return slices.DeleteFunc(settled, func(f Finding) bool {
+		if IsObserveOnlyFinding(f, d.policy.ObserveModeLenses, changedPaths) {
+			return true
+		}
 		return IsHumanGateFinding(f) && slices.ContainsFunc(d.prior.Open, func(p Finding) bool { return p.ID == f.ID })
 	})
 }

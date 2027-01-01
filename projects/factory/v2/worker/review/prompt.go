@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -115,6 +116,7 @@ func BuildReviewPrompt(in PromptInput) string {
 		if writeDiff(&b, "Unified Diff", "DIFF", files) {
 			b.WriteString("\nThe diff above is cut. Read the files under `/workspace` for the rest of the change.\n")
 		}
+		writeReplacementQuestion(&b, files)
 		writeSkills(&b, modules.skills, extractChangedPaths(files))
 		writePrechecks(&b, prechecks, files)
 	}
@@ -318,6 +320,30 @@ func meshAreas(files []PullRequestFile) []string {
 	return areas[:min(len(areas), maxMeshAreas)]
 }
 
+var nonProductionPath = regexp.MustCompile(`(?i)(^|/)(tests|__tests__|testdata)/|(^|/)(test_[^/]*\.py|conftest\.py)$|[_.](test|spec)\.[^/]*$|\.md$`)
+
+// Only totals may cross the boundary from the change into this instruction.
+func writeReplacementQuestion(b *strings.Builder, files []PullRequestFile) {
+	var added, deleted int
+	for _, f := range files {
+		name := path.Base(f.Path)
+		switch name {
+		case "go.sum", "package-lock.json", "pnpm-lock.yaml":
+			continue
+		}
+		if strings.HasSuffix(name, ".pb.go") || strings.HasSuffix(name, "_generated.go") || strings.HasSuffix(name, ".lock") ||
+			strings.Contains("/"+f.Path, "/vendor/") || nonProductionPath.MatchString(f.Path) || strings.Contains("/"+f.Path, "/generated/") {
+			continue
+		}
+		added += f.Additions
+		deleted += f.Deletions
+	}
+	if net := added - deleted; added >= 400 && net >= 300 {
+		fmt.Fprintf(b, "\n## Large addition: +%d/-%d (net +%d)\n\n", added, deleted, net)
+		b.WriteString("What existing code path or mechanism does this change replace? Can duplicated, superseded or dead paths be deleted? Report unnecessary parallel paths or leftover superseded code as advisory (low). Never block on style or refactoring preference alone.\n")
+	}
+}
+
 // PromptFingerprint covers the canonical prompts and every module source, even
 // when no fixture selects a skill or triggers a pre-check. Resident and Delta
 // change how one turn covers a head. A stored review is complete in each case.
@@ -336,7 +362,7 @@ func promptFingerprint(moduleDigest string) string {
 			Body:        "body text",
 			RulesDigest: "rules-digest",
 			ChangedFiles: []PullRequestFile{
-				{Path: "a.go", Status: "modified", Additions: 10, Deletions: 2, Patch: "@@ -1 +1 @@\n-old\n+new"},
+				{Path: "a.go", Status: "modified", Additions: 400, Deletions: 100, Patch: "@@ -1 +1 @@\n-old\n+new"},
 				{Path: "b.tgz", Status: "added"},
 			},
 		},

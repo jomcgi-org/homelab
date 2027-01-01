@@ -36,6 +36,7 @@ const (
 
 // GatePolicy configures human-gate paths, labels, approvers, and waivers (FACT-11).
 type GatePolicy struct {
+	ObserveModeLenses     []string // nil uses DefaultObserveModeLenses, empty enforces all lenses
 	HumanApprovers        []string
 	HumanGatePaths        []string
 	HumanGateLabels       []string

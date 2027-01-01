@@ -60,3 +60,48 @@ func TestProposalGates(t *testing.T) {
 		}
 	}
 }
+
+func TestNetDeletionGate(t *testing.T) {
+	spec, _ := schedules.LookupPass(schedules.PassSimplifier)
+	const valid = `{"title":"x","body":"y","fingerprint":"homelab:simplify:worker:duplicate","fix":"agent","priority":"medium","evidence":["https://example.org/commit"],"deletion":{"targets":["a/code.go"],"estimated_net_lines":-5,"preserves_tests":true,"preserves_invariants":true}}`
+	reject := func(bad, reason string) {
+		t.Helper()
+		got, err := schedules.ParseProposals([]byte("["+bad+","+valid+"]"), spec)
+		if err != nil || got.Dropped != 1 || got.Reasons[reason] != 1 || len(got.Proposals) != 1 || got.Proposals[0].Deletion.EstimatedNetLines != -5 {
+			t.Fatalf("%s: %+v %v", bad, got, err)
+		}
+	}
+	before, _, _ := strings.Cut(valid, `,"deletion"`)
+	reject(before+"}", "missing_fields")
+	for _, field := range []string{`"targets":["a/code.go"],`, `"estimated_net_lines":-5,`, `"preserves_tests":true,`, `,"preserves_invariants":true`} {
+		reject(strings.Replace(valid, field, "", 1), "invalid_deletion")
+		reject(strings.Replace(valid, field, field+field, 1), "invalid_deletion")
+	}
+	for _, target := range []string{
+		"a_test.go", "pkg/a.test.ts", "INVARIANTS.yaml", "a/REVIEW.md", "a/experiment.yaml", "evaluator/a", "a/evaluator/b",
+		"foo_test.py", "test_foo.py", "conftest.py", "x_test.sh", "x_test.sql", "x.spec.ts", "tests/a.py", "testdata/a.json", "__tests__/a.js",
+		"pkg/foo_spec.rb", "pkg/Foo.TEST.JS", "a/AGENTS.md", "a/eval/code", "evaluation/x", "dir/replay-evaluator/gate", "holdout/in", "a/myHoldout.py", "a/RUBRIC.json",
+		"bazel/helm/chart-admissibility-test.sh", "projects/clinical-calc/web/browser-test.mjs", "projects/home-cluster/platform/onepassword/test-admission.sh",
+		"projects/shared/design-system/kit/test/a.mjs", "projects/factory/v2/worker/experiment/ratchet.go", "projects/factory/v2/worker/experiment/evaluate.go",
+		"projects/factory/v2/worker/experiment/replay.go", "projects/factory/v2/turn-agent/replay.go", "projects/factory/v2/turn-agent/isolate.go",
+		"projects/factory/v2/turn-agent/evaluate.go", "projects/factory/v2/worker/specs/pr_review/pr_review.tla", "projects/factory/v2/worker/specs/pr_review/pr_review.cfg",
+		"pkg/fixtures/sample.json", "pkg/goldens/out.txt", "pkg/e2etest/run.go",
+	} {
+		reject(strings.Replace(valid, "a/code.go", target, 1), "protected_deletion_target")
+	}
+	for _, target := range []string{"", ".", "/a", "a//b", "../a", "a/../b", "./a", "a b", `a\u0000b`, `a\u202eb`, `a\\b`, "pkg/*", strings.Repeat("a", 257)} {
+		reject(strings.Replace(valid, "a/code.go", target, 1), "invalid_deletion_target")
+	}
+	for _, targets := range []string{"[]", `["a"` + strings.Repeat(`,"b"`, 10) + "]"} {
+		reject(strings.Replace(valid, `["a/code.go"]`, targets, 1), "invalid_deletion_targets")
+	}
+	for _, estimate := range []string{"0", "5"} {
+		reject(strings.Replace(valid, "-5", estimate, 1), "non_negative_net_lines")
+	}
+	reject(strings.Replace(valid, "true", "false", 1), "must_preserve_tests")
+	reject(strings.Replace(valid, `"preserves_invariants":true`, `"preserves_invariants":false`, 1), "must_preserve_invariants")
+	docs, _ := schedules.LookupPass(schedules.PassDocumentationDrift)
+	if got, err := schedules.ParseProposals([]byte("["+strings.Replace(valid, "homelab:simplify", "homelab:docs", 1)+"]"), docs); err != nil || got.Reasons["invalid_fields"] != 1 {
+		t.Fatalf("deletion on docs: %+v %v", got, err)
+	}
+}

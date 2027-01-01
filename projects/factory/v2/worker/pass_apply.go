@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
@@ -152,6 +153,61 @@ type proposalResults struct {
 // Keep historical verdicts readable until the worker can measure rebases.
 func unsupportedMetric(metric string) bool { return metric == "rebase_rounds_mean" }
 
+// GitHub's Contents API can follow a symlink to a regular file. Check
+// the Git mode against one main tree shared by all targets of the pass.
+type deletionChecks struct {
+	regular   map[string]string
+	remaining int
+}
+
+func (c *deletionChecks) valid(ctx context.Context, gh *liveGitHubREST, targets []string) (bool, error) {
+	if gh == nil || len(targets) > c.remaining {
+		return false, nil
+	}
+	const prefix = "/repos/" + defaultRepoFull
+	for _, target := range targets {
+		c.remaining--
+		parts := strings.Split(target, "/")
+		for i := range parts {
+			parts[i] = url.PathEscape(parts[i])
+		}
+		var raw json.RawMessage
+		err := gh.doJSON(ctx, defaultRepoFull, http.MethodGet, prefix+"/contents/"+strings.Join(parts, "/")+"?ref=main", &raw)
+		if errors.Is(err, conflict.ErrNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		var file struct{ Type, SHA string }
+		if json.Unmarshal(raw, &file) != nil || file.Type != "file" || file.SHA == "" {
+			return false, nil
+		}
+		if c.regular == nil {
+			var tree struct {
+				Truncated bool
+				Tree      []struct{ Path, Mode, SHA string }
+			}
+			if err := gh.doJSON(ctx, defaultRepoFull, http.MethodGet, prefix+"/git/trees/main?recursive=1", &tree); err != nil {
+				return false, err
+			}
+			if tree.Truncated || tree.Tree == nil {
+				return false, errors.New("incomplete main tree for deletion checks")
+			}
+			c.regular = map[string]string{}
+			for _, entry := range tree.Tree {
+				if entry.Mode == "100644" || entry.Mode == "100755" {
+					c.regular[entry.Path] = entry.SHA
+				}
+			}
+		}
+		if c.regular[target] != file.SHA {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 func (b *liveAgentPassBackend) applyProposals(ctx context.Context, spec schedules.PassSpec, r, staged *outcome.PassRun, final string) error {
 	parsed, err := schedules.ParseProposals([]byte(final), spec)
 	reasons := parsed.Reasons
@@ -178,6 +234,7 @@ func (b *liveAgentPassBackend) applyProposals(ctx context.Context, spec schedule
 			return err
 		}
 	}
+	checks := deletionChecks{remaining: spec.PerRun * 10}
 	seen := map[string]bool{}
 	reject := func(reason string) { reasons[reason]++; r.ItemsSkipped++ }
 	for i, p := range parsed.Proposals {
@@ -213,6 +270,16 @@ func (b *liveAgentPassBackend) applyProposals(ctx context.Context, spec schedule
 				continue
 			}
 			disposition = "delegate"
+		}
+		if spec.NetDeletionGate {
+			valid, err := checks.valid(ctx, b.GitHub, p.Deletion.Targets)
+			if err != nil {
+				return err
+			}
+			if !valid {
+				reject("invalid_deletion_target")
+				continue
+			}
 		}
 		proposal := outcome.Proposal{Fingerprint: p.Fingerprint, Disposition: disposition}
 		if spec.FixVerdicts {

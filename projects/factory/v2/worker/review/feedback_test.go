@@ -42,11 +42,11 @@ func TestFeedbackKeepsParagraphsAndLists(t *testing.T) {
 		t.Errorf("summary\n%s\nwant\n%s", got, summary)
 	}
 	const line = "**[high]** Lost update\n\nTwo writers.\n\nTo fix it:\n\n- Take the lock.\n  - Or use a queue.\n- Add a test.\n\n<sub>`a:race`</sub>"
-	if got := lineBody(f); got != line {
+	if got := lineBody(f, false); got != line {
 		t.Errorf("line comment\n%s\nwant\n%s", got, line)
 	}
 	f.Detail = " \n"
-	if got := lineBody(f); got != "**[high]** Lost update\n\n<sub>`a:race`</sub>" {
+	if got := lineBody(f, false); got != "**[high]** Lost update\n\n<sub>`a:race`</sub>" {
 		t.Errorf("line comment without a detail\n%s", got)
 	}
 }
@@ -64,12 +64,12 @@ func TestALineCommentClosesItsCodeBlock(t *testing.T) {
 		fence + "go`` is inline":                     fence + "go`` is inline",
 		fence + "\n" + strings.Repeat("long ", 2000): cutMark + "\n" + fence,
 	} {
-		text, _, _ := strings.Cut(lineBody(Finding{ID: "a", Severity: SeverityLow, Title: "T", Detail: detail}), "\n\n<sub>`a`</sub>")
+		text, _, _ := strings.Cut(lineBody(Finding{ID: "a", Severity: SeverityLow, Title: "T", Detail: detail}, false), "\n\n<sub>`a`</sub>")
 		if !strings.HasSuffix(text, want) || strings.HasSuffix(text, "\n"+fence+"\n"+fence) {
 			t.Errorf("%.40q gives %q, want the end %q", detail, text[max(0, len(text)-60):], want)
 		}
 	}
-	if n := len(lineBody(Finding{ID: strings.Repeat("i", 512), Title: strings.Repeat("t", 900), Detail: strings.Repeat("`", 9000)})); n > maxLineBodyBytes {
+	if n := len(lineBody(Finding{ID: strings.Repeat("i", 512), Title: strings.Repeat("t", 900), Detail: strings.Repeat("`", 9000)}, false)); n > maxLineBodyBytes {
 		t.Errorf("a line comment has %d bytes", n)
 	}
 }

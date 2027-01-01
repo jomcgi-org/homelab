@@ -463,8 +463,48 @@ func ValidateModelReceipt(req ModelVerifyRequest, receipt ModelVerifyReceipt) er
 
 // --- Authoritative Verdict Computation --------------------------------------
 
+// DefaultObserveModeLenses stays in effect until a review of the first ten
+// PRs confirms each finding. An explicit empty list turns observation off.
+var DefaultObserveModeLenses = []string{evaluationLens}
+
+func observeLenses(lenses []string) []string {
+	if lenses == nil {
+		return DefaultObserveModeLenses
+	}
+	return lenses
+}
+
+const evaluationLens = "evaluation-integrity"
+
+// IsObserveOnlyFinding accepts only a rule on a changed file selected by
+// the embedded skill. A Git path can itself contain colons.
+func IsObserveOnlyFinding(f Finding, lenses, changedPaths []string) bool {
+	if f.Kind == KindHold || f.Kind == KindEvidence || IsHumanGateFinding(f) ||
+		strings.HasPrefix(f.ID, "semgrep:") || strings.HasPrefix(f.ID, ModelFindingPrefix) ||
+		!slices.Contains(observeLenses(lenses), evaluationLens) {
+		return false
+	}
+	p := cleanRepoPath(f.Path)
+	if p == "" || !evaluationPath(p) || !slices.ContainsFunc(changedPaths, func(name string) bool { return cleanRepoPath(name) == p }) {
+		return false
+	}
+	if rest, ok := strings.CutPrefix(f.ID, p+":"); ok {
+		rule, _, _ := strings.Cut(rest, ":")
+		return rule == evaluationLens
+	}
+	// A truncated path-first ID can end inside a filename that starts
+	// with the lens name. It gives no proof of a rule.
+	if strings.HasPrefix(p+":", f.ID) {
+		return false
+	}
+	rest, ok := strings.CutPrefix(f.ID, evaluationLens+":")
+	return ok && strings.TrimSpace(rest) != ""
+}
+
 // VerdictInput collects all independently verified inputs for ComputeVerdict.
 type VerdictInput struct {
+	ChangedPaths          []string
+	ObserveModeLenses     []string
 	NoReport              string // why no turn gave a report
 	Findings              []Finding
 	Gate                  GateEvalResult
@@ -486,6 +526,7 @@ type VerdictResult struct {
 	Verdict          string
 	Conclusion       string
 	BlockingFindings []Finding
+	ObservedFindings []Finding
 	HumanGatePending bool
 	Summary          string
 	// Lead is the part of Summary without the findings, for a complete review.
@@ -519,7 +560,7 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 
 	var blocking []Finding
 	var codeBlocking int
-	var gateFindings, advisory []Finding
+	var gateFindings, advisory, observed []Finding
 	for _, f := range in.Findings {
 		if IsHumanGateFinding(f) {
 			f.Kind = KindHold
@@ -527,6 +568,10 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 			continue
 		}
 		if f.IsBlocking() && (!in.VerifiedMaintainer || f.Severity != SeverityMedium) {
+			if IsObserveOnlyFinding(f, in.ObserveModeLenses, in.ChangedPaths) {
+				observed = append(observed, f)
+				continue
+			}
 			blocking = append(blocking, f)
 			codeBlocking++
 		} else {
@@ -587,10 +632,10 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 	}
 
 	slices.SortFunc(blocking, compareFindings)
-
+	var result VerdictResult
 	switch {
 	case codeBlocking > 0 || (len(blocking) > 0 && !humanGatePending):
-		return VerdictResult{
+		result = VerdictResult{
 			Verdict:          VerdictChangesRequested,
 			Conclusion:       ConclusionFailure,
 			BlockingFindings: blocking,
@@ -604,7 +649,7 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 		if gateFindingsInReport {
 			summary += "\n\n" + formatBlockingSummary(gateFindings)
 		}
-		return VerdictResult{
+		result = VerdictResult{
 			Verdict:          VerdictWaitingHumanGate,
 			Conclusion:       ConclusionFailure,
 			BlockingFindings: blocking,
@@ -615,7 +660,7 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 		}
 	case !in.RequiredChecksGreen:
 		pending := "Pending required checks: " + strings.Join(in.PendingRequiredChecks, ", ")
-		return VerdictResult{
+		result = VerdictResult{
 			Verdict:          VerdictWaitingCI,
 			Conclusion:       ConclusionFailure,
 			BlockingFindings: blocking,
@@ -639,7 +684,7 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 			slices.SortStableFunc(advisory, compareFindings)
 			summary += "\n\n" + formatAdvisorySummary(advisory)
 		}
-		return VerdictResult{
+		result = VerdictResult{
 			Verdict:    VerdictApproved,
 			Conclusion: ConclusionSuccess,
 			Title:      title,
@@ -647,6 +692,14 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 			Lead:       lead,
 		}
 	}
+	if len(observed) > 0 {
+		slices.SortStableFunc(observed, compareFindings)
+		result.ObservedFindings = observed
+		// Leave room for this section even on a full blocking summary.
+		limit := min(maxAdvisoryBytes, 65_000-len(result.Summary))
+		result.Summary += "\n\n" + formatLensSummary(observedHeading, "observed", observed, limit)
+	}
+	return result
 }
 
 // compareFindings orders findings by severity, then by ID.
@@ -680,10 +733,16 @@ const (
 	maxAdvisoryDetailBytes = 1500
 )
 
+const observedHeading = "### Observed lens findings (observe mode, non-blocking)"
+
 // formatAdvisorySummary shows the findings that do not block a passing check.
 func formatAdvisorySummary(advisory []Finding) string {
+	return formatLensSummary("### Advisory findings (non-blocking)", "advisory", advisory, maxAdvisoryBytes)
+}
+
+func formatLensSummary(heading, label string, advisory []Finding, limit int) string {
 	var b strings.Builder
-	b.WriteString("### Advisory findings (non-blocking)\n")
+	b.WriteString(heading + "\n")
 	for i, f := range advisory {
 		line := fmt.Sprintf("\n- [%s] `%s`", f.Severity, inlineText(f.ID, maxAdvisoryLabelBytes))
 		if f.Path != "" {
@@ -697,8 +756,8 @@ func formatAdvisorySummary(advisory []Finding) string {
 		if detail := inlineText(f.Detail, maxAdvisoryDetailBytes); detail != "" {
 			line += "\n  " + detail
 		}
-		if b.Len()+len(line) > maxAdvisoryBytes {
-			fmt.Fprintf(&b, "\n- %d more advisory finding(s) not shown.", len(advisory)-i)
+		if b.Len()+len(line) > limit {
+			fmt.Fprintf(&b, "\n- %d more %s finding(s) not shown.", len(advisory)-i, label)
 			break
 		}
 		b.WriteString(line)
@@ -710,7 +769,7 @@ func formatAdvisorySummary(advisory []Finding) string {
 // ellipsis. It opens no HTML comment, which would hide the text after it or look
 // like a marker of the service.
 func inlineText(s string, limit int) string {
-	s = strings.ReplaceAll(strings.Join(strings.Fields(s), " "), "<!--", "&lt;!--")
+	s = strings.Join(strings.Fields(clean(s)), " ")
 	if len(s) <= limit {
 		return s
 	}

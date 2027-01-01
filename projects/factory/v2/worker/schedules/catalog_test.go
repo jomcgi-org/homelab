@@ -3,6 +3,7 @@ package schedules_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/payloadguard"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
@@ -11,14 +12,15 @@ import (
 
 func TestCatalogCompletenessAndPlannerSchedules(t *testing.T) {
 	planners := schedules.PlannerSchedules()
-	if len(planners) != 7 {
-		t.Fatalf("len(PlannerSchedules) = %d, want 7", len(planners))
+	if len(planners) != 8 {
+		t.Fatalf("len(PlannerSchedules) = %d, want 8", len(planners))
 	}
 
 	wantPlanners := []string{
 		schedules.PassDeliveryRetrospective,
 		schedules.PassTrustDrift,
 		schedules.PassDocumentationDrift,
+		schedules.PassSimplifier,
 		schedules.PassDeliveryMetrics,
 		schedules.PassFable,
 		schedules.PassStateMachines,
@@ -73,6 +75,7 @@ func TestCatalogCompletenessAndPlannerSchedules(t *testing.T) {
 
 	// Verify all required Slice 4 passes exist and pass payloadguard validation.
 	required := []string{
+		schedules.PassSimplifier,
 		schedules.PassGitHubReconcile,
 		schedules.PassItsaplanReconcile,
 		schedules.PassOrphanSweep,
@@ -196,6 +199,23 @@ func TestConsolidatedPasses(t *testing.T) {
 			if p.DefaultPaused {
 				t.Errorf("unexpected pause of %s", p.Name)
 			}
+		}
+	}
+}
+
+func TestSimplifierSchedule(t *testing.T) {
+	p, ok := schedules.LookupPass(schedules.PassSimplifier)
+	if !ok || p.DefaultPaused || !p.PlannerSchedule || p.Mode != schedules.PassModeAgent || p.Namespace != roles.NamespaceFactory ||
+		p.RunnerTaskQueue != string(roles.RoleAuthorRunner) || p.ApplyTaskQueue != string(roles.RoleAuthorApply) ||
+		p.Cron != "35 5 * * 0" || p.PlannerNamespace != "homelab:simplify" || p.Ceiling != "delegate" ||
+		p.MinInterval != 6*24*time.Hour || p.Cooldown != 336*time.Hour || p.PerRun != 2 || p.MaxPerDay != 2 || p.MaxPerWeek != 4 || p.MaxDelegatedPerDay != 2 ||
+		!p.NetDeletionGate || p.Atespace != schedules.AtespacePlanner || p.ActorTemplate != "planner-v2-r3" || p.PoolNamespace != "substrate-planner-v2" || p.Pool != "planner-v2" ||
+		p.CLI != "codex" || p.Model != "gpt-6.3-astra" || p.ReasoningEffort != "high" || p.MaxTurnSeconds != 1800 || p.MaxTurns != 1 {
+		t.Fatalf("unexpected Subtractor contract: %+v", p)
+	}
+	for _, text := range []string{"Subtractor", "net code deletion", "human-owned", "held tickets", schedules.ToolGuidanceStaticPrompt, schedules.SessionMeshPlannerPrompt} {
+		if !strings.Contains(p.StaticPrompt, text) {
+			t.Errorf("missing %q", text)
 		}
 	}
 }

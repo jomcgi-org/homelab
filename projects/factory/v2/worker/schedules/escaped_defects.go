@@ -198,9 +198,10 @@ func ValidateEvalEscapeCases(cases []EvalEscapeCase) error {
 
 // EscapeCommitFile is one modified file in a commit diff.
 type EscapeCommitFile struct {
-	Path    string
-	Patch   string
-	Changes int
+	Additions, Deletions int
+	Path                 string
+	Patch                string
+	Changes              int
 }
 
 // EscapeCommitDetail is a full commit with parent SHA and changed files.
