@@ -61,6 +61,7 @@ test(
         "report-only",
         "404",
         "missing-factory",
+        "missing-experiments",
         "off-origin",
         "wrong-photo-path",
         "edge-beacon",
@@ -73,7 +74,10 @@ test(
       ]) {
         await t.test(mode, async () => {
           const server = await serve((req, res) => {
-            if (req.url === "/data/factory/manifest.json") {
+            if (
+              req.url === "/data/factory/manifest.json" ||
+              req.url === "/data/factory/experiments.json"
+            ) {
               respond(res, "{}", "application/json", {}, 404);
             } else if (req.url === "/assets/style.css") {
               respond(res, css, "text/css");
@@ -86,6 +90,8 @@ test(
                   console: 'console.error("fixture console error")',
                   exception: 'throw new Error("fixture exception")',
                   "missing-factory": 'fetch("/data/factory/manifest.json")',
+                  "missing-experiments":
+                    'fetch("/data/factory/experiments.json")',
                   "off-origin": 'fetch("https://outside.invalid/forbidden")',
                   // The beacon URL inside another URL or an app message must
                   // not hide a real failure.
