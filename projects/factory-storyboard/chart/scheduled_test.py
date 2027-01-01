@@ -117,8 +117,26 @@ def test_scheduled_writer():
     # The root filesystem stays read-only; the secret scan writes to /tmp.
     (container,) = pod["containers"]
     assert container["securityContext"]["readOnlyRootFilesystem"] is True
-    assert container["volumeMounts"] == [{"name": "tmp", "mountPath": "/tmp"}]
-    assert pod["volumes"] == [{"name": "tmp", "emptyDir": {"sizeLimit": "256Mi"}}]
+    assert container["volumeMounts"] == [
+        {"name": "tmp", "mountPath": "/tmp"},
+        {
+            "name": "artifacts",
+            "mountPath": "/var/run/factory-artifacts",
+            "readOnly": True,
+        },
+    ]
+    token = {
+        "audience": "factory-artifacts",
+        "expirationSeconds": 1800,
+        "path": "token",
+    }
+    assert pod["volumes"] == [
+        {"name": "tmp", "emptyDir": {"sizeLimit": "256Mi"}},
+        {
+            "name": "artifacts",
+            "projected": {"sources": [{"serviceAccountToken": token}]},
+        },
+    ]
 
 
 def test_itsaplan_key_comes_from_the_bootstrap_secret():
@@ -136,6 +154,7 @@ def test_itsaplan_key_comes_from_the_bootstrap_secret():
         "AWS_SECRET_ACCESS_KEY",
         "BUCKET",
         "DATABASE_URL",
+        "EXPERIMENTS_API_URL",
         "GITHUB_AUTHORS",
         "GITHUB_REPOSITORY",
         "GITHUB_SINCE",
@@ -149,6 +168,10 @@ def test_itsaplan_key_comes_from_the_bootstrap_secret():
         "T3_USAGE_SINCE",
         "T3_USAGE_SOURCE",
     }
+    assert (
+        env["EXPERIMENTS_API_URL"]["value"]
+        == "http://factory-artifacts.factory.svc:8080"
+    )
     assert env["PUBLISH_ISSUE_INDEX"]["value"] == "true"
     assert env["PUBLISH_USAGE_STATS"]["value"] == "true"
     # The CronJob can run before that PostSync bootstrap. An optional
@@ -176,7 +199,7 @@ def test_no_pod_reaches_the_kagent_controller():
     # kagent's trusted-proxy listener (:8083) trusts unverified bearer JWTs
     # (projects/factory/ARCHITECTURE.md finding 5). Task history comes from
     # the connector's journal in factory-db, so the publisher's default-deny
-    # egress allows only factory-db, itsaplan, Garage and api.github.com, and
+    # egress allows only factory-db, itsaplan, artifacts, Garage and api.github.com, and
     # name lookups at CoreDNS. test_usage_ingest_pod checks the only other pod.
     docs = render()
     workloads = [(d["kind"], d["metadata"]["name"]) for d in docs]
@@ -208,7 +231,18 @@ def test_no_pod_reaches_the_kagent_controller():
             peers.update(
                 (labels["k8s:io.kubernetes.pod.namespace"], port) for port in ports
             )
+    (artifacts,) = [r for r in inside if "factory-artifacts" in yaml.safe_dump(r)]
+    assert artifacts["toEndpoints"] == [
+        {
+            "matchLabels": {
+                "k8s:io.kubernetes.pod.namespace": "factory",
+                "app.kubernetes.io/name": "factory-artifacts",
+            }
+        }
+    ]
+    assert artifacts["toPorts"] == [{"ports": [{"port": "8080", "protocol": "TCP"}]}]
     assert peers == {
+        ("factory", "8080"),
         ("factory-db", "5432"),
         ("factory", "3000"),
         ("garage", "3900"),
@@ -239,9 +273,9 @@ def test_github_source():
             "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
         }
     ]
-    # The narrative stays off: no agent URL, no token volume, no policy.
+    # The narrative stays off: no agent URL, no invocation token, no policy.
     assert "STORYBOARD_AGENT_URL" not in env
-    assert "serviceAccountToken" not in yaml.safe_dump_all(docs)
+    assert "factory-storyboard-narrative" not in yaml.safe_dump_all(docs)
     assert not [d for d in docs if "invoke" in d["metadata"]["name"]]
 
 

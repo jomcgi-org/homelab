@@ -5,6 +5,7 @@ package experiment_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -593,5 +594,27 @@ func TestArchiveParentCannotPublishWithoutConfirmation(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "no kept trial") || len(l.github.Pushes) != 0 {
 		t.Fatalf("publish parent = %v, pushes = %v", err, l.github.Pushes)
+	}
+}
+
+func TestRecordExperimentOutcome(t *testing.T) {
+	l := newLoop(t)
+	l.trial(l.explore("t1", 1, experimenttest.Speed("80", "h")))
+	in := experiment.Outcome{Ref: l.ref, Metric: "speed", BaselineMetrics: l.start, BestMetrics: l.value, TrialsSubmitted: 1}
+	for range 2 {
+		if err := l.acts.RecordExperimentOutcome(t.Context(), in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got experiment.Outcome
+	if err := json.Unmarshal(l.Objects[in.ExpID+"/outcome.json"], &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Schema != "experiment_outcome_v1" || got.TrialsKept != 1 || got.TotalMicrodollars != 7 || got.DeltaPct == nil || *got.DeltaPct != -20 {
+		t.Fatalf("outcome = %+v", got)
+	}
+	in.StopReason = "changed"
+	if err := l.acts.RecordExperimentOutcome(t.Context(), in); err == nil {
+		t.Fatal("replaced immutable receipt")
 	}
 }

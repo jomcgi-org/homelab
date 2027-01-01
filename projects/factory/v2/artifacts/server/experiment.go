@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/s3"
@@ -94,4 +95,40 @@ func (s *Server) handlePutExperimentObject(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, status, map[string]int{"size": len(body)})
+}
+
+// The replay holdout and other private prefixes never name an experiment.
+var storyboardExperimentID = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[1-9][0-9]*-[a-f0-9]+$`)
+
+func (s *Server) handleListExperiments(w http.ResponseWriter, r *http.Request) {
+	const prefix = "experiments/"
+	keys, err := s.objects.List(r.Context(), prefix)
+	if err != nil {
+		s.logger.Error("list experiments failed", "err", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+	ids := []string{}
+	seen := map[string]bool{}
+	for _, key := range keys {
+		rest, valid := strings.CutPrefix(key, prefix)
+		id, _, nested := strings.Cut(rest, "/")
+		if valid && nested && !seen[id] && storyboardExperimentID.MatchString(id) {
+			ids = append(ids, id)
+			seen[id] = true
+		}
+	}
+	slices.Sort(ids)
+	writeJSON(w, http.StatusOK, map[string][]string{"experiments": ids})
+}
+
+func (s *Server) handleStoryboardExperiment(w http.ResponseWriter, r *http.Request) {
+	if storyboardExperimentID.MatchString(r.PathValue("exp_id")) {
+		switch r.PathValue("name") {
+		case "contract.yaml", experimentLogName, "outcome.json":
+			s.handleGetExperimentObject(w, r)
+			return
+		}
+	}
+	writeJSONError(w, http.StatusBadRequest, "invalid_experiment_object")
 }

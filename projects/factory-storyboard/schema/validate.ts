@@ -1,3 +1,4 @@
+import experiments from "./v1/experiments.schema.json" with { type: "json" };
 import contract from "./v1/snapshot.schema.json" with { type: "json" };
 import type { Documents } from "./types";
 
@@ -12,6 +13,7 @@ type Schema = {
   oneOf?: Schema[];
   properties?: Record<string, Schema>;
   propertyNames?: Schema;
+  patternProperties?: Record<string, Schema>;
   required?: string[];
   additionalProperties?: boolean | Schema;
   items?: Schema;
@@ -28,6 +30,7 @@ const keywords = new Set([
   "oneOf",
   "properties",
   "propertyNames",
+  "patternProperties",
   "required",
   "additionalProperties",
   "items",
@@ -37,7 +40,10 @@ const keywords = new Set([
   "maximum",
   "description",
 ]);
-const definitions = contract.definitions as unknown as Record<string, Schema>;
+const definitions = {
+  ...contract.definitions,
+  ...experiments.definitions,
+} as unknown as Record<string, Schema>;
 const own = (value: object, key: string) => Object.hasOwn(value, key);
 
 function matches(schema: Schema, value: unknown): boolean {
@@ -60,9 +66,12 @@ function matches(schema: Schema, value: unknown): boolean {
       return Object.entries(record).every(([key, item]) => {
         if (schema.propertyNames && !matches(schema.propertyNames, key))
           return false;
-        if (schema.properties && own(schema.properties, key)) {
-          return matches(schema.properties[key]!, item);
-        }
+        const rules = Object.entries(schema.patternProperties ?? {})
+          .filter(([pattern]) => new RegExp(pattern, "u").test(key))
+          .map(([, rule]) => rule);
+        if (schema.properties && own(schema.properties, key))
+          rules.push(schema.properties[key]!);
+        if (rules.length) return rules.every((rule) => matches(rule, item));
         if (schema.additionalProperties === false) return false;
         return (
           typeof schema.additionalProperties !== "object" ||

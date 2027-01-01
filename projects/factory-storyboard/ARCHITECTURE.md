@@ -1,7 +1,7 @@
 # Factory storyboard
 
 The storyboard publishes versioned, sanitized snapshots daily at 05:17 UTC via
-Garage and R2 to `https://jomcgi.dev/factory` without connecting to private
+Garage and R2 to `https://jomcgi.dev/factory`. Only the publisher reads private
 factory APIs. This package defines the wire contract, the publisher and
 synthetic test fixtures ([HOME-68](https://factory-plan.jomcgi.dev/factory/issue/HOME-68)).
 The Astryx reader is part of the
@@ -38,8 +38,9 @@ in place of per-message owner approval
 flowchart LR
   I["itsaplan (HOME issues and labels)"] -->|read-only key| P[Publisher]
   V["storyboard_prose_messages view (HOME, completed, binding agent)"] -->|read-only login| P
-  R["storyboard_pull_requests and storyboard_reviews views (HOME)"] -->|read-only login| P
+  C["storyboard_pull_requests and storyboard_reviews views (HOME)"] -->|read-only login| P
   U["storyboard_run_usage view (HOME, coder runs)"] -->|read-only login| P
+  A["factory-artifacts (standard experiments)"] -->|projected token| P
   H["api.github.com (pull requests)"] -->|no credential| P
   P <-->|facts of the pull requests| T[(Garage storyboard-state, private)]
   W["Workstation (T3 token counts)"] -->|node session port-forward| N[storyboard-usage-ingest-0]
@@ -104,6 +105,39 @@ absent from the story, whatever another source holds. A pull request that names
 such an issue gives nothing to any issue. GitHub's facts change only the counts
 and the lists. The [README](README.md#github-pull-requests) has the rules, the
 state and the faults.
+
+## Experiment Explorer
+
+The publisher writes [experiments.json](schema/v1/experiments.schema.json)
+beside the manifest in `factory-public`. The manifest and story keep their
+existing schema. The publisher commits the snapshot first. The experiment
+write has no effect on the retention of objects in the manifest.
+
+The CronJob reads `EXPERIMENTS_API_URL` with a projected token for
+`factory-artifacts`. Only the standard service lists experiment IDs and serves
+`contract.yaml`, `log.jsonl` and `outcome.json` on the storyboard routes.
+The ID pattern excludes the replay holdout. The reader cannot fetch bundles,
+patches or traces. The publisher checks the ID and contract against the live
+public HOME issues. It redacts text and scans each run with gitleaks. It
+checks the schema and scans the final document before the write.
+Withdrawal can only drop runs and keeps the previous timestamp.
+
+The controller writes one immutable outcome at the end of the workflow.
+Across continuations, it counts kept trials and sums the spend in the log.
+The first read after upgrade scans GitHub from the configured start date.
+Existing story facts stay available. Experiment publication waits for the
+scan to finish. An exact `factory/exp-<lowercase ID>` branch identifies a PR,
+including one closed without a merge. Every HOME key it names must be public.
+
+For a ledger without an outcome, the publisher uses the first measured
+baseline and the best kept trial. Without a kept trial the baseline stays.
+It derives the contract path from the target and evaluator. The PR creation
+time approximates the finish. A run without a matching PR gets `no_pr`.
+The log cannot distinguish a run in progress from a historical run. Each
+cycle reads the ledger again. Missing times and measurements stay absent,
+and the stop reason stays `unknown` until the controller supplies it.
+
+## Source availability
 
 A cycle also fails when a source is empty: a board with no issue, or a delivery
 view with no row of the project. When the view has rows and each one belongs to

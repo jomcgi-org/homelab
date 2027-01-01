@@ -45,3 +45,32 @@ for (const item of cases) {
     assert.equal(fits(item), item.fits);
   });
 }
+
+test("the experiment ledger is a separate, closed document", async () => {
+  const doc = JSON.parse(
+    await readFile(
+      new URL("fixtures/experiments.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  assert.ok(validate("experiments", doc));
+  assert.ok(!validate("manifest", doc));
+  assert.ok(!validate("story", doc));
+  assert.deepEqual(
+    new Set(doc.runs.map((run) => run.outcome)),
+    new Set([
+      "pr_merged",
+      "pr_closed",
+      "pr_open",
+      "no_pr",
+      "baseline_failed",
+      "stopped",
+    ]),
+  );
+  const run = doc.runs[0];
+  run.bestMetrics[run.metric] = "wrong";
+  assert.ok(!validate("experiments", doc));
+  run.bestMetrics[run.metric] = 100;
+  run.trials[0].patch = "private";
+  assert.ok(!validate("experiments", doc));
+});

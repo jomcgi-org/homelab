@@ -348,3 +348,14 @@ def publish(
             mark(key)
         elif now - head["LastModified"] >= day:
             s3.delete_object(Bucket=bucket, Key=key)
+
+
+def publish_experiments(s3, bucket, document, scan=gitleaks):
+    """Replace only the standalone ledger. It has no manifest or object keys."""
+    body = encode(document)
+    public_schema.refuse_misfits([("experiments", body)])
+    if scan([body]):
+        raise ValueError("secret detected in public experiments")
+    s3.put_object(
+        Bucket=bucket, Key="experiments.json", Body=body, ContentType="application/json"
+    )

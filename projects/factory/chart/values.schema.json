@@ -281,6 +281,7 @@
           "type": "object",
           "properties": {
             "ciAttesterSubjects": { "$ref": "#/$defs/serviceAccounts" },
+            "storyboardReaderSubjects": { "$ref": "#/$defs/serviceAccounts" },
             "ciReaderSubjects": { "$ref": "#/$defs/serviceAccounts" },
             "ciReaderAtespaces": {
               "type": "array",

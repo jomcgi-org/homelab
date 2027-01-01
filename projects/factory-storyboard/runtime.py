@@ -1,6 +1,7 @@
 """Publish one complete snapshot. A failed source read aborts the cycle."""
 
 import hashlib
+import experiments_source
 import github_source
 import narrative
 import json
@@ -34,6 +35,7 @@ from publisher import (
     public_texts,
     public_turns,
     publish,
+    publish_experiments,
 )
 from usage_stats import usage_statistics
 
@@ -596,6 +598,32 @@ def last_facts(boto3):
         return None
 
 
+def withdraw_experiments(s3, bucket, allowed, facts):
+    """Remove runs before reading other sources, without advancing the time."""
+    try:
+        body = s3.get_object(Bucket=bucket, Key="experiments.json")["Body"].read()
+    except s3.exceptions.NoSuchKey:
+        return
+    public_schema.refuse_misfits([("experiments", body)])
+    previous = json.loads(body)
+    safe_pulls = {
+        (p["number"], p["headRefName"])
+        for p in facts or []
+        if "headRefName" in p and allowed.issuperset(p["names"])
+    }
+    kept = [
+        run
+        for run in previous["runs"]
+        if experiments_source.visible(run, allowed)
+        and (
+            "prNumber" not in run
+            or (run["prNumber"], "factory/exp-" + run["id"].lower()) in safe_pulls
+        )
+    ]
+    if kept != previous["runs"]:
+        publish_experiments(s3, bucket, dict(previous, runs=kept))
+
+
 def withdraw(boto3, s3):
     """Take out of the last story what the publish rule does not allow now.
 
@@ -606,6 +634,13 @@ def withdraw(boto3, s3):
         key = os.environ["PUBLIC_PROJECT"]
         # invariant: HOME-2761-1
         allowed = {item["identifier"] for item in allowed_issues(key, *read_board(key))}
+        if os.environ.get("EXPERIMENTS_API_URL"):
+            try:
+                withdraw_experiments(
+                    s3, os.environ["BUCKET"], allowed, last_facts(boto3)
+                )
+            except Exception as error:
+                LOG.warning("experiment withdrawal failed: %s", type(error).__name__)
         issues, sessions = withdrawal.withdraw(
             s3,
             os.environ["BUCKET"],
@@ -645,12 +680,15 @@ def main():
     # Before each other source, so that a fault of one leaves no withdrawn issue
     # in the story.
     withdraw(boto3, s3)
-    facts = None
+    facts = experiment_facts = None
     if os.environ.get("GITHUB_SOURCE") == "true":
         # Before the board, so that the labels are the newest read.
         chosen = github_source.settings(os.environ)
-        facts = github_source.refresh(
-            *private_store(boto3, STATE), chosen, datetime.now(timezone.utc)
+        facts, experiment_facts = github_source.refresh(
+            *private_store(boto3, STATE),
+            chosen,
+            datetime.now(timezone.utc),
+            with_experiments=True,
         )
     usage_stats = os.environ.get("PUBLISH_USAGE_STATS") == "true"
     t3_usage = None
@@ -693,6 +731,20 @@ def main():
         now,
         *docs,
     )
+    # An incomplete GitHub fill cannot distinguish a closed PR from no PR.
+    if (url := os.environ.get("EXPERIMENTS_API_URL")) and experiment_facts is not None:
+        allowed = {item["identifier"] for item in allowed_issues(key, project, board)}
+        users = [entry["userId"] for entry in project["assignees"]]
+        try:
+            ledger = experiments_source.document(
+                experiments_source.reader(url), allowed, users, experiment_facts, now
+            )
+            publish_experiments(s3, os.environ["BUCKET"], ledger)
+        except Exception as error:
+            # An error can include YAML or trial text. Keep it out of the log.
+            raise RuntimeError(
+                f"experiment publication failed: {type(error).__name__}"
+            ) from None
 
 
 if __name__ == "__main__":

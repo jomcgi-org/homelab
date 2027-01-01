@@ -416,6 +416,23 @@ def test_v2_artifacts_standard_has_no_otlp_egress_when_endpoint_empty() -> None:
     assert "otel-collector" not in yaml.safe_dump(std_cnp)
 
 
+def test_storyboard_can_only_read_standard_experiments():
+    docs = _render("v2.enabled=true")
+    name = "factory-artifacts"
+    pod = _one(docs, "Deployment", name)["spec"]["template"]["spec"]
+    args = pod["containers"][0]["args"]
+    assert (
+        "--storyboard-reader-subjects=system:serviceaccount:factory:factory-storyboard"
+        in args
+    )
+    assert len([arg for arg in args if "factory-storyboard" in arg]) == 1
+    rules = _one(docs, "CiliumNetworkPolicy", name)["spec"]["ingress"]
+    (reader,) = [r for r in rules if "factory-storyboard" in yaml.safe_dump(r)]
+    assert reader["toPorts"] == [{"ports": [{"port": "8080", "protocol": "TCP"}]}]
+    for kind in ("Deployment", "CiliumNetworkPolicy"):
+        assert "storyboard" not in yaml.safe_dump(_one(docs, kind, name + "-intsec"))
+
+
 _ATTESTER = "system:serviceaccount:factory:factory-ci-attester"
 
 

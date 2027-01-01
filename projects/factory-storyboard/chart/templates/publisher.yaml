@@ -22,6 +22,10 @@ automountServiceAccountToken: false
 {{- $pod := $resource.spec.jobTemplate.spec.template.spec }}
 {{- $_ := set $pod "priorityClassName" "workload-standard" }}
 {{- $container := first $pod.containers }}
+{{- $token := dict "audience" "factory-artifacts" "expirationSeconds" 1800 "path" "token" }}
+{{- $projected := dict "sources" (list (dict "serviceAccountToken" $token)) }}
+{{- $_ := set $pod "volumes" (append $pod.volumes (dict "name" "artifacts" "projected" $projected)) }}
+{{- $_ := set $container "volumeMounts" (append $container.volumeMounts (dict "name" "artifacts" "mountPath" "/var/run/factory-artifacts" "readOnly" true)) }}
 {{- if $state }}
 {{- $_ := set $container "envFrom" (append ($container.envFrom | default (list)) (dict "prefix" "STATE_" "secretRef" (dict "name" (printf "%s-storyboard-state-s3" $.Release.Name)))) }}
 {{- end }}
@@ -45,6 +49,11 @@ automountServiceAccountToken: false
 {{- $_ := set $container "volumeMounts" (append $container.volumeMounts (dict "name" "invocation" "mountPath" "/var/run/storyboard" "readOnly" true)) }}
 {{- $_ := set $pod "volumes" (append $pod.volumes (dict "name" "invocation" "projected" (dict "sources" (list (dict "serviceAccountToken" (dict "audience" "factory-storyboard-narrative" "expirationSeconds" 600 "path" "token")))))) }}
 {{- end }}
+{{- else if and (eq $resource.kind "CiliumNetworkPolicy") (eq $resource.metadata.name "factory-storyboard") }}
+{{- $labels := dict "k8s:io.kubernetes.pod.namespace" "factory" "app.kubernetes.io/name" "factory-artifacts" }}
+{{- $port := dict "port" "8080" "protocol" "TCP" }}
+{{- $rule := dict "toEndpoints" (list (dict "matchLabels" $labels)) "toPorts" (list (dict "ports" (list $port))) }}
+{{- $_ := set $resource.spec "egress" (append $resource.spec.egress $rule) }}
 {{- end }}
 ---
 {{ toYaml $resource }}

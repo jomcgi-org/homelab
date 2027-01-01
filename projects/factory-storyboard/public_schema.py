@@ -1,4 +1,4 @@
-"""Check each public object against schema/v1/snapshot.schema.json.
+"""Check each public object against its versioned schema.
 
 A page shows an object only when schema/validate.ts accepts it, so this module
 gives the same answer as that reader. Python and JavaScript differ in some
@@ -13,13 +13,20 @@ from pathlib import Path
 import re
 
 _FILE = Path(__file__).parent / "schema" / "v1" / "snapshot.schema.json"
+_EXPERIMENTS = _FILE.with_name("experiments.schema.json")
 _HEADER = {"$schema", "$id", "title", "description", "oneOf", "definitions"}
 _REF = "#/definitions/"
 # The kinds of the documents that a cycle publishes.
 _KINDS = {"manifest", "story", "goal", "issue", "session"}
 # The keywords that the check reads, for each type.
 _KEYWORDS = {
-    "object": {"properties", "propertyNames", "required", "additionalProperties"},
+    "object": {
+        "properties",
+        "patternProperties",
+        "propertyNames",
+        "required",
+        "additionalProperties",
+    },
     "array": {"items", "uniqueItems"},
     "string": {"pattern"},
     "integer": {"minimum", "maximum"},
@@ -36,7 +43,7 @@ _NOT_PORTABLE = re.compile(r"\(\?(?!:)|[+*?}]\+|\[\^?\]|\{,")
 _MAX_SAFE_INTEGER = 2**53 - 1
 
 
-def _load(document):
+def _load(document, kinds=_KINDS):
     """Return the definitions of a schema that the check can read in full."""
 
     def refuse(reason):
@@ -84,6 +91,9 @@ def _load(document):
             # Reader: it compares the JSON text of two items.
             refuse("uniqueItems needs items that are strings")
         children = [*schema.get("oneOf", []), *schema.get("properties", {}).values()]
+        for pattern, rule in schema.get("patternProperties", {}).items():
+            walk({"type": "string", "pattern": pattern})
+            children.append(rule)
         children += [schema[key] for key in ("items", "propertyNames") if key in keys]
         if not isinstance(schema.get("additionalProperties", True), bool):
             children.append(schema["additionalProperties"])
@@ -92,7 +102,7 @@ def _load(document):
 
     for schema in names.values():
         walk(schema)
-    if missing := _KINDS - names.keys():
+    if missing := kinds - names.keys():
         refuse(f"no definition of the kinds {sorted(missing)}")
     return names
 
@@ -101,7 +111,11 @@ def _load(document):
 def definitions():
     """Read the schema file. Each fault of the file raises the same message."""
     try:
-        return _load(json.loads(_FILE.read_text()))
+        snapshot = _load(json.loads(_FILE.read_text()))
+        experiments = _load(json.loads(_EXPERIMENTS.read_text()), {"experiments"})
+        if snapshot.keys() & experiments.keys():
+            raise ValueError("duplicate public schema definition")
+        return {**snapshot, **experiments}
     except Exception as error:
         raise ValueError(
             f"the check cannot read the public schema: {type(error).__name__}: {error}"
@@ -144,14 +158,23 @@ def _broken(schema, value, at):
             rule = None
             if "propertyNames" in schema:
                 rule = _broken(schema["propertyNames"], name, f"{at}/propertyNames")
-            if rule is None and name in named:
-                rule = _broken(named[name], item, f"{at}/properties/{name}")
-            elif rule is None and others is False:
-                rule = f"{at}/additionalProperties"
-            elif rule is None and others is not True:
-                rule = _broken(others, item, f"{at}/additionalProperties")
             if rule:
                 return rule
+            matched = name in named
+            if matched and (
+                rule := _broken(named[name], item, f"{at}/properties/{name}")
+            ):
+                return rule
+            for pattern, child in schema.get("patternProperties", {}).items():
+                if _pattern(pattern).search(name):
+                    matched = True
+                    if rule := _broken(child, item, f"{at}/patternProperties"):
+                        return rule
+            if not matched and others is False:
+                return f"{at}/additionalProperties"
+            if not matched and others is not True:
+                if rule := _broken(others, item, f"{at}/additionalProperties"):
+                    return rule
     elif kind == "array":
         if not isinstance(value, list):
             return f"{at}/type"

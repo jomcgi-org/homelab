@@ -142,7 +142,63 @@ export interface Session {
   state: State;
   turns: Turn[];
 }
+export interface Experiments {
+  version: 1;
+  kind: "experiments";
+  generatedAt: string;
+  runs: ExperimentRun[];
+}
+export interface ExperimentRun {
+  id: string;
+  issueKey: string;
+  target: string;
+  contractPath: string;
+  metric: string;
+  direction: "min" | "max";
+  guards: { metric: string; maxRegressionPct: number }[];
+  outcome:
+    | "pr_merged"
+    | "pr_open"
+    | "pr_closed"
+    | "no_pr"
+    | "baseline_failed"
+    | "stopped";
+  stopReason: string;
+  prNumber?: number;
+  prState?: "open" | "merged" | "closed";
+  prTitle?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  baselineMetric?: number;
+  bestMetric?: number;
+  deltaPct?: number;
+  baselineMetrics: Record<string, number>;
+  bestMetrics: Record<string, number>;
+  trialsSubmitted: number;
+  trialsKept: number;
+  totalMicrodollars: number;
+  trials: ExperimentTrial[];
+}
+export interface ExperimentTrial {
+  trial: number;
+  explorer: string;
+  hypothesis: string;
+  gate1Status: "pass" | "fail" | "skipped";
+  gate1FailedCheck?: string;
+  gate2Metric?: number;
+  baselineMetric?: number;
+  deltaPct?: number;
+  decision:
+    | "kept"
+    | "discarded_gate1"
+    | "discarded_no_improvement"
+    | "discarded_unconfirmed"
+    | "discarded_guard_regression"
+    | "rejected_patch";
+  microdollars: number;
+}
 export interface Documents {
+  experiments: Experiments;
   manifest: Manifest;
   story: Story;
   goal: Goal;

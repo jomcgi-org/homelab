@@ -9,6 +9,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -31,6 +32,7 @@ var ErrNotFound = errors.New("s3: no such key")
 
 // ObjectStore is the storage interface used by factory-artifacts.
 type ObjectStore interface {
+	List(ctx context.Context, prefix string) ([]string, error)
 	Get(ctx context.Context, key string) ([]byte, error)
 	Put(ctx context.Context, key string, body []byte, contentType string) error
 }
@@ -116,6 +118,47 @@ func (c *Client) httpClient() *http.Client {
 		return c.HTTP
 	}
 	return http.DefaultClient
+}
+
+// List reads all ListObjectsV2 pages. The signer includes the opaque token
+// in the canonical query string on each subsequent request.
+func (c *Client) List(ctx context.Context, prefix string) ([]string, error) {
+	query := url.Values{"list-type": {"2"}, "prefix": {prefix}}
+	seen := map[string]bool{}
+	var keys []string
+	for {
+		resp, err := c.send(ctx, http.MethodGet, "", query, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, c.maxRead()+1))
+		resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(raw)) > c.maxRead() {
+			return nil, errors.New("s3 LIST: page exceeds size limit")
+		}
+		var page struct {
+			XMLName               xml.Name `xml:"ListBucketResult"`
+			Keys                  []string `xml:"Contents>Key"`
+			IsTruncated           bool
+			NextContinuationToken string
+		}
+		if err := xml.Unmarshal(raw, &page); err != nil {
+			return nil, fmt.Errorf("s3 LIST: %w", err)
+		}
+		keys = append(keys, page.Keys...)
+		if !page.IsTruncated {
+			return keys, nil
+		}
+		token := page.NextContinuationToken
+		if token == "" || seen[token] {
+			return nil, errors.New("s3 LIST: invalid continuation token")
+		}
+		seen[token] = true
+		query.Set("continuation-token", token)
+	}
 }
 
 // Get fetches the object at key.

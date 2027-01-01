@@ -9,6 +9,7 @@ from jsonschema import Draft7Validator
 
 ROOT = Path(__file__).resolve().parent
 FIXTURES = ROOT / "fixtures"
+EXPERIMENTS = json.loads((ROOT / "schema/v1/experiments.schema.json").read_text())
 SCHEMA = json.loads((ROOT / "schema/v1/snapshot.schema.json").read_text())
 MANIFEST = json.loads((FIXTURES / "manifest.json").read_text())
 VALIDATOR = Draft7Validator(SCHEMA)
@@ -24,11 +25,15 @@ def validator(kind):
 
 def test_schema_is_valid():
     Draft7Validator.check_schema(SCHEMA)
+    Draft7Validator.check_schema(EXPERIMENTS)
 
 
 @pytest.mark.parametrize("path", sorted(FIXTURES.rglob("*.json")))
 def test_every_fixture_validates(path):
-    VALIDATOR.validate(json.loads(path.read_text()))
+    validation = (
+        Draft7Validator(EXPERIMENTS) if path.name == "experiments.json" else VALIDATOR
+    )
+    validation.validate(json.loads(path.read_text()))
 
 
 def test_manifest_lists_every_object_with_the_right_identity_and_hash():
@@ -262,3 +267,21 @@ def test_issue_event_requires_its_own_timestamp():
     validator("issue").validate(issue)
     del event["at"]
     assert not validator("issue").is_valid(issue)
+
+
+def test_experiment_outcomes_and_closed_shapes():
+    doc = read("experiments.json")
+    assert {r["outcome"] for r in doc["runs"]} == {
+        "pr_merged",
+        "pr_open",
+        "pr_closed",
+        "no_pr",
+        "baseline_failed",
+        "stopped",
+    }
+    assert not VALIDATOR.is_valid(doc)
+    run = doc["runs"][0]
+    for obj in (doc, run, run["guards"][0], run["trials"][0]):
+        obj["unexpected"] = True
+        assert not Draft7Validator(EXPERIMENTS).is_valid(doc)
+        del obj["unexpected"]

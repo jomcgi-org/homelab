@@ -1,0 +1,262 @@
+{
+  "version": 1,
+  "kind": "experiments",
+  "generatedAt": "2026-12-07T00:00:00Z",
+  "runs": [
+    {
+      "id": "HOME-900001-abc1",
+      "issueKey": "HOME-900001",
+      "target": "discord/render",
+      "contractPath": "projects/factory/discord/render/experiment.yaml",
+      "metric": "render_ns",
+      "direction": "min",
+      "guards": [
+        {
+          "metric": "allocs",
+          "maxRegressionPct": 5
+        }
+      ],
+      "outcome": "pr_merged",
+      "stopReason": "target_met",
+      "startedAt": "2026-12-01T09:00:00Z",
+      "finishedAt": "2026-12-01T10:00:00Z",
+      "baselineMetrics": {
+        "render_ns": 100,
+        "allocs": 10
+      },
+      "bestMetrics": {
+        "render_ns": 80,
+        "allocs": 10
+      },
+      "trialsSubmitted": 1,
+      "trialsKept": 1,
+      "totalMicrodollars": 420000,
+      "trials": [
+        {
+          "trial": 1,
+          "explorer": "e1",
+          "hypothesis": "Reuse the input buffer.",
+          "gate1Status": "pass",
+          "gate2Metric": 80,
+          "baselineMetric": 100,
+          "deltaPct": -20,
+          "decision": "kept",
+          "microdollars": 420000
+        }
+      ],
+      "prNumber": 900001,
+      "prState": "merged",
+      "prTitle": "Reduce render_ns in discord/render",
+      "baselineMetric": 100,
+      "bestMetric": 80,
+      "deltaPct": -20
+    },
+    {
+      "id": "HOME-900002-abc2",
+      "issueKey": "HOME-900002",
+      "target": "egress-scan",
+      "contractPath": "projects/home-cluster/platform/substrate/egress-scan/experiment.yaml",
+      "metric": "scan_ns",
+      "direction": "min",
+      "guards": [
+        {
+          "metric": "allocs",
+          "maxRegressionPct": 5
+        }
+      ],
+      "outcome": "pr_closed",
+      "stopReason": "max_trials",
+      "startedAt": "2026-12-02T09:00:00Z",
+      "finishedAt": "2026-12-02T10:00:00Z",
+      "baselineMetrics": {
+        "scan_ns": 100,
+        "allocs": 10
+      },
+      "bestMetrics": {
+        "scan_ns": 80,
+        "allocs": 10
+      },
+      "trialsSubmitted": 1,
+      "trialsKept": 1,
+      "totalMicrodollars": 420000,
+      "trials": [
+        {
+          "trial": 1,
+          "explorer": "e1",
+          "hypothesis": "Reuse the input buffer.",
+          "gate1Status": "pass",
+          "gate2Metric": 80,
+          "baselineMetric": 100,
+          "deltaPct": -20,
+          "decision": "kept",
+          "microdollars": 420000
+        }
+      ],
+      "prNumber": 900002,
+      "prState": "closed",
+      "prTitle": "Reduce scan_ns in egress-scan",
+      "baselineMetric": 100,
+      "bestMetric": 80,
+      "deltaPct": -20
+    },
+    {
+      "id": "HOME-900003-abc3",
+      "issueKey": "HOME-900003",
+      "target": "v2/worker/review",
+      "contractPath": "projects/factory/v2/worker/review/experiment.yaml",
+      "metric": "tokens",
+      "direction": "min",
+      "guards": [
+        {
+          "metric": "allocs",
+          "maxRegressionPct": 5
+        }
+      ],
+      "outcome": "pr_open",
+      "stopReason": "budget",
+      "startedAt": "2026-12-03T09:00:00Z",
+      "finishedAt": "2026-12-03T10:00:00Z",
+      "baselineMetrics": {
+        "tokens": 100,
+        "allocs": 10
+      },
+      "bestMetrics": {
+        "tokens": 80,
+        "allocs": 10
+      },
+      "trialsSubmitted": 1,
+      "trialsKept": 1,
+      "totalMicrodollars": 420000,
+      "trials": [
+        {
+          "trial": 1,
+          "explorer": "e1",
+          "hypothesis": "Reuse the input buffer.",
+          "gate1Status": "pass",
+          "gate2Metric": 80,
+          "baselineMetric": 100,
+          "deltaPct": -20,
+          "decision": "kept",
+          "microdollars": 420000
+        }
+      ],
+      "prNumber": 900003,
+      "prState": "open",
+      "prTitle": "Reduce tokens in v2/worker/review",
+      "baselineMetric": 100,
+      "bestMetric": 80,
+      "deltaPct": -20
+    },
+    {
+      "id": "HOME-900004-abc4",
+      "issueKey": "HOME-900004",
+      "target": "reviewer/eval",
+      "contractPath": "projects/factory/reviewer/eval/experiment.yaml",
+      "metric": "cost_per_pr",
+      "direction": "min",
+      "guards": [
+        {
+          "metric": "allocs",
+          "maxRegressionPct": 5
+        }
+      ],
+      "outcome": "no_pr",
+      "stopReason": "plateau",
+      "startedAt": "2026-12-04T09:00:00Z",
+      "finishedAt": "2026-12-04T10:00:00Z",
+      "baselineMetrics": {
+        "cost_per_pr": 100,
+        "allocs": 10
+      },
+      "bestMetrics": {
+        "cost_per_pr": 100,
+        "allocs": 10
+      },
+      "trialsSubmitted": 2,
+      "trialsKept": 0,
+      "totalMicrodollars": 520000,
+      "trials": [
+        {
+          "trial": 1,
+          "explorer": "e1",
+          "hypothesis": "Reuse the input buffer.",
+          "gate1Status": "pass",
+          "gate2Metric": 105,
+          "baselineMetric": 100,
+          "deltaPct": 5,
+          "decision": "discarded_no_improvement",
+          "microdollars": 420000
+        },
+        {
+          "trial": 2,
+          "explorer": "e2",
+          "hypothesis": "Skip an extra parsing step.",
+          "gate1Status": "fail",
+          "gate1FailedCheck": "unit",
+          "decision": "discarded_gate1",
+          "microdollars": 100000
+        }
+      ],
+      "baselineMetric": 100,
+      "bestMetric": 100,
+      "deltaPct": 0
+    },
+    {
+      "id": "HOME-900005-abc5",
+      "issueKey": "HOME-900005",
+      "target": "envoy-module",
+      "contractPath": "projects/session-mesh/envoy-module/experiment.yaml",
+      "metric": "cycles",
+      "direction": "min",
+      "guards": [
+        {
+          "metric": "allocs",
+          "maxRegressionPct": 5
+        }
+      ],
+      "outcome": "baseline_failed",
+      "stopReason": "baseline_failed",
+      "startedAt": "2026-12-05T09:00:00Z",
+      "finishedAt": "2026-12-05T10:00:00Z",
+      "baselineMetrics": {},
+      "bestMetrics": {},
+      "trialsSubmitted": 0,
+      "trialsKept": 0,
+      "totalMicrodollars": 0,
+      "trials": []
+    },
+    {
+      "id": "HOME-900006-abc6",
+      "issueKey": "HOME-900006",
+      "target": "discord/render",
+      "contractPath": "projects/factory/discord/render/experiment.yaml",
+      "metric": "throughput",
+      "direction": "max",
+      "guards": [
+        {
+          "metric": "allocs",
+          "maxRegressionPct": 5
+        }
+      ],
+      "outcome": "stopped",
+      "stopReason": "operator_stop",
+      "startedAt": "2026-12-06T09:00:00Z",
+      "finishedAt": "2026-12-06T10:00:00Z",
+      "baselineMetrics": {
+        "throughput": 100,
+        "allocs": 10
+      },
+      "bestMetrics": {
+        "throughput": 100,
+        "allocs": 10
+      },
+      "trialsSubmitted": 0,
+      "trialsKept": 0,
+      "totalMicrodollars": 0,
+      "trials": [],
+      "baselineMetric": 100,
+      "bestMetric": 100,
+      "deltaPct": 0
+    }
+  ]
+}
