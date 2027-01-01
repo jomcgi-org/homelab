@@ -40,6 +40,7 @@ spec:
       labels:
         app.kubernetes.io/name: health-exporter
     spec:
+      priorityClassName: factory-platform
       serviceAccountName: health-exporter
       automountServiceAccountToken: false
       securityContext:

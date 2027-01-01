@@ -25,6 +25,9 @@ spec:
           nameOverride: "session-mesh"
           fullnameOverride: "session-mesh-session-mesh"
           replicaCount: 3
+          # Allow 15 s for Envoy preStop in addition to the chart's 60 s.
+          # This template change also triggers priority admission on upgrade.
+          terminationGracePeriodSeconds: 75
           # Equal to the chart defaults. capacity-forecast reads the request here.
           resources:
             requests:

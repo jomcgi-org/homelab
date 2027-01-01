@@ -71,6 +71,7 @@ spec:
       configRef:
         name: microvm
   template:
+    priorityClassName: factory-elastic
     serviceAccountName: microvm-worker
     # Agent nodes only (projects/home-cluster/README.md, "Agent nodes"): the
     # atelet runs only there.

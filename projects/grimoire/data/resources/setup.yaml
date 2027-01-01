@@ -100,6 +100,7 @@ spec:
       labels:
         app.kubernetes.io/name: grimoire-db-setup
     spec:
+      priorityClassName: factory-platform
       serviceAccountName: grimoire-db-setup
       restartPolicy: OnFailure
       securityContext:
@@ -152,6 +153,7 @@ spec:
       labels:
         app.kubernetes.io/name: grimoire-db-grants
     spec:
+      priorityClassName: factory-platform
       serviceAccountName: grimoire-restore
       automountServiceAccountToken: false
       restartPolicy: OnFailure

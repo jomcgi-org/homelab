@@ -27,6 +27,7 @@ spec:
           labels:
             app.kubernetes.io/name: grimoire-restore
         spec:
+          priorityClassName: factory-elastic
           serviceAccountName: grimoire-restore
           automountServiceAccountToken: false
           restartPolicy: Never

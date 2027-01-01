@@ -74,6 +74,7 @@ def test_stage_3_live_applications_and_values():
     assert values["nameOverride"] == "session-mesh"
     assert values["fullnameOverride"] == "session-mesh-session-mesh"
     assert values["replicaCount"] == 3
+    assert values["terminationGracePeriodSeconds"] == 75
     # capacity-forecast reads the request from here.
     assert values["resources"] == {
         "requests": {"cpu": "100m", "memory": "256Mi"},
@@ -302,6 +303,10 @@ def test_ate_bridge_uses_the_upstream_chart_with_the_homelab_values():
     # A Deployment cannot change its selector.
     assert values["nameOverride"] == "ate-bridge"
     assert values["fullnameOverride"] == "ate-bridge"
+    assert (
+        values["podAnnotations"]["factory.jomcgi.dev/priority-tier"]
+        == "factory-platform"
+    )
     assert "image" not in values
     # Each replica sees only a part of the compute samples.
     assert values["replicaCount"] == 1
@@ -890,6 +895,7 @@ def test_cgroup_collector_is_read_only_and_default_deny():
         "name": COLLECTOR,
         "namespace": "ate-system",
         "serviceAccountAnnotations": {"argocd.argoproj.io/sync-wave": "-1"},
+        "podAnnotations": {"factory.jomcgi.dev/priority-tier": "factory-platform"},
         "daemonSetAnnotations": {"argocd.argoproj.io/sync-wave": "2"},
         "nodeSelector": {"factory.jomcgi.dev/agents": "true"},
         "tolerations": [{"operator": "Exists"}],

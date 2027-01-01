@@ -4,6 +4,7 @@ metadata:
   name: scratch
   namespace: temporal-db-drill
 spec:
+  priorityClassName: factory-elastic
   instances: 1
   imageName: ghcr.io/cloudnative-pg/postgresql:16.16-system-trixie@sha256:9fad9f69b1ddcefe53ad6f300159891b1c90e8d7b1cf56c5ad338c7cb9d98294
   primaryUpdateStrategy: unsupervised

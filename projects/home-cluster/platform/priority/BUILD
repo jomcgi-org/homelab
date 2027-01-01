@@ -1,3 +1,4 @@
+load("@rules_go//go:def.bzl", "go_test")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 py_test(
@@ -23,7 +24,10 @@ py_test(
 
 filegroup(
     name = "factory_render_inputs",
-    srcs = ["priority-class.yaml"],
+    srcs = [
+        "priority-class.yaml",
+        "session-mesh.yaml",
+    ],
     visibility = ["//projects:__pkg__"],
 )
 
@@ -47,5 +51,25 @@ py_test(
     deps = [
         "@pip//pytest",
         "@pip//pyyaml",
+    ],
+)
+
+go_test(
+    name = "priority_admission_test",
+    size = "medium",
+    srcs = ["admission_test.go"],
+    data = [
+        "session-mesh.yaml",
+        "@envtest_1_37_0_linux_amd64//:assets",
+        "@envtest_1_37_0_linux_amd64//:kube-apiserver",
+    ],
+    env = {"TEST_APISERVER": "$(rootpath @envtest_1_37_0_linux_amd64//:kube-apiserver)"},
+    deps = [
+        "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
+        "@io_k8s_apimachinery//pkg/apis/meta/v1/unstructured",
+        "@io_k8s_apimachinery//pkg/runtime/schema",
+        "@io_k8s_apimachinery//pkg/util/yaml",
+        "@io_k8s_client_go//dynamic",
+        "@io_k8s_sigs_controller_runtime//pkg/envtest",
     ],
 )

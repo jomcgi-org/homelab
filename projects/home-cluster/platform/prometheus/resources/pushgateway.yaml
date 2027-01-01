@@ -1,12 +1,7 @@
-# prometheus-pushgateway: holds the last metrics that a batch job pushed, for
-# Prometheus to scrape (the pushgateway job in prometheus.yml). The factory
-# chart's scheduled TLA+ check (factory/factory-tla CronJobs,
-# projects/factory/chart/templates/tla-checks.yaml) PUTs its commit, states,
-# failures, interruption and memory peak to /metrics/job/factory-tla/mode/<mode>
-# after each run (HOME-1382). Only Prometheus and factory-tla pods can reach it
-# (network-policy.yaml). It keeps the metrics in memory only: a restart loses
-# them until the next run pushes again. The admin API and lifecycle endpoints
-# stay off (their defaults).
+# Prometheus scrapes batch results here with honor_labels. The Garage Job
+# replaces its quota group every ten minutes. The TLA+ check writes one group
+# per mode. A restart clears all groups until their next push.
+# The admin API and lifecycle endpoints stay off.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -44,6 +39,7 @@ spec:
       labels:
         app.kubernetes.io/name: prometheus-pushgateway
     spec:
+      priorityClassName: factory-platform
       serviceAccountName: prometheus-pushgateway
       automountServiceAccountToken: false
       securityContext:

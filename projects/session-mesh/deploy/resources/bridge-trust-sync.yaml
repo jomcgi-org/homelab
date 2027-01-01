@@ -26,6 +26,7 @@ spec:
       labels:
         app.kubernetes.io/name: session-mesh-bridge-trust-sync
     spec:
+      priorityClassName: factory-platform
       serviceAccountName: session-mesh-bridge-trust-sync
       restartPolicy: OnFailure
       securityContext:

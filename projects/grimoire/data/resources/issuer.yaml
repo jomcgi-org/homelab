@@ -21,6 +21,7 @@ spec:
       labels:
         app.kubernetes.io/name: grimoire-issuer-rewrite
     spec:
+      priorityClassName: factory-platform
       serviceAccountName: grimoire-restore
       automountServiceAccountToken: false
       restartPolicy: OnFailure

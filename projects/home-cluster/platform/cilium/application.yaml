@@ -24,6 +24,14 @@ spec:
       targetRevision: 1.20.5
       helm:
         releaseName: cilium
+        # Bootstrap runs before custom classes exist. Keep the higher system
+        # priorities of the agent, Envoy and operator on both renders.
+        valuesObject:
+          hubble:
+            relay:
+              priorityClassName: factory-platform
+          certgen:
+            priorityClassName: factory-platform
         valueFiles:
           - $values/projects/home-cluster/platform/cilium/values.yaml
           - $values/projects/home-cluster/platform/cilium/images-active.yaml

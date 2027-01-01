@@ -457,6 +457,7 @@ spec:
       labels:
         app.kubernetes.io/name: factory-db-setup
     spec:
+      priorityClassName: factory-platform
       serviceAccountName: factory-db-setup
       restartPolicy: OnFailure
       securityContext:
@@ -510,6 +511,7 @@ spec:
       labels:
         app.kubernetes.io/name: factory-db-setup
     spec:
+      priorityClassName: factory-platform
       serviceAccountName: factory-db-setup
       restartPolicy: OnFailure
       securityContext:

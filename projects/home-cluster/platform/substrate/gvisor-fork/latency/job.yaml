@@ -55,6 +55,7 @@ spec:
       labels:
         app: gvisor-fork-latency
     spec:
+      priorityClassName: factory-elastic
       serviceAccountName: ate-client
       restartPolicy: Never
       # SIGTERM (the deadline, a delete) runs the script's cleanup: the
@@ -154,6 +155,7 @@ spec:
       labels:
         app: gvisor-fork-latency-data
     spec:
+      priorityClassName: factory-elastic
       serviceAccountName: ate-client
       restartPolicy: Never
       # SIGTERM (the deadline, a delete) runs the script's cleanup: the

@@ -31,6 +31,7 @@ spec:
     metadata:
       labels: { app: sync-healer }
     spec:
+      priorityClassName: factory-platform
       automountServiceAccountToken: false
       imagePullSecrets:
         - name: sync-healer-imagepull

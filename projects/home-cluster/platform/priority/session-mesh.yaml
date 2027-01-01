@@ -1,0 +1,102 @@
+# The upstream mesh and Envoy charts and cfgate omit priorityClassName. Match the
+# controller name, kind and namespace together. Yield to an explicit class.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: session-mesh-priority
+  annotations:
+    argocd.argoproj.io/sync-wave: "-9"
+spec:
+  failurePolicy: Ignore
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [statefulsets]
+        resourceNames: [session-mesh-session-mesh]
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments]
+        resourceNames: [ate-bridge, factory-cloudflared]
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [daemonsets]
+        resourceNames: [session-mesh-cgroup-collector]
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [jobs]
+        resourceNames: [edge-gateway-helm-certgen]
+  matchConditions:
+    - name: owner-namespace
+      expression: |
+        (request.namespace == "session-mesh" && request.name in ["session-mesh-session-mesh", "ate-bridge"]) ||
+        (request.namespace == "ate-system" && request.name == "session-mesh-cgroup-collector") ||
+        (request.namespace == "edge" && request.name == "edge-gateway-helm-certgen") ||
+        (request.namespace == "cfgate-system" && request.name == "factory-cloudflared")
+    - name: class-unset
+      expression: "!has(object.spec.template.spec.priorityClassName)"
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: |
+          [JSONPatch{op: "add", path: "/spec/template/spec/priorityClassName", value: "factory-platform"}]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: session-mesh-priority
+  annotations:
+    argocd.argoproj.io/sync-wave: "-8"
+spec:
+  policyName: session-mesh-priority
+---
+# These completed Jobs cannot change their pod templates. Give them a class
+# on a fresh install without rerunning provisioning or conformance on upgrade.
+# New run suffixes must declare their class directly in the Job.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: substrate-job-priority
+  annotations:
+    argocd.argoproj.io/sync-wave: "-9"
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: ate-system
+    resourceRules:
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [jobs]
+        resourceNames:
+          - code-runner-provision-1
+          - code-runner-provision-13
+          - code-runner-provision-14
+          - factory-v2-fork-provision-47
+          - gvisor-fork-conformance-9
+          - gvisor-fork-x5-6
+  matchConditions:
+    - name: class-unset
+      expression: "!has(object.spec.template.spec.priorityClassName)"
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: |
+          [JSONPatch{op: "add", path: "/spec/template/spec/priorityClassName", value: "factory-elastic"}]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: substrate-job-priority
+  annotations:
+    argocd.argoproj.io/sync-wave: "-8"
+spec:
+  policyName: substrate-job-priority

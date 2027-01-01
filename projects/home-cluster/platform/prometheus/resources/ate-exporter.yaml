@@ -12,6 +12,7 @@ spec:
       labels:
         app.kubernetes.io/name: ate-exporter
     spec:
+      priorityClassName: factory-platform
       tolerations:
         - operator: Exists
       automountServiceAccountToken: false

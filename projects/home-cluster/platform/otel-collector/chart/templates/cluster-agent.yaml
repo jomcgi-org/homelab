@@ -96,6 +96,7 @@ spec:
       labels:
         {{- include "otel-collector.cluster.selectorLabels" . | nindent 8 }}
     spec:
+      priorityClassName: factory-platform
       serviceAccountName: {{ include "otel-collector.cluster.fullname" . }}
       securityContext:
         runAsNonRoot: true
