@@ -275,7 +275,8 @@ def garage(method, endpoint, body=None, query=None, missing_ok=False):
 # Garage checks each prefix daily and expires objects by last upload time.
 LIFECYCLE = {
     # Immutable turn files have no x-amz-meta-created-at for the sweep.
-    "factory-bundles": (14, ["inputs/", "turns/", "experiments/"]),
+    # Keep experiments/ out of expiry to preserve immutable experiments/replay-holdout/*.tar packages.
+    "factory-bundles": (14, ["inputs/", "turns/"]),
     "factory-intsec-bundles": (14, ["inputs/", "turns/"]),
     # The reviewer's private goal audits (HOME-1160): its own prune keeps
     # 14 days from first receipt; this bounds a rollback.

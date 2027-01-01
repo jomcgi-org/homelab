@@ -1888,8 +1888,9 @@ def test_factory_bundles_expire_in_garage_without_a_sweep(monkeypatch):
     import xml.etree.ElementTree as ET
 
     assert INIT.LIMITS["factory-bundles"] == (80 * 2**30, 1_000_000)
+    assert "experiments/" not in INIT.LIFECYCLE["factory-bundles"][1]
     expected = {
-        "factory-bundles": ["inputs/", "turns/", "experiments/"],
+        "factory-bundles": ["inputs/", "turns/"],
         "factory-intsec-bundles": ["inputs/", "turns/"],
     }
     swept = []
