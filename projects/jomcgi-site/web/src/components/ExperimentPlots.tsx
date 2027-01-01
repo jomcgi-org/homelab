@@ -1,368 +1,529 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
+import { Mark } from "@homelab/design-system-react";
 import "./experiment-plots.css";
 
-// Keep type and strokes at their CSS size as the available width changes.
-// Astryx has no paired dot plot or branch diagram. Its chart wrapper needs
-// inline styles, which the site's content security policy forbids.
-function Drawing({
-  height,
-  label,
+// The figures of an experiment: its result, its contract, its trials, its
+// sandboxes and its noise. Text is HTML. A mark is an SVG shape with a place in
+// percent and a height in px, so the HTML of the server is the page at each
+// width and no script measures a box. Astryx has no such plot, and the Figure
+// of the house kit cannot stand in the body of a post (post-classes.test.tsx).
+
+const classes = (...names: (string | undefined | false)[]) =>
+  names.filter(Boolean).join(" ");
+
+/** An arrow or a cross with the size and the colour of the text beside it. The
+ * text fonts of the site have neither glyph. */
+function Glyph({ shape, says }: { shape: "to" | "stop"; says?: string }) {
+  return (
+    <>
+      <svg className="experiment-glyph" viewBox="0 0 16 16" aria-hidden="true">
+        <path
+          d={
+            shape === "to"
+              ? "M2.5 8h11M9 3.5 13.5 8 9 12.5"
+              : "M3.5 3.5l9 9M12.5 3.5l-9 9"
+          }
+        />
+      </svg>
+      {says !== undefined && <span className="experiment-sr">{says}</span>}
+    </>
+  );
+}
+
+/** An arrow between two values, which a screen reader gets as "to". */
+export const To = () => <Glyph shape="to" says=" to " />;
+
+/** A figure with its claim above and its source line below. */
+export function ExperimentFigure({
+  claim,
+  source,
+  className,
   children,
 }: {
-  height: number;
-  label: string;
-  children: (width: number) => ReactNode;
+  /** The finding, with its key numbers. */
+  claim: ReactNode;
+  /** The source, the metric, the units and the dates. */
+  source: ReactNode;
+  className?: string;
+  children: ReactNode;
 }) {
-  const ref = useRef<SVGSVGElement>(null);
-  const [width, setWidth] = useState(320);
-  useEffect(() => {
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry?.contentRect.width) setWidth(entry.contentRect.width);
-    });
-    observer.observe(ref.current!);
-    return () => observer.disconnect();
-  }, []);
   return (
-    <svg
-      ref={ref}
-      className="experiment-drawing"
-      role="img"
-      aria-label={label}
-      width="100%"
-      height={height}
-      viewBox={`0 0 ${width} ${height}`}
-    >
-      {children(width)}
-    </svg>
+    <figure className={classes("experiment-figure", className)}>
+      <figcaption className="experiment-claim">{claim}</figcaption>
+      {children}
+      <p className="experiment-source">{source}</p>
+    </figure>
   );
 }
 
-export type Sample = { name: string; base: number; trial?: number };
-
-/** The first reading and its repeats stay on the same scale. */
-export function PairedPlot({
-  rows,
-  domain,
-  ticks,
-  unit,
-  reference,
-}: {
-  rows: Sample[];
-  domain: [number, number];
-  ticks: number[];
-  unit: string;
-  reference: number;
-}) {
-  const label = rows
-    .map(
-      ({ name, base, trial }) =>
-        `${name}: baseline ${base}${trial == null ? "" : `, patch ${trial}`}`,
-    )
-    .join(". ");
-  return (
-    <Drawing height={230} label={`${unit}. ${label}.`}>
-      {(width) => {
-        const x = (v: number) =>
-          62 + ((width - 78) * (v - domain[0])) / (domain[1] - domain[0]);
-        return (
-          <>
-            {ticks.map((tick) => (
-              <g key={tick}>
-                <line
-                  x1={x(tick)}
-                  x2={x(tick)}
-                  y1="16"
-                  y2="202"
-                  className="experiment-grid"
-                />
-                <text
-                  x={x(tick)}
-                  y="222"
-                  textAnchor="middle"
-                  className="experiment-tick"
-                >
-                  {tick}
-                </text>
-              </g>
-            ))}
-            <text y="222" className="experiment-tick">
-              {unit}
-            </text>
-            <line
-              x1={x(reference)}
-              x2={x(reference)}
-              y1="10"
-              y2="202"
-              className="experiment-guide"
-              strokeDasharray="3 4"
-            />
-            {rows.map(({ name, base, trial }, i) => {
-              const y = 34 + i * 48;
-              return (
-                <g key={name}>
-                  <text y={y + (trial == null ? 5 : -2)}>{name}</text>
-                  {trial != null && (
-                    <text y={y + 15} className="experiment-key">
-                      {trial < base ? "−" : "+"}
-                      {Math.abs((trial / base - 1) * 100).toFixed(1)}%
-                    </text>
-                  )}
-                  {trial != null && (
-                    <line
-                      className="experiment-path"
-                      x1={x(base)}
-                      x2={x(trial)}
-                      y1={y}
-                      y2={y}
-                    />
-                  )}
-                  <circle
-                    className="experiment-base"
-                    cx={x(base)}
-                    cy={y}
-                    r="4"
-                  />
-                  <text textAnchor="middle" x={x(base)} y={y - 11}>
-                    {base}
-                  </text>
-                  {trial != null && (
-                    <>
-                      <circle
-                        className="experiment-dot"
-                        cx={x(trial)}
-                        cy={y}
-                        r="5"
-                      />
-                      <text
-                        className="experiment-key"
-                        textAnchor="middle"
-                        x={x(trial)}
-                        y={y + 19}
-                      >
-                        {trial}
-                      </text>
-                    </>
-                  )}
-                </g>
-              );
-            })}
-          </>
-        );
-      }}
-    </Drawing>
-  );
-}
-
-type Trial = {
-  explorer: string;
-  kept: boolean;
-  result: string;
-  before: number;
-  best: number;
-  measured?: number | undefined;
+export type Score = {
+  metric: string;
+  /** What the contract does with the metric, such as "primary". */
+  role: string;
+  /** The values before and after. The second one has the unit. */
+  before: string;
+  after: string;
+  delta: string;
+  /** The value after as a share of the value before, in percent. */
+  share: number;
+  /** The number of the claim gets the marker of the house. */
+  key?: boolean;
 };
 
-const rounded = (v: number) => Math.round(v).toLocaleString("en-US");
-
-/** All nine trials at once. Only kept commits lower the line. */
-export function BranchPlot({ trials }: { trials: Trial[] }) {
-  const first = trials[0]!.before;
-  const last = trials[trials.length - 1]!.best;
-  const authors = [...new Set(trials.map((t) => t.explorer))];
-  const label = trials
-    .map(
-      ({ explorer, result, measured }, i) =>
-        `Trial ${i + 1}, ${explorer}. ${result}${measured == null ? "" : ` at ${measured} cycles`}.`,
-    )
-    .join(" ");
+/** Each metric before and after, on one scale: the share of its baseline. */
+export function Scorecard({
+  scores,
+  before,
+  after,
+  note,
+}: {
+  scores: Score[];
+  /** The name of the outlined bar. */
+  before: string;
+  /** The name of the filled bar. */
+  after: string;
+  note?: ReactNode;
+}) {
   return (
-    <Drawing
-      height={252}
-      label={`Estimated cycles per request. Baseline ${first}. ${label} Final best ${last}.`}
-    >
-      {(width) => {
-        const x = (i: number) => 40 + ((width - 56) * (i + 1)) / trials.length;
-        const y = (v: number) => 36 + ((first - v) * 110) / (first - last);
-        const path = (i: number) =>
-          `M${x(i - 1)} ${y(trials[i]!.before)} L${x(i)} ${y(trials[i]!.best)}`;
-        const row = (i: number) => 199 + i * 23;
-        return (
-          <>
-            <text x={x(-1)} y="20" className="experiment-key">
-              {rounded(first)} cycles
-            </text>
-            <text
-              x={width - 4}
-              y={y(last) + 20}
-              textAnchor="end"
-              className="experiment-key"
-            >
-              {rounded(last)} (−{((1 - last / first) * 100).toFixed(1)}%)
-            </text>
-            {[60000, 45000, 30000].map((tick) => (
-              <g key={tick}>
-                <text y={y(tick) + 4} className="experiment-tick">
-                  {tick / 1000}k
-                </text>
-                <line
-                  className="experiment-grid"
-                  x1={x(-1)}
-                  x2={width}
-                  y1={y(tick)}
-                  y2={y(tick)}
-                />
-              </g>
-            ))}
-            {authors.map((author, i) => (
-              <g key={author}>
-                <line
-                  className="experiment-grid"
-                  x1={x(-1)}
-                  x2={width}
-                  y1={row(i)}
-                  y2={row(i)}
-                />
-                <text y={row(i) + 4}>{author}</text>
-              </g>
-            ))}
-            <text y="248" className="experiment-tick">
-              Trial
-            </text>
-            <path
-              className="experiment-path"
-              d={trials.map((_, i) => path(i)).join(" ")}
+    <div className="experiment-scores">
+      <p className="experiment-legend">
+        <span className="experiment-swatch" data-role="context" />
+        {before}
+        <span className="experiment-swatch" data-role="focal" />
+        {after}
+      </p>
+      {scores.map(({ metric, role, before, after, delta, share, key }) => (
+        <div className="experiment-score" key={metric}>
+          <p className="experiment-score-name">
+            <code>{metric}</code> <span>{role}</span>
+          </p>
+          <p className="experiment-score-values">
+            {before} <To /> {after}
+          </p>
+          <p className="experiment-delta">
+            {key ? <Mark>{delta}</Mark> : delta}
+          </p>
+          <svg
+            className="experiment-bars"
+            width="100%"
+            height="28"
+            aria-hidden="true"
+          >
+            <rect
+              className="experiment-bar"
+              data-role="context"
+              x="0"
+              y="2"
+              width="100%"
+              height="10"
             />
-            <circle
-              className="experiment-base"
-              cx={x(-1)}
-              cy={y(first)}
-              r="4"
+            <rect
+              className="experiment-bar"
+              data-role="focal"
+              x="0"
+              y="16"
+              width={`${share}%`}
+              height="10"
             />
-            {trials.map(({ explorer, best, kept, measured }, i) => {
-              const cy = row(authors.indexOf(explorer));
-              return (
-                <g key={i}>
-                  <text
-                    y="248"
-                    x={x(i)}
-                    textAnchor="middle"
-                    className={kept ? "experiment-key" : "experiment-tick"}
-                  >
-                    {i + 1}
-                  </text>
-                  {kept ? (
-                    <>
-                      <circle
-                        className="experiment-dot"
-                        cx={x(i)}
-                        cy={y(best)}
-                        r="4"
-                      />
-                      <circle
-                        className="experiment-dot"
-                        cx={x(i)}
-                        cy={cy}
-                        r="4"
-                      />
-                    </>
-                  ) : (
-                    <>
-                      <path
-                        className="experiment-cross"
-                        d={`M${x(i) - 4} ${cy - 4} l8 8 m0 -8 l-8 8`}
-                      />
-                      {measured != null && (
-                        <circle
-                          className="experiment-base"
-                          cx={x(i)}
-                          cy={y(measured)}
-                          r="4"
-                        />
-                      )}
-                    </>
-                  )}
-                </g>
-              );
-            })}
-          </>
-        );
-      }}
-    </Drawing>
+          </svg>
+        </div>
+      ))}
+      {note !== undefined && (
+        <p className="commentary experiment-note">{note}</p>
+      )}
+    </div>
   );
 }
 
-export function BoundaryPlot({ live }: { live: boolean }) {
-  const parts = live
-    ? [
-        "A · Offline candidate",
-        "Cannot read /var, rubric or answers",
-        "Writes prompts.json only",
-        "B · Image runner",
-        "Calls live model in one sandbox per PR",
-        "Broker settles each charge",
-        "Controller compares cost per PR",
-      ]
-    : [
-        "Explorer",
-        "Edits only listed source files",
-        "Submits a patch",
-        "Offline evaluator",
-        "Locked tests · INVARIANTS.yaml · TLA+",
-        "Runs Gate 2 if Gate 1 passes",
-        "Controller compares paired runs",
-      ];
+export type Clause = { code: string; note: ReactNode };
+
+/** A line of code that can break after a slash. The rest of a long line hangs
+ * under its first word: the depth is the indent, and two more for a list item. */
+function Line({ text, end }: { text: string; end: string }) {
+  const [, indent = "", item = ""] = /^( *)(- )?/.exec(text)!;
   return (
-    <Drawing height={268} label={parts.join(". ")}>
-      {(width) => {
-        const mid = width / 2;
+    <span
+      className="experiment-line"
+      data-depth={indent.length + item.length || undefined}
+    >
+      {text.split(/(?<=\/)/).map((part, i) => (
+        <Fragment key={i}>
+          {i > 0 && <wbr />}
+          {part}
+        </Fragment>
+      ))}
+      {end}
+    </span>
+  );
+}
+
+/** The parts of a contract file, each beside one note. */
+export function Contract({ clauses }: { clauses: Clause[] }) {
+  return (
+    <div className="experiment-contract">
+      {clauses.map(({ code, note }) => {
+        const lines = code.split("\n");
         return (
-          <>
-            {[2, 116].map((y, i) => (
-              <g key={y}>
-                <rect
-                  className="experiment-wall"
-                  data-active={live === (i === 1)}
-                  x="2"
-                  y={y}
-                  width={width - 4}
-                  height="64"
-                  rx="2"
-                />
-                <text
-                  className="experiment-key"
-                  x={mid}
-                  textAnchor="middle"
-                  y={y + 25}
-                >
-                  {parts[i * 3]}
-                </text>
-                <text x={mid} textAnchor="middle" y={y + 46}>
-                  {parts[i * 3 + 1]}
-                </text>
-              </g>
-            ))}
-            {[66, 180].map((y, i) => (
-              <g key={y}>
-                <path
-                  className="experiment-path"
-                  d={`M${mid} ${y} v12 m0 24 v12 m-5 -6 l5 6 5 -6`}
-                />
-                <text x={mid} textAnchor="middle" y={y + 30}>
-                  {parts[2 + i * 3]}
-                </text>
-              </g>
-            ))}
-            <text
-              x={mid}
-              y="254"
-              className="experiment-key"
-              textAnchor="middle"
-            >
-              {parts[6]}
-            </text>
-          </>
+          <div className="experiment-clause" key={code}>
+            <p className="commentary experiment-note">{note}</p>
+            <pre className="experiment-code">
+              <code>
+                {lines.map((line, i) => (
+                  <Line
+                    key={i}
+                    text={line}
+                    end={i < lines.length - 1 ? "\n" : ""}
+                  />
+                ))}
+              </code>
+            </pre>
+          </div>
         );
-      }}
-    </Drawing>
+      })}
+    </div>
+  );
+}
+
+export type LedgerTrial = {
+  explorer: string;
+  idea: string;
+  /** The gate that dropped the patch, from 0, and one word for the cause. */
+  stop?: { gate: number; word: string };
+  /** The value that the benchmark gate measured, if it ran. */
+  measured?: number;
+};
+
+const whole = (value: number) => Math.round(value).toLocaleString("en-US");
+const share = (value: number, of: number) =>
+  `${((value / of) * 100).toFixed(1)}%`;
+
+/** A zero-based bar of the best value so far. A kept trial fills it. */
+function Best({
+  value,
+  max,
+  kept,
+  missed,
+  label,
+}: {
+  value: number;
+  max: number;
+  kept: boolean;
+  /** A better value that a later gate dropped. */
+  missed?: number | undefined;
+  label: ReactNode;
+}) {
+  return (
+    <span className="experiment-ledger-best">
+      <svg
+        className="experiment-bars"
+        width="100%"
+        height="12"
+        aria-hidden="true"
+      >
+        <rect
+          className="experiment-bar"
+          data-role={kept ? "focal" : "context"}
+          x="0"
+          y="1"
+          width={share(value, max)}
+          height="10"
+        />
+        {missed !== undefined && (
+          <circle
+            className="experiment-point"
+            data-role="context"
+            cx={share(missed, max)}
+            cy="6"
+            r="3.5"
+          />
+        )}
+      </svg>
+      <span className="experiment-ledger-value" data-kept={kept || undefined}>
+        {label}
+      </span>
+    </span>
+  );
+}
+
+/** Each trial in order, with the gate that stopped it and the best so far. */
+export function TrialLedger({
+  gates,
+  baseline,
+  trials,
+  tally,
+  className,
+}: {
+  /** The names of the gates, in the order that a patch meets them. */
+  gates: string[];
+  baseline: number;
+  trials: LedgerTrial[];
+  /** The counts of the run, under the rows. */
+  tally: ReactNode;
+  /** A class for the list of the trials. */
+  className?: string;
+}) {
+  let best = baseline;
+  const rows = trials.map((trial) => {
+    const kept = !trial.stop && trial.measured !== undefined;
+    if (kept) best = trial.measured!;
+    return { ...trial, kept, best };
+  });
+  return (
+    <div className="experiment-ledger">
+      <div
+        className="experiment-ledger-row experiment-ledger-head"
+        aria-hidden="true"
+      >
+        <span>#</span>
+        <span>Explorer</span>
+        <span>Idea</span>
+        {gates.map((gate) => (
+          <span key={gate}>{gate}</span>
+        ))}
+        <span>Best so far</span>
+      </div>
+      <div className="experiment-ledger-row experiment-ledger-base">
+        <span className="experiment-ledger-idea">Baseline</span>
+        <Best
+          value={baseline}
+          max={baseline}
+          kept={false}
+          label={whole(baseline)}
+        />
+      </div>
+      <ol className={classes("experiment-ledger-rows", className)}>
+        {rows.map(({ explorer, idea, stop, measured, kept, best }, i) => (
+          <li
+            className="experiment-ledger-row"
+            data-kept={kept || undefined}
+            key={i}
+          >
+            <span className="experiment-ledger-id">{i + 1}</span>
+            <span className="experiment-ledger-who">{explorer}</span>
+            <span className="experiment-ledger-idea">{idea}</span>
+            {gates.map((gate, at) => {
+              const state =
+                !stop || at < stop.gate
+                  ? kept && at === gates.length - 1
+                    ? "kept"
+                    : "pass"
+                  : at === stop.gate
+                    ? "stop"
+                    : undefined;
+              return (
+                <span className="experiment-gate" data-state={state} key={gate}>
+                  {state === "stop" && (
+                    <>
+                      <span className="experiment-sr">{gate}: </span>
+                      <Glyph shape="stop" /> {stop!.word}
+                    </>
+                  )}
+                  {(state === "pass" || state === "kept") && (
+                    <span className="experiment-sr">{gate}: pass</span>
+                  )}
+                </span>
+              );
+            })}
+            <Best
+              value={best}
+              max={baseline}
+              kept={kept}
+              missed={kept ? undefined : measured}
+              label={
+                kept
+                  ? whole(best)
+                  : measured !== undefined && `${whole(measured)} not kept`
+              }
+            />
+          </li>
+        ))}
+      </ol>
+      <p className="experiment-ledger-tally">{tally}</p>
+    </div>
+  );
+}
+
+export type Compartment = { name: ReactNode; detail?: ReactNode };
+export type Boundary = {
+  name: ReactNode;
+  /** Three compartments, and the one thing that crosses each wall. */
+  parts: [Compartment, Compartment, Compartment];
+  crossings: [ReactNode, ReactNode];
+};
+
+/** Rows of compartments. Only a crossing has the colour of the claim. */
+export function BoundaryRows({ rows }: { rows: Boundary[] }) {
+  return (
+    <div className="experiment-boundary">
+      {rows.map(({ name, parts, crossings }, row) => (
+        <div className="experiment-boundary-row" key={row}>
+          <p className="experiment-boundary-name">{name}</p>
+          <ol className="experiment-flow">
+            {parts.map((part, i) => (
+              <Fragment key={i}>
+                <li className="experiment-box">
+                  <b>{part.name}</b>
+                  {part.detail !== undefined && <span>{part.detail}</span>}
+                </li>
+                {crossings[i] !== undefined && (
+                  <li className="experiment-crossing">
+                    <span>{crossings[i]}</span>
+                    <span className="experiment-arrow" aria-hidden="true" />
+                  </li>
+                )}
+              </Fragment>
+            ))}
+          </ol>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export type NoiseDot = {
+  /** The change from the baseline of the row, in percent. */
+  at: number;
+  /** The text beside the dot. A dot without one has no text. */
+  label?: string;
+  /** The side of the text. The default is the right. */
+  side?: "left" | "right";
+  /** A number of the claim: bold, and it stays on a narrow figure. */
+  key?: boolean;
+};
+export type NoiseRow = {
+  name: ReactNode;
+  /** What a screen reader gets for the row. */
+  label: string;
+  dots: NoiseDot[];
+  /** A baseline has hollow dots. */
+  baseline?: boolean;
+};
+export type NoiseGroup = { name: ReactNode; rows: NoiseRow[] };
+
+/** Repeated runs as dots on one scale of change. A wide row is a noisy one. */
+export function NoisePlot({
+  domain,
+  ticks,
+  axis,
+  groups,
+}: {
+  domain: [number, number];
+  ticks: number[];
+  /** The name of the scale. */
+  axis: ReactNode;
+  groups: NoiseGroup[];
+}) {
+  const x = (value: number) =>
+    `${(((value - domain[0]) / (domain[1] - domain[0])) * 100).toFixed(2)}%`;
+  const signed = (value: number) =>
+    value === 0 ? "0" : `${value < 0 ? "−" : "+"}${Math.abs(value)}%`;
+  return (
+    <div className="experiment-noise">
+      {groups.map((group, i) => (
+        <Fragment key={i}>
+          <p className="experiment-noise-group">{group.name}</p>
+          {group.rows.map(({ name, label, dots, baseline }) => {
+            const ends = dots.map(({ at }) => at);
+            const [low, high] = [Math.min(...ends), Math.max(...ends)];
+            return (
+              <div className="experiment-noise-row" key={label}>
+                <p className="experiment-noise-name">{name}</p>
+                <svg
+                  className="experiment-strip"
+                  width="100%"
+                  height="28"
+                  role="img"
+                  aria-label={label}
+                >
+                  <line
+                    className="experiment-zero"
+                    x1={x(0)}
+                    x2={x(0)}
+                    y1="0"
+                    y2="28"
+                  />
+                  {baseline && low < high && (
+                    <>
+                      <line
+                        className="experiment-range"
+                        x1={x(low)}
+                        x2={x(high)}
+                        y1="14"
+                        y2="14"
+                      />
+                      {[low, high].map((end) => (
+                        <line
+                          className="experiment-range"
+                          key={end}
+                          x1={x(end)}
+                          x2={x(end)}
+                          y1="6"
+                          y2="22"
+                        />
+                      ))}
+                    </>
+                  )}
+                  {dots.map(({ at }) => (
+                    <circle
+                      className="experiment-point"
+                      data-role={baseline ? "context" : "focal"}
+                      key={at}
+                      cx={x(at)}
+                      cy="14"
+                      r="5"
+                    />
+                  ))}
+                  {dots.map(
+                    ({ at, label, side, key }) =>
+                      label !== undefined && (
+                        <text
+                          className="experiment-value"
+                          data-key={key || undefined}
+                          key={at}
+                          x={x(at)}
+                          dx={side === "left" ? -11 : 11}
+                          y="19"
+                          textAnchor={side === "left" ? "end" : "start"}
+                        >
+                          {label}
+                        </text>
+                      ),
+                  )}
+                </svg>
+              </div>
+            );
+          })}
+        </Fragment>
+      ))}
+      <div className="experiment-noise-row">
+        <p className="experiment-noise-name experiment-noise-axis">{axis}</p>
+        <svg
+          className="experiment-strip"
+          width="100%"
+          height="24"
+          aria-hidden="true"
+        >
+          {ticks.map((tick) => (
+            <g key={tick}>
+              <line
+                className="experiment-zero"
+                x1={x(tick)}
+                x2={x(tick)}
+                y1="0"
+                y2="5"
+              />
+              <text
+                className="experiment-tick"
+                x={x(tick)}
+                y="19"
+                textAnchor="middle"
+              >
+                {signed(tick)}
+              </text>
+            </g>
+          ))}
+        </svg>
+      </div>
+    </div>
   );
 }

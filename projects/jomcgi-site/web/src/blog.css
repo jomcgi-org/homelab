@@ -267,6 +267,38 @@
   padding-top: 1.5rem;
   border-top: 1px solid var(--color-border);
 }
+/* A passage beside its figure: one third for the words and two thirds for the
+ * figure. On a narrow page the figure stands under the words. */
+.post-spread {
+  margin-top: var(--spacing-10);
+  padding-top: var(--spacing-6);
+  border-top: 1px solid var(--color-border);
+}
+.post-spread:first-child {
+  margin-top: 0;
+}
+.site-main .post-spread > .blog-passage > h2 {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.post-spread > .blog-passage > :first-child {
+  margin-top: 0;
+}
+.post-spread > .blog-passage + * {
+  margin-top: var(--spacing-6);
+}
+@media (min-width: 62rem) {
+  .post-spread {
+    display: grid;
+    grid-template-columns: minmax(20rem, 1fr) minmax(0, 2fr);
+    column-gap: var(--spacing-12);
+    align-items: start;
+  }
+  .post-spread > .blog-passage + * {
+    margin-top: 0;
+  }
+}
 .blog table {
   border-collapse: collapse;
   width: 100%;

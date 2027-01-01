@@ -384,21 +384,84 @@ test("the walkthrough scrolls as one post and Back returns to the section list",
   }
 });
 
-test("the perf-loop figures render statically with no horizontal overflow", async (t) => {
+test("the perf-loop sheet is static and fits a phone and a wide page", async (t) => {
   for (const size of [PHONE, WIDE]) {
     const { page, errors } = await open(t, "/blog/perf-loop", size);
-    assert.equal(await page.locator(".perf-figure").count(), 3);
-    assert.equal(await page.locator(".perf-figure button").count(), 0);
+    const body = page.locator("#post-body");
+    // Five framed figures and one table, and no control in them.
+    assert.equal(await body.locator("figure").count(), 5);
+    assert.equal(await body.locator("table").count(), 1);
+    assert.equal(await body.locator("button, [role=tab], input").count(), 0);
     assert.equal(await page.locator(".perf-trials li").count(), 9);
-    assert.ok(await page.getByText(/fast_path_ns/).isVisible());
-    assert.ok(await page.getByText(/Offline benchmarks/).isVisible());
-    assert.ok(await page.getByText(/Live model replay/).isVisible());
-    assert.ok(await page.getByText(/First Envoy pilot/).isVisible());
-    assert.ok(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
+    assert.equal(await body.locator("[style]").count(), 0);
+    for (const words of [
+      "Cycles fell 57.4%",
+      "One file points the loop at a target",
+      "Nine patches, five kept",
+      "A patch goes in; only a score comes out",
+      "Loopback flipped −18.6% to +9.0%",
+      "37,344 not kept",
+      "median +9.0%",
+    ])
+      assert.ok(await page.getByText(words).first().isVisible(), words);
+    // A label beside a dot that is not in the claim needs a wide figure.
+    assert.equal(
+      await page.getByText("+12.8%", { exact: true }).isVisible(),
+      size === WIDE,
     );
+    const layout = await page.evaluate(() => {
+      const box = (element) => element.getBoundingClientRect();
+      const body = document.querySelector("#post-body");
+      return {
+        page: document.documentElement.scrollWidth,
+        // Nothing scrolls sideways inside the post.
+        scrollers: [...body.querySelectorAll("*")]
+          .filter((el) => el.scrollWidth > el.clientWidth + 1)
+          .filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowX))
+          .map((el) => el.className),
+        // A mark or a word that ends past the edge of the body.
+        out: [...body.querySelectorAll("figure *, table *")]
+          .filter((el) => box(el).right > box(body).right + 1)
+          .map((el) => el.tagName + "." + el.getAttribute("class")),
+        spreads: [...body.querySelectorAll(".post-spread")].map((spread) => {
+          const [words, visual] = [...spread.children].map(box);
+          return {
+            beside: visual.left >= words.right,
+            share: visual.width / box(spread).width,
+          };
+        }),
+        wide: [...body.querySelectorAll(":scope > figure")].map(
+          (figure) => box(figure).width / box(body).width,
+        ),
+        next: [...body.querySelectorAll(".perf-next li")].map(
+          (item) => box(item).top,
+        ),
+        sections: [...document.querySelectorAll(".post-sections li")].map(
+          (item) => box(item).top,
+        ),
+      };
+    });
+    assert.ok(layout.page <= size.viewport.width, `${layout.page} px`);
+    assert.deepEqual(layout.scrollers, []);
+    assert.deepEqual(layout.out, []);
+    assert.equal(layout.spreads.length, 4);
+    assert.deepEqual(layout.wide, [1, 1]);
+    const rows = (tops) => new Set(tops.map(Math.round)).size;
+    if (size === WIDE) {
+      // One third of words beside two thirds of figure.
+      for (const { beside, share } of layout.spreads) {
+        assert.ok(beside);
+        assert.ok(share > 0.6 && share < 0.68, `${share}`);
+      }
+      assert.equal(rows(layout.next), 1);
+      assert.equal(rows(layout.sections), 1);
+    } else {
+      for (const { beside, share } of layout.spreads) {
+        assert.ok(!beside);
+        assert.equal(share, 1);
+      }
+      assert.equal(rows(layout.next), 3);
+    }
     assert.deepEqual(errors, []);
   }
 });
