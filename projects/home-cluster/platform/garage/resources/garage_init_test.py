@@ -1927,7 +1927,7 @@ def test_bazel_and_go_pull_through_cache_buckets_have_limits_lifecycle_and_ingre
             "nativelink-cas",
             "nativelink",
             "nativelink-cas-s3",
-            30,
+            7,
             ["cas/", "asset-ac/"],
         ),
         ("go-mod-cache", "nativelink", "go-mod-cache-s3", 90, [""]),

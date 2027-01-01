@@ -221,7 +221,7 @@ def test_server_and_worker_configs_enforce_lru_caps_and_cas_verify(
     assert 'endpoint: "${AWS_ENDPOINT_URL}"' in server_cfg
     assert 'key_prefix: "cas/v2/"' in server_cfg
     assert 'key_prefix: "asset-ac/"' in server_cfg
-    assert "consider_expired_after_s: 2160000" in server_cfg
+    assert "consider_expired_after_s: 432000" in server_cfg
     for store in (large, asset):
         s3 = store["slow"]["experimental_cloud_object_store"]
         assert s3["max_concurrent_requests"] == 32

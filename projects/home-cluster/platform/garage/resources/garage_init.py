@@ -281,9 +281,9 @@ LIFECYCLE = {
     # 14 days from first receipt; this bounds a rollback.
     "factory-reviewer-goal-audit": (14, ["records/", "tasks/", "invalid/"]),
     # Disposable NativeLink RBE CAS and Remote Asset mappings (HOME-2495):
-    # Garage expires objects daily; NativeLink treats objects as expired 5 days
+    # Garage expires objects daily; NativeLink treats objects as expired 2 days
     # earlier via consider_expired_after_s.
-    "nativelink-cas": (30, ["cas/", "asset-ac/"]),
+    "nativelink-cas": (7, ["cas/", "asset-ac/"]),
     # Disposable Athens Go module pull-through cache (HOME-2497).
     "go-mod-cache": (90, [""]),
 }
