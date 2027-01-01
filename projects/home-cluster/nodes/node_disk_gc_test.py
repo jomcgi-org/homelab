@@ -1363,6 +1363,56 @@ def test_symlinks_in_the_output_root_are_not_followed(node, output_root, base):
     assert (target / "external" / "repo" / "source").exists()
 
 
+def test_output_base_server_symlink_and_fifo_are_kept_without_hanging(
+    node, output_root, base
+):
+    sym_server = output_base(output_root, "a", 90)
+    shutil.rmtree(sym_server / "server")
+    outside = base / "outside-server"
+    outside.mkdir()
+    (sym_server / "server").symlink_to(outside, target_is_directory=True)
+
+    sym_pid = output_base(output_root, "b", 90)
+    outside_pid = write(base / "outside-pid")
+    outside_pid.write_text("999999999\n")
+    (sym_pid / "server" / "server.pid.txt").symlink_to(outside_pid)
+
+    fifo_pid = output_base(output_root, "c", 90)
+    os.mkfifo(fifo_pid / "server" / "server.pid.txt")
+
+    result = run(node, "--apply")
+    assert result.returncode == 0, result.stderr
+    assert sym_server.exists() and sym_pid.exists() and fifo_pid.exists()
+    assert result.stdout.count("keep (lock or server unreadable)") == 3
+
+
+def test_large_bazel_output_days_does_not_overflow(node, output_root):
+    fresh = output_base(output_root, "a", 1, 100)
+    result = run(node, "--apply", "--bazel-output-days", "200000")
+    assert result.returncode == 0, result.stderr
+    assert fresh.exists(), result.stdout
+
+
+def test_output_base_without_lock_creates_lock_before_removal(node, output_root, base):
+    # Without a lock file initially, apply creates and locks `lock` before rm runs.
+    path = write(output_root / ("a" * 32) / "README").parent
+    (path / "README").write_text(BAZEL_README)
+    age(path, 9 * DAY)
+    seen = base / "lock-seen"
+    fake = base / "bin"
+    fake.mkdir()
+    (fake / "rm").write_text(
+        f'#!/bin/sh\nif [ -f "{path}/lock" ]; then echo yes >"{seen}"; fi\n'
+        'exec /bin/rm "$@"\n'
+    )
+    (fake / "rm").chmod(0o755)
+    env = dict(node["env"], PATH=f"{fake}:{os.environ['PATH']}")
+    result = run(node, "--apply", env=env)
+    assert result.returncode == 0, result.stderr
+    assert not path.exists(), result.stdout
+    assert seen.read_text().strip() == "yes"
+
+
 @pytest.mark.parametrize(
     "case", ["link", "home", "holds home", "relative", "missing", "other owner"]
 )

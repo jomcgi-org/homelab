@@ -823,6 +823,7 @@ fi
 # stays. Python takes the lock, as for the repository cache.
 bazel_outputs() {
 	python3 -I - "$@" <<'PY'
+import errno
 import fcntl
 import os
 import re
@@ -849,11 +850,17 @@ def is_output_base(path):
         return False
 
 
-def last_use(base):
+def last_use(base, ignore_lock=False, fallback_mtime=None):
     """The newest time of the files that a Bazel command or server writes."""
-    paths = [os.path.join(base, name) for name in USED]
+    paths = [
+        os.path.join(base, name)
+        for name in USED
+        if not (ignore_lock and name == "lock")
+    ]
+    server_dir = os.path.join(base, "server")
     try:
-        paths += [entry.path for entry in os.scandir(paths[-1])]
+        if stat.S_ISDIR(os.lstat(server_dir).st_mode):
+            paths += [entry.path for entry in os.scandir(server_dir)]
     except (FileNotFoundError, NotADirectoryError):
         pass
     times = []
@@ -862,46 +869,78 @@ def last_use(base):
             times.append(os.lstat(path).st_mtime_ns)
         except FileNotFoundError:
             pass
-    return max(times, default=None) or os.lstat(base).st_mtime_ns
+    if times:
+        return max(times)
+    if fallback_mtime is not None:
+        return fallback_mtime
+    return os.lstat(base).st_mtime_ns
 
 
 def server_is_live(base):
+    server_dir = os.path.join(base, "server")
     try:
-        with open(os.path.join(base, "server", "server.pid.txt")) as stream:
-            pid = stream.read().strip()
-    except (FileNotFoundError, NotADirectoryError):
+        dir_fd = os.open(
+            server_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK
+        )
+    except FileNotFoundError:
         return False
+    try:
+        try:
+            pid_fd = os.open(
+                "server.pid.txt",
+                os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                dir_fd=dir_fd,
+            )
+        except FileNotFoundError:
+            return False
+        try:
+            if not stat.S_ISREG(os.fstat(pid_fd).st_mode):
+                raise OSError(errno.EINVAL, "server.pid.txt is not a regular file")
+            pid = os.read(pid_fd, 64).decode("ascii", errors="ignore").strip()
+        finally:
+            os.close(pid_fd)
+    finally:
+        os.close(dir_fd)
     return pid.isdigit() and os.path.exists(f"/proc/{pid}")
 
 
-def take_lock(base):
-    """Takes both kinds of lock, and returns None if there is no lock file."""
+def take_lock(base, create=False):
+    """Takes both kinds of lock. Returns (fd, created) or (None, False)."""
+    lock_path = os.path.join(base, "lock")
+    created = False
     try:
-        fd = os.open(
-            os.path.join(base, "lock"), os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
-        )
+        fd = os.open(lock_path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
-        return None
+        if not create:
+            return None, False
+        fd = os.open(
+            lock_path,
+            os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_NONBLOCK,
+            0o644,
+        )
+        created = True
     try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "lock is not a regular file")
         fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         os.close(fd)
         raise
-    return fd
+    return fd, created
 
 
-def claim(base):
-    """The reason to keep the output base (or idle), and the lock if idle."""
+def claim(base, create_lock=False):
+    """The reason to keep the output base (or idle), the lock fd, and whether lock was created."""
     try:
         # Do not take the lock of a server in use: a command could want it.
         if server_is_live(base):
-            return "live server", None
-        lock = take_lock(base)
+            return "live server", None, False
+        lock, created = take_lock(base, create=create_lock)
     except (BlockingIOError, PermissionError):
-        return "locked", None
+        return "locked", None, False
     except OSError:
-        return "lock or server unreadable", None
+        return "lock or server unreadable", None, False
     try:
         # Again: a command that ended before the lock can leave a server.
         state = "live server" if server_is_live(base) else "idle"
@@ -910,16 +949,21 @@ def claim(base):
     if state != "idle" and lock is not None:
         os.close(lock)
         lock = None
-    return state, lock
+    return state, lock, created
 
 
 def remove(base, used):
     if not is_output_base(base):
         return "keep (changed)"
-    state, _lock = claim(base)  # The lock ends with this process.
+    try:
+        pre_mtime = os.lstat(base).st_mtime_ns
+    except FileNotFoundError:
+        return "removed"
+    state, _lock, created = claim(base, create_lock=True)  # The lock ends with this process.
     if state != "idle":
         return f"keep ({state})"
-    if last_use(base) != used:
+    fallback = pre_mtime if created else None
+    if last_use(base, ignore_lock=created, fallback_mtime=fallback) != used:
         return "keep (used after the scan)"
     # A read-only directory would stop rm. Only directories: a file can be a
     # hard link to a file in a Bazel cache.
@@ -948,7 +992,7 @@ if sys.argv[1] == "list":
         if not is_output_base(base):
             continue
         try:
-            state, lock = claim(base)
+            state, lock, _ = claim(base, create_lock=False)
             if lock is not None:
                 os.close(lock)
             print(last_use(base), state, base, sep="\t")
@@ -982,14 +1026,15 @@ if [[ "$output_root" == /* && ! -L "$output_root" && -n "$output_real" && "$outp
 		idle_bytes=$((idle_bytes + size))
 		printf '%s\t%s\t%s\n' "$used" "$size" "$dir" >>"$scratch/idle"
 	done <"$scratch/outputs"
-	# Oldest first, as for the Go build cache.
-	cutoff=$((($(date +%s) - bazel_output_days * 86400) * 1000000000))
+	# Oldest first, as for the Go build cache. Compare seconds so a large
+	# --bazel-output-days value cannot overflow 64-bit nanosecond arithmetic.
+	cutoff=$(($(date +%s) - bazel_output_days * 86400))
 	output_count=0
 	output_bytes=0
 	while IFS=$'\t' read -r used size dir; do
-		if ((used >= cutoff && idle_bytes <= bazel_output_max_gib * 1073741824)); then break; fi
+		used_sec=$((used / 1000000000))
+		if ((used_sec >= cutoff && idle_bytes <= bazel_output_max_gib * 1073741824)); then break; fi
 		echo "  $dir $(human "$size")"
-		idle_bytes=$((idle_bytes - size))
 		output_count=$((output_count + 1))
 		output_bytes=$((output_bytes + size))
 		if $apply; then
@@ -1001,10 +1046,13 @@ if [[ "$output_root" == /* && ! -L "$output_root" && -n "$output_real" && "$outp
 			fi
 			outcome=$(bazel_outputs remove "$dir" "$used") || outcome=failed
 			if [[ "$outcome" == removed ]]; then
+				idle_bytes=$((idle_bytes - size))
 				removed_bytes=$((removed_bytes + size))
 			else
 				echo "  $outcome: $dir"
 			fi
+		else
+			idle_bytes=$((idle_bytes - size))
 		fi
 	done <"$scratch/idle"
 	echo "Bazel output bases $output_real (idle for $bazel_output_days days, or over $bazel_output_max_gib GiB): $output_count, $(human "$output_bytes")"
