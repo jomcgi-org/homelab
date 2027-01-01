@@ -349,6 +349,19 @@ func TestATurnThatRunsOutOfTimeSaysSo(t *testing.T) {
 	}
 }
 
+// Let the stream request arrive before the watcher can cancel the turn.
+func holdActorStatusUntilStream(f *fakeArtifacts, a *fakeATEControl) {
+	opened := make(chan struct{})
+	signal := sync.OnceFunc(func() { close(opened) })
+	f.beforeStream = func(context.Context) { signal() }
+	a.onGet = func() {
+		select {
+		case <-opened:
+		case <-time.After(5 * time.Second):
+		}
+	}
+}
+
 func TestATurnThatCannotRunSaysWhichStepFailed(t *testing.T) {
 	for _, tc := range []struct {
 		detail string
@@ -378,12 +391,15 @@ func TestATurnThatCannotRunSaysWhichStepFailed(t *testing.T) {
 		}, "reserve image-0 activate delete actor revoke"},
 		// The stream of an actor that has ended stays open.
 		{"actor crashed", func(_ *DirectATERunner, f *fakeArtifacts, a *fakeATEControl) {
+			holdActorStatusUntilStream(f, a)
 			f.streams, a.actorStatus = [][]string{{}}, &ateapi.ActorStatus{State: ateapi.ActorState_ACTOR_STATE_CRASHED}
 		}, "reserve image-0 activate stream delete actor revoke"},
 		{"actor exited", func(_ *DirectATERunner, f *fakeArtifacts, a *fakeATEControl) {
+			holdActorStatusUntilStream(f, a)
 			f.streams, a.actorStatus = [][]string{{}}, &ateapi.ActorStatus{Fork: &ateapi.ActorFork{ExitTime: timestamppb.Now()}}
 		}, "reserve image-0 activate stream delete actor revoke"},
 		{"actor exited", func(_ *DirectATERunner, f *fakeArtifacts, a *fakeATEControl) {
+			holdActorStatusUntilStream(f, a)
 			f.streams, a.getError = [][]string{{}}, status.Error(codes.NotFound, "no actor")
 		}, "reserve image-0 activate stream delete actor revoke"},
 		{"answer not received", func(r *DirectATERunner, f *fakeArtifacts, _ *fakeATEControl) {
