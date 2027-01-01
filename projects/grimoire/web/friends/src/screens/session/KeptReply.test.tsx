@@ -448,7 +448,7 @@ describe("kept private replies", () => {
         screen.getByRole("combobox", { name: "Send to" }).textContent,
       ).toBe("DM notes");
       expect(
-        screen.getByText(
+        await screen.findByText(
           "The session changed. Your text was kept for the DM. Choose who should receive it before sending.",
         ),
       ).toBeTruthy();
@@ -521,7 +521,7 @@ describe("kept private replies", () => {
         screen.getByRole("combobox", { name: "Send to" }).textContent,
       ).toBe("DM notes");
       expect(
-        screen.getByText(
+        await screen.findByText(
           "The session changed. Your text was kept for the DM. Choose who should receive it before sending.",
         ),
       ).toBeTruthy();
