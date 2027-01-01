@@ -22,6 +22,7 @@ import (
 	_ "embed"
 	"encoding/binary"
 	"errors"
+	"math/bits"
 	"regexp/syntax"
 	"slices"
 	"strings"
@@ -289,8 +290,27 @@ func hex4(s []byte) (value rune, ok bool) {
 // requires at least 16 digits for Base64 and 32 for hex. All four Base64
 // variants must produce printable bytes from the first complete quartet.
 func hasEncodedRun(text []byte) bool {
-	for i := 0; i+minBase64Run <= len(text); {
+	const (
+		ones  = 0x0101010101010101
+		highs = 0x80 * ones
+		tail  = minBase64Run - 8
+	)
+	for i := 0; ; {
 		// A delimiter rules out every start between i and the delimiter.
+		// Check the last eight bytes for values below '+' or outside ASCII.
+		// Set each high bit first so the subtraction cannot borrow across bytes.
+		for {
+			if uint(i+minBase64Run) > uint(len(text)) {
+				return false
+			}
+			word := binary.LittleEndian.Uint64(text[i+tail : i+minBase64Run])
+			delims := (^((word | highs) - '+'*ones) | word) & highs
+			if delims == 0 {
+				break
+			}
+			// In little-endian order, Len64/8 counts through the last marked byte.
+			i += tail + bits.Len64(delims)/8
+		}
 		j := i + minBase64Run - 1
 		for j >= i && base64Digits[text[j]] != notDigit {
 			j--
@@ -317,7 +337,6 @@ func hasEncodedRun(text []byte) bool {
 		}
 		i = end
 	}
-	return false
 }
 
 // isText follows the printable ASCII range in Betterleaks internal/codec.
