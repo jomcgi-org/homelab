@@ -12,11 +12,11 @@ boundary: a rule below broken on them is critical.
     admits only `authentik Admins` and forwards the access token.
   - `home-assistant-authentik-oidc` on the `home-assistant` route
     (home.jomcgi.dev), which admits `authentik Admins` and `household`.
-  - `artifact-admins`, `artifact-server-*` and `hindsight-*`, one for each
-    rule of the routes `artifact` and `hindsight`. Each merges into the
+  - `artifact-admins`, `artifact-server-*`, `hindsight-*` and `gallery-*`, one per
+    rule of `artifact`, `hindsight` and `gallery`. Each merges into the
     gateway-wide policy and admits `authentik Admins`. The rule of a server
-    also admits the Discord group of that server, and the index of the viewer
-    admits each of those groups.
+    also admits the Discord group of that server, and each viewer index
+    admits all those groups.
   - `roam-admins` merges into the Gateway policy. It checks the Authentik
     JWT, admits only `authentik Admins` and sets the verified identity
     headers that Roam trusts ([e583f1adc0](https://github.com/jomcgi-org/homelab/commit/e583f1adc0)).

@@ -80,6 +80,8 @@ class Fixture(BaseHTTPRequestHandler):
             out = {"authorization": self.headers.get("Authorization")}
             if "X-Hindsight-Groups" in self.headers:
                 out["hindsight_groups"] = self.headers.get("X-Hindsight-Groups")
+            if "X-Gallery-Groups" in self.headers:
+                out["gallery_groups"] = self.headers.get("X-Gallery-Groups")
             self.reply(out)
 
     def do_POST(self):

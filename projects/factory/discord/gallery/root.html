@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Discord galleries · Bosun</title>
+  <link rel="stylesheet" href="/_static/app.css">
+</head>
+<body>
+  <main>
+    <h1>Discord galleries</h1>
+    <nav class="servers" aria-label="Your servers">
+      {{range $id, $name := .}}<a href="/{{$id}}/">{{$name}}</a>
+      {{else}}<p>No servers are available for this account.</p>{{end}}
+    </nav>
+  </main>
+</body>
+</html>

@@ -21,7 +21,7 @@ import (
 const emptySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 // S3 is a path-style S3 client for one bucket with AWS Signature Version 4.
-// It has only the three calls the tools need, so the service has no SDK.
+// It implements the calls that Bosun needs without an SDK.
 type S3 struct {
 	endpoint  *url.URL
 	region    string
@@ -75,8 +75,8 @@ var ErrNotFound = errors.New("s3: no such key")
 // maxGet bounds one object read.
 const maxGet = 8 << 20
 
-// Get reads key. A missing key is ErrNotFound.
-func (c *S3) Get(ctx context.Context, key string) ([]byte, error) {
+// Open streams one object. The caller must close the body and bound the read.
+func (c *S3) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 	req, err := c.request(ctx, http.MethodGet, key, nil, nil, emptySHA256)
 	if err != nil {
 		return nil, err
@@ -86,15 +86,25 @@ func (c *S3) Get(ctx context.Context, key string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("s3 GET: %w", err)
 	}
+	if resp.StatusCode/100 == 2 {
+		return resp.Body, nil
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, ErrNotFound
 	}
-	if resp.StatusCode/100 != 2 {
-		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("s3 GET: %s: %s", resp.Status, strings.TrimSpace(string(snippet)))
+	snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	return nil, fmt.Errorf("s3 GET: %s: %s", resp.Status, strings.TrimSpace(string(snippet)))
+}
+
+// Get reads key. A missing key is ErrNotFound.
+func (c *S3) Get(ctx context.Context, key string) ([]byte, error) {
+	reader, err := c.Open(ctx, key)
+	if err != nil {
+		return nil, err
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxGet+1))
+	defer reader.Close()
+	body, err := io.ReadAll(io.LimitReader(reader, maxGet+1))
 	if err != nil {
 		return nil, fmt.Errorf("s3 GET: %w", err)
 	}

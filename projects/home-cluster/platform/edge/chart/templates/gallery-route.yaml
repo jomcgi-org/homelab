@@ -1,0 +1,3 @@
+{{- /* Authentik protects the same paths for gallery pages, search and JPEGs.
+The edge repeats the viewer's strict CSP and response headers on every rule. */ -}}
+{{- include "edge.discordViewer" (dict "root" . "name" "gallery" "viewer" .Values.gallery "header" "X-Gallery-Groups") }}

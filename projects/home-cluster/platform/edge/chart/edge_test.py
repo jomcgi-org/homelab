@@ -290,6 +290,9 @@ def test_no_edge_route_forwards_the_access_token(docs):
         *(f"artifact-server-{server}" for server in SERVERS),
         "artifact-lib-no-gateway-oidc",
         "artifact-share-no-gateway-oidc",
+        "gallery-index",
+        "gallery-admins",
+        *(f"gallery-server-{server}" for server in SERVERS),
         "hindsight-index",
         "hindsight-admins",
         *(f"hindsight-server-{server}" for server in SERVERS),
@@ -460,6 +463,8 @@ def test_artifacts_are_sandboxed_and_each_server_folder_admits_its_group(docs):
                         f"artifact-server-{server}",
                         f"hindsight-server-{server}",
                         "hindsight-index",
+                        f"gallery-server-{server}",
+                        "gallery-index",
                     }
     egress = docs["CiliumNetworkPolicy", "proxy"]["spec"]["egress"]
     garage = [
@@ -790,6 +795,7 @@ def test_edge_hostnames_are_owned_and_published():
         "github-hooks.jomcgi.dev",
         "grimoire.jomcgi.dev",
         "hindsight.jomcgi.dev",
+        "gallery.jomcgi.dev",
         "roam.jomcgi.dev",
         "mesh-auth.jomcgi.dev",
         "jomcgi.app",
@@ -833,6 +839,7 @@ def test_edge_hostnames_are_owned_and_published():
         "github-hooks.jomcgi.dev",
         "grimoire.jomcgi.dev",
         "hindsight.jomcgi.dev",
+        "gallery.jomcgi.dev",
         "roam.jomcgi.dev",
         "mesh-auth.jomcgi.dev",
         "jomcgi.app",
@@ -1364,9 +1371,26 @@ def test_staged_grimoire_library_route(docs):
     assert corpus_egress in enabled[proxy]["spec"]["egress"]
 
 
-def test_hindsight_viewer_is_locked_per_server_with_strict_csp(docs):
-    route = docs["HTTPRoute", "hindsight"]["spec"]
-    assert route["hostnames"] == ["hindsight.jomcgi.dev"]
+@pytest.mark.parametrize(
+    ("viewer", "service", "header"),
+    [
+        ("hindsight", "bosun-hindsight-view", "X-Hindsight-Groups"),
+        ("gallery", "bosun-gallery", "X-Gallery-Groups"),
+    ],
+)
+def test_discord_viewer_is_locked_per_server_with_strict_csp(
+    docs, viewer, service, header
+):
+    route = docs["HTTPRoute", viewer]["spec"]
+    assert route["hostnames"] == [f"{viewer}.jomcgi.dev"]
+    assert route["parentRefs"] == [
+        {
+            "group": "gateway.networking.k8s.io",
+            "kind": "Gateway",
+            "name": "edge",
+            "sectionName": "http",
+        }
+    ]
     rules = {rule["name"]: rule for rule in route["rules"]}
     assert list(rules) == [f"server-{s}" for s in SERVERS] + ["index", "admins"]
     for name, rule in rules.items():
@@ -1387,7 +1411,7 @@ def test_hindsight_viewer_is_locked_per_server_with_strict_csp(docs):
             {
                 "group": "",
                 "kind": "Service",
-                "name": "bosun-hindsight-view",
+                "name": service,
                 "namespace": "factory-discord",
                 "port": 8080,
                 "weight": 1,
@@ -1421,17 +1445,12 @@ def test_hindsight_viewer_is_locked_per_server_with_strict_csp(docs):
     }
     for rule in rules:
         server = rule.removeprefix("server-")
-        if rule == "admins":
-            name = "hindsight-admins"
-        elif rule == "index":
-            name = "hindsight-index"
-        else:
-            name = f"hindsight-server-{server}"
+        name = f"{viewer}-{rule}"
         policy_doc = docs["SecurityPolicy", name]
         assert (
             policy_doc["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]
             == (
-                docs["HTTPRoute", "hindsight"]["metadata"]["annotations"][
+                docs["HTTPRoute", viewer]["metadata"]["annotations"][
                     "argocd.argoproj.io/sync-wave"
                 ]
             )
@@ -1441,7 +1460,7 @@ def test_hindsight_viewer_is_locked_per_server_with_strict_csp(docs):
             {
                 "group": "gateway.networking.k8s.io",
                 "kind": "HTTPRoute",
-                "name": "hindsight",
+                "name": viewer,
                 "sectionName": rule,
             }
         ]
@@ -1450,7 +1469,7 @@ def test_hindsight_viewer_is_locked_per_server_with_strict_csp(docs):
         if rule == "index":
             expected_jwt = deepcopy(gateway["jwt"])
             expected_jwt["providers"][0]["claimToHeaders"].append(
-                {"claim": "edge_groups", "header": "X-Hindsight-Groups"}
+                {"claim": "edge_groups", "header": header}
             )
             assert policy["jwt"] == expected_jwt
         else:
@@ -1475,7 +1494,7 @@ def test_hindsight_viewer_is_locked_per_server_with_strict_csp(docs):
             {
                 "matchLabels": {
                     "k8s:io.kubernetes.pod.namespace": "factory-discord",
-                    "app.kubernetes.io/name": "bosun-hindsight-view",
+                    "app.kubernetes.io/name": service,
                 }
             }
         ],

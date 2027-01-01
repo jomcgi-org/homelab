@@ -134,6 +134,9 @@ bridge:
       channels: ["1575140752776757368"]
       session: true
 
+gallery:
+  enabled: true
+
 render:
   enabled: true
 

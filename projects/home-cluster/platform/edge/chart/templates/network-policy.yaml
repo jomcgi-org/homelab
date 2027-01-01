@@ -158,15 +158,17 @@ spec:
               protocol: TCP
             - port: "3900"
               protocol: TCP
-    # Read-only Hindsight memory viewer, for hindsight.jomcgi.dev.
+    # The two Discord viewers accept only the edge proxy.
+    {{- range $viewer := list .Values.hindsight .Values.gallery }}
     - toEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: {{ .Values.hindsight.namespace }}
-            app.kubernetes.io/name: {{ .Values.hindsight.service }}
+            k8s:io.kubernetes.pod.namespace: {{ $viewer.namespace }}
+            app.kubernetes.io/name: {{ $viewer.service }}
       toPorts:
         - ports:
-            - port: {{ .Values.hindsight.port | quote }}
+            - port: {{ $viewer.port | quote }}
               protocol: TCP
+    {{- end }}
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: scotland-connector

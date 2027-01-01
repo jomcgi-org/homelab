@@ -226,10 +226,9 @@ type rootData struct {
 	ReadAt  string
 }
 
-// visibleServers returns the subset of allowlisted servers that groups may
+// VisibleServers returns the subset of allowlisted servers that groups may
 // list on the root index page, plus whether the caller is an admin.
-func (h *Handler) visibleServers(groupsHeader string) ([]string, bool) {
-	all := h.Store.AllowedServers()
+func VisibleServers(all []string, groupsHeader string) ([]string, bool) {
 	if strings.TrimSpace(groupsHeader) == "" {
 		return nil, false
 	}
@@ -299,7 +298,7 @@ func (h *Handler) resolveServerName(ctx context.Context, server string) (string,
 func (h *Handler) serveRoot(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Vary", GroupsHeader)
-	servers, isAdmin := h.visibleServers(r.Header.Get(GroupsHeader))
+	servers, isAdmin := VisibleServers(h.Store.AllowedServers(), r.Header.Get(GroupsHeader))
 	cards := make([]rootServerCard, len(servers))
 
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)

@@ -258,6 +258,18 @@ pdfRead:
       cpu: "1"
       memory: 768Mi
 
+# Read-only viewer of the archive's indexed images. It can run while the
+# bridge's image writer is off.
+gallery:
+  enabled: false
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
 hindsightView:
   enabled: true
   recallRPM: 10

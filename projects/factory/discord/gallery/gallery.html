@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Image gallery · Bosun</title>
+  <link rel="stylesheet" href="/_static/app.css">
+  <script src="_static/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <a href="/">All galleries</a>
+    <h1>Image gallery</h1>
+    <form method="get" role="search">
+      <label>Search images
+        <input type="search" name="q" maxlength="500" placeholder="Words or a quoted phrase">
+      </label>
+      <label>Channel
+        <select name="channel"><option value="">All open channels</option></select>
+      </label>
+      <input type="hidden" name="tag">
+      <button>Search</button>
+      <a href="./">Clear</a>
+      <details>
+        <summary>Author and dates</summary>
+        <div class="more">
+          <label>Author <input name="author" maxlength="100"></label>
+          <label>From <input name="from" placeholder="YYYY-MM-DD" maxlength="40"></label>
+          <label>Through <input name="to" placeholder="YYYY-MM-DD" maxlength="40"></label>
+        </div>
+      </details>
+    </form>
+    <nav id="trail" aria-label="Tag path"></nav>
+    <nav id="children" aria-label="Child tags"></nav>
+    <p id="status" role="status">Loading images…</p>
+    <noscript>Enable JavaScript to browse this gallery.</noscript>
+    <div id="photos"></div>
+    <nav id="pages" aria-label="Pages"></nav>
+  </main>
+</body>
+</html>

@@ -310,6 +310,14 @@ invariants:
   - projects/factory/discord/image_search.go
   test: //projects/factory/discord:discord_test
   state: live
+- id: HOME-2855-1
+  statement: The gallery shows images, metadata and tags only for the requested server and channels that the bridge confirmed open in the last 15 minutes, even on a direct image request or an admin visit.
+  mechanism:
+  - projects/factory/discord/archive/images.go
+  - projects/factory/discord/gallery/server.go
+  - projects/factory/discord/hindsightview/places.go
+  test: //projects/factory/discord/gallery:gallery_test
+  state: live
 - id: HOME-2862-1
   statement: While operator sessions are on, `request_create` in a turn of Joe opens at most one thread for his message and files no `bosun-fr` request. The bridge stores the thread before its first turn, and that turn gets Joe's message from the bridge, not from the model. It never takes over a thread that is there. In a ticket thread, in any allowlisted server, only Joe's own messages start a turn, on the operator runner. Another person's message that he replied to is an untrusted quote. Messages of a ticket thread reach neither Hindsight nor the message archive, live or through the history import, and the catch-up, the peer tools and the lists of open channels leave the thread out. Only the bridge's own login reads `discord_ticket_thread`. Until the bridge has read that table, it holds the messages of threads.
   mechanism:

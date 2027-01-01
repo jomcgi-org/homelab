@@ -141,6 +141,45 @@ func TestImageSearch(t *testing.T) {
 	}
 }
 
+// The viewer can page through attachments on the same message, but cannot
+// use an image ID or a cursor to cross the current channel or server boundary.
+// invariant: HOME-2855-1
+func TestGalleryImageScopeAndPaging(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	viewer := &Store{DB: pgtest.AsRole(t, s.DB, imageViewer)}
+	first := createImage(t, s, imageRow("a"))
+	last := createImage(t, s, imageRow("b"))
+	older := imageRow("c")
+	older.MessageID = id(0)
+	createImage(t, s, older)
+	hidden := older
+	hidden.ObjectKey, hidden.ChannelID = "private", random
+	createImage(t, s, hidden)
+	allowed := []string{general}
+	for _, tc := range []struct {
+		guild    string
+		channels []string
+	}{{other, allowed}, {guild, nil}, {guild, []string{}}, {guild, []string{random}}} {
+		if _, err := viewer.OpenImage(ctx, tc.guild, tc.channels, first.ID); !errors.Is(err, ErrNotFound) {
+			t.Errorf("lookup outside %v: %v", tc, err)
+		}
+	}
+	if got, err := viewer.OpenImage(ctx, guild, allowed, first.ID); err != nil || got.ObjectKey != "a" {
+		t.Fatalf("open image: %+v, %v", got, err)
+	}
+	a := ImageSearchArgs{GuildID: guild, AllowedChannels: allowed, Query: "lighthouse", BeforeMessage: last.MessageID, BeforeID: last.ID}
+	rows, err := viewer.SearchImages(ctx, a)
+	if err != nil || len(rows) != 2 || rows[0].ID != first.ID || rows[1].ObjectKey != "c" {
+		t.Fatalf("page after newest attachment: %+v, %v", rows, err)
+	}
+	a.BeforeMessage = ""
+	var param *ParamError
+	if _, err := viewer.SearchImages(ctx, a); !errors.As(err, &param) {
+		t.Fatalf("incomplete cursor: %v", err)
+	}
+}
+
 func TestImageViewerReadsOnlyImages(t *testing.T) {
 	s, r, ro := setup(t)
 	ctx := t.Context()
