@@ -12,7 +12,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: inference
-    targetRevision: 0.231.5
+    targetRevision: 0.410.0
     helm:
       releaseName: inference
   destination:
