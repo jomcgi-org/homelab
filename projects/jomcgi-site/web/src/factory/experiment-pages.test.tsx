@@ -608,6 +608,44 @@ it("tells a run with no trial from a run whose trials are not in the ledger", as
   ).toBeDefined();
 });
 
+it("strips the experiment prefix from explorer ids and keeps logged trial numbers", async () => {
+  const { snapshot } = await oneRun({
+    trialsSubmitted: 4,
+    trialsKept: 2,
+    trials: [
+      {
+        trial: 1,
+        explorer: "exp-HOME-2828-e1",
+        hypothesis: "First.",
+        gate1Status: "pass",
+        decision: "kept",
+        gate2Metric: 90,
+        microdollars: 0,
+      },
+      {
+        trial: 4,
+        explorer: "exp-HOME-2828-e2",
+        hypothesis: "Fourth after gap.",
+        gate1Status: "pass",
+        decision: "kept",
+        gate2Metric: 80,
+        microdollars: 0,
+      },
+    ],
+  });
+  render(<Pages snapshot={snapshot} path={RUN} />);
+  const trials = screen.getByRole("region", { name: "Trials" });
+  expect(
+    [...trials.querySelectorAll("ol > li")].map((row) => [
+      row.querySelector(".experiment-ledger-id")!.textContent,
+      row.querySelector(".experiment-ledger-who")!.textContent,
+    ]),
+  ).toEqual([
+    ["1", "e1"],
+    ["4", "e2"],
+  ]);
+});
+
 it("writes a title of a pull request and a stop reason as text", async () => {
   const payload =
     "<img src=x onerror=alert(1)> [link](https://example.invalid)";

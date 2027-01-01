@@ -30,11 +30,17 @@ after(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
+const SMALL_PHONE = {
+  viewport: { width: 360, height: 800 },
+  isMobile: true,
+  hasTouch: true,
+};
 const PHONE = {
   viewport: { width: 390, height: 844 },
   isMobile: true,
   hasTouch: true,
 };
+const BREAKPOINT = { viewport: { width: 1120, height: 900 } };
 const WIDE = { viewport: { width: 1360, height: 900 } };
 
 /** Opens a page of the site and collects its errors. */
@@ -385,7 +391,7 @@ test("the walkthrough scrolls as one post and Back returns to the section list",
 });
 
 test("the perf-loop sheet is static and fits a phone and a wide page", async (t) => {
-  for (const size of [PHONE, WIDE]) {
+  for (const size of [SMALL_PHONE, PHONE, BREAKPOINT, WIDE]) {
     const { page, errors } = await open(t, "/blog/perf-loop", size);
     const body = page.locator("#post-body");
     // Three figures and one table, and no control in them.
@@ -449,16 +455,28 @@ test("the perf-loop sheet is static and fits a phone and a wide page", async (t)
       size === WIDE ? [1104, 1104, 704] : [340, 340, 340],
     );
     for (const { width, overlaps, out, small } of drawings) {
-      assert.deepEqual(overlaps, [], `${width}: text on text`);
-      assert.deepEqual(out, [], `${width}: text outside`);
-      assert.deepEqual(small, [], `${width}: text under 14 px`);
+      assert.deepEqual(
+        overlaps,
+        [],
+        `${size.viewport.width}/${width}: text on text`,
+      );
+      assert.deepEqual(
+        out,
+        [],
+        `${size.viewport.width}/${width}: text outside`,
+      );
+      assert.deepEqual(
+        small,
+        [],
+        `${size.viewport.width}/${width}: text under 14 px`,
+      );
     }
     // The wide ratchet has its labels on the marks. The narrow one has a key.
     assert.equal(
       await body.getByText("T1 bearer SipHash cache").isVisible(),
       size === WIDE,
     );
-    assert.equal(await body.locator(".opt-key").isVisible(), size === PHONE);
+    assert.equal(await body.locator(".opt-key").isVisible(), size !== WIDE);
     assert.equal(await body.locator(".opt-key li").count(), 9);
     const layout = await page.evaluate(() => {
       const box = (element) => element.getBoundingClientRect();
@@ -511,7 +529,7 @@ test("the perf-loop sheet is static and fits a phone and a wide page", async (t)
       assert.equal(rows(layout.metrics), 1);
       assert.equal(rows(layout.next), 1);
       assert.equal(rows(layout.sections), 1);
-    } else {
+    } else if (size === PHONE || size === SMALL_PHONE) {
       for (const { beside, share } of layout.spreads) {
         assert.ok(!beside);
         assert.equal(share, 1);

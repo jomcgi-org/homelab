@@ -75,10 +75,10 @@ describe("the path of the ratchet", () => {
     const both = drawings(container);
     expect(both.map(({ width }) => width)).toEqual([1104, 340]);
     // A container query shows one of the two.
-    expect(both[0]!.svg.getAttribute("data-from")).toBe("66");
+    expect(both[0]!.svg.getAttribute("data-from")).toBe("69");
     expect(
       both[1]!.svg.closest("[data-until]")!.getAttribute("data-until"),
-    ).toBe("66");
+    ).toBe("69");
     for (const { svg } of both) {
       expect(svg.getAttribute("role")).toBe("img");
       expect(svg.getAttribute("aria-label")).toBe("The path of the ratchet");
@@ -216,18 +216,19 @@ describe("the loop", () => {
         "wall-time + alloc guards",
         "Pareto archive",
         "best_sha",
-        "rebase onto best_sha + hotspot profile",
+        "next base + hotspot profile",
         "1 stacked PR",
         "merge queue",
       ])
         expect(svg.textContent, words).toContain(words);
-      // Each edge has its verb, and each gate drops to a cross.
+      // Each edge has its verb, and each gate stops to a cross.
       const labels = [...svg.querySelectorAll("text")].map(
         (text) => text.textContent,
       );
       for (const verb of ["patch bundle", "pass", "gain", "stack", "fail"])
         expect(labels, verb).toContain(verb);
-      expect(labels.filter((label) => label === "discard")).toHaveLength(2);
+      expect(labels.filter((label) => label === "discard")).toHaveLength(1);
+      expect(labels.filter((label) => label === "no advance")).toHaveLength(1);
       expect(svg.querySelectorAll(".opt-cross")).toHaveLength(2);
       // One path has the hue: from the explorers to the pull request.
       expect(svg.querySelectorAll('.opt-flow[data-role="focal"]')).toHaveLength(

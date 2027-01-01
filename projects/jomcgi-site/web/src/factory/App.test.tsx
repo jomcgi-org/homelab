@@ -815,6 +815,8 @@ const otherNotice = "The data of this page ends on 12 December 2026.";
 it.each([
   ["/factory/work", false],
   ["/factory/goals/reading-list", false],
+  ["/factory/experiments", false],
+  ["/factory/experiments/HOME-900001-abc1", false],
   ["/factory/issues/DEMO-100", true],
 ])("shows a notice about the charts at %s: %s", async (path, shows) => {
   for (const notice of [...chartNotices, otherNotice]) {

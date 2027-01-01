@@ -282,6 +282,25 @@ it("scales a ledger to its largest value, and writes each value in the given for
   ).toEqual(["0.50", "2.00", "1.00 not kept"]);
 });
 
+it("keeps explicit trial numbers when a ledger has gaps", () => {
+  const { container } = render(
+    <TrialLedger
+      gates={["Applies"]}
+      baseline={100}
+      trials={[
+        { number: 1, explorer: "e1", idea: "First", measured: 90 },
+        { number: 4, explorer: "e2", idea: "Fourth", measured: 80 },
+      ]}
+      tally="2 submitted"
+    />,
+  );
+  expect(
+    [...container.querySelectorAll(".experiment-ledger-id")].map(
+      (id) => id.textContent,
+    ),
+  ).toEqual(["1", "4"]);
+});
+
 it("draws a ledger with no baseline, and no bar before its first kept trial", () => {
   const { container } = render(
     <TrialLedger
