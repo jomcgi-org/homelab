@@ -740,13 +740,14 @@ codex_binary(
     index = "@codex_harness_linux_amd64//:index.json",
 )
 
-# Exercise the factory MCP proxy with the same image as atenet-egress.
+# CI mirrors GHCR. Pull by the atenet-egress digest so the test can only
+# run the image pinned in the chart, regardless of the registry hostname.
 factory_agentgateway_digest = "sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b"
 
 oci.pull(
     name = "factory_agentgateway",
     digest = factory_agentgateway_digest,
-    image = "cr.agentgateway.dev/agentgateway",
+    image = "ghcr.io/agentgateway/agentgateway",
     platforms = ["linux/amd64"],
 )
 use_repo(oci, "factory_agentgateway", "factory_agentgateway_linux_amd64")
