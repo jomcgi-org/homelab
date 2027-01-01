@@ -211,8 +211,8 @@ site with the next deploy.
 - **Kept story.** A release that keeps the Factory story of the site still
   gets the ledger of the new read.
 - **Pages.** `/factory/experiments` and `/factory/experiments/:id` read the
-  ledger. With no ledger they show "No runs yet". Overview, Work and Metrics do
-  not read it.
+  ledger. With no ledger, the list shows "No runs yet" and the detail page
+  shows "No published run". Overview, Work and Metrics do not read it.
 
 ## Blog
 
@@ -745,7 +745,7 @@ them. Only the row of the views stays at the top of the screen.
   from the experiment ledger. Four key numbers sum the ledger. The address
   holds the target and the outcome (`?target=...&outcome=...`). A run page
   shows the pull request or the stop reason, the score of each metric of the
-  contract, and each trial with the gate that dropped it. Both pages reuse
+  contract, and each trial with the gate that dropped it. The run page reuses
   the plots of `/blog/perf-loop` (`web/src/components/ExperimentPlots.tsx`).
 - **Metrics.** One claim, three key numbers and three chapters: Speed, Cost
   and Quality. Each chapter has one lead chart with a line of comment, and the

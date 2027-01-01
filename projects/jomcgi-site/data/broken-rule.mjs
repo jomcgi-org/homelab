@@ -82,16 +82,19 @@ function walk(schema, value, at) {
   }
 }
 
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+
 /** The path of the first rule that the JSON text `body` of a `kind` breaks, or
  * null when it fits. */
 export function brokenRule(kind, body) {
   const whole = `#/definitions/${kind}`;
   try {
-    const value = JSON.parse(body);
+    const text = typeof body === "string" ? body : utf8.decode(body);
+    const value = JSON.parse(text);
     if (validate(kind, value)) return null;
     return walk(definitions[kind], value, whole) ?? whole;
   } catch {
-    // Text that is not JSON, or that is nested too deep to check.
+    // Text that is not valid UTF-8 or JSON, or that is nested too deep to check.
     return whole;
   }
 }

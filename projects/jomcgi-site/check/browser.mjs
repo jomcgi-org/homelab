@@ -95,6 +95,8 @@ export async function checkPage(
   const { origin } = new URL(url);
   const stagedManifest = (location) =>
     !factoryEnabled && location === origin + "/data/factory/manifest.json";
+  const optionalExperiments = (location) =>
+    location === origin + "/data/factory/experiments.json";
   const context = await browser.newContext({
     colorScheme,
     viewport: { width, height: 900 },
@@ -188,7 +190,8 @@ export async function checkPage(
       if (
         NOT_FOUND.test(message.text()) &&
         ((status === 404 && message.location().url === url) ||
-          stagedManifest(message.location().url))
+          stagedManifest(message.location().url) ||
+          optionalExperiments(message.location().url))
       )
         return;
       errors.push(`console: ${message.text()}`);
@@ -206,7 +209,8 @@ export async function checkPage(
       if (
         response.status() >= 400 &&
         !(response.url() === url && response.status() === status) &&
-        !(response.status() === 404 && stagedManifest(response.url()))
+        !(response.status() === 404 && stagedManifest(response.url())) &&
+        !(response.status() === 404 && optionalExperiments(response.url()))
       ) {
         errors.push(`HTTP ${response.status()}: ${response.url()}`);
       }

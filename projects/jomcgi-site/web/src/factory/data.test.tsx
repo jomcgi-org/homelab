@@ -55,9 +55,22 @@ it("loads the manifest first, verifies each object, and reuses immutable objects
   expect(moved.experiments).toBe(next.experiments);
 });
 
-it("keeps the ledger of the experiments on the page when a later read fails", async () => {
+it("clears the experiment ledger on 404 or invalid data, and keeps it only on transient failures", async () => {
   const files = fixtureFiles();
-  const fetch = mockFiles(files);
+  let transient = false;
+  const fetch = vi.fn(async (input: string | URL | Request) => {
+    const url = typeof input === "string" ? input : input.toString();
+    if (transient && url === "/data/factory/experiments.json")
+      return new Response("unavailable", { status: 503 });
+    const body = files.get(url);
+    return body === undefined
+      ? new Response("not found", { status: 404 })
+      : new Response(body, {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+  });
+  vi.stubGlobal("fetch", fetch);
   const load = createLoader();
   const signal = new AbortController().signal;
   const first = await load(signal, "/factory/experiments");
@@ -70,12 +83,23 @@ it("keeps the ledger of the experiments on the page when a later read fails", as
   const work = await load(signal, "/factory/work");
   expect(reads()).toBe(1);
   expect(work.experiments).toBe(first.experiments);
+  // A transient 503 retries and keeps the last loaded ledger on the page.
+  transient = true;
+  const duringOutage = await load(
+    signal,
+    "/factory/experiments/HOME-900001-abc1",
+  );
+  expect(reads()).toBeGreaterThan(1);
+  expect(duringOutage.experiments).toBe(first.experiments);
+  transient = false;
+  // A 404 (e.g. after withdrawal) clears the cache immediately.
   files.delete("/data/factory/experiments.json");
-  const later = await load(signal, "/factory/experiments/HOME-900001-abc1");
-  expect(reads()).toBe(2);
-  expect(later.experiments).toBe(first.experiments);
-  // A ledger that does not fit the schema is not shown at all.
+  const missing = await load(signal, "/factory/experiments/HOME-900001-abc1");
+  expect(missing.experiments).toBeNull();
+  // Malformed JSON or a schema mismatch also clears the cache.
   files.set("/data/factory/experiments.json", '{"version":1,"kind":"story"}');
+  expect((await load(signal, "/factory/experiments")).experiments).toBeNull();
+  files.set("/data/factory/experiments.json", "{not json");
   expect((await load(signal, "/factory/experiments")).experiments).toBeNull();
 });
 

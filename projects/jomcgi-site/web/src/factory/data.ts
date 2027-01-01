@@ -146,6 +146,7 @@ const pause = (ms: number, signal: AbortSignal) =>
     signal.addEventListener("abort", stop, { once: true });
   });
 class Unavailable extends Error {}
+class Missing extends Unavailable {}
 const parse = (bytes: ArrayBuffer): unknown =>
   JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 
@@ -184,6 +185,8 @@ export function createLoader() {
         }
         // Any other missing object stays missing. A busy or failing host can
         // pass.
+        if (response.status === 404)
+          throw new Missing("Snapshot not available");
         if (
           wait === undefined ||
           !(response.status === 429 || response.status >= 500)
@@ -329,14 +332,25 @@ export function createLoader() {
   }
   /** The ledger of the experiments stands beside the manifest, and is no object
    * of it. A page that does not show it does not wait for it, and no page
-   * depends on it. A ledger that is not there, or that does not fit the schema,
-   * is null. A ledger that loaded stays for its manifest, and a later read that
-   * fails keeps it on the page until a read passes. */
+   * depends on it. A 404 or invalid ledger clears the cache and returns null so
+   * withdrawn runs never linger. A transient network or 5xx error keeps the
+   * last loaded ledger on the page until a read passes. */
   let ledger: { of: Manifest; value: Experiments } | undefined;
   async function experiments(of: Manifest, signal: AbortSignal) {
     if (ledger?.of === of) return ledger.value;
+    let bytes: ArrayBuffer;
     try {
-      const value = parse(await read("/data/factory/experiments.json", signal));
+      bytes = await read("/data/factory/experiments.json", signal);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof Missing) {
+        ledger = undefined;
+        return null;
+      }
+      return ledger?.value ?? null;
+    }
+    try {
+      const value = parse(bytes);
       if (!validate("experiments", value)) {
         ledger = undefined;
         return null;
@@ -344,8 +358,8 @@ export function createLoader() {
       ledger = { of, value };
       return value;
     } catch {
-      signal.throwIfAborted();
-      return ledger?.value ?? null;
+      ledger = undefined;
+      return null;
     }
   }
   /** `route` is the page, and the issue in the sheet over it when one is open.

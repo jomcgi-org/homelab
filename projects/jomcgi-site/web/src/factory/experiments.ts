@@ -128,7 +128,7 @@ export function measureOf(run: ExperimentRun, metric: string) {
   const delta =
     (primary ? run.deltaPct : undefined) ??
     (before !== undefined && after !== undefined && before !== 0
-      ? ((after - before) / before) * 100
+      ? ((after - before) / Math.abs(before)) * 100
       : undefined);
   return { before, after, delta };
 }

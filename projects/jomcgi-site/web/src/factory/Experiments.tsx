@@ -394,11 +394,19 @@ function Result({ run }: { run: ExperimentRun }) {
             <code>{run.metric}</code> {change}, from{" "}
             {formatMeasure(primary.before)} to {formatMeasure(primary.after)}
           </>
+        ) : primary.before !== undefined && primary.after !== undefined ? (
+          <>
+            <code>{run.metric}</code> stayed at its baseline of{" "}
+            {formatMeasure(primary.before)}
+          </>
         ) : (
           <>
-            <code>{run.metric}</code> stayed at its baseline
-            {primary.before !== undefined &&
-              ` of ${formatMeasure(primary.before)}`}
+            <code>{run.metric}</code> comparison is incomplete
+            {primary.before !== undefined
+              ? ` (baseline ${formatMeasure(primary.before)}, no final measurement)`
+              : primary.after !== undefined
+                ? ` (final ${formatMeasure(primary.after)}, no baseline)`
+                : ""}
           </>
         )
       }
