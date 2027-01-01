@@ -46,7 +46,15 @@ const (
 	// StageLive is the last word of an evaluator command that stages the prompts
 	// of a candidate for the reviewer replay. After it, turn-agent runs its own
 	// replay runner, which calls the model.
-	StageLive    = "stage-live"
+	StageLive = "stage-live"
+
+	// StageHoldout stages the private split after StageLive. The experiment
+	// replays only the visible split until both HOME-2849 sub-issues land.
+	//
+	//   - review-prompt-modules adds /opt/factory-eval/gate stage-holdout.
+	//     It reads .replay-holdout/ and writes .replay-stage/prompts.json.
+	//   - holdout-gate-contract adds the check to Gate 1 and makes the worker
+	//     stage HoldoutInput and set HoldoutSHA256 and HoldoutMaxPRs.
 	StageHoldout = "stage-holdout"
 
 	HoldoutInput    = "holdout.tar"
@@ -88,8 +96,8 @@ type Plan struct {
 	Metrics []string `json:"metrics,omitempty"`
 
 	// BrokerReplay lets the replay runner of the image call ReplayModel through
-	// factory-broker after a StageLive command. The commands of the plan still
-	// have no network.
+	// factory-broker after StageLive or StageHoldout. The commands of the
+	// plan still have no network.
 	BrokerReplay bool   `json:"broker_replay,omitempty"`
 	ReplayModel  string `json:"replay_model,omitempty"`
 
