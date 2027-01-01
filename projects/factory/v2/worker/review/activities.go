@@ -1,3 +1,4 @@
+// invariant: HOME-2813-1
 // invariant: FACT-9
 // invariant: FACT-10
 // invariant: FACT-11
@@ -84,11 +85,12 @@ func mustViolate(config string) bool {
 }
 
 // ReviewApplyActivities implements the privileged review-apply Temporal
-// activities (PrepareReview, StageReviewInputs, and VerifyAndPublishReview).
+// activities that read, stage and publish reviews.
 //
 // In shadow mode (DefaultShadowMode == true OR input.ShadowMode == true),
 // ReviewApplyActivities strictly guarantees ZERO writes to GitHub or trackers.
 type ReviewApplyActivities struct {
+	GoalTracker       GoalTracker
 	GitHubReader      GitHubReader
 	GitHubWriter      GitHubWriter
 	Artifacts         ArtifactsStore
@@ -431,6 +433,12 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 		return res, nil
 	}
 
+	goal, err := a.readGoal(ctx, in.Owner, in.Repo, pr, files)
+	if err != nil {
+		return PrepareReviewResult{}, err
+	}
+	res.GoalDigest = goal.digest
+
 	// Check candidate_review_v1 cache and independently validate all reuse preconditions.
 	reuse := func(basisHash string) (bool, error) {
 		if a.Artifacts == nil || basisHash == "" {
@@ -465,22 +473,27 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 		res.CandidateReused, res.ReusedCandidateID, res.Action = true, cand.id(), ActionReuse
 		return true, nil
 	}
-	if ok, err := reuse(primaryBasis); ok || err != nil {
-		return res, err
+	reused, err := reuse(primaryBasis)
+	if err != nil {
+		return PrepareReviewResult{}, err
 	}
 	// A head that the fallback reviewed needs no second review when Claude has
 	// quota again.
 	fallback, hasFallback := a.fallbackReviewer(in, primary, files)
 	fallbackBasis := ""
-	if hasFallback {
+	if !reused && hasFallback {
 		fallbackBasis = basis(fallback)
-		if ok, err := reuse(fallbackBasis); ok || err != nil {
+		reused, err = reuse(fallbackBasis)
+		if err != nil {
+			return PrepareReviewResult{}, err
+		}
+		if reused {
 			use(fallback, fallbackBasis)
-			return res, err
 		}
 	}
-
-	res.Action = ActionReview
+	if reused && res.GoalDigest == "" {
+		return res, nil
+	}
 	if slices.Contains(res.PendingRequiredChecks, candidateCICheck) {
 		if ci := a.attestedCI(ctx, in.Owner, in.Repo, CandidateCIKey{
 			Repository: repoKey, MergeBase: mergeBase, HeadSHA: pr.HeadSHA, TreeSHA: treeSHA,
@@ -489,10 +502,15 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 			res.PendingRequiredChecks = slices.DeleteFunc(res.PendingRequiredChecks, func(name string) bool { return name == candidateCICheck })
 		}
 	}
-	res.QuotaRetryAt = a.quotaRetryAt(ctx, primary.cli, resolvedAtespace)
-	if hasFallback && a.codexTakesOver(ctx, in.TurnBasisHash, primaryBasis, fallbackBasis, res.QuotaRetryAt) {
-		use(fallback, fallbackBasis)
-		res.QuotaRetryAt = time.Time{}
+	// A stored code review can still need a goal turn. Check the quota and
+	// holds for the reviewer whose turn would run.
+	res.QuotaRetryAt = a.quotaRetryAt(ctx, res.ReviewerCLI, resolvedAtespace)
+	if !reused {
+		res.Action = ActionReview
+		if hasFallback && a.codexTakesOver(ctx, in.TurnBasisHash, primaryBasis, fallbackBasis, res.QuotaRetryAt) {
+			use(fallback, fallbackBasis)
+			res.QuotaRetryAt = time.Time{}
+		}
 	}
 	used := reviewer{template: res.ReviewerTemplate, model: res.ReviewerModel, cli: res.ReviewerCLI}
 	if res.Resident = a.residentTurn(in, used, pr, files); res.Resident != nil {
@@ -585,6 +603,15 @@ func groupIsGone(ctx context.Context, sha string, err error) bool {
 // URL, and pull ref), and stages it into factory-artifacts for an already-reserved
 // turn grant.
 func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageReviewInputsInput) (StageReviewInputsResult, error) {
+	return a.stageInputs(ctx, in, false)
+}
+
+// StageGoalInputs stages the private prompt on the goal turn's own grant.
+func (a *ReviewApplyActivities) StageGoalInputs(ctx context.Context, in StageReviewInputsInput) (StageReviewInputsResult, error) {
+	return a.stageInputs(ctx, in, true)
+}
+
+func (a *ReviewApplyActivities) stageInputs(ctx context.Context, in StageReviewInputsInput, goalTurn bool) (StageReviewInputsResult, error) {
 	if a.GitHubReader == nil {
 		return StageReviewInputsResult{}, errors.New("stage review inputs: GitHubReader not configured")
 	}
@@ -611,15 +638,38 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 	if err != nil {
 		return StageReviewInputsResult{}, fmt.Errorf("list PR files: %w", err)
 	}
-	comments, err := a.GitHubReader.ListPullRequestComments(ctx, in.Owner, in.Repo, in.PRNumber)
-	if err != nil {
-		return StageReviewInputsResult{}, fmt.Errorf("list PR comments: %w", err)
-	}
 	mergeBase, err := a.reviewMergeBase(ctx, in.Owner, in.Repo, pr)
 	if err != nil {
 		return StageReviewInputsResult{}, err
 	}
 
+	cli := firstNonEmpty(in.ReviewerCLI, a.ReviewerCLI)
+	if goalTurn {
+		goal, err := a.readGoal(ctx, in.Owner, in.Repo, pr, files)
+		if err != nil {
+			return StageReviewInputsResult{}, err
+		}
+		if goal.issue == nil || goal.digest != in.GoalDigest {
+			return StageReviewInputsResult{HeadSHA: pr.HeadSHA, Superseded: true}, nil
+		}
+		goal.prompt.ReviewerCLI = cli
+		if _, err := a.stageWorkspace(ctx, in.TurnID, "", cli, in.Owner, in.Repo, pr, mergeBase, files); err != nil {
+			return StageReviewInputsResult{}, err
+		}
+		prompt := BuildGoalPrompt(*goal.issue, goal.prompt)
+		if _, err := a.Artifacts.PutInput(ctx, in.TurnID, "prompt.md", []byte(prompt), "text/markdown; charset=utf-8"); err != nil {
+			return StageReviewInputsResult{}, errors.New("cannot stage the private goal prompt")
+		}
+		return StageReviewInputsResult{
+			HeadSHA:      pr.HeadSHA,
+			QuotaRetryAt: a.quotaRetryAt(ctx, cli, firstNonEmpty(in.ReviewerAtespace, a.ReviewerAtespace)),
+		}, nil
+	}
+
+	comments, err := a.GitHubReader.ListPullRequestComments(ctx, in.Owner, in.Repo, in.PRNumber)
+	if err != nil {
+		return StageReviewInputsResult{}, fmt.Errorf("list PR comments: %w", err)
+	}
 	rulesMap, rulesExcerpts, err := a.readBaseRules(ctx, in.Owner, in.Repo, pr.BaseRef, files)
 	if err != nil {
 		return StageReviewInputsResult{}, baseRulesError(err)
@@ -642,7 +692,6 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 		author = verifiedAuthor(pr, authorWaiver)
 	}
 
-	cli := firstNonEmpty(in.ReviewerCLI, a.ReviewerCLI)
 	quotaRetryAt := a.quotaRetryAt(ctx, cli, firstNonEmpty(in.ReviewerAtespace, a.ReviewerAtespace))
 	if in.Request > 1 && !quotaRetryAt.IsZero() {
 		// The prompt wakes the actor, and then the model starts.
@@ -999,6 +1048,18 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		}
 	}
 
+	complete := in.NoReport == "" && !in.AuthorApproved && !in.GateOnly
+	var goal goalInput
+	if complete {
+		goal, err = a.readGoal(ctx, in.Owner, in.Repo, pr, files)
+		if err != nil {
+			return VerifyAndPublishResult{}, err
+		}
+		if goal.digest != in.GoalDigest {
+			return superseded, nil
+		}
+	}
+
 	// Obtain findings either from authorApproved skip, validated candidate reuse,
 	// or FACT-10 verified turn bundle.
 	var findings []Finding
@@ -1045,7 +1106,8 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		// Reuse has no new turn grant. Write beside the original result,
 		// including its wake directory for a resident reviewer.
 		reviewTurn, reviewDir = cand.CandidateID, path.Dir(cand.FindingsBlobKey)
-		findings, previous, modelRuns = cand.Findings, cand.Previous, cand.ModelRuns
+		findings = slices.DeleteFunc(slices.Clone(cand.Findings), goalFinding)
+		previous, modelRuns = cand.Previous, cand.ModelRuns
 	default:
 		scope := deltaScope{
 			owner: in.Owner, repo: in.Repo, pr: pr, files: files,
@@ -1093,7 +1155,6 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	// rules for a later head to them.
 	changedPaths := extractChangedPaths(files)
 	reported := findings
-	complete := in.NoReport == "" && !in.AuthorApproved && !in.GateOnly
 	if complete {
 		round := laterRound{prior: prior.Open, cleared: in.ClearedFindingIDs, account: previous, decided: decidedBy(a.Policy, comments)}
 		if prior.Head != "" && slices.ContainsFunc(findings, round.lowers) {
@@ -1103,6 +1164,20 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		}
 		findings = round.settle(findings)
 		state = state.after(pr.HeadSHA, findings, a.Policy.ObserveModeLenses, changedPaths)
+
+		// The goal is fresh evidence for this publish only. A retry can use
+		// the same code review even if the issue or its verdict changed.
+		if goal.issue != nil {
+			answer, err := VerifyGoalTurnBundle(ctx, a.Artifacts, in.GoalTurnID, in.GoalManifestSHA256, treeSHA, *goal.issue, goal.prompt)
+			if err != nil {
+				return VerifyAndPublishResult{}, rejectGoal(err)
+			}
+			goal.findings, err = GoalFindings(ctx, a.GoalTracker, *goal.issue, goal.prompt, answer)
+			if err != nil {
+				return VerifyAndPublishResult{}, fmt.Errorf("%w: cannot verify the goal follow-up", errOutage)
+			}
+		}
+		findings = append(findings, goal.findings...)
 	}
 
 	// Run model-verifier sidecar checks when configured and model runs exist.
@@ -1183,6 +1258,9 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		verdict.Summary += "\n\nA new review of this head is not complete yet."
 	}
 
+	// Only code blockers belong to the history of the next code review.
+	codeBlockers := slices.DeleteFunc(slices.Clone(verdict.BlockingFindings), goalFinding)
+
 	// HOME-1519-1..3 round classification on later heads.
 	var roundBlockers []RoundBlocker
 	if in.LastReviewedHeadSHA != "" && in.LastReviewedHeadSHA != pr.HeadSHA {
@@ -1221,7 +1299,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 			SincePrior:      sincePrior,
 			SinceFirst:      sinceFirst,
 		}
-		rec := BuildRoundRecord(pr.HeadSHA, in.LastReviewedHeadSHA, firstHead, facts, verdict.BlockingFindings, nil)
+		rec := BuildRoundRecord(pr.HeadSHA, in.LastReviewedHeadSHA, firstHead, facts, codeBlockers, nil)
 		if rec != nil {
 			roundBlockers = rec.Blockers
 		}
@@ -1229,7 +1307,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 
 	// Save verified code-review candidate_review_v1 findings for future reuse
 	// (never verdicts, approvals or holds: each publish evaluates them again).
-	if a.Artifacts != nil && in.NoReport == "" && !in.CandidateReused && !in.AuthorApproved && strings.TrimSpace(in.BasisHash) != "" {
+	if a.Artifacts != nil && complete && !in.CandidateReused && strings.TrimSpace(in.BasisHash) != "" {
 		authorApp := pr.AuthorApp
 		if authorApp == "" {
 			authorApp = pr.Author
@@ -1261,7 +1339,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	}
 
 	blockingIDs := make([]string, 0, len(verdict.BlockingFindings))
-	for _, f := range verdict.BlockingFindings {
+	for _, f := range codeBlockers {
 		if id := strings.TrimSpace(f.ID); id != "" {
 			blockingIDs = append(blockingIDs, id)
 		}
@@ -1644,6 +1722,11 @@ func filterTrustedComments(policy GatePolicy, comments []Comment) []BasisComment
 			continue
 		}
 		if !containsFold(policy.TrustedCommenters, c.Author) && !containsFold(policy.HumanApprovers, c.Author) {
+			continue
+		}
+		// The reviewer comment has its own state and can show goal findings.
+		// It is never a trusted instruction, even with an empty allowlist.
+		if strings.EqualFold(c.Author, reviewerLogin) && strings.HasPrefix(strings.TrimSpace(c.Body), reviewCommentMarker) {
 			continue
 		}
 		if strings.HasPrefix(strings.TrimSpace(c.Body), helmDiffMarker) {

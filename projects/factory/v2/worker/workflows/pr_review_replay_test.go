@@ -22,14 +22,14 @@ import (
 // The invariants of pr_review.tla, on the real PRReviewWorkflow and the real
 // review-apply activities with their HTTP clients:
 //
-//   - IdleIsCurrent, CheckCatchesUp: the check is right when the run waits or
+//   - IdleIsCurrent, GoalSettled, CheckCatchesUp: the check is right when the run waits or
 //     ended, and some reconcile passes after the last change
 //     (reviewWorld.settled, reviewWorld.reconciles).
 //   - PassIsEarned, ChangesHaveDefect: what a check may say
 //     (reviewWorld.postCheck).
 //   - HoldShows: what the check may say while a turn runs
 //     (reviewWorld.holdShows).
-//   - ReviewedOnce, TurnsBounded, ChecksFirst: the turns that the factory pays for
+//   - ReviewedOnce, GoalOnce, TurnsBounded, ChecksFirst: the turns that the factory pays for
 //     (reviewWorld.startModel).
 //   - TurnKept: what may cancel a turn (reviewWorld.stopTurn).
 //   - IdleIsCheap: a reconcile pass costs no read of a PR that did not change
@@ -853,6 +853,183 @@ func TestPRReviewWaitsForTheRequiredChecks(t *testing.T) {
 			env.ExecuteWorkflow(workflows.PRReviewWorkflow, workflows.PRReviewInput{Owner: "o", Repo: "r", PRNumber: 1, HeadSHA: "head"})
 			if slots != tc.slots || slots == 0 && reads != 2 {
 				t.Errorf("the run took %d slots after %d reads, want %d", slots, reads, tc.slots)
+			}
+		})
+	}
+}
+
+// invariant: HOME-2813-1
+// The goal answer names a private follow-up. It is absent from the PR, so
+// the goal blocks. The next head meets the criterion.
+func TestPRReviewPrivateGoal(t *testing.T) {
+	w := newReviewWorld(t)
+	w.passesAtOnce()
+	w.linkGoal()
+	w.goalModel = gives("defects")
+	first := w.head
+	reviewSteps{
+		"rest 1": func(w *reviewWorld) {
+			check := w.lastCheck(first)
+			if check.Conclusion != review.ConclusionFailure || !strings.Contains(check.Summary, "HOME-4000:goal:criterion-1") ||
+				!strings.Contains(check.Summary, "Comment on the PR") {
+				t.Errorf("missing fixed goal finding: %+v", check)
+			}
+			w.pushes("")
+		},
+	}.play(w)
+	w.check(t)
+	if w.conclusion(w.head) != review.ConclusionSuccess || w.goals != 2 || w.models != 2 {
+		t.Fatalf("wanted a new passing review of the next head, got %d code and %d goal turns: %+v", w.models, w.goals, w.checks)
+	}
+	if len(w.lines) != 0 {
+		t.Error("a goal finding got a line comment")
+	}
+	checkPrivateReview(t, w)
+}
+
+func checkPrivateReview(t *testing.T, w *reviewWorld) {
+	t.Helper()
+	for _, body := range w.public {
+		if strings.Contains(body, worldPrivate) {
+			t.Error("private text in a public review write")
+		}
+	}
+	for _, raw := range w.saved {
+		if strings.Contains(string(raw), worldPrivate) || strings.Contains(string(raw), ":goal:") {
+			t.Error("goal data in a code candidate")
+		}
+	}
+}
+
+func TestPRReviewGoalAndLineComment(t *testing.T) {
+	w := newReviewWorld(t)
+	w.passesAtOnce()
+	w.linkGoal()
+	w.model, w.goalModel = gives("defects"), gives("defects")
+	reviewSteps{"VerifyAndPublishReview 1": restarts}.play(w)
+	w.check(t)
+	if len(w.lines) == 0 || w.lines[0].FindingID != "a.go:bug" || w.envs < 2 || w.goals != 1 {
+		t.Fatal("expected a code line comment and one goal turn across continue-as-new")
+	}
+	for _, line := range w.lines {
+		if strings.Contains(line.FindingID, ":goal:") {
+			t.Error("a goal finding got a line comment")
+		}
+	}
+	for _, c := range w.comments {
+		text, state, ok := strings.Cut(c.Body, "<!-- factory-review-v2:state ")
+		if !ok || !strings.Contains(text, "criterion 1 not met") || strings.Contains(state, ":goal:") {
+			t.Error("the public finding belongs in the comment text only")
+		}
+	}
+	checkPrivateReview(t, w)
+}
+
+func TestPRReviewGoalReplay(t *testing.T) {
+	editIssue := func(w *reviewWorld) {
+		w.issue.Description += " (edited)"
+		w.excused = true // staging can detect an obsolete digest
+	}
+	for _, tr := range []struct {
+		name        string
+		setup       func(*reviewWorld)
+		steps       reviewSteps
+		want        string
+		code, goals int
+	}{
+		{"no issue", func(w *reviewWorld) { w.factoryPR = false }, nil, review.VerdictApproved, 1, 0},
+		{"no list", func(w *reviewWorld) { w.issue.Description = "No criteria." }, nil, review.VerdictApproved, 1, 0},
+		{"missing issue", func(w *reviewWorld) { w.issue = nil }, nil, review.VerdictChangesRequested, 1, 0},
+		{"unreadable list", func(w *reviewWorld) { w.issue.Description = "Done when\n- <b>bad</b>" }, nil, review.VerdictChangesRequested, 1, 0},
+		{"a trusted comment changes only the code input", nil, reviewSteps{"rest 1": (*reviewWorld).remarksOn}, review.VerdictApproved, 2, 1},
+		{"a PR edit changes both inputs", nil, reviewSteps{"rest 1": (*reviewWorld).edits}, review.VerdictApproved, 2, 2},
+		{"a PR comment wakes the edited goal with a stored review", nil, reviewSteps{
+			"rest 1": inTurn(editIssue, func(w *reviewWorld) { w.comment("visitor", "please check") }),
+		}, review.VerdictApproved, 1, 2},
+		{"issue changed before staging", nil, reviewSteps{"StageGoalInputs 1": editIssue}, review.VerdictApproved, 1, 1},
+		{
+			"issue changed before publish", func(w *reviewWorld) { w.goalModel = gives("defects") },
+			reviewSteps{"VerifyAndPublishReview 1": editIssue},
+			review.VerdictApproved, 1, 2,
+		},
+		{"a push cancels the goal turn", nil, reviewSteps{
+			"AwaitTurnCommit 2": func(w *reviewWorld) { w.after(time.Minute, func() { w.pushes("") }) },
+		}, review.VerdictApproved, 2, 2},
+		{"the goal waits for quota", nil, reviewSteps{
+			"AcquireReviewSlot 2": func(w *reviewWorld) { w.warns(10 * time.Minute) },
+		}, review.VerdictApproved, 1, 1},
+		{"a refusal for quota does not count as a third invalid answer", func(w *reviewWorld) {
+			w.goalModel = gives("broken", "partial", "shed")
+		}, reviewSteps{
+			"AwaitTurnCommit 4": func(w *reviewWorld) { w.after(time.Minute, func() { w.warns(10 * time.Minute) }) },
+			"rest 1":            inTurn(), // leave the PR open for the broker's probe
+		}, review.VerdictApproved, 1, 4},
+		{"a stored review waits for CI before the goal", nil, reviewSteps{
+			"rest 1": inTurn(editIssue, func(w *reviewWorld) { w.green[w.head] = false; w.comment("visitor", "check") }),
+			"rest 2": (*reviewWorld).passes,
+		}, review.VerdictApproved, 1, 2},
+		{"a failed publish keeps both turns", outageOf("VerifyAndPublishReview", 10), nil, review.VerdictApproved, 1, 1},
+		{
+			"a rejected code report keeps the committed goal", func(w *reviewWorld) { w.model = gives("broken") },
+			nil, review.VerdictApproved, 2, 1,
+		},
+		{
+			"three goal turns without an answer", func(w *reviewWorld) { w.goalModel = gives("broken", "partial", "fails") },
+			reviewSteps{"rest 1": (*reviewWorld).closes},
+			review.VerdictNoReport, 1, 3,
+		},
+		{"three invalid answers with a stored code review", func(w *reviewWorld) {
+			w.goalModel = gives("clean", "broken", "broken", "broken")
+		}, reviewSteps{
+			"rest 1": inTurn(editIssue, func(w *reviewWorld) { w.comment("visitor", "check again") }),
+			"rest 2": (*reviewWorld).closes,
+		}, review.VerdictNoReport, 1, 4},
+	} {
+		t.Run(tr.name, func(t *testing.T) {
+			w := newReviewWorld(t)
+			w.passesAtOnce()
+			w.linkGoal()
+			if tr.setup != nil {
+				tr.setup(w)
+			}
+			tr.steps.play(w)
+			if w.shows() != tr.want || w.models != tr.code || w.goals != tr.goals {
+				w.broken("got %s, %d code and %d goal turns, want %s, %d and %d", w.shows(), w.models, w.goals, tr.want, tr.code, tr.goals)
+			}
+			if !w.factoryPR && (w.calls["tracker.issue"] != 0 || strings.Contains(strings.Join(w.public, ""), ":goal:")) {
+				t.Error("a PR without an issue got a goal check")
+			}
+			if tr.want == review.VerdictNoReport && w.lastCheck(w.head).Title != "No review report" {
+				t.Error("missing No review report check")
+			}
+			if tr.want == review.VerdictApproved {
+				for _, c := range w.checks {
+					if c.Conclusion != review.ConclusionSuccess {
+						t.Error("published a stale or incomplete review")
+					}
+				}
+			}
+			checkPrivateReview(t, w)
+			w.check(t)
+		})
+	}
+}
+
+func TestPRReviewTrackerOutage(t *testing.T) {
+	for _, activity := range []string{"PrepareReview", "StageGoalInputs", "VerifyAndPublishReview"} {
+		t.Run(activity, func(t *testing.T) {
+			w := newReviewWorld(t)
+			w.linkGoal()
+			w.passesAtOnce()
+			failsCalls(activity, "tracker.issue", 1, review.PublishAttempts)(w)
+			reviewSteps{"PrepareReview 2": func(w *reviewWorld) {
+				if len(w.public) != 0 {
+					t.Error("published during a tracker outage")
+				}
+			}}.play(w)
+			w.check(t)
+			if w.shows() != review.VerdictApproved || w.models != 1 || w.goals != 1 {
+				t.Error("expected a pass only after recovery, with no repeat of either model turn")
 			}
 		})
 	}

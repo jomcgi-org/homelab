@@ -727,7 +727,7 @@ test_data = ["//projects/home-cluster/platform/prometheus/resources:rules/home-c
 test_env = { PROMTOOL = "$(rootpath @promtool_3_15_1_linux_amd64//:binary)" }
 
 [go.packages."projects/factory/v2/worker/review"]
-exports_files = ["activities.go", "candidate_ci.go", "clients.go", "verify.go"]
+exports_files = ["activities.go", "candidate_ci.go", "clients.go", "goal.go", "goal_prompt.go", "verify.go"]
 exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"]
 exports = [
     { srcs = ["experiment.yaml"], visibility = ["//projects/factory/v2:__subpackages__"] },

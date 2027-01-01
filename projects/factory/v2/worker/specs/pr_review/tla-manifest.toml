@@ -15,6 +15,12 @@ file = "projects/factory/v2/worker/workflows/pr_review.go"
 symbol = "runPRReviewV2"
 
 [[anchor]]
+name = "Loop"
+kind = "action"
+file = "projects/factory/v2/worker/workflows/pr_review.go"
+symbol = "ReviewTurn.input"
+
+[[anchor]]
 name = "Tick"
 kind = "action"
 file = "projects/factory/v2/worker/live_wiring.go"
@@ -43,6 +49,36 @@ name = "StageDone"
 kind = "action"
 file = "projects/factory/v2/worker/review/activities.go"
 symbol = "ReviewApplyActivities.StageReviewInputs"
+
+[[anchor]]
+name = "GoalPrepare"
+kind = "action"
+file = "projects/factory/v2/worker/review/goal.go"
+symbol = "ReviewApplyActivities.readGoal"
+
+[[anchor]]
+name = "GoalPrepare"
+kind = "action"
+file = "projects/factory/v2/worker/review/goal_prompt.go"
+symbol = "GoalDigest"
+
+[[anchor]]
+name = "GoalStageDone"
+kind = "action"
+file = "projects/factory/v2/worker/review/activities.go"
+symbol = "ReviewApplyActivities.StageGoalInputs"
+
+[[anchor]]
+name = "GoalTurnDone"
+kind = "action"
+file = "projects/factory/v2/worker/review/verify.go"
+symbol = "VerifyGoalTurnBundle"
+
+[[anchor]]
+name = "PublishDone"
+kind = "action"
+file = "projects/factory/v2/worker/review/goal.go"
+symbol = "GoalFindings"
 
 [[anchor]]
 name = "TurnDone"

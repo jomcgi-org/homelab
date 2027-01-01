@@ -147,7 +147,9 @@ type ResidentTurn struct {
 // It strictly omits raw PR body, diff, and prompt text so Temporal history stays
 // payloadguard-compliant.
 type PrepareReviewResult struct {
-	Action string `json:"action"`
+	// GoalDigest is empty when the issue needs no model turn.
+	GoalDigest string `json:"goal_digest,omitempty"`
+	Action     string `json:"action"`
 
 	Owner    string `json:"owner"`
 	Repo     string `json:"repo"`
@@ -195,10 +197,10 @@ type PrepareReviewResult struct {
 	SemgrepUnavailableReason string `json:"semgrep_unavailable_reason,omitempty"`
 
 	// Passes: the head, or one of its merge groups, has a passing review check.
-	// The field is about ActionReview, and it is false in shadow mode.
+	// It is false in shadow mode.
 	Passes bool `json:"passes,omitempty"`
 
-	// QuotaRetryAt is when a turn for ActionReview can start. Zero: now.
+	// QuotaRetryAt is when a code or goal turn can start. Zero: now.
 	QuotaRetryAt time.Time `json:"quota_retry_at,omitzero"`
 
 	CandidateReused       bool   `json:"candidate_reused,omitempty"`
@@ -222,6 +224,7 @@ type PrepareReviewResult struct {
 // StageReviewInputsInput requests staging the PR-independent prompt.md
 // artifact into factory-artifacts for an already-reserved turn grant.
 type StageReviewInputsInput struct {
+	GoalDigest      string `json:"goal_digest,omitempty"`
 	Owner           string `json:"owner"`
 	Repo            string `json:"repo"`
 	PRNumber        int    `json:"pr_number"`
@@ -266,6 +269,9 @@ type StageReviewInputsResult struct {
 // sidecar checks, FACT-11 exact-head reread, and either shadow-diff recording
 // (ShadowMode == true) or authoritative GitHub check/comment publication.
 type VerifyAndPublishInput struct {
+	GoalDigest           string   `json:"goal_digest,omitempty"`
+	GoalTurnID           string   `json:"goal_turn_id,omitempty"`
+	GoalManifestSHA256   string   `json:"goal_manifest_sha256,omitempty"`
 	Owner                string   `json:"owner"`
 	Repo                 string   `json:"repo"`
 	PRNumber             int      `json:"pr_number"`
