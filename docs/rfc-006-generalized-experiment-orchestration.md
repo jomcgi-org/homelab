@@ -43,8 +43,8 @@ Every implementation and deployment must uphold `MESH-1` through `MESH-12`, `FAC
 | `HOME-2935-1` | **Mode-enforced immutable oracle (`OPT-1`, `OPT-2`):** Explorers, orchestrators, and offline evaluators hold zero GitHub, tracker, push, or meter mutation credentials. In `fuzz` and `fault` modes, `author-apply` rejects any candidate touching production code, properties, TLA+ specs, `INVARIANTS.yaml`, shrinkers, or the allowed fault-injector interface. |
 | `HOME-2935-2` | **Verified fault model and deterministic reproduction:** A `fuzz` or `fault` failure enters `bug_found` only after the isolated evaluator verifies that the candidate compiles against unmodified `main`, uses only the declared fault interface or input grammar, and reproduces the exact invariant violation twice from the reported `SIM_SEED` or replay seed. Flaky or invalid harnesses are discarded. |
 | `HOME-2935-3` | **Controller-owned keyed bug filing:** Explorers never write to `itsaplan`. On a verified `bug_found` outcome, `author-apply` derives an idempotency key from `(repository, target_area, property_id, failure_digest)` and upserts at most one `HOME` issue containing the minimal reproducer and replay seed. Fixes run through `WorkItemWorkflow`. |
-| `HOME-2935-4` | **Editable-path mutation hygiene (`HOME-2933`):** Every `perf` contract declares or runs a repeatable mutation audit over `editable_paths`. A synthetic regression injected into `editable_paths` must fail Gate 1 before the contract runs live. |
-| `HOME-2935-5` | **Post-win deep verification before PR creation (`OPT-6`):** When a contract sets `post_win_sweep`, the isolated evaluator runs that deep seed or flake sweep on `best_sha` before `ExperimentWorkflow` opens a PR. A sweep failure blocks PR creation and records the failing seed in the experiment ledger. |
+| `HOME-2935-4` | **Editable-path mutation hygiene (`HOME-2933`):** Every offline code `perf` contract declares or runs a repeatable mutation audit over `editable_paths`, and a synthetic regression injected into `editable_paths` must fail Gate 1 before the contract runs live. Live `broker_replay` prompt contracts (such as `reviewer/eval`, which edit `skills/*.md` and call a model in Gate 1) are exempt from AST code mutation and rely on their public and private holdout defect rubrics (`HOME-2849`). |
+| `HOME-2935-5` | **Post-win deep verification before PR creation (`OPT-6`):** When a contract sets `post_win_sweep`, the isolated evaluator runs that deep seed or flake sweep on `best_sha` before `ExperimentWorkflow` opens a PR. A sweep failure blocks PR creation and records the failing seed in the experiment ledger. In `fuzz` and `fault` modes, a deterministic sweep failure against unmodified `main` runs through the same twice-replay check and keyed `bug_found` filing as Gate 1 (`HOME-2935-2`, `HOME-2935-3`). |
 | `HOME-2935-6` | **Userspace gVisor Systrap execution:** Every offline verification engine in `evaluator-v2` runs in userspace inside the isolated namespaces of [`isolate.go`](../projects/factory/v2/turn-agent/isolate.go) with loopback networking only, no hardware PMUs, and no `ptrace` container dependency. |
 
 ## 3. Architecture and mode matrix
@@ -90,24 +90,24 @@ flowchart LR
 
 Existing `experiment_contract_v1` files omit `mode` and default to `mode: perf`, `on_invariant_failure: discard`, and `profile_kind: cachegrind`. All checked-in contracts (`discord/render`, `egress-scan`, `v2/worker/review`, `reviewer/eval`) remain valid without edits.
 
-Additive fields for `experiment_contract_v1`:
+Additive fields for `experiment_contract_v1` (added in Slice 3, [`HOME-2935`](https://factory-plan.jomcgi.dev/factory/issue/HOME-2935); `ParseContract` uses `KnownFields(true)`, so Slice 2 uses existing v1 fields only until Slice 3 lands):
 
 ```yaml
 schema: experiment_contract_v1
-issue_key: HOME-2934
+issue_key: HOME-2935
 target_area: projects/factory/v2/artifacts
 mode: fault                     # perf (default) | fuzz | fault
 on_invariant_failure: file_issue # discard (perf default) | file_issue (fuzz/fault default)
 profile_kind: mutants           # cachegrind (perf default) | coverage | mutants
 
 editable_paths:
-  - projects/factory/v2/artifacts/grants_sim_test.go
+  - projects/factory/v2/artifacts/store/grants_sim_test.go
 immutable_paths:
   - projects/factory/v2/artifacts/experiment.yaml
   - projects/factory/v2/artifacts/evaluator/**
-  - projects/factory/v2/artifacts/grants.go
-  - projects/factory/v2/artifacts/store.go
-  - projects/factory/v2/artifacts/specs/**
+  - projects/factory/v2/artifacts/store/store.go
+  - projects/factory/v2/artifacts/server/**
+  - projects/factory/v2/artifacts/migrations/**
 
 correctness_gate:
   timeout_s: 300
@@ -148,7 +148,7 @@ execution:
 
 - **`mode: perf`:** requires `on_invariant_failure: discard` and forbids editing any `*_test.go`, `*_test.rs`, `specs/**`, or `INVARIANTS.yaml` file.
 - **`mode: fuzz` and `mode: fault`:** `editable_paths` may match only generator, simulator, or fuzz harness files declared in the contract. `author-apply` enforces that no file outside those paths changes (`HOME-2935-1`).
-- **`bug_found` payload:** when a `fuzz` or `fault` Gate 1 invariant check fails with a structured `BUG_REPORT_JSON` record, the evaluator re-runs the reported command and seed twice in a fresh namespace against unmodified `main` before returning `bug_found` (`HOME-2935-2`).
+- **`bug_found` payload:** when a `fuzz` or `fault` Gate 1 invariant check or `post_win_sweep` fails with a structured `BUG_REPORT_JSON` record, the evaluator re-runs the reported command and seed twice in a fresh namespace against unmodified `main` before returning `bug_found` (`HOME-2935-2`).
 - **`confirm_runs`:** deterministic metrics (such as `surviving_mutants` or exact coverage counts) allow `confirm_runs: 1`; noisy timing metrics keep paired A/B `confirm_runs >= 3`.
 
 ## 5. Rust polyglot verification toolkit
@@ -235,7 +235,7 @@ Rollout validates the mutation audit and one fault-simulation pilot before chang
 | Slice | Tracking | Depends on | Scope | Exit gate |
 | --- | --- | --- | --- | --- |
 | **1. Editable-path mutation audit** | [HOME-2933](https://factory-plan.jomcgi.dev/factory/issue/HOME-2933) | None | Add `cargo-mutants` (Rust) and a small Rust `tree-sitter` mutator (Go) auditing `editable_paths` of checked-in `experiment.yaml` contracts; update `evaluation_integrity.md`. | Audit runs reproducibly on `discord/render`, `egress-scan`, and `v2/worker/review`, reports surviving mutants per file, and fails when a synthetic bug survives Gate 1. |
-| **2. Seeded fault-simulation pilot** | [HOME-2934](https://factory-plan.jomcgi.dev/factory/issue/HOME-2934) | None | Build one `SIM_SEED` swarm-fault simulator and `experiment.yaml` contract on a Go state machine (`factory-artifacts` grants or `v2/worker` delivery/stop) ratcheting surviving mutants or fault-path coverage; update `state-machines.json`. | Deterministic simulator reproduces failures from `SIM_SEED`, runs zero-flake in `evaluator-v2`, and beats baseline on a synthetic missing-branch test. |
+| **2. Seeded fault-simulation pilot** | [HOME-2934](https://factory-plan.jomcgi.dev/factory/issue/HOME-2934) | None | Build one `SIM_SEED` swarm-fault simulator and a current-schema `experiment_contract_v1` contract (using existing fields only, with `mode` and `post_win_sweep` deferred to Slice 3; held from autonomous perf scheduling via its issue label until Slice 3 lands) on a Go state machine (`factory-artifacts` grants or `v2/worker` delivery/stop) ratcheting `surviving_mutants` or fault-path coverage; update `state-machines.json`. | Deterministic simulator reproduces failures from `SIM_SEED`, runs zero-flake in `evaluator-v2` via manual `worker experiment start`, and beats baseline on a synthetic missing-branch test. |
 | **3. Generalized config-driven orchestrator** | [HOME-2935](https://factory-plan.jomcgi.dev/factory/issue/HOME-2935) | `HOME-2933`, `HOME-2934`, `HOME-2822` | Extend `experiment_contract_v1`, `ExperimentWorkflow`, and `PerfOrchestratorWorkflow` for `perf`, `fuzz`, and `fault` modes, keyed `bug_found` issue filing, coverage/mutant `PROFILE_JSON`, and `post_win_sweep`. | Replay tests and TLA+ specs verify `perf` backward compatibility, deterministic `bug_found` deduplication, `post_win_sweep` PR gating, and shared budget and area locks. |
 | **4. Rust fault proxy and Ephyra/LibAFL bridge** | Follow-on | `HOME-2935` | Package the Rust loopback fault proxy, linearizability checker, and Ephyra/LibAFL coverage bridge in `evaluator-v2`; add one existing-service fault contract and one third-party differential fuzz contract (`everystate` or `ate-mesh`). | Unmodified service fails cleanly under injected proxy fault with a deterministic seed, and differential fuzzing runs offline in Systrap. |
 | **5. New-service Rust template** | Follow-on | Slice 4 | Provide a starter template with a sans-IO core, `turmoil`, `ephyra`/`bolero`, `everystate`, and a PR-1 `experiment.yaml`. | Template passes `pr-checks` and completes a baseline `ExperimentWorkflow` run without custom glue. |
