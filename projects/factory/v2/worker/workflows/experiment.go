@@ -822,7 +822,7 @@ func (x *experimentRun) evaluator(ctx workflow.Context) {
 }
 
 // replayable reports whether the replay account can pay for one more decision:
-// one replay in Gate 1 and one in Gate 2, at the cost of the best commit.
+// both visible replays and up to HoldoutMaxPRs extra reviews in Gate 1.
 func (x *experimentRun) replayable(ctx workflow.Context) (bool, error) {
 	limits := x.state.Limits
 	if !limits.BrokerReplay {
@@ -832,7 +832,11 @@ func (x *experimentRun) replayable(ctx workflow.Context) (bool, error) {
 	if err := x.do(ctx, x.apply.GetExperimentBudgetBalance, x.replayBudget(0), &account); err != nil {
 		return false, err
 	}
-	cost := 2 * x.state.BestMetrics[limits.MeterMetric] * float64(limits.UniquePRs)
+	perPR := x.state.BestMetrics[limits.MeterMetric]
+	cost := 2 * perPR * float64(limits.UniquePRs)
+	if limits.HoldoutMaxPRs > 0 {
+		cost += perPR * float64(limits.HoldoutMaxPRs)
+	}
 	return float64(account.AvailableUnits) >= cost, nil
 }
 

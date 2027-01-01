@@ -1,4 +1,5 @@
 // invariant: HOME-2806-2
+// invariant: HOME-2849-2
 
 package experiment
 
@@ -84,7 +85,7 @@ func EvaluateCandidate(ctx context.Context, c Contract, t Trial, ev Evaluator) (
 	if err != nil {
 		return Result{}, err
 	}
-	failed, err := failedCheck(c.CorrectnessGate, t.CandidateSHA, report)
+	failed, err := c.failedCheck(t.CandidateSHA, report)
 	if err != nil {
 		return Result{}, badReport("gate 1", err)
 	}
@@ -176,19 +177,26 @@ func (t Trial) validate(g BenchmarkGate) error {
 
 // failedCheck names the first check that did not pass. It returns "" only when
 // the report is complete and holds each check of the contract, passed.
-func failedCheck(g CorrectnessGate, sha string, r Gate1Report) (string, error) {
+func (c Contract) failedCheck(sha string, r Gate1Report) (string, error) {
+	g := c.CorrectnessGate
+	invalid := func(format string, args ...any) (string, error) {
+		if c.Evaluator.Holdout != nil {
+			return "", errors.New("invalid private replay report")
+		}
+		return "", fmt.Errorf(format, args...)
+	}
 	if r.Schema != evaluation.Gate1Schema {
-		return "", fmt.Errorf("the report has the schema %q", r.Schema)
+		return invalid("the report has the schema %q", r.Schema)
 	}
 	if r.CommitSHA != sha {
-		return "", fmt.Errorf("the report is about commit %q", r.CommitSHA)
+		return invalid("the report is about commit %q", r.CommitSHA)
 	}
 	if len(r.Checks) > len(g.Checks) {
 		return "", errors.New("the report has more checks than the contract")
 	}
 	for i, got := range r.Checks {
 		if got.Name != g.Checks[i].Name {
-			return "", fmt.Errorf("the report has check %q in place of %q", got.Name, g.Checks[i].Name)
+			return invalid("the report has check %q in place of %q", got.Name, g.Checks[i].Name)
 		}
 		if got.Status != evaluation.CheckPassed || got.ExitCode != 0 || got.TimedOut {
 			return got.Name, nil
@@ -198,7 +206,7 @@ func failedCheck(g CorrectnessGate, sha string, r Gate1Report) (string, error) {
 		return g.Checks[len(r.Checks)].Name, nil // it did not run
 	}
 	if r.Status != evaluation.StatusComplete {
-		return "", fmt.Errorf("each check passed, but the report is %q", r.Status)
+		return invalid("each check passed, but the report is %q", r.Status)
 	}
 	return "", nil
 }

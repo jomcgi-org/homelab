@@ -1,4 +1,6 @@
 // invariant: HOME-2829-3
+// invariant: HOME-2849-1
+// invariant: HOME-2849-2
 
 package experiment_test
 
@@ -6,8 +8,10 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -38,13 +42,13 @@ func (a *account) GetExperimentBudgetBalance(_ context.Context, in author.Experi
 
 // replays records the turns, and is the evaluator zone of a replay.
 type replays struct {
-	*experimenttest.Lab
+	experiment.EvaluatorRunner
 	turns []experiment.EvaluatorTurn
 }
 
 func (r *replays) RunEvaluatorTurn(ctx context.Context, turn experiment.EvaluatorTurn) (string, error) {
 	r.turns = append(r.turns, turn)
-	return r.Lab.RunEvaluatorTurn(ctx, turn)
+	return r.EvaluatorRunner.RunEvaluatorTurn(ctx, turn)
 }
 
 type replayWorld struct {
@@ -56,11 +60,15 @@ type replayWorld struct {
 
 func newReplay(t *testing.T) *replayWorld {
 	t.Helper()
-	lab := experimenttest.New(t, experimenttest.ReplayContract()...)
+	return openReplay(t, experimenttest.New(t, experimenttest.ReplayContract()...))
+}
+
+func openReplay(t *testing.T, lab *experimenttest.Lab) *replayWorld {
+	t.Helper()
 	w := &replayWorld{
 		loop:  &loop{Lab: lab, t: t, github: &experimenttest.GitHub{}},
 		meter: &account{want: author.ExperimentBudget{Pool: author.PerfPool, IssueKey: "HOME-100", RunID: "HOME-100-abc", Replay: true}},
-		zone:  &replays{Lab: lab},
+		zone:  &replays{EvaluatorRunner: lab},
 	}
 	lab.Charge = func(turnID string, units uint64) {
 		w.meter.used += units
@@ -110,6 +118,9 @@ func TestReplayTakesItsCostFromTheMeter(t *testing.T) {
 		plan, err := evaluation.ParsePlan(turn.Command[2])
 		if !ok || err != nil {
 			t.Fatalf("turn = %+v, %v", turn, err)
+		}
+		if strings.Contains(turn.Command[2], "holdout") || w.Artifacts.Inputs[turn.TurnID+"/"+evaluation.HoldoutInput] != nil {
+			t.Errorf("unexpected private replay in %s", id)
 		}
 		if turn.ActorTemplate != "replay-evaluator" || !turn.BrokerReplay || turn.Model != "claude-sonnet-5-6" || turn.MaxSpendMicros != 6_000_000 {
 			t.Errorf("turn = %+v", turn)
@@ -289,7 +300,7 @@ func (r noisyEvaluator) RunEvaluatorTurn(ctx context.Context, turn experiment.Ev
 			}
 			if report.Status == evaluation.StatusPartial {
 				report.Status = r.output
-				report.Checks[0].Status = r.output
+				report.Checks[len(report.Checks)-1].Status = r.output
 				data, _ = json.Marshal(report)
 			}
 		case evaluation.MetricBlob:
@@ -365,4 +376,189 @@ func TestOfflineHistoryShowsTheFailedCheckOutput(t *testing.T) {
 		!strings.HasSuffix(result.Output, "unit failed at line 5\n") || strings.ContainsAny(result.Output, "\x00\x1b") {
 		t.Fatalf("offline trace: %.150s, %v", trace, err)
 	}
+}
+
+const holdoutObject = "replay-holdout/sample-v1.tar"
+
+func TestReplayRequiresPinnedHoldoutBeforeFirstTurn(t *testing.T) {
+	lab := experimenttest.New(t, experimenttest.HoldoutContract()...)
+	a := lab.Activities(&author.AuthorApplyActivities{})
+	in := experiment.OpenExperimentInput{BaseRef: "main", Ref: experiment.Ref{
+		ExpID: "test", IssueKey: experimenttest.IssueKey, ContractPath: experimenttest.ContractPath,
+	}}
+	ctx := t.Context()
+	const marker = "opaque-input"
+	reject := func(err error) {
+		t.Helper()
+		if err == nil || errorType(err) != experiment.InvalidContract || !strings.Contains(err.Error(), holdoutObject) ||
+			strings.Contains(err.Error(), marker) || len(lab.Turns) != 0 {
+			t.Fatalf("error = %v, turns = %v", err, lab.Turns)
+		}
+	}
+	_, err := a.OpenExperiment(ctx, in)
+	reject(err)
+	lab.Objects[holdoutObject] = []byte(marker)
+	_, err = a.OpenExperiment(ctx, in)
+	reject(err)
+	lab.Objects[holdoutObject] = experimenttest.HoldoutPackage(t, marker)
+	for range 2 {
+		opened, err := a.OpenExperiment(ctx, in)
+		if err != nil || opened.Limits.HoldoutMaxPRs != 8 {
+			t.Fatalf("open = %+v, %v", opened, err)
+		}
+		in.BaselineSHA = opened.BaselineSHA
+	}
+	lab.Objects[holdoutObject] = experimenttest.HoldoutPackage(t, marker+"-changed")
+	_, err = a.OpenExperiment(ctx, in)
+	reject(err)
+	for range 2 {
+		_, err = a.MeasureBaseline(ctx, experiment.MeasureBaselineInput{Ref: in.Ref, ReplayEvaluatorTemplate: "replay"})
+		reject(err)
+		delete(lab.Objects, holdoutObject)
+	}
+}
+
+func TestReplayHoldoutBaselineFailsClosed(t *testing.T) {
+	const marker = "private-turn-error"
+	lab := experimenttest.New(t, experimenttest.HoldoutContract()...)
+	lab.Objects[holdoutObject] = experimenttest.HoldoutPackage(t, marker)
+	w := openReplay(t, lab)
+	lab.Fault = func(string) error { return errors.New(marker) }
+	if _, err := w.baseline(); err == nil || strings.Contains(err.Error(), marker) {
+		t.Fatal("private turn error returned a result or exposed diagnostics")
+	}
+	lab.Fault, lab.HoldoutExit = nil, 3
+	if _, err := w.baseline(); err == nil || errorType(err) != experiment.BaselineFailed ||
+		!strings.Contains(err.Error(), "replay_holdout") || len(lab.Turns) != 1 {
+		t.Fatalf("baseline error = %v, turns = %v", err, lab.Turns)
+	}
+}
+
+func TestReplayHoldoutGateAndPrivacy(t *testing.T) {
+	ctx := t.Context()
+	const marker = "opaque-package-marker"
+	lab := experimenttest.New(t, experimenttest.HoldoutContract()...)
+	raw := experimenttest.HoldoutPackage(t, marker)
+	lab.Objects[holdoutObject] = raw
+	sum := fmt.Sprintf("%x", sha256.Sum256(raw))
+	w := openReplay(t, lab)
+	w.zone.EvaluatorRunner = noisyEvaluator{lab, marker}
+	base, err := w.baseline()
+	if err != nil || base.Metrics["speed"] != 100 {
+		t.Fatalf("baseline = %+v, %v", base, err)
+	}
+	w.start, w.value = base.Metrics, base.Metrics
+	var archive experiment.Archive
+	trial := func(turn experiment.ExplorerTurn, pinned bool, exit int) experiment.TrialOutcome {
+		t.Helper()
+		lab.HoldoutExit = exit
+		in := w.input(turn)
+		in.BudgetPool, in.ReplayEvaluatorTemplate = author.PerfPool, "replay-evaluator"
+		in.BaselineMetrics, in.PinnedParent, in.Archive = w.start, pinned, archive
+		before := len(w.zone.turns)
+		out, err := w.acts.RunTrial(ctx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.trials++
+		entry := w.Log(w.ref.ExpID)[w.trials-1]
+		if exit != 0 {
+			if out.Decision != experiment.DecisionGate1 || out.Reason != "replay_holdout" || out.BestSHA != w.best ||
+				out.Candidate != nil || len(w.zone.turns) != before+1 || entry.Gate2Metric != nil ||
+				entry.Gate1FailedCheck == nil || *entry.Gate1FailedCheck != out.Reason {
+				t.Fatalf("trial %d promoted or measured a failed candidate: %+v, %+v", w.trials, out, entry)
+			}
+		} else {
+			if out.Decision != experiment.DecisionKept || out.Candidate == nil || !out.Candidate.Kept || out.BestSHA != entry.CandidateSHA {
+				t.Fatalf("trial %d = %+v", w.trials, out)
+			}
+			archive = archive.Add(*out.Candidate)
+		}
+		w.best, w.value = out.BestSHA, out.BestMetrics
+		return out
+	}
+	trial(w.explore("coder", 1, experimenttest.Speed("10", "cheaper")), false, 37)
+	peer := w.explore("peer", 1, experimenttest.Turn{Files: map[string]string{"projects/a/src/notes": "two\n"}, Hypothesis: "notes"})
+	first := trial(w.explore("coder", 2, experimenttest.Speed("80", "faster")), false, 0)
+	if first.BestMetrics["speed"] != 80 {
+		t.Fatal("the private replay changed the visible cost")
+	}
+	trial(peer, false, 37)
+	if entry := w.Log(w.ref.ExpID)[2]; entry.BaseSHA != first.BestSHA || entry.BaseSHA == peer.BaseSHA {
+		t.Fatalf("the peer did not rebase: %+v", entry)
+	}
+	// Pin the current archive winner at dispatch. A peer advances the best
+	// commit before the branch returns, so the controller grades the full branch.
+	child := w.explore("branch", 1, experimenttest.Speed("20", "branch"))
+	if archive.Find(child.BaseSHA) == nil {
+		t.Fatal("the assigned parent is missing from the archive")
+	}
+	trial(w.explore("coder", 3, experimenttest.Speed("60", "smaller")), false, 0)
+	failed := trial(child, true, 37)
+	if entry := w.Log(w.ref.ExpID)[4]; entry.BaseSHA != w.ref.BaselineSHA || failed.BestSHA != archive.Winner().SHA {
+		t.Fatalf("branch trial = %+v, %+v", entry, failed)
+	}
+	if err := w.acts.StageExplorerInputs(ctx, experiment.StageExplorerInputsInput{
+		Ref: w.ref, TurnID: "coder", Request: 4, Explorer: "e1", BestSHA: w.best, BestMetrics: w.value, Notes: failed.Reason,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.acts.StageCoordinatorInputs(ctx, experiment.StageCoordinatorInputsInput{
+		Ref: w.ref, TurnID: "orchestrator", Request: 1, BestSHA: w.best, BestMetrics: w.value, Archive: archive,
+		Explorers: []experiment.ExplorerNote{{Explorer: "e1", Reason: failed.Reason}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.acts.PublishExperiment(ctx, experiment.PublishExperimentInput{
+		Ref: w.ref, Repository: "jomcgi-org/homelab", BaseRef: "main", BestSHA: w.best, BestMetrics: w.value, BaselineMetrics: w.start,
+	}); err != nil || w.github.Speed != "60" || !strings.Contains(w.github.Body, "replay_holdout") {
+		t.Fatalf("publish = %v, speed %q", err, w.github.Speed)
+	}
+	history := w.stagedHistory("coder", 4)
+	if len(history) != w.trials {
+		t.Fatalf("history has %d trials", len(history))
+	}
+	for _, item := range history {
+		if bytes.Contains(item.Trace, []byte("replay_holdout")) || bytes.Contains(item.Trace, []byte(`"exit_code":37`)) {
+			t.Errorf("trial %d has a private trace", item.Trial)
+		}
+	}
+	private := map[string]bool{}
+	for _, turn := range w.zone.turns {
+		plan, err := evaluation.ParsePlan(turn.Command[2])
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := turn.TurnID + "/" + evaluation.HoldoutInput
+		if plan.Stage == evaluation.StageGate1 {
+			if plan.HoldoutSHA256 != sum || plan.HoldoutMaxPRs != 8 || !bytes.Equal(lab.Artifacts.Inputs[key], raw) ||
+				!evaluation.InvokesStageHoldout(plan.Checks[len(plan.Checks)-1].Cmd) {
+				t.Errorf("missing pinned input in %s", turn.TurnID)
+			}
+			private[key] = true
+		} else if strings.Contains(turn.Command[2], "holdout") || lab.Artifacts.Inputs[key] != nil {
+			t.Errorf("private input or field in %s", turn.TurnID)
+		}
+	}
+	if len(private) != 1+w.trials {
+		t.Fatalf("got %d private inputs", len(private))
+	}
+	check := func(name string, data []byte) {
+		for _, forbidden := range []string{marker, sum, "sample-v1", "holdout_max_prs", "stage-holdout"} {
+			if bytes.Contains(data, []byte(forbidden)) {
+				t.Errorf("%s contains private data", name)
+			}
+		}
+	}
+	for name, data := range lab.Artifacts.Inputs {
+		if !private[name] {
+			check(name, data)
+		}
+	}
+	for name, data := range lab.Objects {
+		if strings.Contains(name, "/trials/") || strings.HasSuffix(name, "/log.jsonl") {
+			check(name, data)
+		}
+	}
+	check("PR body", []byte(w.github.Body))
 }

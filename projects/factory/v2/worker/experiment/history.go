@@ -1,3 +1,5 @@
+// invariant: HOME-2849-1
+
 package experiment
 
 import (
@@ -49,6 +51,9 @@ func (h *trialHistory) checks(c Contract, report Gate1Report, transcript []byte)
 	for i, check := range report.Checks {
 		if i >= len(c.CorrectnessGate.Checks) {
 			break // the controller rejects this report
+		}
+		if evaluation.InvokesStageHoldout(c.CorrectnessGate.Checks[i].Cmd) {
+			break // only the log can name the failure, without timings or exit codes
 		}
 		result := evaluation.CheckResult{
 			Name: c.CorrectnessGate.Checks[i].Name, Status: evaluation.CheckPassed,

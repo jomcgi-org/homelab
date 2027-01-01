@@ -1,5 +1,6 @@
 // invariant: FACT-10
 // invariant: HOME-2806-1
+// invariant: HOME-2849-1
 
 package experiment
 
@@ -372,6 +373,21 @@ func (e *actorEvaluator) run(ctx context.Context, stage string, plan evaluation.
 	if replay.IsBrokerReplay() {
 		plan.BrokerReplay, plan.ReplayModel = true, replay.Model
 	}
+	var holdout []byte
+	if h := replay.Holdout; h != nil && plan.Stage == evaluation.StageGate1 {
+		pin, err := e.acts.need(ctx, e.in.ExpID, holdoutPin)
+		if err != nil {
+			return err
+		}
+		holdout, err = e.acts.readHoldout(ctx, h)
+		if err != nil {
+			return err
+		}
+		if digest(holdout) != string(pin) {
+			return fault(InvalidContract, fmt.Errorf("changed package %s/%s.tar", holdoutID, h.Name))
+		}
+		plan.HoldoutSHA256, plan.HoldoutMaxPRs = string(pin), h.MaxPRs
+	}
 	if err := plan.Validate(); err != nil {
 		return fault(InvalidEvaluation, err)
 	}
@@ -390,9 +406,9 @@ func (e *actorEvaluator) run(ctx context.Context, stage string, plan evaluation.
 		for _, input := range []struct {
 			name string
 			data []byte
-		}{{"base.bundle", e.base}, {"patch.bundle", e.patch}} {
+		}{{"base.bundle", e.base}, {"patch.bundle", e.patch}, {evaluation.HoldoutInput, holdout}} {
 			if len(input.data) == 0 {
-				continue // the baseline has no patch
+				continue // optional input
 			}
 			ref, err := e.acts.Artifacts.PutInput(ctx, turn.TurnID, input.name, input.data, "application/octet-stream")
 			if err != nil {
@@ -402,6 +418,24 @@ func (e *actorEvaluator) run(ctx context.Context, stage string, plan evaluation.
 		}
 		return refs, nil
 	}
+	err = e.runTurn(ctx, turn, blob, out)
+	if err == nil || holdout == nil {
+		return err
+	}
+	// A runner or decoder error may quote a private input. Preserve the
+	// retry decision without copying diagnostics into activity logs.
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	safe := fmt.Errorf("turn %s: private replay incomplete", turn.TurnID)
+	var app *temporal.ApplicationError
+	if errors.As(err, &app) && app.NonRetryable() {
+		return fault(EvaluatorTurnFailed, safe)
+	}
+	return safe
+}
+
+func (e *actorEvaluator) runTurn(ctx context.Context, turn EvaluatorTurn, blob string, out any) error {
 	manifestSHA, err := e.acts.Runner.RunEvaluatorTurn(ctx, turn)
 	if err != nil {
 		return err

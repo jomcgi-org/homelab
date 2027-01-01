@@ -3,7 +3,7 @@
 # `gate stage-live` builds the prompts of the candidate without a network. Then
 # replay_runner.py, which the image owns, gives them to the model through
 # factory-broker and scores the findings with rubrics.json. A missed defect fails
-# both gates (HOME-2829).
+# both gates. Gate 1 also checks a private split (HOME-2849).
 schema: experiment_contract_v1
 issue_key: HOME-2829
 target_area: projects/factory/v2/worker/review
@@ -13,6 +13,8 @@ editable_paths:
   - projects/factory/v2/worker/review/goal_prompt.go
   - projects/factory/v2/worker/review/prompt.go
   - projects/factory/v2/worker/review/rules.go
+  - projects/factory/v2/worker/review/skills/*.md
+  - projects/factory/v2/worker/review/precheck_*.go
 immutable_paths:
   - projects/factory/reviewer/eval
   - projects/factory/v2/worker/review/experiment.yaml
@@ -28,6 +30,8 @@ immutable_paths:
   - projects/factory/v2/worker/review/inline.go
   - projects/factory/v2/worker/review/interfaces.go
   - projects/factory/v2/worker/review/policy.go
+  - projects/factory/v2/worker/review/precheck.go
+  - projects/factory/v2/worker/review/skill.go
   - projects/factory/v2/worker/review/reviewers.go
   - projects/factory/v2/worker/review/rounds.go
   - projects/factory/v2/worker/review/shadow.go
@@ -39,16 +43,20 @@ evaluator:
   mode: broker_replay
   model: claude-sonnet-5-6
   # An account of its own in broker-meter. An empty account ends the experiment.
-  replay_budget_microdollars: 8000000
+  replay_budget_microdollars: 10000000
   # The controller computes this metric from broker-meter. No output can set it.
   meter_metric: microdollars_per_pr
   # Count each scored head in cases.json once, even if it has several defects.
   unique_prs: 14
+  holdout:
+    name: review-v1
+    max_prs: 8
 correctness_gate:
-  timeout_s: 1800
+  timeout_s: 2400
   checks:
     - { name: unit, cmd: /opt/factory-eval/gate unit }
     - { name: replay_live, cmd: /opt/factory-eval/gate stage-live }
+    - { name: replay_holdout, cmd: /opt/factory-eval/gate stage-holdout }
 benchmark_gate:
   timeout_s: 900
   cmd: /opt/factory-eval/gate stage-live

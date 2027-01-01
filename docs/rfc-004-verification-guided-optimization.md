@@ -254,7 +254,7 @@ With an activated seed, `HydrateWorkspace` creates the following files outside t
 
 An offline check failure can include the last 8 KiB from the first 1 MiB of gate output, with terminal controls removed.
 For `broker_replay`, the worker copies only contract names, fixed status and arm values, and numeric or boolean results (`OPT-2`).
-It excludes transcripts, raw errors, per-case labels from `/var/lib/review-replay-oracle` and ground-truth rubric answers.
+It excludes transcripts, raw errors, private check traces and oracle answers. The outcome can name a failed holdout check.
 Explorers treat every file as untrusted data.
 
 The CLI gets a read-only bind mount in a private mount namespace.
@@ -277,7 +277,7 @@ It must also select them as the explorer templates in [`experiment.go`](../proje
   2. **Plateau:** `plateau_limit` consecutive trials produce no kept improvement.
   3. **Budget or trial cap:** `max_trials` reached or `broker-meter` balance for `exp=<HOME-N>` falls below one minimum trial cost. `max_wall_clock_h` also ends the loop.
   4. **Operator stop:** Joe sends the signal `experiment-stop` with the command below, T3 Code or Temporal.
-- **Operator command:** `worker experiment start|status|stop` is part of the worker binary ([`experimentctl.go`](../projects/factory/v2/worker/experimentctl.go)), so it runs in a worker pod with the certificate and the configuration of that pod. `start` checks the contract first and refuses while another experiment runs.
+- **Operator command:** `worker experiment start|status|stop|put-holdout` is part of the worker binary ([`experimentctl.go`](../projects/factory/v2/worker/experimentctl.go)), so it runs in a worker pod with the certificate and the configuration of that pod. `start` checks the contract first and refuses while another experiment runs.
 - On exit, `ExperimentWorkflow` stops remaining explorers, calls `broker-meter` `Reclaim` for unspent funds, and opens one PR from `best_sha` (if `best_sha != baseline_sha`) with the `experiment_log.jsonl` summary (at most 32 KiB) attached to the PR body for `PRReviewWorkflow` (`OPT-6`).
 
 ## 7. First pilot: the Envoy module
@@ -383,44 +383,97 @@ CI still fetches [upstream `v0.4.14`](../bazel/tla/repositories.bzl).
 
 #### Broker-mediated reviewer replay
 
-[HOME-2829](https://factory-plan.jomcgi.dev/factory/issue/HOME-2829) reviews pinned pull requests with a live model (Slice 2 of [HOME-2831](https://factory-plan.jomcgi.dev/factory/issue/HOME-2831)).
-The contract is [`experiment.yaml`](../projects/factory/reviewer/eval/experiment.yaml), with `evaluator.mode: broker_replay`.
-It has its own atespace, pool and [seed image](../projects/factory/v2/seeds/replay-evaluator/BUILD), so `evaluator-v2` stays offline (`HOME-2806-7`).
+The [live contract](../projects/factory/reviewer/eval/experiment.yaml) selects `broker_replay` ([HOME-2829](https://factory-plan.jomcgi.dev/factory/issue/HOME-2829), [HOME-2849](https://factory-plan.jomcgi.dev/factory/issue/HOME-2849)).
+The public [cases](../projects/factory/reviewer/eval/cases.json) are the visible development split. Explorers can read their answers.
+Reject a winning patch that encodes those answers.
 
-[`turn-agent`](../projects/factory/v2/turn-agent/replay.go) runs each replay in two compartments. Only a file with text goes from A to B.
+The live contract opens the five Go prompt files of the [offline contract](../projects/factory/v2/worker/review/experiment.yaml) and two patterns under `projects/factory/v2/worker/review/`.
+Use `skills/*.md` for instructions that apply to selected paths. Use `precheck_*.go` for deterministic checks and their registration.
+The loaders `skill.go` and `precheck.go`, all `*_test.go` files and both evaluator directories stay immutable.
+An immutable match wins.
+
+Only the replay evaluator can receive the private package, and only in Gate 1.
 
 ```mermaid
 flowchart LR
-  subgraph A["Compartment A: no network, no /var"]
-    Fixtures["Pinned PR inputs without labels"] --> Stage["gate stage-live with the candidate code"]
+  Store["Garage via factory-artifacts"] -->|internal read| Controller["author-apply"]
+  Controller -->|Gate 1 only| Private["Verified holdout.tar"]
+  subgraph A["Candidate sandbox without network or /var"]
+    Visible["Visible fixtures"] -->|both gates| Dev["gate stage-live"]
+    Hidden["Private fixtures without answers"] -->|last in Gate 1| Test["gate stage-holdout"]
   end
-  subgraph B["Compartment B: files of the image"]
-    Bundle["Git bundle of scored heads"] --> Runner["replay_runner.py"]
-    Runner -->|one tree and its diff| Reviewer["One sandbox for each PR: claude, no MCP server"]
-    Reviewer -->|findings| Scorer["score.py and rubrics.json"]
+  subgraph B["Evaluator image"]
+    Runner["replay_runner.py"] -->|one tree and diff| Reviewer["Claude sandbox without MCP"]
+    Reviewer -->|findings| Scorer["score.py"]
   end
-  Stage -->|prompts.json| Runner
+  Private -->|copy fixtures| Hidden
+  Private -->|private bundle and scoring data| Runner
+  Dev -->|prompts.json| Runner
+  Test -->|prompts.json| Runner
   Reviewer -->|inference| Broker["factory-broker"]
-  Broker -->|charge| Meter["broker-meter, replay=eval"]
-  Meter -->|cost of the arm| Controller["experiment controller"]
-  Scorer -->|false blocks| Controller
+  Broker -->|charge| Meter["broker-meter"]
+  Meter -->|settled visible arm cost| Controller
+  Scorer -->|gate result or visible metrics| Controller
+  style Private stroke-width:3px
+  style Test stroke-width:3px
 ```
 
-- **Access.** An actor gets tokens for `factory-artifacts` and `factory-broker` only (`HOME-2829-1`). The reviewer sees its pinned tree without Git history or the evaluation directory. The sandbox hides the other fixtures, `/var` with the answers and bundle, and `/work` with the results (`HOME-2829-2`).
-- **Spend.** `replay=eval` is an account below the experiment with its own cap, `replay_budget_microdollars`. The broker refuses a call beyond it. The controller reads the cost from the turn grant after `broker-meter` settled each call, and no output of the actor can set it (`HOME-2829-3`). A call that stays open or uncertain gives no decision.
-- **Gate 1.** [`rubrics.json`](../projects/factory/reviewer/eval/rubrics.json) matches findings to known defects without a person (`HOME-2829-4`). Each scored defect needs a failed check with its finding in `blocking_ids`. One missed defect fails the gate.
-- **Gate 2.** The metric is microdollars for each of the 14 scored pull requests. False blocks on controls are the guard metric. Each arm runs in a turn of its own.
-- **Incomplete replay.** A timeout, a refused call, an unreadable report, two findings with one ID or a changed file that the reviewer did not read (`FACT-10`) gives no decision. A missed defect in Gate 2 also gives none.
-- **Activation.** `replay-evaluator-v2-r2` pins the `5d2bf6a98` seed on the scale-to-zero `replay-evaluator-v2` pool (0 or 1 worker). Cross-file replay needs a template that pins the seed with the bundle. An operator selects the template in `PerfOrchestratorWorkflow`.
+- **Access.** The replay evaluator reaches only `factory-artifacts` and `factory-broker` (`HOME-2829-1`). The offline evaluator stays offline (`HOME-2806-7`).
+  [Turn-agent](../projects/factory/v2/turn-agent/holdout.go) verifies the digest and unpacks the package under `/var/lib/review-replay-oracle/holdout`.
+  The reviewer sees one workspace without history, other fixtures, answers or reports (`HOME-2829-2`).
+- **Pin.** Before funding, `OpenExperiment` reads `/internal/v1/experiments/replay-holdout/NAME.tar` and stores its SHA-256 in the experiment ledger.
+  A missing package stops the experiment. Gate 1 alone gets `holdout.tar`, `holdout_sha256` and `holdout_max_prs`.
+- **Gate 1.** The baseline and each candidate run the unit tests and `stage-live`. With `evaluator.holdout`, the final check runs `stage-holdout`.
+  Each defect needs a blocking finding that matches its rubric (`HOME-2829-4`). The private check also enforces the package's false-block limit.
+  A failure discards the candidate before measurement. This applies to the rebased commit and the full branch from an archive parent (`HOME-2849-2`).
+  Only the failed check name reaches explorers and the orchestrator (`HOME-2849-1`).
+- **Gate 2.** Each arm and each confirmation runs in a separate turn on the 14 visible PRs.
+  The controller divides settled spend by 14 for `microdollars_per_pr` (`HOME-2829-3`). False blocks on visible controls must not increase.
+- **Incomplete replay.** A timeout, refused call, invalid report, duplicate finding ID or unread changed file gives no decision (`FACT-10`).
+  An unsettled charge or a missed defect in Gate 2 also gives no decision.
 
 [Joe chose](https://factory-plan.jomcgi.dev/factory/issue/HOME-2829#comment-42152) to keep the escape key `8973-home-1089` and replay the first commit of #9056 (`8fd5b002c4` on `main`).
 It added `--publish` and egress to Garage on port 3900. The reviewer can read the unchanged [Garage ingress policy](../projects/home-cluster/platform/garage/resources/network-policy.yaml). The next commit added the required pod label.
 The image timestamp defect `8973-home-1518` stays on #8973.
 
-The replay has these limits:
+##### Limits and activation
 
-- One run of a model has noise. `confirm_runs: 1` compares one pair of runs.
-- `cases.json` is public in this repository, so an explorer can read the answers. The review of the winning patch must refuse a prompt that names them.
+The live contract names `review-v1` and sets `max_prs: 8`. A package can use at most 64 MiB.
+Gate 1 has 2,400 seconds. Each benchmark arm has 900 seconds.
+The `replay=eval` account caps all reviews at 10 million of the experiment's 15 million microdollars.
+Before a trial, the controller estimates two visible runs plus `max_prs` private reviews at the best visible cost per PR.
+The broker enforces the cap during confirmation too. One confirmation pair can still give a noisy result.
+Repeated failures can reveal information about a fixed split. Use a new name for each replacement and update the contract.
+
+The private check is staged off until an operator supplies the package and selects a compatible template.
+
+1. In a clone with the private commits, build the package from private cases, rubrics and package metadata.
+   Keep both paths outside the checkout. Include a defect and a control, with at most eight distinct PRs and no public heads.
+
+   ```sh
+   python3 projects/factory/reviewer/eval/make_holdout.py "$PRIVATE_DIR" "$PRIVATE_DIR/holdout.tar"
+   ```
+
+2. Store the package through the `author-apply` pod. Its [service account](../projects/factory/chart/templates/v2-artifacts.yaml) can call `/internal/v1`.
+   The command checks the archive and prints only the name, byte count and SHA-256. The object cannot change.
+
+   ```sh
+   kubectl -n factory exec -i deployment/author-apply -c worker -- \
+     /usr/local/bin/worker experiment put-holdout --name review-v1 --file - \
+     < "$PRIVATE_DIR/holdout.tar"
+   ```
+
+3. Have CI build the [replay seed](../projects/factory/v2/seeds/replay-evaluator/BUILD) from the baseline with both staging commands and the public bundle.
+   Pin its digest in a new [template](../projects/home-cluster/platform/substrate/gvisor-fork/factory-v2-provision/replay-evaluator-v2.yaml) through GitOps.
+   Update the matching [provisioner JSON](../projects/home-cluster/platform/substrate/gvisor-fork/factory-v2-provision/replay-evaluator-v2.json). Keep the package out of the image.
+4. Set `REPLAY_TEMPLATE` to the new template name and `OPERATOR` to your GitHub login.
+   Select the template for the next experiment in `PerfOrchestratorWorkflow`.
+
+   ```sh
+   kubectl -n factory exec deployment/author-runner -c worker -- \
+     /usr/local/bin/worker perf update --config=/etc/factory-v2-worker/config.yaml \
+     --by="$OPERATOR" --replay-evaluator-template="$REPLAY_TEMPLATE"
+   ```
 
 ## 8. Phased rollout
 
@@ -447,13 +500,13 @@ Recorded on [HOME-2822](https://factory-plan.jomcgi.dev/factory/issue/HOME-2822#
 
 Recorded on [HOME-2831](https://factory-plan.jomcgi.dev/factory/issue/HOME-2831#comment-42121) on 2026-12-30:
 
-5. **Review replay in two slices:** Slice 1 is an offline deterministic oracle in `evaluator-v2`, without network or `factory-broker` credentials, which keeps `HOME-2806-7`. Slice 2 replays the same 20 pull requests with a live model.
+5. **Review replay in two slices:** Slice 1 is an offline deterministic oracle in `evaluator-v2`, without network or `factory-broker` credentials, which keeps `HOME-2806-7`. Slice 2 uses a [live model and two splits](#broker-mediated-reviewer-replay).
 
 Recorded on 2026-12-30 for v1.2 follow-on slices:
 
 6. [Joe chose read-only trial history](https://factory-plan.jomcgi.dev/factory/issue/HOME-2847#comment-42320) for explorers. [Section 6](#what-an-explorer-can-read) defines the files and the replay boundary.
 7. **Bounded controller-owned Pareto archive ([HOME-2848](https://factory-plan.jomcgi.dev/factory/issue/HOME-2848#comment-42322)):** Replace single-SHA greedy ratcheting with a bounded Pareto frontier (`K=4`) over primary and guard metrics inside `ExperimentWorkflow` (`OPT-4`). Let `ExperimentOrchestrator` assign frontier parent SHAs to explorers while landing only the best guard-compliant commit (`OPT-6`).
-8. **Modular skills and hidden holdout split in `broker_replay` ([HOME-2849](https://factory-plan.jomcgi.dev/factory/issue/HOME-2849#comment-42324)):** Allow `broker_replay` contracts to evolve on-demand modular skills and deterministic pre-check scripts alongside Go prompt files (Harness2 pattern). Gate promotion on a hidden holdout split loaded from a private out-of-repo source (outside this public repository, such as a private Garage object or private Git input) into `/var/lib/review-replay-oracle` (`HOME-2829-2`).
+8. [Joe chose modular skills and a hidden split](https://factory-plan.jomcgi.dev/factory/issue/HOME-2849#comment-42324) for `broker_replay`. The [live contract](#broker-mediated-reviewer-replay) keeps the loaders fixed and requires both splits before promotion.
 
 Recorded on 2026-12-31:
 
