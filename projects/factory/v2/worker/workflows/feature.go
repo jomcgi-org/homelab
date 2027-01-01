@@ -203,15 +203,18 @@ type FeatureUpdateAck struct {
 
 // FeatureStatus answers the feature-status query.
 type FeatureStatus struct {
-	IssueKey       string              `json:"issue_key"`
-	State          string              `json:"state"`
-	StopGeneration int                 `json:"stop_generation"`
-	Revision       int                 `json:"revision"`
-	TurnSequence   int                 `json:"turn_sequence"`
-	Answered       bool                `json:"answered,omitempty"`
-	WaitReason     string              `json:"wait_reason,omitempty"`
-	Escalation     *FeatureEscalation  `json:"escalation,omitempty"`
-	Children       []FeatureChildState `json:"children,omitempty"`
+	IssueKey       string             `json:"issue_key"`
+	State          string             `json:"state"`
+	StopGeneration int                `json:"stop_generation"`
+	Revision       int                `json:"revision"`
+	TurnSequence   int                `json:"turn_sequence"`
+	Answered       bool               `json:"answered,omitempty"`
+	WaitReason     string             `json:"wait_reason,omitempty"`
+	Escalation     *FeatureEscalation `json:"escalation,omitempty"`
+	// AskedHuman reports that a person has the current AwaitChoice question
+	// (including a budget escalation handed to a person with Marks set).
+	AskedHuman bool                `json:"asked_human,omitempty"`
+	Children   []FeatureChildState `json:"children,omitempty"`
 	// TurnSince is the start of the orchestrator turn that runs now.
 	TurnSince time.Time `json:"turn_since,omitzero"`
 }
@@ -221,6 +224,12 @@ type FeatureStatus struct {
 // keep Escalation set and stay active here.
 func (s FeatureStatus) WaitingForHuman() bool {
 	return s.State == FeatureAwaitChoice && !s.Answered && s.Escalation == nil
+}
+
+// WaitingForHumanAnswer reports any AwaitChoice wait that only a person can
+// resolve, including budget escalations already handed to a person.
+func (s FeatureStatus) WaitingForHumanAnswer() bool {
+	return s.WaitingForHuman() || (s.State == FeatureAwaitChoice && !s.Answered && s.AskedHuman)
 }
 
 // ActiveChildren counts the sub-issues that have an open run.
@@ -332,7 +341,7 @@ func (f *featureRun) handlers() error {
 		s := f.state
 		return FeatureStatus{
 			IssueKey: s.IssueKey, State: s.State, StopGeneration: s.StopGeneration, Revision: s.Revision, TurnSequence: s.TurnSequence,
-			Answered: s.Answered, WaitReason: s.WaitReason, Escalation: s.Escalation, Children: s.Children,
+			Answered: s.Answered, WaitReason: s.WaitReason, Escalation: s.Escalation, AskedHuman: s.Marks != (author.FeatureChoiceMarks{}), Children: s.Children,
 			TurnSince: f.turnSince,
 		}, nil
 	}); err != nil {
