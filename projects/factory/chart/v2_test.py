@@ -39,6 +39,7 @@ _V2_NAMES = {
     "factory-artifacts",
     "factory-artifacts-intsec",
     "factory-artifacts-tokenreview",
+    "factory-artifacts-release",
     "factory-ci-attester",
     "factory-ci-attester-tokenreview",
     *_V2_ROLES,
@@ -230,6 +231,37 @@ def test_v2_temporal_admits_the_bosun_bridge_only_when_enabled() -> None:
         peers[enabled] = [p["matchLabels"] for p in ing["fromEndpoints"]]
     assert bridge not in peers["false"]
     assert peers["true"] == [*peers["false"], bridge]
+
+
+def test_v2_only_standard_artifacts_can_read_factory_release() -> None:
+    name = "factory-artifacts-release"
+    docs = _render("v2.enabled=true")
+    role = _one(docs, "Role", name)
+    binding = _one(docs, "RoleBinding", name)
+    assert role["metadata"]["namespace"] == binding["metadata"]["namespace"] == "argocd"
+    assert role["rules"] == [
+        {
+            "apiGroups": ["argoproj.io"],
+            "resources": ["applications"],
+            "resourceNames": ["software-factory"],
+            "verbs": ["get"],
+        }
+    ]
+    assert binding["roleRef"] == {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "Role",
+        "name": name,
+    }
+    assert binding["subjects"] == [
+        {"kind": "ServiceAccount", "name": "factory-artifacts", "namespace": "factory"}
+    ]
+    intsec = _render(
+        "v2.enabled=true",
+        "v2.artifacts.enabled=false",
+        "v2.artifactsIntsec.enabled=true",
+        "v2.ciAttester.enabled=false",
+    )
+    assert not any(d["metadata"]["name"] == name for d in intsec)
 
 
 def test_v2_artifacts_and_intsec_isolation() -> None:

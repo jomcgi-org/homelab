@@ -11,13 +11,12 @@ import (
 
 func TestCatalogCompletenessAndPlannerSchedules(t *testing.T) {
 	planners := schedules.PlannerSchedules()
-	if len(planners) != 8 {
-		t.Fatalf("len(PlannerSchedules) = %d, want 8", len(planners))
+	if len(planners) != 7 {
+		t.Fatalf("len(PlannerSchedules) = %d, want 7", len(planners))
 	}
 
 	wantPlanners := []string{
 		schedules.PassDeliveryRetrospective,
-		schedules.PassDeliveryHealth,
 		schedules.PassTrustDrift,
 		schedules.PassDocumentationDrift,
 		schedules.PassDeliveryMetrics,
@@ -85,7 +84,6 @@ func TestCatalogCompletenessAndPlannerSchedules(t *testing.T) {
 		schedules.PassFable,
 		schedules.PassArbiter,
 		schedules.PassFactoryMemoryAudit,
-		schedules.PassStoryboardNarrative,
 		schedules.PassIntsecTriage,
 		schedules.PassIntsecAudit,
 	}
@@ -172,5 +170,32 @@ func TestCatalogCodexPassesHaveBoundedEffort(t *testing.T) {
 	}
 	if codexCount == 0 {
 		t.Fatal("expected at least one Codex scheduled pass")
+	}
+}
+
+func TestConsolidatedPasses(t *testing.T) {
+	for alias, want := range map[string]string{"storyboard-narrative": "delivery-retrospective", "delivery-health": "delivery-metrics"} {
+		spec, ok := schedules.LookupPass(alias)
+		if !ok || spec.Name != want {
+			t.Errorf("%s resolves to %s", alias, spec.Name)
+		}
+	}
+	for _, p := range schedules.AllPasses() {
+		switch p.Name {
+		case schedules.PassDeliveryRetrospective:
+			if !p.DefaultPaused || p.PauseReason != "awaiting_bosun_notify_channel_or_storyboard_reader" {
+				t.Errorf("unexpected delivery pause: %+v", p)
+			}
+		case "arbiter", "factory-memory-audit", "tla-checks", "semgrep-sync":
+			if !p.DefaultPaused || p.PauseReason == "" {
+				t.Errorf("missing pause for %s", p.Name)
+			}
+		case "storyboard-narrative", "delivery-health":
+			t.Errorf("retired pass %s", p.Name)
+		default:
+			if p.DefaultPaused {
+				t.Errorf("unexpected pause of %s", p.Name)
+			}
+		}
 	}
 }

@@ -160,10 +160,10 @@ func TestReconcileFactoryOrchestrator(t *testing.T) {
 }
 
 func TestItsaplanReconcilePausesForTheFactoryOrchestrator(t *testing.T) {
-	if _, ok := buildAuthorApplyPassActivities(roles.Config{}, nil, nil).ItsaplanReconciler.(*liveItsaplanReconciler); !ok {
+	if _, ok := buildAuthorApplyPassActivities(roles.Config{}, nil, nil, nil).ItsaplanReconciler.(*liveItsaplanReconciler); !ok {
 		t.Fatal("the flag is off, and itsaplan-reconcile does not run")
 	}
-	acts := buildAuthorApplyPassActivities(roles.Config{FactoryOrchestratorEnabled: true}, nil, nil)
+	acts := buildAuthorApplyPassActivities(roles.Config{FactoryOrchestratorEnabled: true}, nil, nil, nil)
 	if res, err := acts.ItsaplanReconciler.ReconcileItsaplan(t.Context(), "", ""); err != nil || res.Status != "skipped:factory_orchestrator" {
 		t.Fatalf("result = %+v, %v", res, err)
 	}

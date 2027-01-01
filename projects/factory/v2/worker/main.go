@@ -411,7 +411,7 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 			Artifacts: authorActs.Artifacts, Runner: &liveEvaluatorRunner{Temporal: temporalClient, Grants: runnerActs}, Ledger: ledger, Author: authorActs,
 			Budget: authorActs, MeterSettle: meterSettle,
 		})
-		w.RegisterActivity(buildAuthorApplyPassActivities(cfg, temporalClient, meter))
+		w.RegisterActivity(buildAuthorApplyPassActivities(cfg, temporalClient, meter, newOutcomeAuditorMetrics(reg)))
 		w.RegisterActivity(runnerActs.ExecuteScheduledPass)
 	case roles.RoleReviewApply:
 		reviewActs := buildReviewApplyActivities(cfg)
@@ -437,9 +437,14 @@ func reconcileWorkerSchedules(ctx context.Context, sc schedules.ScheduleClient, 
 	if cfg.Role != roles.RoleAuthorRunner && cfg.Role != roles.RoleIntsecRunner {
 		return nil
 	}
+	var paused []string
+	if cfg.FactoryOrchestratorEnabled {
+		paused = []string{schedules.PassItsaplanReconcile}
+	}
 	res, err := schedules.ReconcileSchedules(ctx, sc, schedules.ReconcileSchedulesOptions{
-		Namespace: cfg.Namespace,
-		Paused:    cfg.SchedulesPaused,
+		PausedPasses: paused,
+		Namespace:    cfg.Namespace,
+		Paused:       cfg.SchedulesPaused,
 	})
 	if err != nil {
 		return err
@@ -566,7 +571,7 @@ func buildAuthorRunnerPassActivities(cfg roles.Config, ateClient ateapi.ControlC
 	}
 }
 
-func buildAuthorApplyPassActivities(cfg roles.Config, temporalClient workflowStarter, meter author.BudgetMeter) *schedules.PassActivities {
+func buildAuthorApplyPassActivities(cfg roles.Config, temporalClient workflowStarter, meter author.BudgetMeter, metrics *outcomeAuditorMetrics) *schedules.PassActivities {
 	var tokenSrc author.TokenSource
 	var quotaClient *liveBrokerQuotaClient
 	if brokerBase := strings.TrimRight(strings.TrimSpace(cfg.BrokerURL), "/"); brokerBase != "" {
@@ -603,6 +608,7 @@ func buildAuthorApplyPassActivities(cfg roles.Config, temporalClient workflowSta
 			TokenFile: cfg.ArtifactsTokenFile,
 		}
 	}
+	auditor := &httpOutcomeAuditorClient{BaseURL: cfg.ArtifactsURL, TokenFile: cfg.ArtifactsTokenFile}
 	det := liveDeterministicPassRunner{}
 	acts := &schedules.PassActivities{
 		GitHubReconciler: &liveGitHubReconciler{
@@ -633,23 +639,30 @@ func buildAuthorApplyPassActivities(cfg roles.Config, temporalClient workflowSta
 			Repo:       defaultRepoFull,
 			BaseBranch: defaultBaseBranch,
 		},
+		SyncOutcomes: func(ctx context.Context) error { return auditor.sync(ctx, ghREST, metrics) },
 		EscapedDefects: &schedules.EscapeDefectScanner{
-			Store:    noopEscapeStore{},
-			GitHub:   noopEscapeGitHub{},
+			Store:    auditor,
+			GitHub:   liveEscapeGitHub{ghREST},
 			MaxPages: 2,
 		},
 		FixVerdicts: &schedules.FixVerdictRunner{
-			Store:    noopFixVerdictStore{},
-			Releases: noopFixReleases{},
-			GitHub:   noopFixGitHub{},
-			Tracker:  noopFixTracker{},
+			Store:    auditor,
+			Releases: auditor,
+			GitHub:   liveFixGitHub{ghREST},
+			Tracker:  liveFixTracker{Tracker: trackerREST, Keyed: keyedTracker, Outcome: auditor},
 			Project:  defaultHomeProject,
 			Repo:     defaultRepoFull,
-			ChartDir: "projects/factory/chart",
+			ChartDir: factoryChartDir,
 		},
 		TLAChecker:    det,
 		SemgrepSyncer: det,
 		AgentBackend: &liveAgentPassBackend{
+			Outcome:             auditor,
+			Metrics:             metrics,
+			GitHub:              ghREST,
+			Tracker:             trackerREST,
+			Keyed:               keyedTracker,
+			BosunNotifyURL:      os.Getenv("BOSUN_NOTIFY_URL"),
 			Artifacts:           artifactsStore,
 			Quota:               quotaClient,
 			CodexMaxUsedPercent: cfg.CodexScheduledMaxUsedPercent,

@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/outcome"
 )
 
 // Escaped-defect 14-day scan (HOME-1520-1..4).
@@ -22,24 +24,22 @@ import (
 // files whose deleted/changed lines blame to the original merge commit.
 
 const (
-	EscapeWindow            = 14 * 24 * time.Hour
-	EscapeLag               = 6 * time.Hour
-	EscapeBackfill          = 35 * 24 * time.Hour
-	EscapeJudgeWindow       = 24 * time.Hour
-	EscapeFingerprintPrefix = "homelab:metrics:escape:"
-	MaxEscapeFiles          = 60
-	MaxEscapeFixes          = 20
-	MaxEscapeFailures       = 6
-
-	EscapeRuleCandidate       = "candidate"
-	EscapeRuleRevert          = "revert"
-	EscapeRuleSameIssue       = "same_issue"
-	EscapeRulePlannedFollowUp = "planned_follow_up"
-
-	EscapeStateCandidate   = "candidate"
-	EscapeStateConfirmed   = "confirmed"
-	EscapeStateUnconfirmed = "unconfirmed"
-	EscapeStateRejected    = "rejected"
+	EscapeWindow              = outcome.EscapeWindow
+	EscapeLag                 = outcome.EscapeLag
+	EscapeBackfill            = outcome.EscapeBackfill
+	EscapeJudgeWindow         = outcome.EscapeJudgeWindow
+	EscapeFingerprintPrefix   = outcome.EscapeFingerprintPrefix
+	MaxEscapeFiles            = outcome.MaxEscapeFiles
+	MaxEscapeFixes            = outcome.MaxEscapeFixes
+	MaxEscapeFailures         = outcome.MaxEscapeFailures
+	EscapeRuleCandidate       = outcome.EscapeRuleCandidate
+	EscapeRuleRevert          = outcome.EscapeRuleRevert
+	EscapeRuleSameIssue       = outcome.EscapeRuleSameIssue
+	EscapeRulePlannedFollowUp = outcome.EscapeRulePlannedFollowUp
+	EscapeStateCandidate      = outcome.EscapeStateCandidate
+	EscapeStateConfirmed      = outcome.EscapeStateConfirmed
+	EscapeStateUnconfirmed    = outcome.EscapeStateUnconfirmed
+	EscapeStateRejected       = outcome.EscapeStateRejected
 )
 
 var (
@@ -116,15 +116,7 @@ func BlamedTo(ranges []BlameRange, lines []int, mergeSHA string) bool {
 }
 
 // EscapeFinding is one attributed fix commit touching a prior factory merge.
-type EscapeFinding struct {
-	NodeID    string
-	Behaviour string
-	FixSHA    string
-	FixedAt   time.Time
-	Subject   string
-	Paths     []string
-	Rule      string
-}
+type EscapeFinding = outcome.EscapeFinding
 
 // ClassifyEscape applies HOME-1520-2 deterministic exclusion rules:
 // reverts stay in change failure, same-issue fixes and planned follow-ups named
@@ -159,93 +151,19 @@ func ClassifyEscape(nodeID, origIssue, origMessage, fixMessage, fixSHA string, f
 	return esc
 }
 
-// EscapeKey formats the canonical defect key "{pr}-{behaviour}".
-func EscapeKey(prNumber int, behaviour string) string {
-	return fmt.Sprintf("%d-%s", prNumber, behaviour)
+type (
+	EscapeWeekCounts      = outcome.EscapeWeekCounts
+	EscapeWeekSummary     = outcome.EscapeWeekSummary
+	WeeklyMergeScanRecord = outcome.WeeklyMergeScanRecord
+)
+
+func EscapeKey(pr int, behaviour string) string { return outcome.EscapeKey(pr, behaviour) }
+func DeriveEscapeState(rule string, filed bool, shownAt, now time.Time) string {
+	return outcome.DeriveEscapeState(rule, filed, shownAt, now)
 }
 
-// DeriveEscapeState derives a defect's state (HOME-1520-2):
-// non-candidates are rejected; candidates confirm ONLY when a replay-case
-// proposal has been filed; unconfirmed only 24h after first shown to planner.
-func DeriveEscapeState(rule string, replayProposalFiled bool, shownAt, now time.Time) string {
-	switch {
-	case rule != EscapeRuleCandidate:
-		return EscapeStateRejected
-	case replayProposalFiled:
-		return EscapeStateConfirmed
-	case shownAt.IsZero() || now.Sub(shownAt) < EscapeJudgeWindow:
-		return EscapeStateCandidate
-	default:
-		return EscapeStateUnconfirmed
-	}
-}
-
-// EscapeWeekCounts holds confirmed/unconfirmed/rejected counts for a complete merge week.
-type EscapeWeekCounts struct {
-	Confirmed   int `json:"confirmed"`
-	Unconfirmed int `json:"unconfirmed"`
-	Rejected    int `json:"rejected"`
-}
-
-// EscapeWeekSummary reports one UTC Monday merge week (HOME-1520-3).
-// EscapedDefects and EscapeRate MUST remain nil until every merge in the week
-// has a complete (non-partial) 14-day scan and zero candidates await judgment.
-type EscapeWeekSummary struct {
-	Week           string            `json:"week"`
-	Merged         int               `json:"merged"`
-	Scanned        int               `json:"scanned"`
-	Partial        int               `json:"partial"`
-	Pending        int               `json:"pending"`
-	Complete       bool              `json:"complete"`
-	FoundSoFar     int               `json:"found_so_far"`
-	EscapedDefects *EscapeWeekCounts `json:"escaped_defects"`
-	EscapeRate     *float64          `json:"escape_rate"`
-}
-
-// WeeklyMergeScanRecord summarizes one merged PR's 14-day scan completion and defects.
-type WeeklyMergeScanRecord struct {
-	MergedAt     time.Time
-	ScanComplete bool
-	Partial      bool
-	DefectStates []string
-}
-
-// ComputeWeeklyEscapeSummary computes HOME-1520-3 week metrics, enforcing nil
-// counts and rate whenever any merge is unscanned, partial, or has pending candidates.
 func ComputeWeeklyEscapeSummary(week string, merges []WeeklyMergeScanRecord) EscapeWeekSummary {
-	s := EscapeWeekSummary{
-		Week:   week,
-		Merged: len(merges),
-	}
-	var counts EscapeWeekCounts
-	for _, m := range merges {
-		if m.Partial {
-			s.Partial++
-		} else if m.ScanComplete {
-			s.Scanned++
-		}
-		for _, st := range m.DefectStates {
-			s.FoundSoFar++
-			switch st {
-			case EscapeStateCandidate:
-				s.Pending++
-			case EscapeStateConfirmed:
-				counts.Confirmed++
-			case EscapeStateUnconfirmed:
-				counts.Unconfirmed++
-			case EscapeStateRejected:
-				counts.Rejected++
-			}
-		}
-	}
-	s.Complete = s.Merged > 0 && s.Scanned == s.Merged && s.Partial == 0 && s.Pending == 0
-	if s.Complete {
-		c := counts
-		rate := float64(c.Confirmed) / float64(s.Merged)
-		s.EscapedDefects = &c
-		s.EscapeRate = &rate
-	}
-	return s
+	return outcome.ComputeWeeklyEscapeSummary(week, merges)
 }
 
 // EvalEscapeCase represents a reviewer eval case linked to an escaped defect (HOME-1520-4).
@@ -300,18 +218,7 @@ type EscapeCommitSummary struct {
 }
 
 // DueEscapeScan describes one factory merge due for a 14-day escape scan page.
-type DueEscapeScan struct {
-	NodeID   string
-	Repo     string
-	Branch   string
-	MergeSHA string
-	IssueKey string
-	MergedAt time.Time
-	Since    time.Time
-	SinceSHA string
-	Until    time.Time
-	Failures int
-}
+type DueEscapeScan = outcome.DueEscapeScan
 
 // EscapeScanGitHub abstracts GitHub reads for the escaped-defect scan.
 type EscapeScanGitHub interface {

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/outcome"
 )
 
 // Fix verdicts (HOME-1522-1..4, projects/factory/connector/fix-verdicts.md).
@@ -101,11 +103,7 @@ type FixFacts struct {
 }
 
 // FixOutcome is either an Extend directive or one final (Verdict, Reason).
-type FixOutcome struct {
-	Verdict string
-	Reason  string
-	Extend  bool
-}
+type FixOutcome = outcome.FixOutcome
 
 // ClassifyFix evaluates verdict rules in strict priority order (HOME-1522-4):
 // revert -> superseded -> extend/low_sample -> no_data -> +/-10% move -> no_effect.
@@ -175,47 +173,12 @@ func ValidateFixProposal(metric, cause string, existingForFingerprint []FixRecor
 }
 
 // FixRecord represents one row of fix_verdict state.
-type FixRecord struct {
-	IssueKey       string
-	Project        string
-	Fingerprint    string
-	Metric         string
-	Cause          string
-	State          string
-	IssueID        int64
-	Baseline       *float64
-	BaselineSample int
-	BaselineFrom   time.Time
-	BaselineTo     time.Time
-	FiledAt        time.Time
-	PRNumber       int
-	MergeSHA       string
-	MergedAt       time.Time
-	RolledOutAt    time.Time
-	WindowEnd      time.Time
-	LiveRevision   string
-	AfterValue     *float64
-	AfterSample    int
-	Verdict        string
-	Reason         string
-	DroppedReason  string
-	CommentedAt    *time.Time
-}
+type FixRecord = outcome.FixRecord
 
-// ArgoRelease represents the Argo CD software-factory Application sync/health
-// state and deployment history (oldest first).
-type ArgoRelease struct {
-	Synced  bool
-	Healthy bool
-	History []ArgoDeployment
-}
-
-// ArgoDeployment is one completed Argo CD deployment entry.
-type ArgoDeployment struct {
-	Chart      string
-	Revision   string
-	DeployedAt time.Time
-}
+type (
+	ArgoRelease    = outcome.ArgoRelease
+	ArgoDeployment = outcome.ArgoDeployment
+)
 
 // ChartPublicationReceipt is the chart write-back receipt at a values revision.
 type ChartPublicationReceipt struct {
@@ -223,19 +186,11 @@ type ChartPublicationReceipt struct {
 	Source  string
 }
 
-// MetricMeasurement is the measured metric value and merged PR count over a window.
-type MetricMeasurement struct {
-	Value  *float64
-	Sample int
-}
+// MetricMeasurement is the metric value and count of measured PRs over a window.
+type MetricMeasurement = outcome.MetricMeasurement
 
 // FixSettlementStatus captures revert-scan completion and peer-fix confounding status.
-type FixSettlementStatus struct {
-	RevertedInWindow bool
-	RevertScanDone   bool
-	SupersededByPeer bool
-	UnverifiedPeers  int
-}
+type FixSettlementStatus = outcome.FixSettlementStatus
 
 // FixIssueStatus describes the tracker status of a filed fix issue.
 type FixIssueStatus struct {
@@ -246,11 +201,7 @@ type FixIssueStatus struct {
 }
 
 // MergedFixPR identifies a merged PR associated with a fix issue.
-type MergedFixPR struct {
-	Number   int
-	MergeSHA string
-	MergedAt time.Time
-}
+type MergedFixPR = outcome.MergedFixPR
 
 // FixVerdictStore abstracts durable fix_verdict reads and conditional writes.
 type FixVerdictStore interface {

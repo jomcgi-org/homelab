@@ -31,6 +31,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/s3"
 	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/server"
 	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/store"
+	"github.com/jomcgi/homelab/projects/factory/v2/outcome"
 )
 
 func main() {
@@ -155,10 +156,21 @@ func run(args []string, getenv func(string) string, logger *slog.Logger) error {
 	go verifier.Run(ctx)
 
 	var reviewer server.TokenReviewer
+	var argoReleases func(context.Context) (*outcome.ArgoRelease, error)
 	if restCfg, err := rest.InClusterConfig(); err == nil {
 		k8sClient, err := kubernetes.NewForConfig(restCfg)
 		if err != nil {
 			return fmt.Errorf("kubernetes client: %w", err)
+		}
+		if *mode == server.ModeStandard {
+			argoReleases = func(ctx context.Context) (*outcome.ArgoRelease, error) {
+				const path = "/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/software-factory"
+				raw, err := k8sClient.Discovery().RESTClient().Get().AbsPath(path).DoRaw(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return server.ParseArgoRelease(raw)
+			}
 		}
 		reviewer = &auth.Reviewer{
 			Client:   k8sClient,
@@ -185,6 +197,7 @@ func run(args []string, getenv func(string) string, logger *slog.Logger) error {
 
 	metricsHandler := promhttp.HandlerFor(reg, promhttp.HandlerOpts{})
 	srv, err := server.New(server.Config{
+		ArgoReleases:             argoReleases,
 		Mode:                     *mode,
 		Store:                    st,
 		Objects:                  objStore,
