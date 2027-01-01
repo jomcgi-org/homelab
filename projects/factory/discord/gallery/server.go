@@ -190,27 +190,28 @@ type photo struct {
 }
 
 type results struct {
-	Server   string    `json:"server"`
-	Channels []channel `json:"channels"`
-	Children []string  `json:"children"`
-	Images   []photo   `json:"images"`
-	Next     string    `json:"next,omitempty"`
+	Server string `json:"server"`
+	// ActiveChannel is the name of the one open channel that ?channel= selects.
+	ActiveChannel string    `json:"active_channel,omitempty"`
+	Channels      []channel `json:"channels"`
+	Children      []string  `json:"children"`
+	Images        []photo   `json:"images"`
+	Next          string    `json:"next,omitempty"`
 }
 
 func (h *Handler) search(w http.ResponseWriter, r *http.Request, server string, g hindsightview.GuildNames) {
 	q := r.URL.Query()
 	a := archive.ImageSearchArgs{
 		GuildID:         server,
-		AllowedChannels: []string{},
+		AllowedChannels: g.Open,
 		Limit:           pageSize + 1,
-		Query:           q.Get("q"),
 		Tag:             q.Get("tag"),
 		Author:          q.Get("author"),
 		From:            q.Get("from"),
 		To:              q.Get("to"),
 	}
 	filter := strings.TrimPrefix(strings.TrimSpace(q.Get("channel")), "#")
-	if utf8.RuneCountInString(a.Query) > 500 || utf8.RuneCountInString(filter) > 100 || utf8.RuneCountInString(a.Author) > 100 ||
+	if utf8.RuneCountInString(q.Get("q")) > 500 || utf8.RuneCountInString(filter) > 100 || utf8.RuneCountInString(a.Author) > 100 ||
 		len(a.Tag) > 98 || len(a.From) > 40 || len(a.To) > 40 {
 		http.Error(w, "A search filter is too long.", http.StatusBadRequest)
 		return
@@ -229,22 +230,21 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request, server string, 
 		Channels: []channel{},
 		Images:   []photo{},
 	}
-	byID := len(filter) >= 15 && hindsightview.ValidServerID(filter)
-	for _, id := range g.Open {
-		name := cmp.Or(g.Channels[id], id)
-		// A link from image_search can name a channel or a thread. /places
-		// displays a thread as "parent / thread".
-		_, thread, _ := strings.Cut(name, " / ")
-		if filter == "" || filter == id || !byID && (strings.EqualFold(name, filter) || strings.EqualFold(thread, filter)) {
-			a.AllowedChannels = append(a.AllowedChannels, id)
+	// A link from image_search can name a channel or a thread.
+	if filter != "" {
+		a.AllowedChannels = selectChannels(g, g.Open, filter)
+		if len(a.AllowedChannels) == 1 {
+			id := a.AllowedChannels[0]
+			out.ActiveChannel = cmp.Or(g.Channels[id], id)
 		}
 	}
+	applyQuery(&a, g, q.Get("q"))
 	// A filter for a closed or unknown channel never reaches the archive, not
 	// even for the counts.
 	if len(a.AllowedChannels) > 0 {
 		err := h.loadResults(r.Context(), a, g, &out)
 		if err == nil {
-			err = h.loadChannels(r.Context(), a, g, filter != "", &out)
+			err = h.loadChannels(r.Context(), server, g, &out)
 		}
 		if err != nil {
 			var param *archive.ParamError
@@ -260,15 +260,14 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request, server string, 
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-// loadChannels lists the open channels that have images. A channel that the
-// filter selects stays in the list without images.
-func (h *Handler) loadChannels(ctx context.Context, a archive.ImageSearchArgs, g hindsightview.GuildNames, filtered bool, out *results) error {
-	counts, err := h.Store.ImageChannelCounts(ctx, a.GuildID, g.Open)
+// loadChannels lists the open channels that have images.
+func (h *Handler) loadChannels(ctx context.Context, server string, g hindsightview.GuildNames, out *results) error {
+	counts, err := h.Store.ImageChannelCounts(ctx, server, g.Open)
 	if err != nil {
 		return err
 	}
 	for _, id := range g.Open {
-		if n := counts[id]; n > 0 || filtered && slices.Contains(a.AllowedChannels, id) {
+		if n := counts[id]; n > 0 {
 			out.Channels = append(out.Channels, channel{id, cmp.Or(g.Channels[id], id), n})
 		}
 	}

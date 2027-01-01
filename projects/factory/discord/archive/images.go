@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -304,6 +305,58 @@ type ImageSearchArgs struct {
 	// The gallery pages by the full sort key. A message can have several images.
 	BeforeMessage string `json:"-"`
 	BeforeID      int64  `json:"-"`
+	// The gallery resolves channel names in Query to IDs. Each ID must also be
+	// in AllowedChannels. MatchChannels adds every image of these channels to
+	// the text matches. ChannelQueries adds matches for the rest of the words.
+	MatchChannels  []string       `json:"-"`
+	ChannelQueries []ChannelQuery `json:"-"`
+}
+
+// MaxChannelQueries bounds the work of one search.
+const MaxChannelQueries = 4
+
+// ChannelQuery matches Query only in Channels.
+type ChannelQuery struct {
+	Channels []string
+	Query    string
+}
+
+const imageTextMatch = `search_tsv @@ (websearch_to_tsquery('english', $?) || websearch_to_tsquery('simple', $?))`
+
+// addImageText joins the text and channel matches with OR. The channel match
+// repeats the server ID of the outer filter. A channel outside the allowed list
+// is an error, so a match never adds scope.
+// invariant: HOME-2855-1
+func (f *statFilter) addImageText(a ImageSearchArgs) error {
+	q := strings.TrimSpace(a.Query)
+	if q == "" {
+		return nil
+	}
+	if len(a.ChannelQueries) > MaxChannelQueries {
+		return errors.New("archive: too many channel queries")
+	}
+	arg := func(cond string, v any) string {
+		f.args = append(f.args, v)
+		return strings.ReplaceAll(cond, "$?", fmt.Sprintf("$%d", len(f.args)))
+	}
+	const inChannels = "channel_id = ANY($?::bigint[])"
+	matches := []string{arg(imageTextMatch, q)}
+	if len(a.MatchChannels) > 0 {
+		matches = append(matches, "("+arg("guild_id = $?::bigint", a.GuildID)+" AND "+
+			arg(inChannels, pq.Array(a.MatchChannels))+")")
+	}
+	channels := slices.Clone(a.MatchChannels)
+	for _, c := range a.ChannelQueries {
+		channels = append(channels, c.Channels...)
+		matches = append(matches, "("+arg(inChannels, pq.Array(c.Channels))+" AND "+arg(imageTextMatch, c.Query)+")")
+	}
+	for _, id := range channels {
+		if !slices.Contains(a.AllowedChannels, id) {
+			return errors.New("archive: a channel match is outside the search scope")
+		}
+	}
+	f.where = append(f.where, "("+strings.Join(matches, " OR ")+")")
+	return nil
 }
 
 // SearchImages returns the newest matches first. The viewer needs no join
@@ -330,8 +383,8 @@ func (s *Store) SearchImages(ctx context.Context, a ImageSearchArgs) ([]ImageRec
 	if a.AllowedChannels != nil {
 		f.add("channel_id = ANY($?::bigint[])", pq.Array(a.AllowedChannels))
 	}
-	if q := strings.TrimSpace(a.Query); q != "" {
-		f.add(`search_tsv @@ (websearch_to_tsquery('english', $?) || websearch_to_tsquery('simple', $?))`, q)
+	if err := f.addImageText(a); err != nil {
+		return nil, err
 	}
 	if a.Tag != "" {
 		f.add(`EXISTS (SELECT FROM unnest(tags) AS t(tag) WHERE tag = $? OR starts_with(tag, $? || '/'))`, a.Tag)
@@ -367,8 +420,10 @@ func (s *Store) SearchImages(ctx context.Context, a ImageSearchArgs) ([]ImageRec
 		}
 		f.add(edge.condition, IDAt(at))
 	}
+	// A bare message_id is the text column of the result. Text order puts an
+	// old 18-digit ID before a new 19-digit ID and cannot use the index.
 	rows, err := s.DB.QueryContext(ctx, "SELECT "+imageColumns+" FROM discord_image"+f.sql()+
-		" ORDER BY message_id DESC, id DESC LIMIT $1", f.args...)
+		" ORDER BY discord_image.message_id DESC, id DESC LIMIT $1", f.args...)
 	if err != nil {
 		return nil, err
 	}

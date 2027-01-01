@@ -19,15 +19,12 @@
             type="search"
             name="q"
             maxlength="500"
-            placeholder="Words or a quoted phrase"
+            list="channel-list"
+            placeholder='Words, "phrase", or #channel'
           />
         </label>
-        <label
-          >Channel
-          <select name="channel">
-            <option value="">All channels</option>
-          </select>
-        </label>
+        <datalist id="channel-list"></datalist>
+        <input type="hidden" name="channel" />
         <input type="hidden" name="tag" />
         <button>Search</button>
         <a href="./">Clear</a>
@@ -44,6 +41,7 @@
           </div>
         </details>
       </form>
+      <nav id="active-filters" aria-label="Active filters"></nav>
       <nav id="trail" aria-label="Tag path"></nav>
       <nav id="children" aria-label="Child tags"></nav>
       <p id="status" role="status">Loading images…</p>

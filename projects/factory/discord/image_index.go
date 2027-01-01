@@ -5,6 +5,7 @@ import (
 	"context"
 	"image"
 	"image/jpeg"
+	"slices"
 	"strings"
 	"time"
 
@@ -62,6 +63,11 @@ func (a *Archiver) openForImages(guildID, channelID string) bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return a.openForImagesLocked(guildID, channelID)
+}
+
+// allOpenForImages rechecks each channel that contributed to one request.
+func (a *Archiver) allOpenForImages(guildID string, channels []string) bool {
+	return !slices.ContainsFunc(channels, func(id string) bool { return !a.openForImages(guildID, id) })
 }
 
 func (a *Archiver) openForImagesLocked(guildID, channelID string) bool {

@@ -3,12 +3,16 @@
 const FILTERS = ["q", "channel", "tag", "author", "from", "to", "before"];
 const form = document.querySelector("form");
 const statusLine = document.querySelector("#status");
-const results = ["#trail", "#children", "#photos", "#pages"].map((id) =>
-  document.querySelector(id),
-);
-const [trail, children, photos, pages] = results;
+const channelList = document.querySelector("#channel-list");
+const results = [
+  "#active-filters",
+  "#trail",
+  "#children",
+  "#photos",
+  "#pages",
+].map((id) => document.querySelector(id));
+const [activeFilters, trail, children, photos, pages] = results;
 let params = clean(new URLSearchParams(location.search));
-let channels = [];
 let request;
 
 // Keep only the filters that have a value, in a fixed order.
@@ -77,72 +81,63 @@ function showPhoto(photo) {
   element(caption, "a", "Open in Discord ↗").href = photo.jump;
 }
 
-function addOption(parent, label, value) {
-  element(parent, "option", label).value = value;
+// The server also finds a thread, shown as "parent / thread", by its last part.
+function searchNames(name) {
+  const full = name.toLowerCase();
+  const cut = full.indexOf(" / ");
+  return cut < 0 ? [full] : [full, full.slice(cut + 3)];
 }
 
-// Bot links can filter by name. A name that several channels share, or that
-// no open channel has, stays in the list as its own choice.
-function selectChannel() {
-  const select = form.elements.channel;
-  const filter = params.get("channel") || "";
-  select.value = filter;
-  if (select.value === filter) return;
-  const name = filter.replace(/^#/, "").trim();
-  const wanted = name.toLowerCase();
-  const matches = channels.filter((item) => {
-    const full = item.name.toLowerCase();
-    const split = full.indexOf(" / ");
-    return (
-      item.id === name ||
-      full === wanted ||
-      (split >= 0 && full.slice(split + 3) === wanted)
-    );
-  });
-  if (matches.length === 1) {
-    select.value = matches[0].id;
-    return;
-  }
-  // The name of a channel ID is unknown until the list loads.
-  const isID = /^\d{15,}$/.test(name);
-  addOption(select, isID ? "Selected channel" : "#" + name, filter);
-  select.value = filter;
-}
-
-function showChannels() {
-  const select = form.elements.channel;
-  select.replaceChildren();
-  addOption(select, "All channels", "");
-  const isThread = (item) => item.name.includes(" / ");
-  for (const [label, items] of [
-    ["Channels", channels.filter((item) => !isThread(item))],
-    ["Threads", channels.filter(isThread)],
-  ]) {
-    if (!items.length) continue;
-    const group = element(select, "optgroup");
-    group.label = label;
-    for (const item of items) {
-      const count = item.count > 0 ? " (" + item.count + ")" : "";
-      addOption(group, "#" + item.name + count, item.id);
+// Each suggestion selects one channel. A name needs the ID if it also selects
+// another channel, looks like an ID or contains a quote mark. A name with
+// spaces needs quotes.
+function showChannels(channels) {
+  const uses = new Map();
+  for (const item of channels) {
+    for (const name of new Set(searchNames(item.name))) {
+      uses.set(name, (uses.get(name) || 0) + 1);
     }
   }
-  selectChannel();
+  channelList.replaceChildren();
+  for (const { id, name, count } of channels) {
+    let label = "#" + name + " (" + count + ")";
+    let value = /\s/.test(name) ? 'in:"' + name + '"' : "#" + name;
+    if (
+      uses.get(name.toLowerCase()) > 1 ||
+      /^\d{15,}$/.test(name) ||
+      name.includes('"')
+    ) {
+      value = "in:" + id;
+      label += " · " + id;
+    }
+    element(channelList, "option", label).value = value;
+  }
+}
+
+// Bot links can filter by a name that no open channel, or more than one, has.
+function showActiveChannel(name) {
+  const filter = (params.get("channel") || "").replace(/^#/, "");
+  if (!filter) return;
+  const label = name || (/^\d{15,}$/.test(filter) ? "" : filter);
+  const text = label ? "#" + label : "Selected channel";
+  const chip = filterLink(activeFilters, text + " ×", "channel", "");
+  chip.setAttribute("aria-label", "Remove channel filter " + text);
 }
 
 function showFilters() {
-  for (const name of ["q", "tag", "author", "from", "to"]) {
-    form.elements[name].value = params.get(name) || "";
+  for (const name of FILTERS) {
+    const input = form.elements[name];
+    if (input) input.value = params.get(name) || "";
   }
   if (["author", "from", "to"].some((key) => params.has(key))) {
     form.querySelector("details").open = true;
   }
-  selectChannel();
 }
 
 function fail(message) {
-  channels = [];
-  showChannels();
+  showChannels([]);
   for (const node of results) node.replaceChildren();
+  showActiveChannel();
   statusLine.textContent = message;
 }
 
@@ -150,8 +145,8 @@ function show(data) {
   document.querySelector("h1").textContent = data.server;
   document.title = data.server + " · Image gallery";
   for (const node of results) node.replaceChildren();
-  channels = data.channels || [];
-  showChannels();
+  showChannels(data.channels || []);
+  showActiveChannel(data.active_channel);
   showTags(data.children);
   for (const photo of data.images || []) showPhoto(photo);
   statusLine.textContent = "";
@@ -214,10 +209,6 @@ function navigate(source, scroll) {
 // The form has no page cursor, so a new filter starts at the newest images.
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  navigate(new URLSearchParams(new FormData(form)));
-});
-
-form.elements.channel.addEventListener("change", () => {
   navigate(new URLSearchParams(new FormData(form)));
 });
 
