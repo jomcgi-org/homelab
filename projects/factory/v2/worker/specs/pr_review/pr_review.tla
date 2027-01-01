@@ -26,7 +26,7 @@ ReviewBugs == {
     "stages_newer_input", "hold_rereviews", "misses_review", "forgets_turn",
     "forgets_model", "opens_gate", "late_hold", "blames_author", "stale_head",
     "sticky_close", "undrained_end", "polls_ci_only", "leaks_slot", "misses_group",
-    "late_group", "skips_ci", "trusts_record"}
+    "late_group", "skips_ci", "trusts_record", "skips_goal"}
 
 ASSUME Bug \in {"none"} \cup ReviewBugs
 ASSUME MaxTries \in Nat \ {0} /\ MaxLate \in Nat \ {0}
@@ -64,6 +64,8 @@ VARIABLES
                \* does not show its merge group
     again,     \* a turn started for an input that has a review
     cut,       \* a stale webhook cancelled the turn of the present head
+    goal,      \* the goal turn of this head and digest, or "off" without a list
+    goalTries, \* invalid answers for this goal input
     unearned   \* the verdicts that the run published without a cause
 
 ghVars == <<pr, hold, green, attested, check, group>>
@@ -71,7 +73,8 @@ wakeVars == <<wire, tick>>
 storeVars == <<saved, slot>>
 runVars == <<pc, known, dirty, behind, queued, on, result, tries>>
 ghosts == <<truth, unheard, again, cut, unearned>>
-vars == <<ghVars, wakeVars, storeVars, runVars, ghosts>>
+goalVars == <<goal, goalTries>>
+vars == <<ghVars, wakeVars, storeVars, runVars, ghosts, goalVars>>
 
 \* "defects": the reviewer found a defect, or one of its model runs shows a
 \* violation. "partial": the bundle does not prove a complete review. "awaits":
@@ -89,16 +92,18 @@ TypeOK ==
     /\ group \in {"none", "waits", "passes", "fails"}
     /\ wire \subseteq Webhooks /\ tick \in BOOLEAN
     /\ saved \in {"none", "held"} \cup Reviews /\ slot \in BOOLEAN
-    /\ pc \in {"none", "loop", "prepare", "gate", "slot", "model", "publish", "ends"}
+    /\ pc \in {"none", "loop", "prepare", "gate", "slot", "model", "goal_slot", "goal_model", "publish", "ends"}
     /\ known \in BOOLEAN /\ dirty \in BOOLEAN /\ behind \in BOOLEAN /\ queued \in BOOLEAN
     /\ on \in {"none", "present", "old", "unkeyed"}
     /\ result \in {"none", "partial", "no_report", "awaits"} \cup Reviews
+    /\ goal \in {"off", "need", "stale", "partial", "met", "unmet", "no_report"}
+    /\ goalTries \in 0 .. MaxTries
     /\ tries \in 0 .. MaxTries + 1
     /\ truth \in {"none"} \cup Reviews
     /\ unheard \subseteq {"pr", "group"} /\ again \in BOOLEAN /\ cut \in BOOLEAN
     /\ unearned \subseteq {"pass", "changes"}
 
-Init ==
+BaseInit ==
     /\ pr = "open" /\ hold \in BOOLEAN /\ green = FALSE /\ attested \in BOOLEAN
     /\ check = "none" /\ group = "none"
     /\ wire = {"head"} /\ tick = FALSE
@@ -108,6 +113,8 @@ Init ==
     /\ truth = "none" /\ unheard = {} /\ again = FALSE /\ cut = FALSE /\ unearned = {}
 
 -----------------------------------------------------------------------------
+Init == BaseInit /\ goal = "off" /\ goalTries = 0
+
 (* GitHub, people and CI. A change of the PR sends a webhook, and the      *)
 (* webhook can get lost, or come late.                                     *)
 
@@ -124,7 +131,7 @@ Changed == tick' = FALSE /\ behind' = (pc # "none")
 \* the run has no use for it.
 NewInput ==
     /\ saved' = "none" /\ truth' = "none" /\ tries' = 0
-    /\ IF pc \in {"gate", "slot", "model", "publish"}
+    /\ IF pc \in {"gate", "slot", "model", "goal_slot", "goal_model", "publish"}
          THEN on' = "old" /\ UNCHANGED result
          ELSE on' = "none" /\ result' = "none"
 
@@ -276,8 +283,10 @@ FailsToClose(knowsGroup) ==
 \* turn. Another signal can be about a hold, and the turn can take hours. The
 \* publish reads the PR again, so nothing else needs an answer. An answer that
 \* fails is like a webhook that gets lost: a tick makes up for it.
+InTurn == pc \in {"slot", "model", "goal_slot", "goal_model"}
+
 Listen ==
-    /\ pc \in {"slot", "model"}
+    /\ InTurn
     /\ \E S \in SUBSET wire, t \in {FALSE, tick} :
          /\ S # {} \/ t
          /\ wire' = wire \ S /\ tick' = (tick /\ ~t)
@@ -340,6 +349,11 @@ NoReview ==
             THEN pc' = "gate" /\ UNCHANGED <<result, slot>>
             ELSE NeedsTurn
 
+\* A fresh or stored code review needs the same goal step. A saved
+\* candidate never supplies a goal. A run can keep its own committed turn.
+AfterCode ==
+    IF goal \in {"need", "stale"} /\ Bug # "skips_goal" THEN "goal_slot" ELSE "publish"
+
 \* PrepareReview reads the PR and looks for a stored review of its input.
 PrepareDone ==
     /\ pc = "prepare"
@@ -353,11 +367,11 @@ PrepareDone ==
          [] OTHER ->
               /\ known' = TRUE /\ behind' = FALSE /\ on' = "present"
               /\ CASE saved \in Reviews ->
-                        /\ pc' = "publish"
+                        /\ pc' = AfterCode
                         /\ result' = IF Bug = "forgets_model" THEN "clean" ELSE saved
                         /\ UNCHANGED slot
                    [] result \notin {"none", "awaits"} ->
-                        pc' = "publish" /\ UNCHANGED <<result, slot>>
+                        pc' = AfterCode /\ UNCHANGED <<result, slot>>
                    [] OTHER -> NoReview
               /\ UNCHANGED <<dirty, queued>>
     /\ UNCHANGED <<ghVars, wakeVars, saved, tries, truth, again, cut, unearned>>
@@ -418,12 +432,14 @@ StageFault ==
 \* A turn that fails is like a turn without a complete report.
 TurnDone ==
     /\ pc = "model"
-    /\ pc' = "publish" /\ result' \in Reviews \cup {"partial"} /\ FreesSlot
+    /\ pc' = AfterCode /\ result' \in Reviews \cup {"partial"} /\ FreesSlot
     /\ UNCHANGED <<ghVars, wakeVars, saved, known, dirty, behind, queued, on, tries, ghosts>>
 
+GoalBlocks == goal = "unmet"
+
 Verdict(r, held, passed) ==
-    CASE r = "no_report" -> "no_report"
-      [] r = "defects" -> "changes"
+    CASE r = "no_report" \/ goal = "no_report" -> "no_report"
+      [] r = "defects" \/ GoalBlocks -> "changes"
       [] held -> "gate"
       [] ~passed -> "ci"
       [] OTHER -> "pass"
@@ -432,8 +448,8 @@ Verdict(r, held, passed) ==
 \* and then publishes it. factory-artifacts can refuse the review.
 \* A record starts a turn only. The publish reads the required checks of GitHub.
 Passed == green \/ (attested /\ Bug = "trusts_record")
-Superseded == pr = "closed" \/ ~known \/ (on = "old" /\ Bug # "drops_input")
-Accepted == result \in Reviews /\ on # "old"
+Superseded == goal = "stale" \/ pr = "closed" \/ ~known \/ (on = "old" /\ Bug # "drops_input")
+Accepted == result \in Reviews /\ on # "old" /\ goal # "no_report"
 
 Stores ==
     /\ truth' = IF Accepted /\ truth = "none" THEN result ELSE truth
@@ -445,8 +461,8 @@ Writes(v) ==
     /\ check' = IF on = "old" THEN Aged(v) ELSE v
     /\ group' = IF ~queued THEN group ELSE IF v = "pass" THEN "passes" ELSE "fails"
     /\ unearned' = unearned \cup
-         IF \/ check' = "pass" /\ (hold \/ ~green \/ truth' # "clean")
-            \/ check' = "changes" /\ truth' # "defects"
+         IF \/ check' = "pass" /\ (hold \/ ~green \/ truth' # "clean" \/ goal \notin {"off", "met"})
+            \/ check' = "changes" /\ truth' # "defects" /\ ~GoalBlocks
            THEN {check'} ELSE {}
 
 PublishDone ==
@@ -489,21 +505,106 @@ Change ==
     /\ Push \/ Edit \/ Holds \/ Moves \/ ChecksPass \/ GroupStarts \/ GroupEnds
     /\ Cardinality(wire') <= MaxLate
 
-Next ==
+ReviewNext ==
     \/ Change \/ Tick
     \/ Loop \/ Listen \/ Rests \/ IdleOut
     \/ PrepareDone \/ GateDone \/ StageDone \/ TurnDone \/ PublishDone \/ Ends
     \/ PrepareFault \/ GateFault \/ StageFault \/ PublishFault
+
+Next == ReviewNext /\ UNCHANGED goalVars
 
 \* The reconcile pass and the run go on. A tick, and a webhook that is not lost,
 \* arrive in the end. An activity that fails now and then succeeds in the end.
 \* Changes need not stop.
 Spec ==
     /\ Init /\ [][Next]_vars
-    /\ WF_vars(Tick) /\ WF_vars(IdleOut) /\ WF_vars(Ends)
-    /\ SF_vars(Loop /\ wire' = {} /\ ~tick')
-    /\ SF_vars(PrepareDone) /\ SF_vars(GateDone) /\ SF_vars(StageDone)
-    /\ SF_vars(TurnDone) /\ SF_vars(PublishDone)
+    /\ WF_vars(Tick /\ UNCHANGED goalVars)
+    /\ WF_vars(IdleOut /\ UNCHANGED goalVars)
+    /\ WF_vars(Ends /\ UNCHANGED goalVars)
+    /\ SF_vars(Loop /\ wire' = {} /\ ~tick' /\ UNCHANGED goalVars)
+    /\ SF_vars(PrepareDone /\ UNCHANGED goalVars)
+    /\ SF_vars(GateDone /\ UNCHANGED goalVars)
+    /\ SF_vars(StageDone /\ UNCHANGED goalVars)
+    /\ SF_vars(TurnDone /\ UNCHANGED goalVars)
+    /\ SF_vars(PublishDone /\ UNCHANGED goalVars)
+
+-----------------------------------------------------------------------------
+(* Second bound. A PR with a list, with the same code turn, store and      *)
+(* publish actions. No group, hold or close in this projection. An issue   *)
+(* edit invalidates the digest without sending a signal. A comment wakes   *)
+(* the run and can leave the code input alone.                             *)
+
+GoalInit == BaseInit /\ ~hold /\ goal = "need" /\ goalTries = 0
+
+GoalEdit ==
+    /\ goal' = "stale" /\ goalTries' = 0
+    /\ UNCHANGED <<ghVars, wakeVars, storeVars, runVars, ghosts>>
+
+Comment ==
+    /\ wire' = wire \cup {"event"}
+    /\ UNCHANGED <<ghVars, tick, storeVars, runVars, ghosts, goalVars>>
+
+\* Preparation reads a fresh digest. A push or PR edit invalidates both
+\* inputs. An issue edit leaves the code turn and candidate alone.
+GoalPrepare ==
+    /\ PrepareDone
+    /\ goal' = IF goal = "stale" THEN "need" ELSE goal
+    /\ UNCHANGED goalTries
+
+\* Admission and staging read the digest again before the model starts.
+GoalStageDone ==
+    /\ pc = "goal_slot"
+    /\ IF Superseded
+         THEN Again /\ FreesSlot
+         ELSE pc' = "goal_model" /\ slot' = TRUE /\ UNCHANGED <<dirty, on, result>>
+    /\ UNCHANGED <<ghVars, wakeVars, saved, known, behind, queued, tries, ghosts, goalVars>>
+
+GoalTurnDone ==
+    /\ pc = "goal_model"
+    /\ pc' = "publish" /\ FreesSlot
+    /\ goal' \in IF Superseded THEN {goal} ELSE {"met", "unmet", "partial"}
+    /\ UNCHANGED <<ghVars, wakeVars, saved, known, dirty, behind, queued, on, result, tries, ghosts, goalTries>>
+
+\* Quota, staging and tracker failures neither consume a try nor publish.
+GoalFault ==
+    /\ pc \in {"goal_slot", "goal_model", "publish"}
+    /\ GivesUp /\ FreesSlot
+    /\ UNCHANGED <<ghVars, wakeVars, saved, tries, ghosts, goalVars>>
+
+\* Invalid goal bundles keep the code turn. The third ends the short retries.
+GoalReject ==
+    /\ pc = "publish" /\ ~Superseded /\ result \in Reviews /\ goal = "partial"
+    /\ goalTries' = goalTries + 1
+    /\ goal' = IF goalTries' = MaxTries THEN "no_report" ELSE "need"
+    /\ Again
+    /\ UNCHANGED <<ghVars, wakeVars, storeVars, known, behind, queued, tries, ghosts>>
+
+\* Like a failed code review, a goal without a report gets a rare retry.
+GoalRetry ==
+    /\ pc = "loop" /\ ~dirty /\ goal = "no_report"
+    /\ goal' = "need" /\ goalTries' = MaxTries - 1 /\ pc' = "prepare"
+    /\ UNCHANGED <<ghVars, wakeVars, storeVars, known, dirty, behind, queued, on, result, tries, ghosts>>
+
+GoalNext ==
+    \/ GoalEdit \/ Comment \/ GoalPrepare \/ GoalStageDone \/ GoalTurnDone \/ GoalFault \/ GoalReject \/ GoalRetry
+    \/ /\ (Push \/ Edit) /\ ~hold'
+       /\ goal' = "need" /\ goalTries' = 0
+    \/ /\ (ChecksPass \/ Tick \/ Loop \/ Listen \/ Rests \/ PrepareFault
+           \/ GateDone \/ GateFault \/ StageDone \/ StageFault \/ TurnDone
+           \/ (PublishDone /\ (goal # "partial" \/ result \notin Reviews \/ Superseded)))
+       /\ UNCHANGED goalVars
+
+GoalStep == GoalNext /\ Cardinality(wire') <= MaxLate
+GoalSpec == GoalInit /\ [][GoalStep]_vars
+
+\* Each new turn needs a fresh input. The last failed attempt gives a
+\* visible failure. An issue edit alone can leave the last check in place.
+GoalOnce == pc = "goal_model" => goal \in {"need", "stale"}
+GoalSettled ==
+    pc = "loop" /\ ~dirty /\ wire = {} /\ unheard = {} /\ green /\ goal # "stale"
+      => IF goal = "no_report" THEN check = "no_report"
+         ELSE IF truth = "none" THEN check = "no_report" /\ tries = MaxTries
+         ELSE goal \in {"met", "unmet"} /\ check = Verdict(truth, hold, green)
 
 -----------------------------------------------------------------------------
 (* Properties.                                                             *)
@@ -534,7 +635,7 @@ PassIsEarned == "pass" \notin unearned
 \* While a turn runs and the run heard of each change, a PR that needs a person
 \* has no check that passes.
 HoldShows ==
-    pc \in {"slot", "model"} /\ pr = "open" /\ hold /\ wire = {} /\ unheard = {}
+    InTurn /\ pr = "open" /\ hold /\ wire = {} /\ unheard = {}
       => check \notin Passing /\ group # "passes"
 
 \* The check asks the author for changes only for a finding.
@@ -545,7 +646,7 @@ ReviewedOnce == ~again
 
 \* No turn starts for a head that did not pass CI, on GitHub or in the run of the
 \* CI attester.
-ChecksFirst == pc \in {"slot", "model"} /\ on = "present" => green \/ attested
+ChecksFirst == InTurn /\ on = "present" => green \/ attested
 
 \* The factory stops to pay for turns that give no report.
 TurnsBounded == tries <= MaxTries
@@ -554,7 +655,7 @@ TurnsBounded == tries <= MaxTries
 TurnKept == ~cut
 
 \* A round that ended leaves no row in the admission.
-SlotFreed == slot => pc \in {"slot", "model"}
+SlotFreed == slot => InTurn
 
 \* Liveness: when the PR stops to change, its check becomes right.
 CheckCatchesUp == []<>Settled \/ []<><<Change>>_vars

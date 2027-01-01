@@ -429,6 +429,9 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 		if err != nil {
 			return err
 		}
+		if reviewer.GoalTracker == nil {
+			slog.Warn("review-apply skips the goal check because the itsaplan URL is empty")
+		}
 		w.RegisterActivity(reviewer)
 		w.RegisterActivity(runnerActs.ExecuteScheduledPass)
 	case roles.RoleIntsecApply:
@@ -856,7 +859,12 @@ func buildReviewApplyActivities(cfg roles.Config) *review.ReviewApplyActivities 
 	if cfg.ReviewResidentEnabled {
 		resident = &review.ResidentReviewer{Pool: cfg.ReviewResidentPool, Template: cfg.ReviewResidentTemplate}
 	}
+	var tracker review.GoalTracker
+	if url := strings.TrimSpace(cfg.ItsaplanURL); url != "" {
+		tracker = &review.HTTPGoalTracker{BaseURL: url, APIKeyFile: cfg.ItsaplanKeyFile}
+	}
 	return &review.ReviewApplyActivities{
+		GoalTracker:        tracker,
 		Resident:           resident,
 		GitHubReader:       ghClient,
 		GitHubWriter:       ghClient,

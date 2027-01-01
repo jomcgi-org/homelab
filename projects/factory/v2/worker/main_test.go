@@ -93,7 +93,14 @@ func TestBuildReviewApplyActivitiesWiring(t *testing.T) {
 		ReviewerCLI:           "codex",
 	}
 
+	if buildReviewApplyActivities(cfg).GoalTracker != nil {
+		t.Fatal("goal check enabled without an itsaplan URL")
+	}
+	cfg.ItsaplanURL, cfg.ItsaplanKeyFile = "https://tracker.example.test", "/project/key"
 	acts := buildReviewApplyActivities(cfg)
+	if tracker, ok := acts.GoalTracker.(*review.HTTPGoalTracker); !ok || tracker.BaseURL != cfg.ItsaplanURL || tracker.APIKeyFile != cfg.ItsaplanKeyFile {
+		t.Fatal("review-apply needs the HOME reader")
+	}
 	if acts.ReviewerAtespace != "factory-r-homelab-review" ||
 		acts.ReviewerTemplate != "reviewer-v2-systrap-r4" ||
 		acts.ReviewerPool != "reviewer-v2-systrap" ||

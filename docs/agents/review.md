@@ -22,13 +22,15 @@ In factory v2, a Claude turn reviews each ready head, including `jomcgi` PRs
 The optional `authorApproved` pass (`Review skipped: author approves`) is off
 ([rule](../../projects/factory/ARCHITECTURE.md#authorship-pass)). A review
 reads the root `AGENTS.md` and `REVIEW.md` and the scoped `REVIEW.md` files, all
-from the base branch. The rules for later heads
-([HOME-2529](https://factory-plan.jomcgi.dev/factory/issue/HOME-2529)) and the
-goal check
-([HOME-2511](https://factory-plan.jomcgi.dev/factory/issue/HOME-2511)) have no
-effect yet. For the goal check, [Joe
-decided](https://factory-plan.jomcgi.dev/factory/issue/HOME-1127#comment-17235)
-that criterion findings advise and do not block on a docs, test or spike PR.
+from the base branch.
+
+After the push, [the goal check](https://factory-plan.jomcgi.dev/factory/issue/HOME-2511)
+compares the head with each Done-when line of its HOME issue. Only the
+separate goal prompt gets issue text. An unmet or unverified line fails
+`factory review` with fixed wording. It advises on a verified maintainer PR
+or a [docs, test or spike PR](https://factory-plan.jomcgi.dev/factory/issue/HOME-1127#comment-17235).
+After an issue edit, comment on the PR or edit its description to run the
+check again. The issue edit alone sends no signal.
 
 Factory work authored by `jomcgi-factory[bot]` needs Joe's APPROVED review when
 it touches a gated path or has a `human-gate` finding. Sessions Joe guides as

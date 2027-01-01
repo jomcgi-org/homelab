@@ -89,6 +89,14 @@ invariants:
   - projects/factory/v2/artifacts/store/review.go
   test: //projects/factory/v2/artifacts/store:store_test
   state: live
+- id: HOME-2813-1
+  statement: Public review checks, review comments, line comments and Temporal payloads contain no private issue text or goal answer.
+  mechanism:
+  - projects/factory/v2/worker/review/activities.go
+  - projects/factory/v2/worker/review/goal.go
+  - projects/factory/v2/worker/review/verify.go
+  test: //projects/factory/v2/worker/workflows:workflows_test
+  state: live
 - id: FACT-10
   statement: In v2 review, author, INTSEC and experiment turns and in the brokers, an error, a timeout or an unparseable answer gives no pass, no enqueue and no token.
   mechanism:

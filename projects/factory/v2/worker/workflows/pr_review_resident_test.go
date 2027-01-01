@@ -30,9 +30,10 @@ type residentPR struct {
 	rules  string
 	inv    string
 	codex  bool // Claude has no quota, and Codex reviews
-	stales int  // the next StageReviewInputs that find another PR
-	waits  int  // the next StageReviewInputs that find no quota
-	reject int  // the next turns that give no good report
+	goal   bool
+	stales int // the next StageReviewInputs that find another PR
+	waits  int // the next StageReviewInputs that find no quota
+	reject int // the next turns that give no good report
 
 	staged   []string // "<head> <request>", with the head of the coverage
 	assigned []string // the role, the CLI and the session of each grant
@@ -47,6 +48,9 @@ func (a residentActivities) PrepareReview(_ context.Context, in review.PrepareRe
 		Action: review.ActionReview, HeadSHA: p.head, BasisHash: "basis-" + p.head, MergeBase: p.base,
 		RulesDigest: p.rules, InvariantBaseDigest: p.inv, TargetFiles: []string{"a.go"},
 		ReviewerPool: "systrap", ReviewerTemplate: "systrap-r1", ReviewerModel: "model", ReviewerCLI: "claude",
+	}
+	if p.goal {
+		res.GoalDigest = "goal-" + p.head
 	}
 	switch {
 	case p.state == "closed":
@@ -355,4 +359,21 @@ func TestPRReviewCountsAResidentFailure(t *testing.T) {
 		t.Error(err)
 	}
 	p.check(t, "h1 1, h1 1\n"+newReviewer+", "+newReviewer+"\n"+twoReviewers)
+}
+
+func (a residentActivities) StageGoalInputs(_ context.Context, in review.StageReviewInputsInput) (review.StageReviewInputsResult, error) {
+	if in.Request != 0 || in.Coverage != nil || in.GoalDigest != "goal-"+a.pr.head {
+		a.pr.w.broken("goal shared the resident session or had the wrong digest")
+	}
+	a.pr.staged = append(a.pr.staged, "goal "+in.ExpectedHeadSHA)
+	return review.StageReviewInputsResult{HeadSHA: in.ExpectedHeadSHA}, nil
+}
+
+func TestPRReviewKeepsGoalsOutsideResidentSession(t *testing.T) {
+	p := newResidentPR(t)
+	p.goal = true
+	if err := p.run(workflows.PRReviewInput{HeadSHA: "h1"}, func() { p.head = "h2" }); err != nil {
+		t.Fatal(err)
+	}
+	p.check(t, "h1 1, goal h1, h2 2 since h1, goal h2\n"+newReviewer+", systrap claude systrap-r1, systrap claude systrap-r1\ncreated 3, deleted 3, reserved 3, revoked 3")
 }

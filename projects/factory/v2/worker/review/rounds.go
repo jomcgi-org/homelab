@@ -72,6 +72,10 @@ func readReviewState(comments []Comment) reviewState {
 		if at < 0 || json.Unmarshal([]byte(strings.TrimSuffix(body[at+len(reviewStatePrefix):], reviewStateSuffix)), &s) != nil {
 			return reviewState{}
 		}
+		// An older report could use a goal ID. It has no authority over
+		// the goal and cannot require the code reviewer to account for it.
+		s.Last.Open = slices.DeleteFunc(s.Last.Open, goalFinding)
+		s.Before.Open = slices.DeleteFunc(s.Before.Open, goalFinding)
 		return s
 	}
 	return reviewState{}

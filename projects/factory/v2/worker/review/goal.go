@@ -1,3 +1,4 @@
+// invariant: HOME-2813-1
 package review
 
 import (
@@ -12,6 +13,8 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/criteria"
 )
+
+const goalWake = " An issue edit alone does not run this check. Comment on the PR or edit its description to run it again."
 
 // Goal is the private issue input of one goal turn.
 type Goal struct {
@@ -37,7 +40,7 @@ func ReadGoal(ctx context.Context, tracker GoalTracker, pr PullRequest, commits 
 	if issue == nil {
 		return nil, []Finding{{
 			ID: key + ":goal:issue", Severity: SeverityMedium, Kind: KindEvidence,
-			Title: key + " does not exist", Detail: "Correct the issue reference for this PR.",
+			Title: key + " does not exist", Detail: "Correct the issue reference for this PR." + goalWake,
 		}}, nil
 	}
 	if issue.Key != key {
@@ -50,10 +53,47 @@ func ReadGoal(ctx context.Context, tracker GoalTracker, pr PullRequest, commits 
 	case criteria.Unreadable:
 		return nil, []Finding{{
 			ID: key + ":goal:list", Severity: SeverityMedium, Kind: KindEvidence,
-			Title: "Cannot read the Done when list of " + key, Detail: "Use one list of top-level items under the heading.",
+			Title: "Cannot read the Done when list of " + key, Detail: "Use one list of top-level items under the heading." + goalWake,
 		}}, nil
 	}
 	return &Goal{Key: key, Title: issue.Title, Description: issue.Description, Lines: lines, TrustedText: issue.TrustedText}, nil, nil
+}
+
+// goalInput stays in review-apply. Only digest crosses the activity boundary.
+type goalInput struct {
+	issue    *Goal
+	prompt   PromptInput
+	digest   string
+	findings []Finding
+}
+
+func (a *ReviewApplyActivities) readGoal(ctx context.Context, owner, repo string, pr *PullRequest, files []PullRequestFile) (goalInput, error) {
+	if a.GoalTracker == nil {
+		return goalInput{}, nil
+	}
+	var commits []Commit
+	if containsFold(a.Policy.HumanApprovers, pr.Author) && ResolveGoalIssue(*pr, nil, a.Policy) == "" {
+		var err error
+		commits, err = a.GitHubReader.ListPullRequestCommits(ctx, owner, repo, pr.Number, pr.HeadSHA)
+		if err != nil {
+			return goalInput{}, fmt.Errorf("read issue references: %w", err)
+		}
+	}
+	goal, findings, err := ReadGoal(ctx, a.GoalTracker, *pr, commits, a.Policy)
+	if err != nil {
+		return goalInput{}, fmt.Errorf("%w: cannot read the review issue", errOutage)
+	}
+	if goal == nil {
+		return goalInput{findings: findings}, nil
+	}
+	prompt := PromptInput{HeadSHA: pr.HeadSHA, Title: pr.Title, Body: pr.Body, ChangedFiles: files}
+	return goalInput{issue: goal, prompt: prompt, digest: GoalDigest(*goal, prompt)}, nil
+}
+
+// A code review cannot supply a finding in the service's goal namespace.
+func goalFinding(f Finding) bool {
+	key, _, ok := strings.Cut(strings.TrimSpace(f.ID), ":goal:")
+	return ok && validGoalKey(key)
 }
 
 const (
@@ -175,6 +215,7 @@ func criterionFinding(key string, number int, verdict, class string) Finding {
 		f.Title += " (advisory)"
 		f.Detail += " This finding is advisory on a " + class + " PR."
 	}
+	f.Detail += goalWake
 	return f
 }
 

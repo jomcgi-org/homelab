@@ -347,6 +347,9 @@
       "projects/factory/v2/worker/live_wiring.go",
       "projects/factory/v2/worker/review/activities.go",
       "projects/factory/v2/worker/review/clients.go",
+      "projects/factory/v2/worker/review/goal.go",
+      "projects/factory/v2/worker/review/goal_prompt.go",
+      "projects/factory/v2/worker/review/goal_tracker.go",
       "projects/factory/v2/worker/review/policy.go",
       "projects/factory/v2/worker/review/verify.go"
     ],
