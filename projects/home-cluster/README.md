@@ -286,7 +286,7 @@ restart `systemd-journald`.
 
 `nodes/factory-rsyslog-k3s.conf` (`/etc/rsyslog.d/10-factory-k3s.conf`) stops
 rsyslog from copying the k3s logs to `/var/log/syslog`. That copy wrote about
-60 GB each day to a 256 GB SSD. Read the k3s logs with `journalctl -u k3s` (or
+60 GB each day to a 256 GB SSD ([HOME-2925](https://factory-plan.jomcgi.dev/factory/issue/HOME-2925)). Read the k3s logs with `journalctl -u k3s` (or
 `-u k3s-agent` on an agent). To apply only this rule on a running node, run
 these commands from `nodes/`:
 
@@ -404,6 +404,8 @@ kubectl taint nodes -l factory.jomcgi.dev/storage=true \
 kubectl get nodes -L factory.jomcgi.dev/agents,factory.jomcgi.dev/storage \
   -o custom-columns='NAME:.metadata.name,AGENTS:.metadata.labels.factory\.jomcgi\.dev/agents,STORAGE:.metadata.labels.factory\.jomcgi\.dev/storage,TAINTS:.spec.taints'
 ```
+
+To undo the workstation taint, remove `/etc/rancher/k3s/config.yaml.d/50-workstation-pool.yaml` on the first server and clear the live taint with `kubectl taint node "$(hostname -s)" factory.jomcgi.dev/workstation=true:PreferNoSchedule-`.
 
 ### First rollout
 
