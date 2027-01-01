@@ -160,7 +160,7 @@ var refused = slices.Concat([]row{
 // hostnames breaks the rules that give each hostname and each namespace to the
 // other. A route with no hostnames would take every hostname of the listener.
 func hostnames() (rows []row) {
-	for _, host := range []string{"factory-auth", "factory-kube", "scotland-mcp", "github-hooks", "artifact", "hindsight", "grimoire", "roam", "mesh-auth"} {
+	for _, host := range []string{"factory-auth", "factory-kube", "scotland-mcp", "github-hooks", "artifact", "hindsight", "gallery", "grimoire", "roam", "mesh-auth"} {
 		rows = append(rows, row{"Only the edge namespace may route " + host + ".jomcgi.dev.", route("elsewhere", "example.org, "+host+".jomcgi.dev", "")})
 	}
 	for _, rule := range []struct{ namespace, host, message string }{
@@ -214,7 +214,7 @@ func publicRoutes() (rows []row) {
 	} {
 		rows = append(rows, row{publicRule, security("edge", targets, allowAll)})
 	}
-	for _, name := range []string{"any", "artifact", "codex-admin", "grimoire-campaign", "grimoire-corpus", "hindsight", "home-assistant", "kube-api", "oidc-sentinel", "roam", "session-mesh", "t3"} {
+	for _, name := range []string{"any", "artifact", "codex-admin", "gallery", "grimoire-campaign", "grimoire-corpus", "hindsight", "home-assistant", "kube-api", "oidc-sentinel", "roam", "session-mesh", "t3"} {
 		rows = append(rows, row{publicRule, security("edge", httpRoutes(name), allowAll)})
 	}
 	// PLAT-2 delegates authentication only on the whole session-mesh route (373e007d50).
