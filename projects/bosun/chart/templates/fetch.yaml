@@ -110,6 +110,7 @@ spec:
       labels:
         app.kubernetes.io/name: {{ $name }}
     spec:
+      priorityClassName: workload-standard
       runtimeClassName: gvisor
       {{- with include "bosun.agentNodeAffinity" . }}
       affinity:

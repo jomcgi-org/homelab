@@ -52,3 +52,9 @@ py_test(
     env = {"KUSTOMIZE_BIN": "$(rootpath @multitool//tools/kustomize)"},
     deps = ["@pip//pyyaml"],
 )
+
+filegroup(
+    name = "drill_manifests",
+    srcs = glob(["drill/*"]),
+    visibility = ["//projects/home-cluster/platform/priority:__pkg__"],
+)

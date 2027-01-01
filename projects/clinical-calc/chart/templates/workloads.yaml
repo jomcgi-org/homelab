@@ -23,4 +23,14 @@ an itemPath for each Secret, made here from vault and item.
 {{- $_ := unset $op "vault" }}
 {{- $_ := unset $op "item" }}
 {{- end }}
-{{ include "factory-library.all" . }}
+{{- range splitList "\n---" (include "factory-library.all" .) }}
+{{- $resource := fromYaml . }}
+{{- if eq $resource.kind "Job" }}
+{{- $_ := set $resource.spec.template.spec "priorityClassName" "workload-standard" }}
+---
+{{ toYaml $resource }}
+{{- else if trim . }}
+---
+{{ trim . }}
+{{- end }}
+{{- end }}

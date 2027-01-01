@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/pressure"
 )
 
 const (
@@ -341,6 +342,8 @@ type PerfInput struct {
 // PerfMetrics are the numbers of a snapshot in the workflow state and in the
 // answer to the status query.
 type PerfMetrics struct {
+	ClusterPressure pressure.Snapshot `json:"cluster_pressure,omitzero"`
+
 	Contracts     int    `json:"contracts"`
 	Ready         int    `json:"ready"`     // pass each gate now
 	Short         int    `json:"short"`     // wait only for units of the perf pool
@@ -524,6 +527,7 @@ func (a *AuthorApplyActivities) perf(ctx context.Context, in PerfInput) (*perfSn
 	if err != nil {
 		return nil, err
 	}
+	m.ClusterPressure = r.admissionPressure()
 	p.Quota, p.Pacing = r.Quota, r.Pacing
 	m.QuotaPercent = highestQuota(p.Quota)
 	for _, t := range in.Targets {
@@ -559,6 +563,9 @@ func (a *AuthorApplyActivities) perf(ctx context.Context, in PerfInput) (*perfSn
 	for i := range p.Candidates {
 		c := &p.Candidates[i]
 		c.Status = perfWaiting
+		if m.ClusterPressure.Level.ShedsElastic() {
+			c.Wait = "cluster pressure defers new experiments"
+		}
 		if c.Wait == "" {
 			if other := issues[c.IssueKey]; other != "" {
 				c.Wait = "the contract " + other + " has the same issue"

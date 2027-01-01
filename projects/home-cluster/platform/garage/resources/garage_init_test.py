@@ -1988,3 +1988,64 @@ def test_bazel_and_go_pull_through_cache_buckets_have_limits_lifecycle_and_ingre
         "k8s:io.kubernetes.pod.namespace": "nativelink",
         "app.kubernetes.io/name": "athens",
     } in endpoints
+
+
+def test_quota_push_replaces_the_group_without_admin_credentials(monkeypatch):
+    from contextlib import nullcontext
+
+    def send(request, timeout):
+        assert timeout == 5
+        assert request.get_method() == "PUT"
+        assert (
+            request.full_url
+            == "http://prometheus-pushgateway.prometheus.svc:9091/metrics/job/garage-bootstrap"
+        )
+        assert not request.has_header("Authorization")
+        assert request.data.decode().splitlines() == [
+            'garage_bucket_usage{bucket="app",resource="bytes"} 81',
+            'garage_bucket_quota{bucket="app",resource="bytes"} 100',
+            'garage_bucket_usage{bucket="app",resource="objects"} 1',
+            'garage_bucket_quota{bucket="app",resource="objects"} 10',
+        ]
+        return nullcontext()
+
+    monkeypatch.setattr(INIT.urllib.request, "urlopen", send)
+    INIT.push_bucket_quotas(
+        {
+            "app": {
+                "quotas": {"maxSize": 100, "maxObjects": 10},
+                "bytes": 81,
+                "objects": 1,
+            },
+            "unlimited": {"quotas": {"maxSize": None, "maxObjects": 0}},
+        }
+    )
+
+
+def test_quota_snapshot_includes_retired_claims_and_skips_partial_reads(
+    store, monkeypatch
+):
+    monkeypatch.setenv("PUSH_BUCKET_QUOTAS", "true")
+    snapshots = []
+    monkeypatch.setattr(INIT, "push_bucket_quotas", snapshots.append)
+    store.limits["id-retired"] = {"maxSize": 1000, "maxObjects": None}
+
+    def garage(method, endpoint, body=None, query=None, missing_ok=False):
+        if endpoint == "ListBuckets":
+            return [{"id": "id-retired", "globalAliases": ["retired"]}]
+        if endpoint == "GetBucketInfo" and query.get("id") in store.locked:
+            raise SystemExit("bucket unavailable")
+        return store.garage(method, endpoint, body, query, missing_ok)
+
+    monkeypatch.setattr(INIT, "garage", garage)
+    INIT.bootstrap()
+    assert set(snapshots[0]) == {
+        "static",
+        "factory-public",
+        "stars-forecast",
+        "retired",
+    }
+    assert snapshots[0]["retired"]["quotas"]["maxSize"] == 1000
+    store.locked.add("id-retired")
+    INIT.bootstrap()
+    assert len(snapshots) == 1

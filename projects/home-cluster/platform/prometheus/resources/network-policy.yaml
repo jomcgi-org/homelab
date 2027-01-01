@@ -35,6 +35,10 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: prometheus-adapter
             app.kubernetes.io/name: prometheus-adapter
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory
+            app.kubernetes.io/name: factory-v2-worker
+            factory.jomcgi.dev/v2-role: author-apply
         # The factory chart's read-only observe MCP server (HOME-504).
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory-discord
@@ -529,9 +533,8 @@ spec:
             - port: "8080"
               protocol: TCP
 ---
-# The Pushgateway accepts writes, so it admits only the factory TLA+ check's
-# pushes and Prometheus's scrape, and no host or API server peer. It calls
-# nothing, so it has no egress rule.
+# Only Prometheus, the TLA+ check and the Garage quota Job can reach the
+# Pushgateway. The Job can replace only its own group.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -555,3 +558,15 @@ spec:
         - ports:
             - port: "9091"
               protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: garage
+            app.kubernetes.io/name: garage-init
+      toPorts:
+        - ports:
+            - port: "9091"
+              protocol: TCP
+          rules:
+            http:
+              - method: PUT
+                path: "^/metrics/job/garage-bootstrap$"

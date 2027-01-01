@@ -383,7 +383,7 @@ v2:
     numHistoryShards: 4
     namespaces: [factory, factory-intsec]
     retention: 168h
-    priorityClassName: factory-platform
+    priorityClassName: factory-control
     resources:
       requests:
         cpu: 100m

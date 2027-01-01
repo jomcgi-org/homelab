@@ -109,6 +109,7 @@ spec:
       labels:
         app.kubernetes.io/name: nativelink
     spec:
+      priorityClassName: factory-delivery
       serviceAccountName: nativelink
       automountServiceAccountToken: false
       nodeSelector:

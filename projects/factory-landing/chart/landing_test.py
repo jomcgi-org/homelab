@@ -125,6 +125,7 @@ def test_private_status_app():
         "spec": {"maxUnavailable": 1, "selector": selector},
     }
     assert docs.pop("ServiceAccount")["metadata"]["name"] == "factory-landing"
+    assert pod.pop("priorityClassName") == "workload-standard"
     assert pod.pop("serviceAccountName") == "factory-landing"
     assert pod.pop("volumes") == [
         {

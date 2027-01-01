@@ -20,6 +20,7 @@ automountServiceAccountToken: false
 {{- if eq $resource.kind "CronJob" }}
 {{- $_ := set $resource.spec.jobTemplate.spec.template.spec "serviceAccountName" "factory-storyboard" }}
 {{- $pod := $resource.spec.jobTemplate.spec.template.spec }}
+{{- $_ := set $pod "priorityClassName" "workload-standard" }}
 {{- $container := first $pod.containers }}
 {{- if $state }}
 {{- $_ := set $container "envFrom" (append ($container.envFrom | default (list)) (dict "prefix" "STATE_" "secretRef" (dict "name" (printf "%s-storyboard-state-s3" $.Release.Name)))) }}

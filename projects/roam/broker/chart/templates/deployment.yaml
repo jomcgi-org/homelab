@@ -26,6 +26,7 @@ spec:
       labels:
         {{- include "roam-broker.selectorLabels" . | nindent 8 }}
     spec:
+      priorityClassName: workload-standard
       serviceAccountName: {{ include "roam-broker.fullname" . }}
       automountServiceAccountToken: false
       enableServiceLinks: false

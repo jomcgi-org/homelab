@@ -19,6 +19,7 @@ spec:
   workerImage: {{ .Values.narrative.workerImage | quote }}
   sandboxClasses: [{name: gvisor, configRef: {name: gvisor-default}}]
   template:
+    priorityClassName: factory-elastic
     nodeAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:
         nodeSelectorTerms:

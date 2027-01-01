@@ -17,38 +17,102 @@ CLASS = "factory-platform"
 
 
 def test_platform_priority_class():
-    docs = [
-        doc
-        for doc in yaml.safe_load_all(
-            (FACTORY / "priority/priority-class.yaml").read_text()
-        )
-        if doc
-    ]
-    by_name = {doc["metadata"]["name"]: doc for doc in docs}
-    assert set(by_name) == {
-        CLASS,
-        "workload-standard",
-        "factory-delivery",
-        "factory-elastic",
-    }
-    expected = {
-        CLASS: (100000, "PreemptLowerPriority"),
-        "workload-standard": (20000, "PreemptLowerPriority"),
-        "factory-delivery": (10000, "PreemptLowerPriority"),
-        "factory-elastic": (1000, "Never"),
-    }
-    for name, (value, policy) in expected.items():
-        resource = by_name[name]
+    classes = list(
+        yaml.safe_load_all((FACTORY / "priority/priority-class.yaml").read_text())
+    )
+    assert len(classes) == 5
+    for resource, (name, value) in zip(
+        classes,
+        [
+            ("factory-platform", 100000),
+            ("factory-control", 50000),
+            ("workload-standard", 20000),
+            ("factory-delivery", 10000),
+            ("factory-elastic", 1000),
+        ],
+        strict=True,
+    ):
         assert resource["kind"] == "PriorityClass"
         assert resource["metadata"]["name"] == name
-        assert resource["value"] == value
-        assert resource["globalDefault"] is False
-        assert resource["preemptionPolicy"] == policy
         annotations = resource["metadata"]["annotations"]
         assert annotations["argocd.argoproj.io/sync-wave"] == "-10"
         assert (
             annotations["argocd.argoproj.io/sync-options"] == "Prune=false,Delete=false"
         )
+        assert resource["value"] == value
+        assert resource["globalDefault"] is False
+        assert resource["preemptionPolicy"] == (
+            "Never" if name == "factory-elastic" else "PreemptLowerPriority"
+        )
+
+
+def test_factory_has_no_second_owner_and_control_pods_outrank_workers():
+    root = WORKSPACE / "projects/factory"
+    rendered = subprocess.check_output(
+        [
+            os.environ.get("HELM_BIN", "helm"),
+            "template",
+            "factory",
+            root / "chart",
+            "-n",
+            "factory",
+            "-f",
+            root / "deploy/values.yaml",
+        ],
+        text=True,
+    )
+    docs = [doc for doc in yaml.safe_load_all(rendered) if doc]
+    assert not any(doc["kind"] == "PriorityClass" for doc in docs)
+    pods = {
+        doc["metadata"]["name"]: doc["spec"]["template"]["spec"]["priorityClassName"]
+        for doc in docs
+        if doc["kind"] in ("Deployment", "StatefulSet")
+    }
+    assert pods.pop("factory-push-guard") == CLASS
+    assert {
+        "author-apply",
+        "temporal-server",
+        "factory-ci-attester",
+        "factory-broker",
+    } <= pods.keys()
+    assert set(pods.values()) == {"factory-control"}
+
+
+def test_worker_priorities():
+    pools = {
+        doc["metadata"]["name"]: doc["spec"]["template"]["priorityClassName"]
+        for path in (FACTORY / "substrate/gvisor-fork").glob("*-pool.yaml")
+        for doc in yaml.safe_load_all(path.read_text())
+        if doc and doc["kind"] == "WorkerPool"
+    }
+    assert pools == {
+        "reviewer-v2-systrap": "workload-standard",
+        **dict.fromkeys(
+            (
+                "arbiter-v2",
+                "bazel-rbe",
+                "code-runner",
+                "coder-v2",
+                "coder-v2-systrap",
+                "orchestrator-v2",
+                "planner-v2",
+            ),
+            "factory-delivery",
+        ),
+        **dict.fromkeys(
+            (
+                "evaluator-v2",
+                "replay-evaluator-v2",
+                "fable-v2",
+                "gvisor-fork",
+                "intsec-v2",
+                "memory-audit-v2",
+                "pilot-systrap",
+                "storyboard-agent-v2",
+            ),
+            "factory-elastic",
+        ),
+    }
 
 
 @pytest.mark.parametrize(

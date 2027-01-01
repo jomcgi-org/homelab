@@ -16,12 +16,14 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author/featuretest"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/pressure"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
 )
 
 // portfolioWorld is what FactoryOrchestratorWorkflow meets outside a run. The
 // real author-apply activities run in it. HOME-100 is in Todo.
 type portfolioWorld struct {
+	pressure pressure.Provider
 	*world
 	tracker   *featuretest.Tracker
 	meter     *featuretest.Meter
@@ -133,7 +135,8 @@ func (p *portfolioWorld) start(in workflows.FactoryOrchestratorInput) error {
 	env := p.newEnv(func(string, int) {})
 	env.RegisterWorkflow(workflows.FactoryOrchestratorWorkflow)
 	env.RegisterActivity(&author.AuthorApplyActivities{
-		Now: func() time.Time { return p.env.Now() }, Meter: p.meter, Artifacts: p.artifacts, WorkItems: p, Features: p, Quota: p, Peers: p,
+		Pressure: p.pressure,
+		Now:      func() time.Time { return p.env.Now() }, Meter: p.meter, Artifacts: p.artifacts, WorkItems: p, Features: p, Quota: p, Peers: p,
 		Tracker: &author.ItsaplanClient{BaseURL: p.tracker.URL, APIKey: "key"},
 	})
 	env.SetCurrentHistoryLength(p.history)
@@ -1224,5 +1227,63 @@ func TestFactoryIgnoresLegacyPerfAsk(t *testing.T) {
 	})
 	if result.Wakes != 1 || p.turns != 1 {
 		t.Fatalf("%d wakes, %d turns", result.Wakes, p.turns)
+	}
+}
+
+type clusterSample struct {
+	level pressure.Level
+	err   error
+}
+
+func (s *clusterSample) Read(context.Context) (pressure.Snapshot, error) {
+	return pressure.Snapshot{Level: s.level}, s.err
+}
+
+func TestFactoryPressureDefersAndRecovers(t *testing.T) {
+	p := newPortfolioWorld(t)
+	sample := &clusterSample{level: pressure.LevelShedDelivery}
+	p.pressure = sample
+	intents := p.addItems(1)
+	p.brain = func(int, string) string { return intents }
+	p.play(t, 90*time.Minute, func() {
+		p.at(30*time.Minute, func() {
+			s := p.status()
+			if s.ClusterPressure.Level != pressure.LevelShedDelivery || s.Metrics.ClusterPressure != s.ClusterPressure || s.Metrics.EffectiveMaxActive != 0 || s.Metrics.Ready != 0 || s.Metrics.Deferred == 0 || p.turns != 0 {
+				p.broken("status while shedding: %+v", s)
+			}
+			sample.level = pressure.LevelShedElastic
+		})
+	})
+	if len(p.items) != 1 {
+		t.Fatalf("delivery did not resume: %+v", p.items)
+	}
+}
+
+func TestFactoryPressureUnavailableAllowsDelivery(t *testing.T) {
+	p := newPortfolioWorld(t)
+	p.pressure = &clusterSample{err: errors.New("unavailable")}
+	intents := p.addItems(1)
+	p.brain = func(int, string) string { return intents }
+	p.play(t, 45*time.Minute, func() {
+		p.at(30*time.Minute, func() {
+			if s := p.status(); !s.ClusterPressure.Degraded || len(p.items) != 1 {
+				p.broken("status during outage: %+v", s)
+			}
+		})
+	})
+}
+
+func TestFactoryRechecksPressureBeforeDispatch(t *testing.T) {
+	p := newPortfolioWorld(t)
+	sample := &clusterSample{level: pressure.LevelNormal}
+	p.pressure = sample
+	intents := p.addItems(1)
+	p.brain = func(int, string) string {
+		sample.level = pressure.LevelShedDelivery
+		return intents
+	}
+	p.play(t, 45*time.Minute, nil)
+	if p.turns != 1 || len(p.items) != 0 || p.started["StartPortfolioIssue"] != 1 {
+		t.Fatalf("%d turns, %d delivery attempts, %d new items", p.turns, p.started["StartPortfolioIssue"], len(p.items))
 	}
 }

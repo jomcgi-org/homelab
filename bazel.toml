@@ -396,6 +396,7 @@ test_data = [
 
 [python.packages."projects/home-cluster/platform/barman-cloud"]
 filegroups = [
+    { name = "priority_manifests", glob = ["resources/**/*.yaml"], visibility = ["//projects/home-cluster/platform/priority:__pkg__"] },
     { name = "factory_render_inputs", srcs = ["application.yaml", "kustomization.yaml"], visibility = ["//projects:__pkg__"] },
 ]
 test_data = [
@@ -455,6 +456,7 @@ target_compatible_with = ["@platforms//cpu:x86_64", "@platforms//os:linux"]
 exports_files = ["resources/network-policy.yaml"]
 exports_files_visibility = ["//projects/home-cluster/platform/network-policy/tests:__pkg__"]
 filegroups = [
+    { name = "priority_manifests", glob = ["values.yaml"], visibility = ["//projects/home-cluster/platform/priority:__pkg__"] },
     { name = "factory_render_inputs", srcs = ["application.yaml", "kustomization.yaml"], visibility = ["//projects:__pkg__"] },
 ]
 test_data = [
@@ -715,6 +717,10 @@ exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"
 [go.packages."projects/factory/v2/worker/intsec"]
 exports_files = ["apply.go"]
 exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"]
+
+[go.packages."projects/factory/v2/worker/pressure"]
+test_data = ["//projects/home-cluster/platform/prometheus/resources:rules/home-cluster/cluster-pressure.yml", "@promtool_3_15_1_linux_amd64//:binary"]
+test_env = { PROMTOOL = "$(rootpath @promtool_3_15_1_linux_amd64//:binary)" }
 
 [go.packages."projects/factory/v2/worker/review"]
 exports_files = ["activities.go", "candidate_ci.go", "clients.go", "verify.go"]

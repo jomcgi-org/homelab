@@ -1,0 +1,73 @@
+groups:
+  - name: cluster-pressure
+    rules:
+      # Keep the strict comparisons in sync with worker/pressure.Evaluate.
+      - record: cluster_pressure_node_ram_ratio
+        expr: |
+          max by (node) (avg_over_time(node_memory_working_set_bytes{job="kubelet-resource"}[5m]))
+          / max by (node) (machine_memory_bytes{job="kubelet-cadvisor"} > 0)
+      - record: cluster_pressure_node_disk
+        expr: |
+          max by (node) (kube_node_status_condition{job="kube-state-metrics",condition="DiskPressure",status="true"} == bool 1)
+      # Garage refreshes the group every ten minutes. A stale push cannot
+      # suspend delivery indefinitely. Either the object or byte limit can bind.
+      - record: cluster_pressure_bucket_quota_ratio
+        expr: |
+          max by (bucket) (
+            garage_bucket_usage{job="garage-bootstrap"}
+            / (garage_bucket_quota{job="garage-bootstrap"} > 0)
+          ) and on () (time() - max(push_time_seconds{job="garage-bootstrap"}) < 1800)
+      - record: cluster_pressure_degraded
+        expr: |
+          group(
+            absent(cluster_pressure_node_ram_ratio)
+            or absent(cluster_pressure_node_disk)
+            or absent(cluster_pressure_bucket_quota_ratio)
+            or (kube_node_info{job="kube-state-metrics"} unless on (node) cluster_pressure_node_ram_ratio)
+            or (kube_node_info{job="kube-state-metrics"} unless on (node) cluster_pressure_node_disk)
+          ) or vector(0)
+      # Each group returns one unlabelled sample. The first match wins.
+      - record: cluster_pressure_level
+        expr: |
+          2 * group(
+            (cluster_pressure_node_disk == 1)
+            or (cluster_pressure_node_ram_ratio > 0.92)
+            or (count(cluster_pressure_node_ram_ratio > 0.85) >= 2)
+            or (cluster_pressure_bucket_quota_ratio > 0.90)
+          )
+          or group(
+            (cluster_pressure_node_ram_ratio > 0.85)
+            or (cluster_pressure_bucket_quota_ratio > 0.80)
+          )
+          or vector(0)
+      - record: cluster_pressure_state
+        labels: {level: normal}
+        expr: cluster_pressure_level == bool 0
+      - record: cluster_pressure_state
+        labels: {level: shed_elastic}
+        expr: cluster_pressure_level == bool 1
+      - record: cluster_pressure_state
+        labels: {level: shed_delivery}
+        expr: cluster_pressure_level == bool 2
+      - alert: ClusterDeliveryDeferred
+        expr: cluster_pressure_level == 2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Cluster pressure has deferred new delivery for 10 minutes"
+          action: "Check node memory, DiskPressure and Garage bucket quotas."
+          graph: "cluster_pressure_level"
+          threshold: "2"
+          runbook: "https://factory-runbooks.jomcgi.dev/ClusterDeliveryDeferred"
+      - alert: ClusterPressureIncomplete
+        expr: cluster_pressure_degraded == 1
+        for: 20m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Cluster pressure data has been incomplete for 20 minutes"
+          action: "Check kubelet and kube-state-metrics scrapes and the Garage bootstrap log."
+          graph: "cluster_pressure_degraded"
+          threshold: "1"
+          runbook: "https://factory-runbooks.jomcgi.dev/ClusterPressureIncomplete"

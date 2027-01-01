@@ -11,6 +11,7 @@ configMapGenerator:
       - certificates.yml
       - cfgate.yml
       - cloudflare.yml
+      - cluster-pressure.yml
       - cnpg-backups.yml
       - cnpg-promotions.yml
       - container-memory.yml

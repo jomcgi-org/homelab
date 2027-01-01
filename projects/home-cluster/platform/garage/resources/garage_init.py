@@ -281,8 +281,8 @@ LIFECYCLE = {
     # 14 days from first receipt; this bounds a rollback.
     "factory-reviewer-goal-audit": (14, ["records/", "tasks/", "invalid/"]),
     # Disposable NativeLink RBE CAS and Remote Asset mappings (HOME-2495):
-    # Garage expires objects daily; NativeLink treats objects as expired 2 days
-    # earlier via consider_expired_after_s.
+    # NativeLink stops serving entries after five days. Garage removes them
+    # after seven days to keep usage below the 200 GiB quota.
     "nativelink-cas": (7, ["cas/", "asset-ac/"]),
     # Disposable Athens Go module pull-through cache (HOME-2497).
     "go-mod-cache": (90, [""]),
@@ -1098,6 +1098,26 @@ def discover_grants():
         query["continue"] = token
 
 
+def push_bucket_quotas(samples):
+    """Replace one Pushgateway group. Publish only current positive limits."""
+    lines = []
+    for name, info in samples.items():
+        for resource, key in (("bytes", "maxSize"), ("objects", "maxObjects")):
+            limit = info["quotas"].get(key)
+            if limit and limit > 0:
+                labels = f'bucket={json.dumps(name)},resource="{resource}"'
+                lines.append(f"garage_bucket_usage{{{labels}}} {info[resource]}")
+                lines.append(f"garage_bucket_quota{{{labels}}} {limit}")
+    request = urllib.request.Request(
+        "http://prometheus-pushgateway.prometheus.svc:9091/metrics/job/garage-bootstrap",
+        method="PUT",
+        data="".join(line + "\n" for line in lines).encode(),
+        headers={"Content-Type": "text/plain; version=0.0.4"},
+    )
+    with urllib.request.urlopen(request, timeout=5):
+        pass
+
+
 def bootstrap():
     nodes = wait_for_nodes()
     # First: a broken node fails the bucket and key calls below.
@@ -1159,14 +1179,31 @@ def bootstrap():
             print(f"ERROR: {namespace}/{name}: {e}")
             failed.append(f"{namespace}/{name}")
     # Every bucket of this run, so the claimed ones too.
+    samples = {}
     for name, bucket_id in ids.items():
         try:
             info = garage("GET", "GetBucketInfo", query={"id": bucket_id})
+            samples[name] = info
             ensure_website(bucket_id, name, info)
             abort_old_uploads(bucket_id, name, info)
         except (Exception, SystemExit) as e:
             print(f"ERROR: bucket {name}: {e}")
             failed.append(f"bucket {name}")
+    # The snapshot store has no quotas. Keep admin credentials in this Job.
+    # A partial read must not replace the last complete set with a fresh one.
+    if os.environ.get("PUSH_BUCKET_QUOTAS") == "true" and len(samples) == len(ids):
+        try:
+            # A retired claim can leave a bucket with a quota.
+            known = set(ids.values())
+            for bucket in garage("GET", "ListBuckets"):
+                if bucket["id"] not in known:
+                    key = (bucket.get("globalAliases") or [bucket["id"]])[0]
+                    samples[key] = garage(
+                        "GET", "GetBucketInfo", query={"id": bucket["id"]}
+                    )
+            push_bucket_quotas(samples)
+        except (Exception, SystemExit) as e:
+            print(f"WARNING: cannot publish bucket quotas: {e}")
     # Sweeps last, within one time budget, so a slow Garage never delays a
     # grant or a key import.
     deadline = time.monotonic() + SWEEP_BUDGET

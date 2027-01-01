@@ -41,3 +41,9 @@ py_test(
         "@pip//pyyaml",
     ],
 )
+
+filegroup(
+    name = "priority_manifests",
+    srcs = glob(["*values.yaml"]),
+    visibility = ["//projects/home-cluster/platform/priority:__pkg__"],
+)

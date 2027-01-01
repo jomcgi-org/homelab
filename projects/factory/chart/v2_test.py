@@ -132,7 +132,7 @@ def test_v2_temporal_server_resources_and_policies() -> None:
 
     deploy = _one(docs, "Deployment", "temporal-server")
     pod = deploy["spec"]["template"]["spec"]
-    assert pod["priorityClassName"] == "factory-platform"
+    assert pod["priorityClassName"] == "factory-control"
     assert pod["serviceAccountName"] == "temporal-server"
     assert pod["automountServiceAccountToken"] is False
     assert pod["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
@@ -2022,3 +2022,45 @@ def test_v2_factory_orchestrator_is_on_for_both_author_roles_in_homelab_only(
     }
     # The runner starts the singleton, and author-apply stops itsaplan-reconcile.
     assert enabled == ({"author-runner", "author-apply"} if use_deploy else set())
+
+
+def test_only_author_apply_queries_cluster_pressure():
+    docs = _render()
+    for role in _V2_ROLES:
+        pod = _one(docs, "Deployment", role)["spec"]["template"]["spec"]
+        urls = [
+            e["value"]
+            for e in pod["containers"][0].get("env", [])
+            if e["name"] == "PROMETHEUS_URL"
+        ]
+        rules = [
+            rule
+            for rule in _one(docs, "CiliumNetworkPolicy", role)["spec"]["egress"]
+            if "app.kubernetes.io/name: prometheus" in yaml.safe_dump(rule)
+        ]
+        if role != "author-apply":
+            assert not urls and not rules
+            continue
+        assert urls == ["http://prometheus.prometheus.svc:9090"]
+        assert rules == [
+            {
+                "toEndpoints": [
+                    {
+                        "matchLabels": {
+                            "k8s:io.kubernetes.pod.namespace": "prometheus",
+                            "app.kubernetes.io/name": "prometheus",
+                        }
+                    }
+                ],
+                "toPorts": [
+                    {
+                        "ports": [{"port": "9090", "protocol": "TCP"}],
+                        "rules": {
+                            "http": [
+                                {"method": "GET", "path": "^/api/v1/query([?].*)?$"}
+                            ]
+                        },
+                    }
+                ],
+            }
+        ]

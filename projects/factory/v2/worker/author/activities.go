@@ -22,6 +22,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/pressure"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 )
 
@@ -39,6 +40,7 @@ const maxReviewSummaryBytes = 1 << 10
 // AuthorApplyActivities implements the privileged Temporal activities polled on
 // the dedicated "author-apply" task queue.
 type AuthorApplyActivities struct {
+	Pressure  pressure.Provider
 	Meter     BudgetMeter
 	Artifacts AuthorArtifactsStore
 	Fencing   WorkItemFencingClient

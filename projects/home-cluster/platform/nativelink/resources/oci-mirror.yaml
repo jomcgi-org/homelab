@@ -42,6 +42,7 @@ spec:
       labels:
         app.kubernetes.io/name: oci-mirror
     spec:
+      priorityClassName: factory-delivery
       serviceAccountName: oci-mirror
       automountServiceAccountToken: false
       nodeSelector:

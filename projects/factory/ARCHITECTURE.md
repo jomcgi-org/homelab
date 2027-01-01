@@ -595,6 +595,7 @@ flowchart TD
   P[PerfOrchestratorWorkflow] -->|checks elastic work and requests funds| T
   T -->|schedules activities| A[author-apply]
   A -->|reads /quota/pressure| B[factory-broker]
+  A -->|reads cluster pressure| C[Prometheus]
   A -->|reads balances and moves free units| M[Meter]
   A -->|wakes after a refill| P
   style T stroke-width:3px
@@ -624,9 +625,11 @@ classes of work for that tool, including reviews.
   `perf-pool` up to $30 and keeps at least $30 in `factory-pool`.
   The refill wakes perf without a manual steer. The next heartbeat finds
   the funds if the wake fails.
-- The `cluster_pressure` update or signal wakes Treasury. The default is
-  `normal`. `shed_elastic` pauses experiments and refills. `shed_delivery`
-  also pauses urgent and ordinary delivery. Reviews can still run.
+- Treasury reads [cluster pressure](../home-cluster/platform/prometheus/resources/rules/cluster-pressure.md)
+  every five minutes and before each funding decision. The `cluster_pressure`
+  update or signal sets a minimum level and wakes Treasury. Set it to `normal`
+  to clear the manual limit. `shed_elastic` pauses experiments and refills.
+  `shed_delivery` also pauses urgent and ordinary delivery. Reviews can still run.
   When elastic work pauses, Treasury can reclaim idle units to restore the
   factory reserve.
 

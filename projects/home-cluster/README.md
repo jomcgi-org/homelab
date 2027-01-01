@@ -2280,6 +2280,8 @@ minutes, until Prometheus has sent every firing alert again.
 | [CronJobNotSucceeding](https://factory-runbooks.jomcgi.dev/CronJobNotSucceeding) | [jobs](platform/prometheus/resources/rules/jobs.md) |
 | [EtcdSnapshotMetricsMissing](https://factory-runbooks.jomcgi.dev/EtcdSnapshotMetricsMissing) | [etcd-snapshots](platform/prometheus/resources/rules/etcd-snapshots.md) |
 | [EtcdSnapshotStale](https://factory-runbooks.jomcgi.dev/EtcdSnapshotStale) | [etcd-snapshots](platform/prometheus/resources/rules/etcd-snapshots.md) |
+| [ClusterDeliveryDeferred](https://factory-runbooks.jomcgi.dev/ClusterDeliveryDeferred) | [cluster-pressure](platform/prometheus/resources/rules/cluster-pressure.md) |
+| [ClusterPressureIncomplete](https://factory-runbooks.jomcgi.dev/ClusterPressureIncomplete) | [cluster-pressure](platform/prometheus/resources/rules/cluster-pressure.md) |
 | [GarageBootstrapStale](https://factory-runbooks.jomcgi.dev/GarageBootstrapStale) | [garage-bootstrap](platform/prometheus/resources/rules/garage-bootstrap.md) |
 | [GarageClusterUnhealthy](https://factory-runbooks.jomcgi.dev/GarageClusterUnhealthy) | [garage](platform/prometheus/resources/rules/garage.md) |
 | [GarageNodeDown](https://factory-runbooks.jomcgi.dev/GarageNodeDown) | [garage](platform/prometheus/resources/rules/garage.md) |

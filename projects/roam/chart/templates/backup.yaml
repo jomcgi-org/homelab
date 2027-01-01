@@ -114,6 +114,7 @@ spec:
             {{- include "roam.backup.labels" . | nindent 12 }}
             app.kubernetes.io/component: backup
         spec:
+          priorityClassName: workload-standard
           {{- include "roam.backup.pod" (dict "root" . "volume" "read-only") | nindent 10 }}
           initContainers:
             {{- include "roam.backup.stores" (dict "root" . "command" "snapshot" "volume" "read-only") | nindent 12 }}
@@ -145,6 +146,7 @@ spec:
             {{- include "roam.backup.labels" . | nindent 12 }}
             app.kubernetes.io/component: restore-drill
         spec:
+          priorityClassName: workload-standard
           {{- include "roam.backup.pod" (dict "root" . "volume" "") | nindent 10 }}
           initContainers:
             {{- include "roam.backup.rclone" (dict "root" . "mode" "restore" "secret" $backup.readSecret) | nindent 12 }}
@@ -181,6 +183,7 @@ spec:
             {{- include "roam.backup.labels" . | nindent 12 }}
             app.kubernetes.io/component: restore
         spec:
+          priorityClassName: workload-standard
           {{- include "roam.backup.pod" (dict "root" . "volume" "read-write") | nindent 10 }}
           initContainers:
             {{- include "roam.backup.rclone" (dict "root" . "mode" "restore" "secret" $backup.readSecret) | nindent 12 }}

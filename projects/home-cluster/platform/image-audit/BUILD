@@ -4,15 +4,9 @@
 
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
-py_test(
-    name = "platform_images_test",
+filegroup(
+    name = "platform_render_inputs",
     srcs = [
-        "check_image_digests.py",  # keep: gazelle excludes the script
-        "platform_images_test.py",
-    ],
-    # Collect only this file: the chart data carries other charts' tests.
-    args = ["$(rootpath platform_images_test.py)"],
-    data = [
         "//projects/bosun/chart",
         "//projects/factory/db/resources:audit_manifests",
         "//projects/factory/db/resources:cluster.yaml",
@@ -58,6 +52,20 @@ py_test(
         "//projects/home-cluster/platform/t3-ate/chart",
         "//projects/home-cluster/platform/t3/resources:audit_manifests",
         "//projects/live-app/chart",
+    ],
+    visibility = ["//projects/home-cluster/platform/priority:__pkg__"],
+)
+
+py_test(
+    name = "platform_images_test",
+    srcs = [
+        "check_image_digests.py",  # keep: gazelle excludes the script
+        "platform_images_test.py",
+    ],
+    # Collect only this file: the chart data carries other charts' tests.
+    args = ["$(rootpath platform_images_test.py)"],
+    data = [
+        ":platform_render_inputs",
         "@multitool//tools/helm",
         "@multitool//tools/kustomize",
     ],

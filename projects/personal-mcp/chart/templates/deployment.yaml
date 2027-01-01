@@ -19,6 +19,7 @@ spec:
       labels:
         {{- include "personal-mcp.selectorLabels" . | nindent 8 }}
     spec:
+      priorityClassName: workload-standard
       serviceAccountName: {{ include "personal-mcp.fullname" . }}
       automountServiceAccountToken: false
       enableServiceLinks: false

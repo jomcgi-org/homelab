@@ -28,6 +28,7 @@ def pod_of(doc):
     spec = doc["spec"]
     if doc["kind"] == "CronJob":
         spec = spec["jobTemplate"]["spec"]
+    assert spec["template"]["spec"]["priorityClassName"] == "workload-standard"
     return spec["template"]["spec"]
 
 

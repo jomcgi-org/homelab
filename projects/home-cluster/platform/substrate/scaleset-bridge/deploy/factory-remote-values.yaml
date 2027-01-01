@@ -6,6 +6,8 @@
 # owns the templates, the tags and the worker pool settings. The pod
 # bazel-scaleset-ate-ci-runner-remote-0 (remote-values.yaml) serves the session host.
 
+priorityClassName: factory-control
+
 # The identity that bazel-scaleset creates. It is an editor of the bazel-rbe
 # atespace, and atenet-router admits its SPIFFE ID. This release holds no
 # GitHub App Secret.

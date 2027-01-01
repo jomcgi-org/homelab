@@ -1366,6 +1366,7 @@ def test_the_gate_pod_is_isolated() -> None:
     # The whole pod, so a token, a Secret, a ConfigMap, an environment or another
     # volume fails here.
     assert spec["template"]["spec"] == {
+        "priorityClassName": "factory-control",
         "runtimeClassName": "gvisor",
         "affinity": {
             "nodeAffinity": {
@@ -1993,6 +1994,7 @@ def test_the_fetcher_pod_is_isolated() -> None:
     assert "factory.jomcgi.dev/agents" in yaml.safe_dump(affinity)
     # The whole pod, so a token, a Secret, another variable or a volume fails here.
     assert pod == {
+        "priorityClassName": "workload-standard",
         "runtimeClassName": "gvisor",
         "imagePullSecrets": [{"name": "ghcr-imagepull-secret"}],
         "automountServiceAccountToken": False,
@@ -2131,6 +2133,7 @@ def test_the_pdf_reader_pod_is_isolated() -> None:
     assert "factory.jomcgi.dev/agents" in yaml.safe_dump(affinity)
     # The whole pod, so a token, a Secret, another variable or a volume fails here.
     assert pod == {
+        "priorityClassName": "workload-standard",
         "runtimeClassName": "gvisor",
         "imagePullSecrets": [{"name": "ghcr-imagepull-secret"}],
         "automountServiceAccountToken": False,

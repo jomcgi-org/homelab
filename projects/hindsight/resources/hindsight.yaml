@@ -47,6 +47,7 @@ spec:
         app.kubernetes.io/name: hindsight
         app.kubernetes.io/component: api
     spec:
+      priorityClassName: workload-standard
       serviceAccountName: hindsight
       automountServiceAccountToken: false
       # Service links would set HINDSIGHT_API_PORT to tcp://..., which
@@ -264,6 +265,7 @@ spec:
         app.kubernetes.io/name: hindsight
         app.kubernetes.io/component: preflight
     spec:
+      priorityClassName: workload-standard
       serviceAccountName: hindsight
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -341,6 +343,7 @@ spec:
       labels:
         app.kubernetes.io/name: hindsight-bank-template
     spec:
+      priorityClassName: workload-standard
       automountServiceAccountToken: false
       restartPolicy: OnFailure
       securityContext:

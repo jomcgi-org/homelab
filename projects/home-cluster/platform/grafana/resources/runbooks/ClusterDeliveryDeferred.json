@@ -1,0 +1,7 @@
+{
+  "graph": "cluster_pressure_level",
+  "check": "cluster_pressure_level and (cluster_pressure_level == 2 or cluster_pressure_degraded == 0)",
+  "condition": "lt",
+  "limit": 2,
+  "steps": "Check cluster_pressure_node_disk first. A value of 1 stops new delivery. Follow the NodeDiskPressure runbook for that node.\n\nCheck the five-minute average in cluster_pressure_node_ram_ratio for one node above 92% or two above 85%. Check cluster_pressure_bucket_quota_ratio for buckets above 90%. Compare garage_bucket_usage with garage_bucket_quota by resource. Check retention before changing a quota.\n\nOpen runs continue. The next orchestrator wake can start delivery when the level falls below 2. Experiments wait for level 0."
+}

@@ -27,6 +27,7 @@ spec:
         app.kubernetes.io/instance: inference
         app.kubernetes.io/component: embeddings
     spec:
+      priorityClassName: workload-standard
       automountServiceAccountToken: false
       imagePullSecrets:
         - name: ghcr-imagepull-secret

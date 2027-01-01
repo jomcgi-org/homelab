@@ -121,6 +121,7 @@ can hold the lock for half an hour, so the deadline is one hour. */}}
 {{- else }}
 {{- $pod = $resource.spec.template.spec }}
 {{- end }}
+{{- $_ := set $pod "priorityClassName" "workload-standard" }}
 {{- if not (has $name (list "hikes-roadworks" "hikes-ukv" "hikes-transport")) }}
 {{- $_ := set $pod "volumes" (append $pod.volumes (dict "name" "writer-lock" "persistentVolumeClaim" (dict "claimName" "hikes-writer-lock"))) }}
 {{- $container := first $pod.containers }}

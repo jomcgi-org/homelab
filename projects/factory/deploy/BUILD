@@ -21,6 +21,7 @@ filegroup(
         "//projects/home-cluster/platform/authentik/chart:__pkg__",
         "//projects/home-cluster/platform/network-policy/tests:__pkg__",
         "//projects/home-cluster/platform/otel-collector/chart:__pkg__",
+        "//projects/home-cluster/platform/priority:__pkg__",
     ],
 )
 

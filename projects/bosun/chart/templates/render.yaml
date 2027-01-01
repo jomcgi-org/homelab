@@ -63,6 +63,7 @@ spec:
       labels:
         app.kubernetes.io/name: {{ $name }}
     spec:
+      priorityClassName: workload-standard
       {{- if .Values.imagePullSecret.enabled }}
       imagePullSecrets:
         - name: {{ .Values.imagePullSecret.name }}

@@ -330,6 +330,7 @@ def test_configmap_and_operator_pool_default_to_systrap_t3_operator() -> None:
     # Scale-to-zero Systrap t3-operator pool renders when enabled in deploy values.
     wp = _one(docs, "WorkerPool", "t3-operator", namespace="t3-operator")
     assert wp["apiVersion"] == "ate.dev/v1"
+    assert wp["spec"]["template"]["priorityClassName"] == "workload-standard"
     assert wp["spec"]["sandboxClasses"] == [
         {"name": "gvisor", "configRef": {"name": "gvisor-default"}}
     ]

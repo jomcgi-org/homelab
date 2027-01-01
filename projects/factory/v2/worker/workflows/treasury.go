@@ -22,7 +22,7 @@ const (
 )
 
 // Only configuration and the last decisions cross ContinueAsNew. A new
-// run always reads the meter and broker before it admits work.
+// run reads the meter, broker and cluster pressure before it admits work.
 type TreasuryInput struct {
 	Binding                 string                 `json:"binding"`
 	Project                 string                 `json:"project"`
@@ -182,7 +182,7 @@ func (t *treasuryRun) lock(ctx workflow.Context) error {
 // returns are visible immediately without double-spending pending starts.
 func (t *treasuryRun) inspect(ctx workflow.Context, keepApprovals bool) error {
 	var s author.TreasurySnapshot
-	if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, featureApplyOptions), t.apply.InspectTreasury, author.TreasuryInspectInput{}).Get(ctx, &s); err != nil {
+	if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, featureApplyOptions), t.apply.InspectTreasury, author.TreasuryInspectInput{IncludePressure: true}).Get(ctx, &s); err != nil {
 		t.snapshot = author.TreasurySnapshot{} // an outage must close admission
 		t.lastFactoryFree, t.pendingDelivery = 0, 0
 		if keepApprovals {

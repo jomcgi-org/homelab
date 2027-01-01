@@ -38,6 +38,7 @@ spec:
       labels:
         app.kubernetes.io/name: athens
     spec:
+      priorityClassName: factory-delivery
       serviceAccountName: athens
       automountServiceAccountToken: false
       nodeSelector:

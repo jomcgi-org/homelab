@@ -104,6 +104,7 @@ spec:
       configRef:
         name: {{ $.Values.workers.sandboxConfig }}
   template:
+    priorityClassName: workload-standard
     serviceAccountName: {{ $worker }}
     {{- with include "bosun.agentNodeAffinity" $ }}
     nodeAffinity:

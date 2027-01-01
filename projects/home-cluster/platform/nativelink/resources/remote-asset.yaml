@@ -44,6 +44,7 @@ spec:
       labels:
         app.kubernetes.io/name: bb-remote-asset
     spec:
+      priorityClassName: factory-delivery
       serviceAccountName: bb-remote-asset
       automountServiceAccountToken: false
       nodeSelector:

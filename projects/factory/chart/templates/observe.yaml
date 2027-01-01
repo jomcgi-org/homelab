@@ -234,6 +234,7 @@ spec:
       labels:
         app.kubernetes.io/name: {{ $name }}
     spec:
+      priorityClassName: factory-control
       serviceAccountName: {{ $name }}
       # The API token is the read-only one above; the server needs it.
       automountServiceAccountToken: true
