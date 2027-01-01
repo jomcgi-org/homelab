@@ -1,0 +1,7 @@
+{
+  "graph": "cluster_operator_blind",
+  "check": "cluster_operator_blind == 1 or (cluster_operator_blind and on () factory_v2_cluster_incident_last_success_timestamp_seconds)",
+  "condition": "lt",
+  "limit": 1,
+  "steps": "Nobody gets an issue now for an OOM kill, a full disk or a stopped pipeline. This alert comes from Prometheus, so it also works while the factory is down.\n\nCompare time() with factory_v2_cluster_incident_last_success_timestamp_seconds. If the metric is missing, author-apply does not run. If it is zero or old, look at the rate of factory_v2_cluster_incident_failures_total. A rate above zero shows that the pass runs and fails: read the log of author-apply for the source. Without failures the pass does not start: check the schedule factory-schedule-cluster-operator-incident in Temporal and the author-runner pods.\n\nCheck approximate_backlog_count for the task queues author_runner and author_apply. Tasks that wait while activity_success stays the same have no worker. Restart that Deployment, then check that the backlog falls.\n\nUntil the alert ends, check cluster_pressure_level and the open work in Temporal by hand."
+}

@@ -464,8 +464,10 @@ func (c *HTTPGitHubClient) ListCheckRuns(ctx context.Context, owner, repo, headS
 			Status     string `json:"status"`
 			Conclusion string `json:"conclusion"`
 			HTMLURL    string `json:"html_url"`
+			ExternalID string `json:"external_id"`
 			App        struct {
-				ID int64 `json:"id"`
+				ID   int64  `json:"id"`
+				Slug string `json:"slug"`
 			} `json:"app"`
 			Output struct {
 				Title   string `json:"title"`
@@ -487,6 +489,8 @@ func (c *HTTPGitHubClient) ListCheckRuns(ctx context.Context, owner, repo, headS
 				ID:         item.ID,
 				Name:       item.Name,
 				AppID:      item.App.ID,
+				AppSlug:    item.App.Slug,
+				ExternalID: item.ExternalID,
 				HeadSHA:    item.HeadSHA,
 				Status:     item.Status,
 				Conclusion: item.Conclusion,

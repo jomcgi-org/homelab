@@ -2,7 +2,7 @@
 // deterministic control-plane pass handlers (GitHub reconcile, itsaplan
 // reconcile, SweepOrphanActors, HOME-1572-1 session-merge Closes scan,
 // HOME-1520-1..4 14-day escaped-defect scan, HOME-1522-1..4 fix verdicts,
-// tla-checks, semgrep-sync), Systrap direct-ATE planner/Fable/Arbiter/
+// tla-checks, semgrep-sync, cluster-operator-incident), Systrap direct-ATE planner/Fable/Arbiter/
 // memory-audit/storyboard pass helpers, and idempotent Temporal Schedule
 // reconciliation.
 package schedules
@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/clusterop"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
 )
 
@@ -30,14 +31,17 @@ const (
 
 // Canonical pass names matching projects/factory/v2-architecture.md Slice 4.
 const (
-	PassGitHubReconcile       = "github-reconcile"
-	PassItsaplanReconcile     = "itsaplan-reconcile"
-	PassOrphanSweep           = "orphan-sweep"
-	PassSessionMergeCloses    = "session-merge-closes"
-	PassEscapedDefectScan     = "escaped-defect-scan"
-	PassFixVerdicts           = "fix-verdicts"
-	PassTLAChecks             = "tla-checks"
-	PassSemgrepSync           = "semgrep-sync"
+	PassGitHubReconcile    = "github-reconcile"
+	PassItsaplanReconcile  = "itsaplan-reconcile"
+	PassOrphanSweep        = "orphan-sweep"
+	PassSessionMergeCloses = "session-merge-closes"
+	PassEscapedDefectScan  = "escaped-defect-scan"
+	PassFixVerdicts        = "fix-verdicts"
+	PassTLAChecks          = "tla-checks"
+	PassSemgrepSync        = "semgrep-sync"
+
+	PassClusterOperatorIncident = "cluster-operator-incident"
+
 	PassDeliveryRetrospective = "delivery-retrospective"
 	PassDeliveryHealth        = "delivery-health"
 	PassTrustDrift            = "trust-drift"
@@ -142,6 +146,56 @@ func (p PassSpec) WorkflowID(bucket string) string {
 	return fmt.Sprintf("pass/%s/%s", p.Name, strings.TrimSpace(bucket))
 }
 
+// IncidentText is the static text of an issue of cluster-operator-incident.
+type IncidentText struct {
+	Title        string
+	Instructions string
+	// EscalateTitle and EscalateInstructions replace them when Joe must choose.
+	EscalateTitle        string
+	EscalateInstructions string
+}
+
+const giveWayInstructions = "The cluster has no room for all of its workloads. Choose which one gives way. A coding agent can then make the change in a pull request."
+
+var incidentTexts = map[string]IncidentText{
+	clusterop.IncidentOOMKill: {
+		Title:                "Repair a container that runs out of memory",
+		Instructions:         "Find the manifest of the container and its memory use over the last 7 days. If the use is normal, raise the memory request and limit to fit it. If it grows without a limit, repair the leak. Name a workload of a lower tier that gives way when the nodes have no room.",
+		EscalateTitle:        "Choose what gives way for a container that runs out of memory",
+		EscalateInstructions: giveWayInstructions,
+	},
+	clusterop.IncidentDiskPressure: {
+		Title:                "Repair a node with DiskPressure",
+		Instructions:         "Find what fills the disk of the node: images, logs, an old cache or a local volume. Make the change in this repository that bounds it, such as a retention period or a quota. Do not delete data of a workload.",
+		EscalateTitle:        "Choose what gives way on a node with DiskPressure",
+		EscalateInstructions: "The disk of a node is full, and the factory starts no new work until it has room. So no coding agent can begin the repair. Choose what gives way.",
+	},
+	clusterop.IncidentStuckPVC: {
+		Title:                "Repair a volume claim that stays Pending",
+		Instructions:         "Read the events of the claim and of its pod. Correct the storage class, the size, the node selection or the provisioner in this repository. Do not delete a claim that has data.",
+		EscalateTitle:        "Choose what gives way for a volume claim that stays Pending",
+		EscalateInstructions: giveWayInstructions,
+	},
+	clusterop.IncidentShedding: {
+		Title:                "Repair repeated load shedding of the cluster",
+		Instructions:         "Find the workload whose demand grew, and make it smaller.",
+		EscalateTitle:        "Choose which workload gives way: the cluster sheds load again and again",
+		EscalateInstructions: giveWayInstructions,
+	},
+	clusterop.IncidentPipelineStall: {
+		Title:                "Repair a stall of the factory pipeline",
+		Instructions:         "Find the stage that stopped. Read the logs of its worker and the open activities in Temporal. Repair the cause in this repository, and add a check that recovers from it without a person.",
+		EscalateTitle:        "Choose how to end a stall of the factory pipeline",
+		EscalateInstructions: "The factory has open work, and no stage of it ends. A stopped factory cannot repair itself. Choose what happens now. The open activities in Temporal and the logs of the v2 workers show the stopped stage.",
+	},
+}
+
+// LookupIncidentText returns the static text of an incident.
+func LookupIncidentText(trigger string) (IncidentText, bool) {
+	t, ok := incidentTexts[trigger]
+	return t, ok
+}
+
 var canonicalPasses = []PassSpec{
 	// --- Deterministic control-plane passes (factory namespace) -------------
 	{
@@ -219,6 +273,18 @@ var canonicalPasses = []PassSpec{
 		ApplyTaskQueue:  string(roles.RoleAuthorApply),
 		Cron:            "*/15 * * * *",
 		Interval:        15 * time.Minute,
+	},
+	{
+		// IncidentText has the title and the instructions for each incident.
+		Name:            PassClusterOperatorIncident,
+		Mode:            PassModeControlPlane,
+		Namespace:       roles.NamespaceFactory,
+		RunnerTaskQueue: string(roles.RoleAuthorRunner),
+		ApplyTaskQueue:  string(roles.RoleAuthorApply),
+		Cron:            "*/5 * * * *",
+		Interval:        5 * time.Minute,
+		Cooldown:        24 * time.Hour,
+		PerRun:          3,
 	},
 
 	// --- Planner schedules (Systrap direct-ATE, tool-guidance folded) --

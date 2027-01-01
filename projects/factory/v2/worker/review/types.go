@@ -308,6 +308,11 @@ type VerifyAndPublishInput struct {
 	// record that the turn built on.
 	Resident bool         `json:"resident,omitempty"`
 	Coverage *CoverageRef `json:"coverage,omitempty"`
+
+	// PendingGates are gates of this process that did not pass. They hold the
+	// verdict as a required check does, and no check run on GitHub can clear
+	// them. The workflow never sets them.
+	PendingGates []string `json:"-"`
 }
 
 // VerifyAndPublishResult is the compact (< 4 KiB) receipt returned by VerifyAndPublishReview.
@@ -577,6 +582,8 @@ type CheckRun struct {
 	ID         int64
 	Name       string
 	AppID      int64
+	AppSlug    string // the App that made the check run; empty for a status
+	ExternalID string
 	HeadSHA    string
 	Status     string
 	Conclusion string

@@ -339,6 +339,17 @@ RESUMES = 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-ser
             {"job:discord_backfill_successes:increase1d": "1x10"},
             PASS,
         ),
+        # Without the responder, the rule says zero and the page is unknown.
+        (
+            "ClusterOperatorBlind",
+            {},
+            {
+                "cluster_operator_blind": "0x10",
+                "factory_v2_cluster_incident_last_success_timestamp_seconds": "0+60x10",
+            },
+            PASS,
+        ),
+        ("ClusterOperatorBlind", {}, {"cluster_operator_blind": "0x10"}, UNKNOWN),
         ("PodsUnschedulable", {}, {POD_INFO: "1x10"}, PASS),
         ("CPURequestsBlockScheduling", {}, {POD_INFO: "1x10"}, PASS),
         ("ArgoCDHealFailed", {"name": "app"}, {HEALER_POLL: "0+60x10"}, PASS),

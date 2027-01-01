@@ -152,6 +152,7 @@ type PassActivities struct {
 	FixVerdicts        *FixVerdictRunner
 	TLAChecker         TLAChecker
 	SemgrepSyncer      SemgrepSyncer
+	ClusterIncidents   *ClusterIncidentResponder
 	AgentBackend       AgentPassBackend
 }
 
@@ -310,6 +311,18 @@ func (a *PassActivities) ExecuteControlPlanePass(ctx context.Context, in Control
 		if res.Status == "" {
 			res.Status = "completed"
 		}
+		return res, nil
+
+	case PassClusterOperatorIncident:
+		if a.ClusterIncidents == nil {
+			// A worker without Prometheus or a tracker sees no incident.
+			return ControlPlanePassResult{PassName: spec.Name, Bucket: in.Bucket, Status: "skipped:not_configured"}, nil
+		}
+		res, err := a.ClusterIncidents.Respond(ctx, spec)
+		if err != nil {
+			return ControlPlanePassResult{}, err
+		}
+		res.PassName, res.Bucket = spec.Name, in.Bucket
 		return res, nil
 
 	default:

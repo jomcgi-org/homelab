@@ -718,6 +718,10 @@ exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"
 exports_files = ["apply.go"]
 exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"]
 
+[go.packages."projects/factory/v2/worker/clusterop"]
+test_data = ["@promtool_3_15_1_linux_amd64//:binary"]
+test_env = { PROMTOOL = "$(rootpath @promtool_3_15_1_linux_amd64//:binary)" }
+
 [go.packages."projects/factory/v2/worker/pressure"]
 test_data = ["//projects/home-cluster/platform/prometheus/resources:rules/home-cluster/cluster-pressure.yml", "@promtool_3_15_1_linux_amd64//:binary"]
 test_env = { PROMTOOL = "$(rootpath @promtool_3_15_1_linux_amd64//:binary)" }

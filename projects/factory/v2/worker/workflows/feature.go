@@ -212,6 +212,8 @@ type FeatureStatus struct {
 	WaitReason     string              `json:"wait_reason,omitempty"`
 	Escalation     *FeatureEscalation  `json:"escalation,omitempty"`
 	Children       []FeatureChildState `json:"children,omitempty"`
+	// TurnSince is the start of the orchestrator turn that runs now.
+	TurnSince time.Time `json:"turn_since,omitzero"`
 }
 
 // WaitingForHuman reports a feature that only a person can answer and that has
@@ -288,6 +290,7 @@ type featureRun struct {
 	stopped       bool
 	stopBy        string
 	stopReason    string
+	turnSince     time.Time            // zero without an orchestrator turn
 	outcome       *author.OutcomeInput // nil when nobody reads the outcome
 }
 
@@ -330,6 +333,7 @@ func (f *featureRun) handlers() error {
 		return FeatureStatus{
 			IssueKey: s.IssueKey, State: s.State, StopGeneration: s.StopGeneration, Revision: s.Revision, TurnSequence: s.TurnSequence,
 			Answered: s.Answered, WaitReason: s.WaitReason, Escalation: s.Escalation, Children: s.Children,
+			TurnSince: f.turnSince,
 		}, nil
 	}); err != nil {
 		return err
@@ -981,6 +985,8 @@ func orchestratorCLI(cli, model string) (string, string) {
 // runTurn runs the actor of one turn against a stop.
 func (f *featureRun) runTurn(ref author.OrchestratorTurnRef) (residentTurn, error) {
 	s := &f.state
+	f.turnSince = workflow.Now(f.ctx)
+	defer func() { f.turnSince = time.Time{} }()
 	in := author.StageOrchestratorInputsInput{
 		Purpose: ref.Purpose, Project: s.Project, FeatureKey: s.IssueKey, FeatureIssueID: s.IssueID,
 		Repository: s.Repository, BaseRef: s.BaseRef, Notes: s.Notes, ChildInitialUnits: s.ChildBudgetUnits,

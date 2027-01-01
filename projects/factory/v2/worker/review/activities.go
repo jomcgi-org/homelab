@@ -1150,6 +1150,9 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	// CI, and merge-group on the exact pushed head_sha.
 	semgrepSt := EvaluateSemgrep(a.Policy.Semgrep, pr.HeadSHA, checks, comments)
 	reqGreen, pendingChecks := EvaluateRequiredChecks(a.Policy.RequiredChecks, pr.HeadSHA, checks)
+	if len(in.PendingGates) > 0 {
+		reqGreen, pendingChecks = false, append(pendingChecks, in.PendingGates...)
+	}
 
 	gateRes := EvaluateHumanGates(a.Policy, GateEvalInput{
 		Repository:      repoKey,
