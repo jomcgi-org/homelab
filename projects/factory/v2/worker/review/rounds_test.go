@@ -309,6 +309,7 @@ func TestTheCommentHasRoomForItsState(t *testing.T) {
 
 func TestObservedCandidateUsesPolicyAtPublish(t *testing.T) {
 	l := newLaterHeads(t)
+	l.acts.Policy.ObserveModeLenses = []string{"evaluation-integrity"}
 	l.gh.files[0].Path = "experiment.yaml"
 	l.acts.Artifacts = &writeOnce{fakeArtifactsStore: l.store}
 	f := finding("evaluation-integrity:stale", review.SeverityHigh, 11)
@@ -332,7 +333,7 @@ func TestObservedCandidateUsesPolicyAtPublish(t *testing.T) {
 	if second := string(l.store.blobs["turn-1/observe-lens-pr-8.json"]); !strings.Contains(second, `"pr_number":8`) {
 		t.Fatalf("second PR reuse observation: %q", second)
 	}
-	l.acts.Policy.ObserveModeLenses = []string{}
+	l.acts.Policy.ObserveModeLenses = nil
 	again, open := l.publishes(review.VerifyAndPublishInput{Owner: "o", Repo: "r", PRNumber: 7, CandidateReused: true})
 	if passes(again) || len(open) != 1 || open[0].ID != f.ID {
 		t.Fatalf("enforcement: %+v open=%v", again, open)
@@ -343,6 +344,7 @@ func TestPublishRecordsCleanLensReviewsOnlyInActiveMode(t *testing.T) {
 	gh, store := onePR(), newFakeArtifactsStore()
 	gh.files[0].Path = "experiment.yaml"
 	a, writer := reviewerOf(gh, store)
+	a.Policy.ObserveModeLenses = []string{"evaluation-integrity"}
 	in := publishOf("clean", seedValidBundle(t, store, "clean", readAll("experiment.yaml"), `{"summary":"OK","findings":[]}`))
 	in.ShadowMode = true
 	if _, err := a.VerifyAndPublishReview(t.Context(), in); err != nil || store.blobs["clean/observe-lens-pr-7.json"] != nil || len(writer.comments)+len(writer.checkRuns) != 0 {

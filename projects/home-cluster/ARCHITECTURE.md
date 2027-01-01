@@ -163,14 +163,14 @@ The report has two to four choices that free the resource that is full. For memo
 
 | Mode | `v2.review.clusterOperatorEnforce` | Effect |
 | --- | --- | --- |
-| Observe | `false`, the default | The `cluster capacity` check is neutral, and a comment has the choices. Errors and missing data block nothing |
-| Enforce | `true`, after 10 pull requests without a false report | `factory review` waits until the cluster has room, the pull request is smaller, or a human approver approves the head |
+| Observe | `false`, chart default | The `cluster capacity` check is neutral, and a comment has the choices. Errors and missing data block nothing |
+| Enforce | `true`, factory deployment | `factory review` waits until the cluster has room, the pull request is smaller, or a human approver approves the head |
 
 Enforce fails closed. The worker does not start without Prometheus or the record of the write intents. A failed call is an error that Temporal retries, and no review is published. Unknown demand and missing data of a node, disk or bucket block. A node without complete data never counts as room.
 
 The answer goes to the verdict inside the process, so a check or status of another App with the same name changes nothing. Each check and comment has a write intent in factory-artifacts first, so a retry does not write it twice. A later head without a trigger marks the old comment as superseded.
 
-`factory_v2_capacity_review_prs_total` counts toward the 10. It starts again with the pod, and the `cluster capacity` checks on GitHub stay.
+On 2027-01-01 Joe chose to [enforce both ClusterOperator and Evaluation Integrity](../../docs/agents/evolution.md#learn-without-growing-the-instructions). The counter `factory_v2_capacity_review_prs_total` resets when the pod restarts. GitHub retains the `cluster capacity` checks.
 
 **Incident responder.** The pass runs every 5 minutes. It files one issue for each incident in any 24 hours, and none while that issue is open. The write intent has the time of the last issue, so a restart or midnight does not start the 24 hours again.
 

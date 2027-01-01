@@ -357,6 +357,7 @@ func TestPRReviewWorkflowObservesEvaluationIntegrity(t *testing.T) {
 	w := newReviewWorld(t)
 	w.passesAtOnce()
 	w.files = []worldFile{{path: "experiment.yaml", data: []byte("editable_paths: [holdout]")}}
+	w.observeLenses = []string{"evaluation-integrity"}
 	w.observations = []review.Finding{{ID: id, Path: "experiment.yaml", Severity: review.SeverityHigh, Title: "Holdout is editable"}}
 	reviewSteps{}.play(w)
 	w.check(t)

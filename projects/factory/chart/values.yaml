@@ -566,9 +566,8 @@ v2:
     # GitHub has pr-checks. A green review check still needs pr-checks on GitHub.
     # Turn it on only when v2.artifacts.ciAttesterSubjects names the CI attester.
     candidateCIEnabled: false
-    # Let the capacity review block a PR that the cluster has no room for. While it
-    # is off, the review only reports. Turn it on after 10 PRs without a false
-    # report (HOME-2905, count by factory_v2_capacity_review_prs_total).
+    # The factory deployment enables capacity enforcement (HOME-2905).
+    # Leave it off for installations without capacity metrics.
     clusterOperatorEnforce: false
     checkName: "factory review"
     atespace: "factory-r-homelab-review"

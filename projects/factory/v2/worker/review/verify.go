@@ -463,9 +463,8 @@ func ValidateModelReceipt(req ModelVerifyRequest, receipt ModelVerifyReceipt) er
 
 // --- Authoritative Verdict Computation --------------------------------------
 
-// DefaultObserveModeLenses stays in effect until a review of the first ten
-// PRs confirms each finding. An explicit empty list turns observation off.
-var DefaultObserveModeLenses = []string{evaluationLens}
+// DefaultObserveModeLenses is empty so all lenses enforce by default.
+var DefaultObserveModeLenses []string
 
 func observeLenses(lenses []string) []string {
 	if lenses == nil {

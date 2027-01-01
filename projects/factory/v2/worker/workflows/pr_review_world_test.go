@@ -177,8 +177,9 @@ type reviewWorld struct {
 	tried  map[string][]time.Time
 
 	// Optional observe-mode findings and their activity receipt.
-	observations []review.Finding
-	published    review.VerifyAndPublishResult
+	observations  []review.Finding
+	observeLenses []string
+	published     review.VerifyAndPublishResult
 
 	// told is the last verdict that the work item of the PR heard.
 	told string
@@ -1117,7 +1118,8 @@ func (w *reviewWorld) run(sig workflows.PRHeadSignal) {
 			CandidateCIEnabled: w.records,
 			ReviewerModel:      "model", ReviewerCLI: "claude",
 			Policy: review.GatePolicy{
-				HumanApprovers: []string{worldPerson}, TrustedCommenters: []string{worldPerson},
+				ObserveModeLenses: w.observeLenses,
+				HumanApprovers:    []string{worldPerson}, TrustedCommenters: []string{worldPerson},
 				HumanGateLabels: []string{"hold"}, RequiredChecks: []string{"pr-checks"},
 			},
 		})

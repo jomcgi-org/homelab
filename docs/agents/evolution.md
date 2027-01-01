@@ -89,12 +89,13 @@ Record what it would block. Enforce it only after 10 distinct PRs and a
 review that confirms each recorded block named a real defect. A gate that
 closes an active exposure enforces at once.
 
-Factory v2 starts with the `evaluation-integrity` lens. Count distinct PRs
-from `observe-lens-pr-<number>.json` in `factory-artifacts`, beside each
-review result (`SELECT turn_id, name, s3_key FROM factory_v2.turn_blob WHERE name LIKE '%observe-lens-pr-%.json'`).
-Active reviews record matching paths even with zero findings. Check the head
-SHA and finding IDs against the check summary and PR comment for each
-would-be block. Change `DefaultObserveModeLenses` through review to start enforcement.
+On 2027-01-01 Joe chose to enforce both the ClusterOperator
+[`cluster capacity` check](https://factory-plan.jomcgi.dev/factory/issue/HOME-2905)
+and the [`evaluation-integrity` lens](https://factory-plan.jomcgi.dev/factory/issue/HOME-2911).
+Factory v2 now enforces all lenses by default. An explicit `ObserveModeLenses`
+entry for `evaluation-integrity` restores observation. Active reviews then
+record matching paths and would-be blocks in `observe-lens-pr-<number>.json`
+beside the review result, even when no finding would block.
 
 Agents may improve prompts, tools, evaluation and guidance under this mandate.
 Changing instructions does not grant new credentials, waive required review,
