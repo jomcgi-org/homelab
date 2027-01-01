@@ -127,6 +127,8 @@ export const UNLISTED_PATHS: readonly string[] = [
   "/factory/models",
   "/factory/work",
   "/factory/metrics",
+  "/factory/experiments",
+  "/factory/experiments/run",
   "/factory/goals/project",
   "/factory/issues/issue",
   "/factory/sessions/session",

@@ -2,10 +2,12 @@
 // `validate` decides whether an object fits, as in the reader. The walk below
 // only finds the place in the schema, for a log line. The result holds names
 // and positions of the schema, and nothing of the object.
+import experiments from "../../factory-storyboard/schema/v1/experiments.schema.json" with { type: "json" };
 import contract from "../../factory-storyboard/schema/v1/snapshot.schema.json" with { type: "json" };
 import { validate } from "../../factory-storyboard/schema/validate.ts";
 
-const { definitions } = contract;
+// The same set of definitions as in `validate`.
+const definitions = { ...contract.definitions, ...experiments.definitions };
 
 function walk(schema, value, at) {
   if (schema.$ref) {
@@ -26,15 +28,24 @@ function walk(schema, value, at) {
       if (schema.required?.some((key) => !Object.hasOwn(value, key)))
         return `${at}/required`;
       const { properties = {}, propertyNames, additionalProperties } = schema;
+      const patterns = Object.entries(schema.patternProperties ?? {});
       for (const [key, item] of Object.entries(value)) {
         const named = Object.hasOwn(properties, key);
+        // A key that a pattern names is no additional property.
+        const fits = patterns.filter(([pattern]) =>
+          new RegExp(pattern, "u").test(key),
+        );
+        const known = named || fits.length > 0;
         const rule =
           (propertyNames && walk(propertyNames, key, `${at}/propertyNames`)) ||
+          fits
+            .map(([, part]) => walk(part, item, `${at}/patternProperties`))
+            .find(Boolean) ||
           (named && walk(properties[key], item, `${at}/properties/${key}`)) ||
-          (!named &&
+          (!known &&
             additionalProperties === false &&
             `${at}/additionalProperties`) ||
-          (!named &&
+          (!known &&
             typeof additionalProperties === "object" &&
             walk(additionalProperties, item, `${at}/additionalProperties`));
         if (rule) return rule;

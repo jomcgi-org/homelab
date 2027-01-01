@@ -44,6 +44,8 @@ const PAGES = [
     press: '.work-row > a[href$="/DEMO-104"]',
   },
   factory("/factory/metrics", ".metrics .dashboard-chart-values text"),
+  factory("/factory/experiments", ".experiments-runs tbody a"),
+  factory("/factory/experiments/HOME-900001-abc1", ".experiment-ledger-rows"),
   { path: "/homelab", now: NOW },
   { path: "/llm-leaderboard", now: NOW },
   {

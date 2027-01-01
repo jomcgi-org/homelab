@@ -71,6 +71,14 @@ const shells: [address: string, entry: string, kind?: string][] = [
   ["/factory/work/", "work.html", "work"],
   ["/factory/metrics", "metrics.html", "metrics"],
   ["/factory/metrics/", "metrics.html", "metrics"],
+  ["/factory/experiments", "experiments.html", "experiments"],
+  ["/factory/experiments/", "experiments.html", "experiments"],
+  ["/factory/experiments/HOME-900001-abc1", "experiments/run.html", "runs"],
+  ["/factory/experiments/HOME-900001-abc1/", "experiments/run.html", "runs"],
+  ["/factory/experiments/DEMO%2F104", "experiments/run.html", "runs"],
+  ["/factory/experiments/%ZZ", "experiments/run.html", "runs"],
+  // The address of the entry itself has the shell of a run too.
+  ["/factory/experiments/run", "experiments/run.html", "runs"],
   ...(
     [
       ["goals", "goals/project.html"],
@@ -127,6 +135,7 @@ it.each([
   "/factory/goals/DEMO-104/more",
   "/factory/issues/DEMO-104/more",
   "/factory/sessions/DEMO-104/more",
+  "/factory/experiments/HOME-900001-abc1/more",
 ])("leaves %s unmatched and returns 404 in Vite", async (path) => {
   expect(matchRedirect(rules, path)).toBeUndefined();
   expect((await request(path)).status).toBe(404);
@@ -134,7 +143,12 @@ it.each([
 
 it("Vite serves exact fixture bytes on the site's data path", async () => {
   const files = fixtureFiles();
-  for (const path of ["manifest.json", fixtureManifest().story]) {
+  // The ledger of the experiments stands beside the manifest.
+  for (const path of [
+    "manifest.json",
+    fixtureManifest().story,
+    "experiments.json",
+  ]) {
     const url = `/data/factory/${path}`;
     const response = await request(url);
     expect(response.status).toBe(200);

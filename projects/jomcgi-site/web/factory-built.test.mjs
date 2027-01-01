@@ -37,7 +37,7 @@ test("the Factory shell is pre-rendered with unavailable states and local assets
       doc.querySelector("main .lede")?.textContent ?? "",
       /^A software factory: coding agents take an issue/,
     );
-    // The factory's own bar is in the shell, so its three views are links
+    // The factory's own bar is in the shell, so its four views are links
     // before any script runs.
     assert.deepEqual(
       [...doc.querySelectorAll("main .factory-bar a")].map((link) => [
@@ -50,6 +50,7 @@ test("the Factory shell is pre-rendered with unavailable states and local assets
       [
         ["Overview", "/factory"],
         ["Work", "/factory/work"],
+        ["Experiments", "/factory/experiments"],
         ["Metrics", "/factory/metrics"],
       ],
     );
@@ -86,11 +87,29 @@ for (const [entry, kind, heading, name, tab, canonical, url] of [
     "/metrics",
     "/metrics",
   ],
+  [
+    "experiments",
+    "experiments",
+    "Experiments",
+    "Experiments",
+    "experiments",
+    "/experiments",
+    "/experiments",
+  ],
   // The address of a record is not in its shell. Its canonical link is that of
   // the section, and it has no og:url.
   ["goals/project", "goals", "Project", "Project", "overview", "", null],
   ["issues/issue", "issues", "Issue", "Issue", "work", "", null],
   ["sessions/session", "sessions", "Session", "Session", "work", "", null],
+  [
+    "experiments/run",
+    "runs",
+    "Experiment run",
+    "Experiment run",
+    "experiments",
+    "/experiments",
+    null,
+  ],
 ])
   test(`the shell of ${kind} has the waiting form of its own page`, () => {
     read(`factory/${entry}.html`, (doc) => {
@@ -135,6 +154,8 @@ test("the built rewrites give each address the shell of its kind", () => {
       "/factory/work/ /factory/work 200",
       "/factory/metrics /factory/metrics 200",
       "/factory/metrics/ /factory/metrics 200",
+      "/factory/experiments /factory/experiments 200",
+      "/factory/experiments/ /factory/experiments 200",
       "/factory/goals /factory/ 200",
       "/factory/goals/ /factory/ 200",
       "/factory/issues /factory/ 200",
@@ -147,6 +168,8 @@ test("the built rewrites give each address the shell of its kind", () => {
       "/factory/issues/:id/ /factory/issues/issue 200",
       "/factory/sessions/:id /factory/sessions/session 200",
       "/factory/sessions/:id/ /factory/sessions/session 200",
+      "/factory/experiments/:id /factory/experiments/run 200",
+      "/factory/experiments/:id/ /factory/experiments/run 200",
     ],
   );
   assert.match(

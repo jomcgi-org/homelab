@@ -948,7 +948,8 @@ test("the text of the overview and of a project is 14 px or more, in each age", 
 });
 
 /** An address of each kind, and the title of the waiting form before and after
- * the script reads the address. */
+ * the script reads the address. The fourth part is the title with the data,
+ * for a page whose title does not change. */
 const KINDS = [
   ["/factory", "Factory", "Factory"],
   ["/factory/work", "Work in progress", "Work in progress"],
@@ -957,6 +958,12 @@ const KINDS = [
   ["/factory/goals/quiet-shelf", "Project", "Project"],
   ["/factory/issues/DEMO-104", "Issue", "DEMO-104"],
   ["/factory/sessions/demo-build", "Session", "Session"],
+  ["/factory/experiments", "Experiments", "Experiments", "Experiments"],
+  [
+    "/factory/experiments/HOME-900001-abc1",
+    "Experiment run",
+    "HOME-900001-abc1",
+  ],
 ];
 /** The words and the top of the first heading, when the fonts are there. */
 const headOf = (page) =>
@@ -972,7 +979,7 @@ const headOf = (page) =>
 test("each address has the first HTML of its own page, and its head stands still", async () => {
   const { port } = server.address();
   for (const width of [390, 1360])
-    for (const [path, first, waiting] of KINDS) {
+    for (const [path, first, waiting, same] of KINDS) {
       const at = `${path} at ${width}`;
       const url = `http://127.0.0.1:${port}${path}`;
       const look = async (javaScriptEnabled, run) => {
@@ -1019,7 +1026,8 @@ test("each address has the first HTML of its own page, and its head stands still
         release();
         await page.locator(".pending").waitFor({ state: "detached" });
         const loaded = await headOf(page);
-        assert.notEqual(loaded.title, waiting, at);
+        if (same) assert.equal(loaded.title, same, at);
+        else assert.notEqual(loaded.title, waiting, at);
         for (const { title, top } of [started, loaded])
           assert.ok(
             Math.abs(top - html.top) <= 1,

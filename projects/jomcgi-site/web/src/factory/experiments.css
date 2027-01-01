@@ -1,0 +1,59 @@
+/* The explorer of the experiments. The key numbers and the table are parts of
+ * the house package, and the figures of a run are in
+ * components/experiment-plots.css. Here are only the places between them. */
+
+/* The parts of the package take their form from the width of this page. */
+.experiments {
+  container: page / inline-size;
+}
+/* The rules of the site for plain elements have no layer, so they win over each
+ * layer of the package. In its two parts these elements take their layers
+ * again. */
+#factory-content
+  :is(.experiments-summary, .experiments-runs)
+  :where(dt, dd, a, time, table, caption, th, td) {
+  all: revert-layer;
+}
+.factory .experiments-lead {
+  margin-bottom: 0.5rem;
+}
+.factory .experiments-lead h1 {
+  margin-block: 0;
+}
+.factory .experiments-lead p {
+  margin-block: 0.5rem 0;
+}
+.factory .experiments-lead a {
+  text-decoration-line: underline;
+}
+.factory .experiments-summary {
+  margin-block: 0.75rem 1.5rem;
+}
+/* The runs fill the page: a row has seven facts. */
+.factory .experiments-runs {
+  width: 100%;
+}
+/* The name of a metric is code at the size of the text beside it: no text is
+ * under 14 px. */
+.factory .experiments-runs code,
+.factory .experiment-run code {
+  font-family: var(--font-family-code);
+  font-size: 1em;
+}
+
+/* One run: its facts, then its result and its trials on the whole width, so
+ * that a row of the ledger has room for each gate. */
+.factory .experiment-run > section {
+  margin-top: 2.5rem;
+}
+.factory .experiment-run > section > h2 {
+  margin-bottom: 0.75rem;
+}
+.factory .experiment-run .experiment-none {
+  margin: 0;
+}
+/* A time inside a sentence takes the size of the sentence. */
+.factory .experiment-run .standing time {
+  font-size: inherit;
+  color: inherit;
+}

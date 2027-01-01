@@ -190,6 +190,30 @@ of the run minus its `generatedAt`:
   pages cannot read. So before the publisher adds a field, promote a chart that
   has the check or reads the field.
 
+## Experiment ledger
+
+The publisher writes `experiments.json` beside `manifest.json` (HOME-2806). The
+manifest does not name it, and its name has no hash. Each run of the snapshot
+reads it and checks it against `experiments.schema.json` of its own build. The
+release gets `/data/factory/experiments.json` from the new read only. It never
+keeps the ledger of the site, so a run that the publisher withdraws leaves the
+site with the next deploy.
+
+| Read of the ledger           | Ledger of the release | Log line                       | Sync                    | Refresh                 |
+| ---------------------------- | --------------------- | ------------------------------ | ----------------------- | ----------------------- |
+| 200, fits                    | the new bytes         | `copied the experiment ledger` | as usual                | as usual                |
+| 404                          | none                  | `no experiment ledger yet`     | as usual                | as usual                |
+| 200, no JSON or a misfit     | none                  | starts with `factory:`         | as usual                | fails after the deploy  |
+| another status, or no answer | none: the run ends    | the error                      | fails before the deploy | fails before the deploy |
+
+- **Misfit.** The line gives the first rule of the schema. It has no name and
+  no value. The exit code is 20, as for a Factory object that does not fit.
+- **Kept story.** A release that keeps the Factory story of the site still
+  gets the ledger of the new read.
+- **Pages.** `/factory/experiments` and `/factory/experiments/:id` read the
+  ledger. With no ledger they show "No runs yet". Overview, Work and Metrics do
+  not read it.
+
 ## Blog
 
 The HOME-198 migration serves the index and every manifest post as static
@@ -666,9 +690,9 @@ font file or a font stack differs from the house kit, or a corner is not 2px:
 ## Factory preview (HOME-224)
 
 Each kind of Factory address has its own pre-rendered shell in `web/factory/`:
-the overview, Work, Metrics, a project, an issue and a session. A `200` rule of
-`web/public/_redirects` gives an address the shell of its kind and keeps the
-address. The roots of `goals`, `issues` and `sessions` use the overview shell.
+the overview, Work, Experiments, Metrics, a project, an issue, a session and an
+experiment run. A `200` rule of `web/public/_redirects` gives an address the
+shell of its kind and keeps the address. The roots of `goals`, `issues` and `sessions` use the overview shell.
 Unknown paths return the 404 page. Keep dynamic rules disjoint because
 Cloudflare can sort them by source path.
 The entries share one script, which reads the kind from `data-factory` on the
@@ -679,6 +703,9 @@ keeps the reader's place.
 flowchart TD
   O["Overview /factory"] --> W["Work /factory/work"]
   O --> M["Metrics /factory/metrics"]
+  O --> E["Experiments /factory/experiments"]
+  E --> R["Run /factory/experiments/:id"]
+  R -->|back to the list| E
   M --> P["Project /factory/goals/:id"]
   W --> I["Issue /factory/issues/:key"]
   I --> S["Session /factory/sessions/:id"]
@@ -688,11 +715,14 @@ flowchart TD
   S -->|back to the same history row| I
 ```
 
-A bar with Overview, Work and Metrics stays at the top of every factory page
+A bar with Overview, Work, Experiments and Metrics stays at the top of every
+factory page
 ([UX review](https://github.com/jomcgi-org/homelab/issues/9193)). On a phone the
 tools of Work take its place while the list scrolls. The bar says to which day
 the data goes ("Data to 6 Jun"): the day of the newest event, and not of the
-snapshot. When that event is more than 48 hours old, no page says "now".
+snapshot. When that event is more than 48 hours old, no page says "now". On a
+page of 36rem or less the four views fill the row, so the day has a line above
+them. Only the row of the views stays at the top of the screen.
 
 - **Overview.** A story: the claim with its two counts, the unit plot (one
   square for each issue), what is in work, the way of one issue from its
@@ -711,6 +741,12 @@ snapshot. When that event is more than 48 hours old, no page says "now".
   search words, the project and the order (`?state=shipped&q=review&sort=oldest`),
   so a link, a reload and Back return to the same list. A long list shows 50
   rows and adds 50 on request.
+- **Experiments.** A list of the runs of the optimisation loop, newest first,
+  from the experiment ledger. Four key numbers sum the ledger. The address
+  holds the target and the outcome (`?target=...&outcome=...`). A run page
+  shows the pull request or the stop reason, the score of each metric of the
+  contract, and each trial with the gate that dropped it. Both pages reuse
+  the plots of `/blog/perf-loop` (`web/src/components/ExperimentPlots.tsx`).
 - **Metrics.** One claim, three key numbers and three chapters: Speed, Cost
   and Quality. Each chapter has one lead chart with a line of comment, and the
   title of each chart is its finding. `web/src/factory/measures.ts` writes each

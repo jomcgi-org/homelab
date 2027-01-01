@@ -4,9 +4,9 @@
 //   snapshot <output directory>
 //     Env: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY (read-only R2 token),
 //     SITE_ORIGIN (the live site of this stage), MODE (sync or refresh).
-//     Exits 20 when the output is complete, but a new Factory object did not
-//     fit the schema of this build. run.sh deploys the output, and then a
-//     refresh fails. A sync can always deploy, so it needs no answer of the
+//     Exits 20 when the output is complete, but a new Factory object or the
+//     experiment ledger did not fit the schema of this build. run.sh deploys
+//     the output, and then a refresh fails. A sync can always deploy, so it needs no answer of the
 //     live site. A refresh exits 1 when it cannot read an object of a story
 //     that it can keep, and run.sh then deploys nothing.
 //   snapshot fence-check

@@ -130,9 +130,12 @@ export function siteServer(dist, fixtures) {
       response.setHeader(...header);
     if (path.startsWith("/data/factory/")) {
       const name = path.slice("/data/factory/".length);
-      const file = /^(manifest\.json|objects\/[a-f0-9]{64}\.json)$/.test(name)
-        ? join(fixtures, name)
-        : undefined;
+      const file =
+        /^(manifest\.json|experiments\.json|objects\/[a-f0-9]{64}\.json)$/.test(
+          name,
+        )
+          ? join(fixtures, name)
+          : undefined;
       if (!isFile(file)) return response.writeHead(404).end();
       response.setHeader("Content-Type", TYPES[".json"]);
       return response.end(readFileSync(file));

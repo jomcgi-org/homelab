@@ -68,6 +68,12 @@ describe("the performance loop", () => {
     expect(
       screen.getByRole("link", { name: "slides" }).getAttribute("href"),
     ).toContain("SREcon2026EU_PerformancePrompts.pdf");
+    // The post leads to the runs of the loop on this site.
+    expect(
+      screen
+        .getByRole("link", { name: "experiment explorer" })
+        .getAttribute("href"),
+    ).toBe("/factory/experiments");
     expect(body.querySelectorAll(".perf-next > ul > li")).toHaveLength(3);
   });
 

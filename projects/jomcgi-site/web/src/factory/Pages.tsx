@@ -10,6 +10,13 @@ import {
   projectName,
   type Snapshot,
 } from "./data";
+import {
+  ExperimentsPage,
+  ExperimentsPending,
+  NoRun,
+  RunPage,
+  RunPending,
+} from "./Experiments";
 import { IssuePage, IssuePending, IssueUnread, NoRecord } from "./Issue";
 import { factoryLinks, type IssueLink } from "./links";
 import { MetricsPage, MetricsPending } from "./Metrics";
@@ -86,6 +93,9 @@ export function PagePending({
       </>
     );
   if (kind === "metrics") return <MetricsPending>{children}</MetricsPending>;
+  if (kind === "experiments")
+    return <ExperimentsPending>{children}</ExperimentsPending>;
+  if (kind === "runs") return <RunPending id={id}>{children}</RunPending>;
   if (kind === "goals") return <GoalPending id={id}>{children}</GoalPending>;
   if (kind === "issues")
     return <IssuePending title={keyIn(id) ?? "Issue"}>{children}</IssuePending>;
@@ -115,6 +125,16 @@ function Page({
 }) {
   const { kind, id } = factoryRoute(path);
   if (kind === "work") return <WorkPage snapshot={snapshot} search={search} />;
+  if (kind === "experiments")
+    return <ExperimentsPage snapshot={snapshot} search={search} />;
+  if (kind === "runs") {
+    const run = snapshot.experiments?.runs.find((run) => run.id === id);
+    return run ? (
+      <RunPage run={run} snapshot={snapshot} />
+    ) : (
+      <NoRun id={id} snapshot={snapshot} />
+    );
+  }
   if (/^\/factory\/?$/.test(path) || kind === "metrics") {
     if (snapshot.story)
       return kind === "metrics" ? (

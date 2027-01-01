@@ -64,13 +64,18 @@ export type Score = {
   before: string;
   after: string;
   delta: string;
-  /** The value after as a share of the value before, in percent. */
-  share: number;
+  /** The value after as a share of the scale, in percent. Null is a metric with
+   * no measurement: it has its words and no bars. */
+  share: number | null;
+  /** The value before as a share of the scale, when the value after is the
+   * larger one and is the scale. Without it the value before is the scale. */
+  base?: number;
   /** The number of the claim gets the marker of the house. */
   key?: boolean;
 };
 
-/** Each metric before and after, on one scale: the share of its baseline. */
+/** Each metric before and after, on one scale from zero: the larger of its two
+ * values. */
 export function Scorecard({
   scores,
   before,
@@ -86,48 +91,55 @@ export function Scorecard({
 }) {
   return (
     <div className="experiment-scores">
-      <p className="experiment-legend">
-        <span className="experiment-swatch" data-role="context" />
-        {before}
-        <span className="experiment-swatch" data-role="focal" />
-        {after}
-      </p>
-      {scores.map(({ metric, role, before, after, delta, share, key }) => (
-        <div className="experiment-score" key={metric}>
-          <p className="experiment-score-name">
-            <code>{metric}</code> <span>{role}</span>
-          </p>
-          <p className="experiment-score-values">
-            {before} <To /> {after}
-          </p>
-          <p className="experiment-delta">
-            {key ? <Mark>{delta}</Mark> : delta}
-          </p>
-          <svg
-            className="experiment-bars"
-            width="100%"
-            height="28"
-            aria-hidden="true"
-          >
-            <rect
-              className="experiment-bar"
-              data-role="context"
-              x="0"
-              y="2"
-              width="100%"
-              height="10"
-            />
-            <rect
-              className="experiment-bar"
-              data-role="focal"
-              x="0"
-              y="16"
-              width={`${share}%`}
-              height="10"
-            />
-          </svg>
-        </div>
-      ))}
+      {/* A card with no bar has no key for one. */}
+      {scores.some(({ share }) => share !== null) && (
+        <p className="experiment-legend">
+          <span className="experiment-swatch" data-role="context" />
+          {before}
+          <span className="experiment-swatch" data-role="focal" />
+          {after}
+        </p>
+      )}
+      {scores.map(
+        ({ metric, role, before, after, delta, share, base, key }) => (
+          <div className="experiment-score" key={metric}>
+            <p className="experiment-score-name">
+              <code>{metric}</code> <span>{role}</span>
+            </p>
+            <p className="experiment-score-values">
+              {before} <To /> {after}
+            </p>
+            <p className="experiment-delta">
+              {key ? <Mark>{delta}</Mark> : delta}
+            </p>
+            {share !== null && (
+              <svg
+                className="experiment-bars"
+                width="100%"
+                height="28"
+                aria-hidden="true"
+              >
+                <rect
+                  className="experiment-bar"
+                  data-role="context"
+                  x="0"
+                  y="2"
+                  width={`${base ?? 100}%`}
+                  height="10"
+                />
+                <rect
+                  className="experiment-bar"
+                  data-role="focal"
+                  x="0"
+                  y="16"
+                  width={`${share}%`}
+                  height="10"
+                />
+              </svg>
+            )}
+          </div>
+        ),
+      )}
       {note !== undefined && (
         <p className="commentary experiment-note">{note}</p>
       )}
@@ -190,12 +202,13 @@ export type LedgerTrial = {
   /** The gate that dropped the patch, from 0, and one word for the cause. */
   stop?: { gate: number; word: string };
   /** The value that the benchmark gate measured, if it ran. */
-  measured?: number;
+  measured?: number | undefined;
 };
 
 const whole = (value: number) => Math.round(value).toLocaleString("en-US");
+/** A value on a scale from zero. A scale of nothing has no length. */
 const share = (value: number, of: number) =>
-  `${((value / of) * 100).toFixed(1)}%`;
+  `${(of > 0 ? (Math.max(0, value) / of) * 100 : 0).toFixed(1)}%`;
 
 /** A zero-based bar of the best value so far. A kept trial fills it. */
 function Best({
@@ -205,7 +218,8 @@ function Best({
   missed,
   label,
 }: {
-  value: number;
+  /** The best value so far. A ledger with no baseline has none at first. */
+  value: number | undefined;
   max: number;
   kept: boolean;
   /** A better value that a later gate dropped. */
@@ -220,14 +234,16 @@ function Best({
         height="12"
         aria-hidden="true"
       >
-        <rect
-          className="experiment-bar"
-          data-role={kept ? "focal" : "context"}
-          x="0"
-          y="1"
-          width={share(value, max)}
-          height="10"
-        />
+        {value !== undefined && (
+          <rect
+            className="experiment-bar"
+            data-role={kept ? "focal" : "context"}
+            x="0"
+            y="1"
+            width={share(value, max)}
+            height="10"
+          />
+        )}
         {missed !== undefined && (
           <circle
             className="experiment-point"
@@ -252,22 +268,33 @@ export function TrialLedger({
   trials,
   tally,
   className,
+  format = whole,
 }: {
   /** The names of the gates, in the order that a patch meets them. */
   gates: string[];
-  baseline: number;
+  /** The value before the first trial. A run with no such measurement has no
+   * row for it, and no bar before its first kept trial. */
+  baseline: number | undefined;
   trials: LedgerTrial[];
   /** The counts of the run, under the rows. */
   tally: ReactNode;
   /** A class for the list of the trials. */
   className?: string;
+  /** A value as a reader sees it. The default is a whole number. */
+  format?: (value: number) => string;
 }) {
   let best = baseline;
   const rows = trials.map((trial) => {
     const kept = !trial.stop && trial.measured !== undefined;
-    if (kept) best = trial.measured!;
+    if (kept) best = trial.measured;
     return { ...trial, kept, best };
   });
+  // One scale for each bar and each point: the largest value of the ledger. A
+  // metric that a run makes larger has values over its baseline.
+  const max = Math.max(
+    baseline ?? 0,
+    ...trials.map(({ measured }) => measured ?? 0),
+  );
   return (
     <div className="experiment-ledger">
       <div
@@ -282,15 +309,17 @@ export function TrialLedger({
         ))}
         <span>Best so far</span>
       </div>
-      <div className="experiment-ledger-row experiment-ledger-base">
-        <span className="experiment-ledger-idea">Baseline</span>
-        <Best
-          value={baseline}
-          max={baseline}
-          kept={false}
-          label={whole(baseline)}
-        />
-      </div>
+      {baseline !== undefined && (
+        <div className="experiment-ledger-row experiment-ledger-base">
+          <span className="experiment-ledger-idea">Baseline</span>
+          <Best
+            value={baseline}
+            max={max}
+            kept={false}
+            label={format(baseline)}
+          />
+        </div>
+      )}
       <ol className={classes("experiment-ledger-rows", className)}>
         {rows.map(({ explorer, idea, stop, measured, kept, best }, i) => (
           <li
@@ -326,13 +355,13 @@ export function TrialLedger({
             })}
             <Best
               value={best}
-              max={baseline}
+              max={max}
               kept={kept}
               missed={kept ? undefined : measured}
               label={
-                kept
-                  ? whole(best)
-                  : measured !== undefined && `${whole(measured)} not kept`
+                kept && best !== undefined
+                  ? format(best)
+                  : measured !== undefined && `${format(measured)} not kept`
               }
             />
           </li>

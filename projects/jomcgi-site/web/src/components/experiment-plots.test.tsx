@@ -78,6 +78,73 @@ it("draws each metric from zero on the scale of its baseline", () => {
   expect(screen.getByText("A note").className).toContain("commentary");
 });
 
+it("draws a metric that grew on the scale of its result, and no bar for no measurement", () => {
+  const { container } = render(
+    <Scorecard
+      before="Before"
+      after="After"
+      scores={[
+        {
+          metric: "throughput",
+          role: "primary, higher is better",
+          before: "100",
+          after: "125",
+          delta: "+25.0%",
+          share: 100,
+          base: 80,
+          key: true,
+        },
+        {
+          metric: "allocs",
+          role: "guard",
+          before: "–",
+          after: "–",
+          delta: "–",
+          share: null,
+        },
+      ]}
+    />,
+  );
+  // The larger value is the whole width, so the bar of the baseline is short.
+  expect(widths(container, '.experiment-bar[data-role="context"]')).toEqual([
+    "80%",
+  ]);
+  expect(widths(container, '.experiment-bar[data-role="focal"]')).toEqual([
+    "100%",
+  ]);
+  // A metric with no measurement keeps its words.
+  const scores = container.querySelectorAll(".experiment-score");
+  expect(scores[1]!.querySelector("svg.experiment-bars")).toBeNull();
+  expect(scores[1]!.querySelector(".experiment-delta")!.textContent).toBe("–");
+  expect(container.querySelector(".experiment-legend")!.textContent).toBe(
+    "BeforeAfter",
+  );
+});
+
+it("has no key of the bars on a card with no bar", () => {
+  const { container } = render(
+    <Scorecard
+      before="Before"
+      after="After"
+      scores={[
+        {
+          metric: "cycles",
+          role: "primary",
+          before: "100",
+          after: "100",
+          delta: "0.0%",
+          share: null,
+        },
+      ]}
+    />,
+  );
+  expect(container.querySelector(".experiment-legend")).toBeNull();
+  expect(container.querySelectorAll("svg.experiment-bars")).toHaveLength(0);
+  expect(container.querySelector(".experiment-score-name")!.textContent).toBe(
+    "cycles primary",
+  );
+});
+
 it("puts a note beside each part of a contract and lets a long line hang", () => {
   const { container } = render(
     <Contract
@@ -181,6 +248,73 @@ it("keeps the best value of a ledger until a trial is kept", () => {
   ]);
   expect(states(rows[3]!)[1]).toEqual(["stop", "Gate 1:  conformance"]);
   expect(screen.getByText("5 submitted")).toBeTruthy();
+});
+
+it("scales a ledger to its largest value, and writes each value in the given form", () => {
+  const { container } = render(
+    <TrialLedger
+      gates={["Applies", "Gate 1"]}
+      baseline={0.5}
+      format={(value) => value.toFixed(2)}
+      trials={[
+        { explorer: "e1", idea: "Larger", measured: 2 },
+        {
+          explorer: "e2",
+          idea: "Dropped",
+          stop: { gate: 1, word: "guard" },
+          measured: 1,
+        },
+      ]}
+      tally="2 submitted"
+    />,
+  );
+  // A metric that a run makes larger has values over its baseline.
+  expect(widths(container, ".experiment-bar")).toEqual([
+    "25.0%",
+    "100.0%",
+    "100.0%",
+  ]);
+  expect(container.querySelector("circle")!.getAttribute("cx")).toBe("50.0%");
+  expect(
+    [...container.querySelectorAll(".experiment-ledger-value")].map(
+      (value) => value.textContent,
+    ),
+  ).toEqual(["0.50", "2.00", "1.00 not kept"]);
+});
+
+it("draws a ledger with no baseline, and no bar before its first kept trial", () => {
+  const { container } = render(
+    <TrialLedger
+      gates={["Applies", "Gate 1"]}
+      baseline={undefined}
+      trials={[
+        {
+          explorer: "e1",
+          idea: "Rejected",
+          stop: { gate: 0, word: "rejected" },
+        },
+        { explorer: "e1", idea: "Unmeasured" },
+        { explorer: "e2", idea: "Kept", measured: 0 },
+        { explorer: "e2", idea: "Better", measured: 40 },
+      ]}
+      tally="4 submitted"
+    />,
+  );
+  expect(container.querySelector(".experiment-ledger-base")).toBeNull();
+  const rows = within(screen.getByRole("list")).getAllByRole("listitem");
+  expect(
+    rows.map((row) => row.querySelectorAll(".experiment-bar").length),
+  ).toEqual([0, 0, 1, 1]);
+  // A trial with no measurement is not a kept trial.
+  expect(rows.map((row) => row.hasAttribute("data-kept"))).toEqual([
+    false,
+    false,
+    true,
+    true,
+  ]);
+  // A value of zero has a bar of no length, and no length is not a number.
+  expect(widths(container, ".experiment-bar")).toEqual(["0.0%", "100.0%"]);
+  expect(container.innerHTML).not.toMatch(/NaN|Infinity|undefined/);
 });
 
 it("gives each row of compartments three boxes and two labelled crossings", () => {

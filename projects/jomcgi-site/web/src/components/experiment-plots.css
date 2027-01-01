@@ -96,7 +96,8 @@
   padding-block: var(--spacing-3);
   border-top: 1px solid var(--color-border);
 }
-.experiment-score > p {
+/* A page can have a rule for each paragraph, so this one names the figure. */
+.experiment-figure .experiment-score > p {
   max-width: none;
   margin: 0;
   line-height: 1.4;

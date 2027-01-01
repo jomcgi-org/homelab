@@ -65,6 +65,13 @@ it.each([
   ],
   ["/factory/work", "Work in progress 3", "Work", "work.html"],
   ["/factory/metrics", "1 issue merged since 6 May", "Metrics", "metrics.html"],
+  ["/factory/experiments", "Experiments", "Experiments", "experiments.html"],
+  [
+    "/factory/experiments/HOME-900001-abc1",
+    "discord/render",
+    "HOME-900001-abc1",
+    "experiments/run.html",
+  ],
   // A section root uses the overview shell.
   ["/factory/goals", "No published page", "", "index.html"],
 ])(
@@ -86,8 +93,10 @@ it.each([
     expect(
       await screen.findByRole("heading", { level: 1, name: title }),
     ).toBeDefined();
+    // The list of the experiments has its title before its data, so wait for
+    // the note of the snapshot.
     expect(
-      screen.getByText(
+      await screen.findByText(
         /Every goal, issue, session and measurement here is made up/,
       ),
     ).toBeDefined();
@@ -106,15 +115,22 @@ it.each([
     const bar = screen.getByRole("navigation", { name: "Factory" });
     expect(
       [...bar.querySelectorAll("a")].map((tab) => tab.getAttribute("href")),
-    ).toEqual(["/factory", "/factory/work", "/factory/metrics"]);
+    ).toEqual([
+      "/factory",
+      "/factory/work",
+      "/factory/experiments",
+      "/factory/metrics",
+    ]);
     expect(
       bar.querySelector("[aria-current]")?.getAttribute("data-tab-value"),
     ).toBe(
       path === "/factory/metrics"
         ? "metrics"
-        : /goals|^\/factory$/.test(path)
-          ? "overview"
-          : "work",
+        : path.includes("experiments")
+          ? "experiments"
+          : /goals|^\/factory$/.test(path)
+            ? "overview"
+            : "work",
     );
     expect(container.querySelector(".factory-bar-time")?.textContent).toBe(
       "Data to 21 May 2030",
@@ -174,6 +190,16 @@ const waiting: [path: string, title: string, words: string, tab?: string][] = [
     "",
   ]),
   ["/factory/sessions/demo-build", "Session", ""],
+  ["/factory/experiments", "Experiments", ""],
+  ["/factory/experiments/HOME-900001-abc1", "HOME-900001-abc1", ""],
+  // A run writes only the form of a run id.
+  ...["Send%20money%20now", "constructor", "%E0%A4%A"].map(
+    (id): [string, string, string] => [
+      `/factory/experiments/${id}`,
+      "Experiment run",
+      "",
+    ],
+  ),
 ];
 /** The titles, the words of the frame and the way back of the page. */
 const frame = () => {
@@ -194,7 +220,13 @@ const frameOf = (path: string, title: string, words: string) => ({
     ? ["/Factory", `/${title}`]
     : path.includes("sessions")
       ? ["/Factory"]
-      : [],
+      : path.includes("experiments/")
+        ? [
+            "/Factory",
+            "/Experiments",
+            ...(title === "Experiment run" ? [] : [`/${title}`]),
+          ]
+        : [],
 });
 it.each(waiting)(
   "waits at %s in the frame of its own page",

@@ -18,6 +18,10 @@ import { r2Getter, signGet, snapshot } from "./snapshot.mjs";
 const SOURCES = JSON.parse(
   readFileSync(new URL("./sources.json", import.meta.url), "utf8"),
 );
+const STORYBOARD = "https://factory-data.jomcgi.dev/manifest.json";
+// The experiment ledger stands beside the manifest.
+const LEDGER = "https://factory-data.jomcgi.dev/experiments.json";
+const none = () => new Response("", { status: 404 });
 
 test("publishes a small summary and stamps HTML with the upstream forecast timestamp", async () => {
   const root = await mkdtemp(join(tmpdir(), "stars-page-"));
@@ -275,6 +279,7 @@ test("public manifest copies verified objects and fails on a missing object", as
   const fetchImpl = async (location, options) => {
     assert.equal(options.credentials, "omit");
     if (location === url) return new Response(manifest);
+    if (location === LEDGER) return new Response("", { status: 404 });
     assert.equal(location, new URL(path, url).href);
     return new Response(object, { status: missing ? 404 : 200 });
   };
@@ -417,7 +422,6 @@ test("a staged HTTPS manifest makes no requests or data directory", async () => 
   }
 });
 
-const STORYBOARD = "https://factory-data.jomcgi.dev/manifest.json";
 const COPY_ONLY = { sections: {}, httpsManifests: { factory: STORYBOARD } };
 function storyboard(count) {
   const bodies = new Map();
@@ -447,6 +451,7 @@ test("reads storyboard objects several at a time, never more than sixteen", asyn
   const out = await mkdtemp(join(tmpdir(), "snapshot-"));
   await snapshot(COPY_ONLY, null, out, undefined, async (location) => {
     if (location === STORYBOARD) return new Response(manifest);
+    if (location === LEDGER) return none();
     most = Math.max(most, ++active);
     await new Promise((resolve) => setTimeout(resolve, 5));
     active--;
@@ -466,6 +471,7 @@ async function copyWith(failure, times, pick) {
   const host = async (location, { redirect, signal }) => {
     assert.equal(redirect, "manual");
     signal.throwIfAborted();
+    if (location === LEDGER) return none();
     asks.get(location).push(performance.now());
     return targets.includes(location) && asks.get(location).length <= times
       ? failure(signal)
@@ -541,4 +547,140 @@ test("asks once when a failure cannot pass", async () => {
   const wrong = await copyWith(() => new Response("{}"), Infinity, oneObject);
   assert.match(wrong.error.message, /digest mismatch/);
   assert.equal(wrong.asks[0].length, 1);
+});
+
+const run = (more = {}) => ({
+  id: "HOME-7-abc1",
+  issueKey: "HOME-7",
+  target: "discord/render",
+  contractPath: "projects/factory/discord/render/experiment.yaml",
+  metric: "render_ns",
+  direction: "min",
+  guards: [{ metric: "allocs", maxRegressionPct: 5 }],
+  outcome: "no_pr",
+  stopReason: "plateau",
+  baselineMetrics: { render_ns: 100, allocs: 10 },
+  bestMetrics: { render_ns: 100, allocs: 10 },
+  trialsSubmitted: 0,
+  trialsKept: 0,
+  totalMicrodollars: 0,
+  trials: [],
+  ...more,
+});
+const ledgerOf = (...runs) =>
+  JSON.stringify({
+    version: 1,
+    kind: "experiments",
+    generatedAt: "2026-12-07T00:00:00Z",
+    runs,
+  });
+
+/** Copies a storyboard of one object whose host answers `reply` for the ledger.
+ * Returns the log, the lines of `onMisfit` about the ledger, the asks for the
+ * ledger and the ledger of the copy, or the error. `before` is a ledger that
+ * the copy has. The story of `storyboard` is a misfit with a line of its own. */
+async function copyLedger(reply, before) {
+  const { bodies, manifest } = storyboard(1);
+  const out = await mkdtemp(join(tmpdir(), "snapshot-"));
+  const file = join(out, "factory/experiments.json");
+  if (before !== undefined) {
+    await mkdir(join(out, "factory"), { recursive: true });
+    await writeFile(file, before);
+  }
+  const misfits = [];
+  let asks = 0;
+  const result = await snapshot(
+    COPY_ONLY,
+    null,
+    out,
+    undefined,
+    async (location, options) => {
+      if (location === STORYBOARD) return new Response(manifest);
+      if (location !== LEDGER) return new Response(bodies.get(location));
+      asks++;
+      assert.equal(options.credentials, "omit");
+      assert.equal(options.redirect, "manual");
+      return reply();
+    },
+    {
+      onMisfit: (line) => {
+        if (line.includes("ledger")) misfits.push(line);
+      },
+    },
+  ).then(
+    (log) => ({ log }),
+    (error) => ({ error }),
+  );
+  const ledger = await readFile(file, "utf8").catch(() => null);
+  const story = await readFile(join(out, "factory/manifest.json"), "utf8");
+  await rm(out, { recursive: true });
+  return { ...result, misfits, asks, ledger, story };
+}
+
+test("copies the bytes of an experiment ledger that fits the schema", async () => {
+  // The bytes of the publisher, and not a second form of the same value.
+  const body = `${ledgerOf(run(), run({ id: "HOME-8-abc2", issueKey: "HOME-8" }))}\n`;
+  const copy = await copyLedger(() => new Response(body), "old");
+  assert.equal(copy.error, undefined);
+  assert.equal(copy.ledger, body);
+  assert.equal(copy.asks, 1);
+  assert.deepEqual(copy.misfits, []);
+  assert.ok(copy.log.includes("factory: copied the experiment ledger"));
+});
+
+test("a storyboard with no experiment ledger yet is a whole copy", async () => {
+  // The publisher writes the ledger at the end of its first cycle with it.
+  const copy = await copyLedger(none, "old");
+  assert.equal(copy.error, undefined);
+  assert.equal(copy.asks, 1);
+  // A ledger that a run before left in the copy goes with it.
+  assert.equal(copy.ledger, null);
+  assert.deepEqual(copy.misfits, []);
+  assert.ok(copy.log.includes("factory: no experiment ledger yet"));
+  assert.ok(copy.story.includes("generatedAt"));
+});
+
+test("a ledger that does not fit the schema is not copied, and the line has no value", async () => {
+  const secret = "Words of a trial";
+  const rules = {
+    "{": "#/definitions/experiments",
+    [ledgerOf(run({ patch: secret }))]:
+      "#/definitions/ExperimentRun/additionalProperties",
+    [ledgerOf(run({ baselineMetrics: { render_ns: secret } }))]:
+      "#/definitions/experimentMetrics/patternProperties/type",
+    [ledgerOf(run({ outcome: secret }))]:
+      "#/definitions/ExperimentRun/properties/outcome/enum",
+    // Another document of the storyboard under the name of the ledger.
+    [ledgerOf().replace('"experiments"', '"story"')]:
+      "#/definitions/experiments/properties/kind/const",
+  };
+  for (const [body, rule] of Object.entries(rules)) {
+    const copy = await copyLedger(() => new Response(body), "old");
+    assert.equal(copy.error, undefined, rule);
+    assert.equal(copy.ledger, null, rule);
+    assert.deepEqual(copy.misfits, [
+      "factory: the experiment ledger does not fit the schema of this build, " +
+        `first rule ${rule}: copied none`,
+    ]);
+    assert.ok(!copy.misfits[0].includes(secret));
+    // The storyboard of the same run is whole.
+    assert.ok(copy.story.includes("generatedAt"), rule);
+  }
+});
+
+test("a read of the ledger that fails for another cause fails the snapshot", async (t) => {
+  t.mock.method(console, "error", () => {});
+  for (const [code, asks] of [
+    [302, 1],
+    [403, 1],
+    [500, 3],
+  ]) {
+    const copy = await copyLedger(() => new Response("", { status: code }));
+    assert.match(
+      copy.error?.message,
+      new RegExp(`^GET ${LEDGER}, attempt ${asks}: ${code}$`),
+    );
+    assert.equal(copy.asks, asks);
+    assert.equal(copy.ledger, null);
+  }
 });

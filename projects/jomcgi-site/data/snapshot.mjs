@@ -124,6 +124,12 @@ function misfitLine(section, { size, misfits }, outcome) {
  * manifest of `site` copies the new storyboard. A failed read of an object of
  * `site` throws after that line, or copies the new storyboard when
  * `siteOptional` is true.
+ *
+ * The experiment ledger stands beside the manifest of a storyboard, and is no
+ * object of it. An answer 404 means that the publisher has written none yet,
+ * and the copy has none. A ledger that does not fit the schema of this build is
+ * not copied either: `onMisfit` gets one more line, and the release has no
+ * ledger. Any other failed read fails the snapshot.
  */
 export async function snapshot(
   sources,
@@ -370,6 +376,31 @@ export async function snapshot(
     for (const path of written)
       if (!paths.has(path)) await rm(join(out, section, path), { force: true });
     await writeFile(join(out, section, "manifest.json"), kept?.body ?? body);
+    // The publisher writes the ledger after the snapshot, under its own name.
+    // It keeps no run that the publisher has withdrawn, so this copy never
+    // takes the ledger that the site has.
+    const ledger = join(out, section, "experiments.json");
+    const absent = { status: 404 };
+    const experiments = await read(new URL("experiments.json", url).href).catch(
+      (error) => {
+        if (error.status !== 404) throw error;
+        return absent;
+      },
+    );
+    const rule =
+      experiments === absent ? null : brokenRule("experiments", experiments);
+    if (experiments === absent || rule) {
+      await rm(ledger, { force: true });
+      if (rule)
+        onMisfit(
+          `${section}: the experiment ledger does not fit the schema of ` +
+            `this build, first rule ${rule}: copied none`,
+        );
+      else log.push(`${section}: no experiment ledger yet`);
+    } else {
+      await writeFile(ledger, experiments);
+      log.push(`${section}: copied the experiment ledger`);
+    }
   }
   return log;
 }
