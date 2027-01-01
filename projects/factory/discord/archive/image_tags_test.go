@@ -2,6 +2,7 @@ package archive
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"sync"
@@ -259,7 +260,7 @@ func TestImageTagCountsAndMergesStayInScope(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(counts, want) {
 		t.Fatalf("counts %v, %v, want %v", counts, err, want)
 	}
-	if counts, err := s.ImageTagCounts(ctx, guild, open, 2); err != nil || !reflect.DeepEqual(counts, want[:2]) {
+	if counts, err := s.ImageTagCounts(ctx, guild, open, 2); err != nil || !reflect.DeepEqual(counts, []TagCount{{"animals/cats", 3}, {"animals/cats/tabby", 1}}) {
 		t.Errorf("limited counts %v, %v", counts, err)
 	}
 	top, err := s.TopImageTags(ctx, guild, open, 4)
@@ -539,4 +540,46 @@ func TestPurgeRemovesTheMergeStateButNotTheBudget(t *testing.T) {
 	m.current(c, false)
 	m.ok(s.ReleaseImageTagMerge(ctx, c))
 	m.spent(100)
+}
+
+func TestImageTagCountsIncludesRareLegacyTagsPastLimit(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	// Insert 205 settled two-level tags (count 2 each) plus one rare legacy
+	// three-segment tag (count 1) that would be cut off by a plain count limit.
+	for n := 0; n < 205; n++ {
+		tag := fmt.Sprintf("objects/item-%03d", n)
+		for copyIdx := 0; copyIdx < 2; copyIdx++ {
+			row := imageRow(fmt.Sprintf("settled-%03d-%d", n, copyIdx))
+			row.Status, row.Tags = "tagged", []string{tag}
+			createImage(t, s, row)
+		}
+	}
+	legacy := imageRow("legacy-only")
+	legacy.Status, legacy.Tags = "tagged", []string{"weather/storms/lightning"}
+	createImage(t, s, legacy)
+
+	counts, err := s.ImageTagCounts(ctx, guild, []string{general}, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(counts) != 200 {
+		t.Fatalf("got %d tags, want 200", len(counts))
+	}
+	found := false
+	for _, c := range counts {
+		if c.Tag == "weather/storms/lightning" && c.Count == 1 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("rare legacy tag was excluded from top 200 merge batch")
+	}
+	top, err := s.TopImageTags(ctx, guild, []string{general}, 80)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(top, "weather/storms/lightning") {
+		t.Fatalf("TopImageTags included a legacy three-segment tag")
+	}
 }

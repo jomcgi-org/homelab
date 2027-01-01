@@ -206,10 +206,44 @@ function navigate(source, scroll) {
   load(scroll);
 }
 
+// Match server-side channelToken so typing #name or in:name switches channels
+// instead of intersecting with a hidden active channel chip.
+function hasChannelToken(query) {
+  let quoted = false;
+  let word = "";
+  const isToken = () => {
+    const token = word;
+    word = "";
+    if (!token) return false;
+    let rest = "";
+    if (token.startsWith("#")) rest = token.slice(1);
+    else if (token.length > 3 && token.slice(0, 3).toLowerCase() === "in:") {
+      rest = token.slice(3).replace(/^#/, "");
+    } else return false;
+    return (
+      rest
+        .replace(/^"+|"+$/g, "")
+        .replace(/^#/, "")
+        .trim() !== ""
+    );
+  };
+  for (const ch of query) {
+    if (ch === '"') quoted = !quoted;
+    if (!quoted && /\s/.test(ch)) {
+      if (isToken()) return true;
+    } else {
+      word += ch;
+    }
+  }
+  return isToken();
+}
+
 // The form has no page cursor, so a new filter starts at the newest images.
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  navigate(new URLSearchParams(new FormData(form)));
+  const next = new URLSearchParams(new FormData(form));
+  if (hasChannelToken(next.get("q") || "")) next.delete("channel");
+  navigate(next);
 });
 
 // Links stay real links, so a modified click can open a new tab.
