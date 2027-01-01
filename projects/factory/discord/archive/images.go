@@ -384,6 +384,36 @@ func (s *Store) SearchImages(ctx context.Context, a ImageSearchArgs) ([]ImageRec
 	return images, rows.Err()
 }
 
+// ImageChannelCounts returns the number of images in each listed channel. A
+// channel with no images has no entry. An empty channel list matches nothing.
+// invariant: HOME-2855-1
+func (s *Store) ImageChannelCounts(ctx context.Context, guildID string, channels []string) (map[string]int, error) {
+	if !snowflake(guildID) {
+		return nil, errors.New("archive: image counts need a server")
+	}
+	counts := map[string]int{}
+	if len(channels) == 0 {
+		return counts, nil
+	}
+	rows, err := s.DB.QueryContext(ctx, `
+SELECT channel_id::text, count(*) FROM discord_image
+WHERE guild_id = $1 AND channel_id = ANY($2::bigint[])
+GROUP BY channel_id`, guildID, pq.Array(channels))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var channel string
+		var n int
+		if err := rows.Scan(&channel, &n); err != nil {
+			return nil, err
+		}
+		counts[channel] = n
+	}
+	return counts, rows.Err()
+}
+
 // ImageTagChildren returns one level of paths, including the prefix. An empty
 // prefix lists categories. Only tags on images in the turn's scope count.
 // invariant: HOME-2681-1

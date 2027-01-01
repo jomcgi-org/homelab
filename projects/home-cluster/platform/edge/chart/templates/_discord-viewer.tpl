@@ -42,6 +42,11 @@ spec:
         - path:
             type: Exact
             value: /_static/app.css
+        {{- if eq $name "gallery" }}
+        - path:
+            type: Exact
+            value: /_static/favicon.svg
+        {{- end }}
         {{- else }}
         - path:
             type: PathPrefix
