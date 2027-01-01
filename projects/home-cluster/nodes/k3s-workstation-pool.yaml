@@ -1,0 +1,15 @@
+# k3s drop-in for the operator workstation node, which is the first server.
+# install-node.sh installs it as
+# /etc/rancher/k3s/config.yaml.d/50-workstation-pool.yaml in init mode, and
+# removes it on joining servers and agents.
+#
+# The workstation disk also serves etcd and the operator sessions.
+# PreferNoSchedule steers ordinary Deployments and CronJobs onto the joining
+# servers and the workers. DaemonSets, pods pinned to this node and pods with a
+# local-path volume here keep running on it, and no pod needs a toleration.
+# k3s applies node-taint only when a node registers; for a node that is already
+# in the cluster, the operator applies the taint on the workstation node:
+#   kubectl taint node "$(hostname -s)" \
+#     factory.jomcgi.dev/workstation=true:PreferNoSchedule --overwrite
+node-taint:
+  - factory.jomcgi.dev/workstation=true:PreferNoSchedule

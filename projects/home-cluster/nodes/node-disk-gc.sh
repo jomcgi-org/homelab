@@ -3,7 +3,7 @@
 #
 # On 2026-11-23 these leftovers filled node-1's root filesystem. The kubelet
 # then tainted the node for disk pressure and left 22 pods Pending. The script
-# lists and, with --apply, removes only these five kinds of file:
+# lists and, with --apply, removes only these six kinds of file:
 #
 #   1. Go build cache files not modified for --go-days (default 3), under
 #      GOCACHE, and then the oldest files until the cache is at most
@@ -59,6 +59,18 @@
 #      releases the lock and deletes them. A running Bazel command holds the
 #      lock, and the script then removes nothing. An entry that a process uses
 #      stays (the /proc checks of the test directories).
+#   6. Idle Bazel output bases under BAZEL_OUTPUT_USER_ROOT that no Bazel
+#      command used for --bazel-output-days (default 2), and then the oldest
+#      idle ones until the rest are at most --bazel-output-max-gib (default 8)
+#      GiB. Bazel makes one for each worktree and never removes it. Only a
+#      directory named by 32 hex digits that holds Bazel's README marker
+#      matches, so install/ stays. The last use is the newest time among the
+#      files that each Bazel command or server writes at the top of the
+#      directory. An output base stays if a Bazel server for it is alive
+#      (server/server.pid.txt), if a Bazel command holds its lock, or if the
+#      in-use and mount checks of the test directories match. Just before the
+#      removal, the script takes Bazel's lock, checks again and holds the lock
+#      until the directory is gone.
 #
 # It touches nothing else. node-disk-gc@<user>.timer runs it with --apply every 6 h.
 # Dry run is the default.
@@ -68,12 +80,15 @@
 # Usage:
 #   node-disk-gc.sh [--apply] [--go-days N] [--go-max-gib N] [--tmp-hours N]
 #                   [--bazel-days N] [--bazel-repo-days N]
-#                   [--bazel-repo-max-gib N] [--scratch-days N]
+#                   [--bazel-repo-max-gib N] [--bazel-output-days N]
+#                   [--bazel-output-max-gib N] [--scratch-days N]
 #
 # Environment:
 #   GOCACHE            Go build cache (default: ~/.cache/go-build)
 #   BAZEL_DISK_CACHE   Bazel disk cache (default: ~/.cache/bazel/disk_cache)
 #   BAZEL_REPO_CACHE   Bazel repository cache (default: ~/.cache/bazel/repository_cache)
+#   BAZEL_OUTPUT_USER_ROOT  Directory that holds the Bazel output bases
+#                      (default: ~/.cache/bazel/_bazel_<user>)
 #   GC_TMP_DIR         Directory that holds the test directories (default: /tmp)
 #   GC_SCRATCH_DIR     Claude Code session root (default: <GC_TMP_DIR>/claude-<uid>)
 set -euo pipefail
@@ -85,11 +100,13 @@ tmp_hours=12
 bazel_days=7
 bazel_repo_days=7
 bazel_repo_max_gib=8
+bazel_output_days=2
+bazel_output_max_gib=8
 go_max_gib=4
 scratch_days=3
 
 usage() {
-	echo "usage: ${0##*/} [--apply] [--go-days N] [--go-max-gib N] [--tmp-hours N] [--bazel-days N] [--bazel-repo-days N] [--bazel-repo-max-gib N] [--scratch-days N]" >&2
+	echo "usage: ${0##*/} [--apply] [--go-days N] [--go-max-gib N] [--tmp-hours N] [--bazel-days N] [--bazel-repo-days N] [--bazel-repo-max-gib N] [--bazel-output-days N] [--bazel-output-max-gib N] [--scratch-days N]" >&2
 	exit 2
 }
 
@@ -106,7 +123,7 @@ while [[ $# -gt 0 ]]; do
 	case "$1" in
 	--scratch-only) scratch_only=true ;;
 	--apply) apply=true ;;
-	--go-days | --go-max-gib | --tmp-hours | --bazel-days | --bazel-repo-days | --bazel-repo-max-gib | --scratch-days)
+	--go-days | --go-max-gib | --tmp-hours | --bazel-days | --bazel-repo-days | --bazel-repo-max-gib | --bazel-output-days | --bazel-output-max-gib | --scratch-days)
 		[[ $# -ge 2 ]] || usage
 		number "$2"
 		case "$1" in
@@ -129,6 +146,8 @@ while [[ $# -gt 0 ]]; do
 		--bazel-days) bazel_days=$2 ;;
 		--bazel-repo-days) bazel_repo_days=$2 ;;
 		--bazel-repo-max-gib) bazel_repo_max_gib=$2 ;;
+		--bazel-output-days) bazel_output_days=$2 ;;
+		--bazel-output-max-gib) bazel_output_max_gib=$2 ;;
 		esac
 		shift
 		;;
@@ -172,6 +191,7 @@ fi
 go_cache="${GOCACHE:-$HOME/.cache/go-build}"
 bazel_cache="${BAZEL_DISK_CACHE:-$HOME/.cache/bazel/disk_cache}"
 repo_cache="${BAZEL_REPO_CACHE:-$HOME/.cache/bazel/repository_cache}"
+output_root="${BAZEL_OUTPUT_USER_ROOT:-$HOME/.cache/bazel/_bazel_$(id -un 2>/dev/null || echo "$proc_euid")}"
 tmp_root="${GC_TMP_DIR:-/tmp}"
 mountinfo=/proc/self/mountinfo
 
@@ -795,6 +815,202 @@ if [[ "$repo_cache" == /* && -n "$repo_real" && "${repo_real##*/}" == repository
 	fi
 else
 	echo "Bazel repository cache $repo_cache: skipped (not a repository_cache directory, not owned by the caller, or it holds the home directory)"
+fi
+
+# 6. Bazel output bases. "list ROOT" prints the last use in nanoseconds, the
+# state (idle, or the reason to keep it) and the path of each output base.
+# "remove BASE LAST_USE" removes one and prints removed, or the reason that it
+# stays. Python takes the lock, as for the repository cache.
+bazel_outputs() {
+	python3 -I - "$@" <<'PY'
+import fcntl
+import os
+import re
+import stat
+import subprocess
+import sys
+
+MARKER = b"This directory was generated by Bazel."
+USED = ("command.log", "lock", "javalog.properties", "MODULE.bazel.lock", "server")
+
+
+def is_output_base(path):
+    if not re.fullmatch(r"[0-9a-f]{32}", os.path.basename(path)):
+        return False
+    try:
+        info = os.lstat(path)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+            return False
+        readme = os.path.join(path, "README")
+        fd = os.open(readme, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with open(fd, "rb") as stream:
+            return stat.S_ISREG(os.fstat(fd).st_mode) and MARKER in stream.read(4096)
+    except OSError:
+        return False
+
+
+def last_use(base):
+    """The newest time of the files that a Bazel command or server writes."""
+    paths = [os.path.join(base, name) for name in USED]
+    try:
+        paths += [entry.path for entry in os.scandir(paths[-1])]
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    times = []
+    for path in paths:
+        try:
+            times.append(os.lstat(path).st_mtime_ns)
+        except FileNotFoundError:
+            pass
+    return max(times, default=None) or os.lstat(base).st_mtime_ns
+
+
+def server_is_live(base):
+    try:
+        with open(os.path.join(base, "server", "server.pid.txt")) as stream:
+            pid = stream.read().strip()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return pid.isdigit() and os.path.exists(f"/proc/{pid}")
+
+
+def take_lock(base):
+    """Takes both kinds of lock, and returns None if there is no lock file."""
+    try:
+        fd = os.open(
+            os.path.join(base, "lock"), os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+        )
+    except FileNotFoundError:
+        return None
+    try:
+        fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
+def claim(base):
+    """The reason to keep the output base (or idle), and the lock if idle."""
+    try:
+        # Do not take the lock of a server in use: a command could want it.
+        if server_is_live(base):
+            return "live server", None
+        lock = take_lock(base)
+    except (BlockingIOError, PermissionError):
+        return "locked", None
+    except OSError:
+        return "lock or server unreadable", None
+    try:
+        # Again: a command that ended before the lock can leave a server.
+        state = "live server" if server_is_live(base) else "idle"
+    except OSError:
+        state = "server unreadable"
+    if state != "idle" and lock is not None:
+        os.close(lock)
+        lock = None
+    return state, lock
+
+
+def remove(base, used):
+    if not is_output_base(base):
+        return "keep (changed)"
+    state, _lock = claim(base)  # The lock ends with this process.
+    if state != "idle":
+        return f"keep ({state})"
+    if last_use(base) != used:
+        return "keep (used after the scan)"
+    # A read-only directory would stop rm. Only directories: a file can be a
+    # hard link to a file in a Bazel cache.
+    os.chmod(base, os.lstat(base).st_mode | stat.S_IRWXU)
+    for top, names, _ in os.walk(base):
+        for name in names:
+            inner = os.path.join(top, name)
+            if not os.path.islink(inner):
+                os.chmod(inner, os.lstat(inner).st_mode | stat.S_IRWXU)
+    # README and lock go last, so that the next run finds what is left if this
+    # one stops.
+    rm = ["rm", "-rf", "--one-file-system", "--"]
+    content = [
+        os.path.join(base, name)
+        for name in os.listdir(base)
+        if name not in ("README", "lock")
+    ]
+    if subprocess.run(rm + content, check=False).returncode == 0:
+        subprocess.run(rm + [base], check=False)
+    return "failed" if os.path.lexists(base) else "removed"
+
+
+if sys.argv[1] == "list":
+    for name in os.listdir(sys.argv[2]):
+        base = os.path.join(sys.argv[2], name)
+        if not is_output_base(base):
+            continue
+        try:
+            state, lock = claim(base)
+            if lock is not None:
+                os.close(lock)
+            print(last_use(base), state, base, sep="\t")
+        except OSError as error:
+            print(f"  skipped: {base}: {error.strerror}", file=sys.stderr)
+else:
+    print(remove(sys.argv[2], int(sys.argv[3])))
+PY
+}
+
+# The caller must own the directory. It must not be a symlink, nor the home
+# directory or a directory that holds it.
+while [[ "$output_root" == */ ]]; do output_root=${output_root%/}; done
+output_real="$(realdir "$output_root" || true)"
+if [[ "$output_root" == /* && ! -L "$output_root" && -n "$output_real" && "$output_real" != *$'\n'* ]] &&
+	! holds_home "$output_real" && [[ "$(stat -c %u -- "$output_real")" == "$proc_euid" ]]; then
+	scan
+	bazel_outputs list "$output_real" | sort -n >"$scratch/outputs" ||
+		echo "  failed: Bazel output bases $output_real"
+	: >"$scratch/idle"
+	idle_bytes=0
+	while IFS=$'\t' read -r used state dir; do
+		reason=$(keep_reason "$dir")
+		[[ -n "$reason" || "$state" == idle ]] || reason=$state
+		if [[ -n "$reason" ]]; then
+			echo "  keep ($reason): $dir"
+			continue
+		fi
+		size=$(du -sxB1 --apparent-size -- "$dir" 2>/dev/null | awk '{ print $1 }' || true)
+		size=${size:-0}
+		idle_bytes=$((idle_bytes + size))
+		printf '%s\t%s\t%s\n' "$used" "$size" "$dir" >>"$scratch/idle"
+	done <"$scratch/outputs"
+	# Oldest first, as for the Go build cache.
+	cutoff=$((($(date +%s) - bazel_output_days * 86400) * 1000000000))
+	output_count=0
+	output_bytes=0
+	while IFS=$'\t' read -r used size dir; do
+		if ((used >= cutoff && idle_bytes <= bazel_output_max_gib * 1073741824)); then break; fi
+		echo "  $dir $(human "$size")"
+		idle_bytes=$((idle_bytes - size))
+		output_count=$((output_count + 1))
+		output_bytes=$((output_bytes + size))
+		if $apply; then
+			rescan
+			reason=$(keep_reason "$dir")
+			if [[ -n "$reason" ]]; then
+				echo "  keep ($reason): $dir"
+				continue
+			fi
+			outcome=$(bazel_outputs remove "$dir" "$used") || outcome=failed
+			if [[ "$outcome" == removed ]]; then
+				removed_bytes=$((removed_bytes + size))
+			else
+				echo "  $outcome: $dir"
+			fi
+		fi
+	done <"$scratch/idle"
+	echo "Bazel output bases $output_real (idle for $bazel_output_days days, or over $bazel_output_max_gib GiB): $output_count, $(human "$output_bytes")"
+	total_bytes=$((total_bytes + output_bytes))
+else
+	echo "Bazel output bases $output_root: skipped (missing, a symlink, not owned by the caller, or it holds the home directory)"
 fi
 
 echo "Reclaimable: $(human "$total_bytes")"
