@@ -59,10 +59,15 @@ var (
 		"projects/factory/connector/holdruling/**",
 		"projects/factory/connector/dispatch/hold_arbiter.go",
 		"projects/factory/reviewer/review/hold_ruling.go",
-		// Factory v2 gate, verdict, and role-default paths.
+		// main.go wires the gate lists into review-apply. The review basis
+		// controls reuse, and Finding.IsBlocking in types.go affects the verdict.
+		"projects/factory/v2/worker/main.go",
+		"projects/factory/v2/worker/review/basis.go",
+		"projects/factory/v2/worker/review/types.go",
 		"projects/factory/v2/worker/review/policy.go",
 		"projects/factory/v2/worker/review/verify.go",
 		"projects/factory/v2/worker/review/activities.go",
+		"projects/factory/v2/worker/review/rounds.go",
 		"projects/factory/v2/worker/review/rules.go",
 		"projects/factory/v2/worker/roles/**",
 	}

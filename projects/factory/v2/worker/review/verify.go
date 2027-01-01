@@ -1,4 +1,5 @@
 // invariant: FACT-10
+// invariant: HOME-278-1
 package review
 
 import (
@@ -128,9 +129,6 @@ func verifyTurnBundle(ctx context.Context, store BlobReader, turnID, dir, expect
 // VerifyGoalTurnBundle checks the same artifacts and checkout as a code
 // review before reading the private answer. The caller supplies the PR scope.
 func VerifyGoalTurnBundle(ctx context.Context, store BlobReader, turnID, manifestSHA256, treeSHA string, goal Goal, in PromptInput) (*GoalAnswer, error) {
-	if strings.TrimSpace(manifestSHA256) == "" {
-		return nil, errors.New("goal turn requires a committed manifest digest")
-	}
 	bundle, err := verifyTurnArtifacts(ctx, store, turnID, "", manifestSHA256, func(TurnManifest) []string { return compactTargetFiles(in.ChangedFiles) })
 	if err != nil {
 		return nil, err
@@ -149,6 +147,10 @@ func verifyTurnArtifacts(ctx context.Context, store BlobReader, turnID, dir, exp
 	if strings.TrimSpace(turnID) == "" {
 		return nil, errors.New("verify turn bundle: turn_id is required")
 	}
+	want := strings.TrimSpace(expectedManifestSHA256)
+	if want == "" {
+		return nil, errors.New("verify turn bundle: a committed manifest digest is required")
+	}
 
 	getBlob := func(name string) ([]byte, error) {
 		data, err := store.GetBlob(ctx, turnID, name)
@@ -162,7 +164,7 @@ func verifyTurnArtifacts(ctx context.Context, store BlobReader, turnID, dir, exp
 		return nil, fmt.Errorf("fetch manifest.json: %w", err)
 	}
 	actualManifestSHA := sha256Hex(manifestRaw)
-	if want := strings.TrimSpace(expectedManifestSHA256); want != "" && !strings.EqualFold(actualManifestSHA, want) {
+	if !strings.EqualFold(actualManifestSHA, want) {
 		return nil, fmt.Errorf("manifest.json sha256 mismatch: got %s, want %s", actualManifestSHA, want)
 	}
 
@@ -175,6 +177,9 @@ func verifyTurnArtifacts(ctx context.Context, store BlobReader, turnID, dir, exp
 	}
 	if manifest.TimedOut {
 		return nil, errors.New("review turn timed out before clean completion")
+	}
+	if manifest.Aborted {
+		return nil, errors.New("review turn was aborted")
 	}
 	if manifest.ExitCode != 0 {
 		// The result only says why the turn failed, so a missing one is no error.
@@ -214,7 +219,7 @@ func verifyTurnArtifacts(ctx context.Context, store BlobReader, turnID, dir, exp
 		if err != nil {
 			return nil, fmt.Errorf("fetch artifact %q: %w", name, err)
 		}
-		if entry.Size >= 0 && int64(len(data)) != entry.Size {
+		if int64(len(data)) != entry.Size {
 			return nil, fmt.Errorf("artifact %q size mismatch: got %d, want %d", name, len(data), entry.Size)
 		}
 		gotSHA := sha256Hex(data)

@@ -1,5 +1,3 @@
-// invariant: HOME-278-1
-
 package config
 
 import (

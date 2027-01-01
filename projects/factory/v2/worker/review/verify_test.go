@@ -1,3 +1,5 @@
+// invariant: FACT-10
+
 package review_test
 
 import (
@@ -126,11 +128,18 @@ func seedValidBundle(t *testing.T, store *fakeArtifactsStore, turnID string, cov
 // the new digest.
 func withCommit(t *testing.T, store *fakeArtifactsStore, turnID, head, tree string) string {
 	t.Helper()
+	return changeManifest(t, store, turnID, func(m *review.TurnManifest) {
+		m.HeadSHA, m.TreeSHA = head, tree
+	})
+}
+
+func changeManifest(t *testing.T, store *fakeArtifactsStore, turnID string, change func(*review.TurnManifest)) string {
+	t.Helper()
 	var m review.TurnManifest
 	if err := json.Unmarshal(store.blobs[turnID+"/manifest.json"], &m); err != nil {
 		t.Fatal(err)
 	}
-	m.HeadSHA, m.TreeSHA = head, tree
+	change(&m)
 	data, err := json.Marshal(m)
 	if err != nil {
 		t.Fatal(err)
@@ -138,6 +147,59 @@ func withCommit(t *testing.T, store *fakeArtifactsStore, turnID, head, tree stri
 	store.blobs[turnID+"/manifest.json"] = data
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// Each bad turn has a clean report unless the report itself is under test.
+// A rejected turn must leave neither a passing check nor findings for reuse.
+func TestReviewPublishesOnlyVerifiedTurns(t *testing.T) {
+	for _, name := range []string{
+		"valid", "no digest", "digest mismatch", "timeout", "aborted", "failed exit",
+		"negative size", "bad artifact", "partial coverage", "bad report",
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := newFakeArtifactsStore()
+			acts, writer := reviewerOf(onePR(), store)
+			prep, err := acts.PrepareReview(t.Context(), prepareOf(""))
+			if err != nil || prep.BasisHash == "" {
+				t.Fatalf("prepare review: %+v, %v", prep, err)
+			}
+			cov, report := readAll("a.go"), `{"summary":"ok","findings":[]}`
+			switch name {
+			case "partial coverage":
+				cov.Status, cov.ClosureEligible = "partial", true
+			case "bad report":
+				report = `{"summary":"ok"}`
+			}
+			digest := seedValidBundle(t, store, "t", cov, report)
+			switch name {
+			case "no digest":
+				digest = ""
+			case "digest mismatch":
+				digest = strings.Repeat("0", 64)
+			case "timeout":
+				digest = changeManifest(t, store, "t", func(m *review.TurnManifest) { m.TimedOut = true })
+			case "aborted":
+				digest = changeManifest(t, store, "t", func(m *review.TurnManifest) { m.Aborted = true })
+			case "failed exit":
+				digest = changeManifest(t, store, "t", func(m *review.TurnManifest) { m.ExitCode = 1 })
+			case "negative size":
+				digest = changeManifest(t, store, "t", func(m *review.TurnManifest) { m.Artifacts[0].Size = -1 })
+			case "bad artifact":
+				raw := store.blobs["t/result.json"]
+				store.blobs["t/result.json"] = []byte(strings.Replace(string(raw), "ok", "OK", 1))
+			}
+			in := publishOf("t", digest)
+			in.BasisHash = prep.BasisHash
+			pub, err := acts.VerifyAndPublishReview(t.Context(), in)
+			if name == "valid" {
+				if err != nil || pub.Verdict != review.VerdictApproved || len(writer.checkRuns) != 1 || len(store.candidates) != 1 {
+					t.Fatalf("valid review: %+v, %v", pub, err)
+				}
+			} else if err == nil || len(writer.checkRuns) != 0 || len(writer.comments) != 0 || len(store.candidates) != 0 {
+				t.Fatalf("got %+v, %v with %d checks, %d comments and %d saved reviews", pub, err, len(writer.checkRuns), len(writer.comments), len(store.candidates))
+			}
+		})
+	}
 }
 
 func TestFACT10VerifyTurnBundleFailClosed(t *testing.T) {

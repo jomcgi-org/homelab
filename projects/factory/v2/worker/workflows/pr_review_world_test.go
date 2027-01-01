@@ -214,6 +214,7 @@ func newReviewWorld(t testing.TB) *reviewWorld {
 		turns: map[string]*worldTurn{}, truth: map[string]*worldTurn{}, tried: map[string][]time.Time{},
 		knows: map[string]bool{}, takes: worldTurnTime,
 	}
+	w.digests = map[string]string{}
 	w.world.admit, w.world.freed = w.startTurn, w.stopTurn
 	w.world.begin, w.world.commit = w.assignTurn, w.startModel
 	w.world.schedules, w.world.wakes = w.schedule, w.hears
@@ -273,6 +274,20 @@ func (w *reviewWorld) edits() {
 func (w *reviewWorld) remarksOn() {
 	w.remarks++
 	w.comment(worldPerson, fmt.Sprintf("remark %d.", w.remarks))
+}
+
+// A person adds a remark to the same comment. Its ID and the PR head stay put.
+func (w *reviewWorld) editsRemark() {
+	for i, c := range w.comments {
+		if c.Author == worldPerson && strings.HasPrefix(c.Body, "remark ") {
+			w.remarks++
+			w.comments[i].Body += fmt.Sprintf(" remark %d.", w.remarks)
+			w.changes("%s edits comment %d", c.Author, c.ID)
+			w.sends("issue_comment", "edited", "")
+			return
+		}
+	}
+	w.broken("no remark to edit")
 }
 
 // CI posts the diff of the Helm charts from the account of a person.
@@ -1021,6 +1036,7 @@ func (w *reviewWorld) endTurn(id string) error {
 		put(f.name, w.json(f.body))
 	}
 	w.blob[id+"/manifest.json"] = w.json(manifest)
+	w.digests[id] = fmt.Sprintf("%x", sha256.Sum256(w.blob[id+"/manifest.json"]))
 	return nil
 }
 
