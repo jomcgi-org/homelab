@@ -180,11 +180,25 @@ func (s *Store) imageTagCounts(ctx context.Context, guildID string, channels []s
 	if !snowflake(guildID) {
 		return nil, errors.New("archive: tag counts need a server")
 	}
+	// Reserve up to half the merge batch for legacy three-segment tags so rare
+	// ones are not starved behind 200 settled two-level tags.
 	rows, err := s.DB.QueryContext(ctx, `
-SELECT tag, count(*) FROM discord_image CROSS JOIN LATERAL unnest(tags) AS t(tag)
-WHERE guild_id = $1 AND channel_id = ANY($2::bigint[]) AND status = 'tagged'
-	AND (NOT $3::boolean OR tag ~ '^[^/]+/[^/]+$')
-GROUP BY tag ORDER BY count(*) DESC, tag LIMIT $4`, guildID, pq.Array(channels), twoLevels, limit)
+WITH counts AS (
+	SELECT tag, count(*)::integer AS n, (tag LIKE '%/%/%') AS legacy
+	FROM discord_image CROSS JOIN LATERAL unnest(tags) AS t(tag)
+	WHERE guild_id = $1 AND channel_id = ANY($2::bigint[]) AND status = 'tagged'
+		AND (NOT $3::boolean OR tag ~ '^[^/]+/[^/]+$')
+	GROUP BY tag
+), ranked AS (
+	SELECT tag, n, legacy,
+		row_number() OVER (PARTITION BY legacy ORDER BY n DESC, tag) AS rn
+	FROM counts
+), selected AS (
+	SELECT tag, n FROM ranked
+	ORDER BY (NOT $3::boolean AND rn > GREATEST($4 / 2, 1)), legacy DESC, n DESC, tag
+	LIMIT $4
+)
+SELECT tag, n FROM selected ORDER BY n DESC, tag`, guildID, pq.Array(channels), twoLevels, limit)
 	if err != nil {
 		return nil, err
 	}
