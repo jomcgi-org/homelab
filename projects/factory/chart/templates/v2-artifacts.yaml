@@ -216,6 +216,9 @@ spec:
             {{- if $a.otlpEndpoint }}
             - {{ printf "--otlp-endpoint=%s" $a.otlpEndpoint | quote }}
             {{- end }}
+            {{- with $a.storyboardReaderSubjects }}
+            - {{ printf "--storyboard-reader-subjects=%s" (join "," .) | quote }}
+            {{- end }}
             {{- with $a.ciAttesterSubjects }}
             - {{ printf "--ci-attester-subjects=%s" (join "," .) | quote }}
             {{- end }}
@@ -316,6 +319,11 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.networkPolicy.bosunBridge.namespace }}
             app.kubernetes.io/name: factory-discord-bridge
+        {{- if $a.storyboardReaderSubjects }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app.kubernetes.io/name: factory-storyboard
+        {{- end }}
         {{- if .Values.v2.ciAttester.enabled }}
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ $ns }}

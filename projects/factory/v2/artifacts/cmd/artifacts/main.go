@@ -62,6 +62,7 @@ func run(args []string, getenv func(string) string, logger *slog.Logger) error {
 	allowedStreamSubjects := fs.String("allowed-stream-subjects", envOr(getenv, "ARTIFACTS_ALLOWED_STREAM_SUBJECTS", ""), "comma-separated additional subjects allowed on GET /v1/turns/{turn_id}/stream")
 	allowedStreamSPIFFE := fs.String("allowed-stream-spiffe-ids", envOr(getenv, "ARTIFACTS_ALLOWED_STREAM_SPIFFE_IDS", ""), "comma-separated additional SPIFFE IDs allowed on GET /v1/turns/{turn_id}/stream")
 	ciAttesterSubjects := fs.String("ci-attester-subjects", envOr(getenv, "ARTIFACTS_CI_ATTESTER_SUBJECTS", ""), "comma-separated ServiceAccount subjects that can write candidate_ci_v1 (empty: nobody; forbidden in intsec mode)")
+	storyboardReaderSubjects := fs.String("storyboard-reader-subjects", envOr(getenv, "ARTIFACTS_STORYBOARD_READER_SUBJECTS", ""), "comma-separated ServiceAccount subjects for read-only storyboard experiment routes in standard mode")
 	ciReaderSubjects := fs.String("ci-reader-subjects", envOr(getenv, "ARTIFACTS_CI_READER_SUBJECTS", ""), "comma-separated additional ServiceAccount subjects that can read candidate_ci_v1 (forbidden in intsec mode)")
 	ciReaderAtespaces := fs.String("ci-reader-atespaces", envOr(getenv, "ARTIFACTS_CI_READER_ATESPACES", ""), "comma-separated atespaces whose actors can read candidate_ci_v1 (empty: none; forbidden in intsec mode)")
 	ownedPoolsRaw := fs.String("owned-pools", envOr(getenv, "ARTIFACTS_OWNED_POOLS", ""), "comma-separated pool_namespace/pool_name entries for zero-series pending demand metrics")
@@ -208,6 +209,7 @@ func run(args []string, getenv func(string) string, logger *slog.Logger) error {
 		AllowedStreamSubjects:    splitCSV(*allowedStreamSubjects),
 		AllowedStreamSPIFFEIDs:   splitCSV(*allowedStreamSPIFFE),
 		CIAttesterSubjects:       splitCSV(*ciAttesterSubjects),
+		StoryboardReaderSubjects: splitCSV(*storyboardReaderSubjects),
 		CIReaderSubjects:         splitCSV(*ciReaderSubjects),
 		CIReaderAtespaces:        splitCSV(*ciReaderAtespaces),
 		OTLPEndpoint:             *otlpEndpoint,

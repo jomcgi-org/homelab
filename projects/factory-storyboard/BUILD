@@ -130,6 +130,7 @@ js_test(
     name = "check_cases_test",
     data = [
         "check_cases.json",
+        ":web_fixtures",
         ":web_schema",
     ],
     entry_point = "check-cases.test.mjs",
@@ -177,6 +178,27 @@ py_test(
         "connector_source_test.py",
     ],
     deps = ["@pip//pytest"],
+)
+
+py_test(
+    name = "experiments_source_test",
+    srcs = [
+        "experiments_source.py",
+        "experiments_source_test.py",
+        "github_source.py",
+        "public_schema.py",
+        "publisher.py",
+    ],
+    data = [
+        ":schema",
+        "//projects/factory-storyboard/publishrule:rule.json",
+        "@gitleaks_linux_amd64//:gitleaks",
+    ],
+    env = {"GITLEAKS_BIN": "$(rootpath @gitleaks_linux_amd64//:gitleaks)"},
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )
 
 py_test(
@@ -232,6 +254,7 @@ py_venv_binary(
         "brief.py",
         "connector_source.py",
         "delivery_stats.py",
+        "experiments_source.py",
         "github_source.py",
         "narrative.py",
         "public_schema.py",
@@ -243,6 +266,7 @@ py_venv_binary(
         "withdrawal.py",
     ],
     data = [
+        "schema/v1/experiments.schema.json",
         "schema/v1/snapshot.schema.json",
         "//projects/factory-storyboard/publishrule:rule.json",
     ],
@@ -253,6 +277,7 @@ py_venv_binary(
         "@pip//botocore",
         "@pip//psycopg",
         "@pip//psycopg_binary",
+        "@pip//pyyaml",
     ],
 )
 
@@ -279,6 +304,7 @@ py_test(
         "brief.py",
         "connector_source.py",
         "delivery_stats.py",
+        "experiments_source.py",
         "github_source.py",
         "narrative.py",
         "public_schema.py",
@@ -291,6 +317,7 @@ py_test(
         "withdrawal.py",
     ],
     data = [
+        ":fixtures",
         ":schema",
         "//projects/factory-storyboard/publishrule:rule.json",
     ],
@@ -298,6 +325,7 @@ py_test(
         "@pip//botocore",
         "@pip//jsonschema",
         "@pip//pytest",
+        "@pip//pyyaml",
     ],
 )
 

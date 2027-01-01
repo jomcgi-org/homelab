@@ -831,3 +831,42 @@ def test_a_missing_setting_has_its_name(name, value):
 def test_a_wrong_setting_has_its_name(name, value):
     with pytest.raises(RuntimeError, match=name):
         github_source.settings({**SETTINGS, name: value})
+
+
+def test_experiment_branches_refill_and_never_reopen_closed_work(monkeypatch):
+    old = good_state(monkeypatch)
+    del old["experimentPulls"], old["experimentsComplete"]
+    old["cursor"] = "2026-12-19T00:00:00Z"
+    store = Bucket(old)
+    closed = "2026-12-11T10:00:00Z"
+    head = {"ref": "factory/exp-home-2-abc", "repo": {"id": 5}}
+    items = [
+        pull(2, head=head, body="Refs HOME-2"),
+        pull(3, head=head, state="closed", closed_at=closed),
+        pull(
+            4, head=head, state="closed", merged_at=closed, closed_at=closed, body=None
+        ),
+        pull(5, head={**head, "repo": {"id": 6}}, body=None),
+        pull(6, head=head, user={"login": "stranger"}, body=None),
+    ]
+    Api(monkeypatch, items)
+    previous, filling = github_source.refresh(
+        store, "private", CHOSEN, NOW, with_experiments=True
+    )
+    assert previous[0]["number"] == 1 and filling is None
+    current, complete = github_source.refresh(
+        store, "private", CHOSEN, NOW + READ, with_experiments=True
+    )
+    assert current == complete
+    facts = [p for p in current if "headRefName" in p]
+    assert [(p["number"], p["state"]) for p in facts] == [
+        (2, "open"),
+        (3, "closed"),
+        (4, "merged"),
+    ]
+    assert all(p["headRefName"] == head["ref"] for p in facts)
+    assert [p["names"] for p in facts] == [["HOME-2"], ["HOME-2", "HOME-3"], ["HOME-2"]]
+    assert facts[1]["closedAt"] == closed and facts[2]["mergedAt"] == closed
+    assert facts[0]["createdAt"] == items[0]["created_at"]
+    assert github_source.public_work(facts, {"HOME-2", "HOME-3"}) == {}
+    assert github_source.last_facts(store, "private", CHOSEN) == current

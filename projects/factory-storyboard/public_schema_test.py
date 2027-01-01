@@ -10,6 +10,7 @@ from jsonschema import Draft7Validator
 import public_schema
 
 ROOT = Path(__file__).parent
+EXPERIMENTS = json.loads((ROOT / "schema/v1/experiments.schema.json").read_text())
 SCHEMA = json.loads((ROOT / "schema/v1/snapshot.schema.json").read_text())
 CASES = json.loads((ROOT / "check_cases.json").read_text())
 FIXTURES = sorted((ROOT / "fixtures").rglob("*.json"))
@@ -87,7 +88,8 @@ def test_the_check_agrees_with_jsonschema_on_each_mutation():
     for path in FIXTURES:
         document = json.loads(path.read_text())
         kind = kind_of(document)
-        other = Draft7Validator({"$ref": f"#/definitions/{kind}", **SCHEMA})
+        schema = EXPERIMENTS if kind == "experiments" else SCHEMA
+        other = Draft7Validator({"$ref": f"#/definitions/{kind}", **schema})
         for name, changed in mutations(document):
             ours, theirs = fits(kind, changed), other.is_valid(changed)
             refused += not ours
@@ -137,7 +139,10 @@ def load(monkeypatch, path, text):
 
 
 def test_the_check_reads_the_whole_schema():
-    assert public_schema.definitions() == SCHEMA["definitions"]
+    assert public_schema.definitions() == {
+        **SCHEMA["definitions"],
+        **EXPERIMENTS["definitions"],
+    }
 
 
 @pytest.mark.parametrize(

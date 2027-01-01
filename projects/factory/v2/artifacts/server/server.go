@@ -66,7 +66,8 @@ type Config struct {
 	CIAttesterSubjects []string
 	// CIReaderSubjects can read candidate_ci_v1, as each internal caller can, and
 	// nothing else.
-	CIReaderSubjects []string
+	CIReaderSubjects         []string
+	StoryboardReaderSubjects []string
 	// CIReaderAtespaces are the atespaces whose actors can read candidate_ci_v1
 	// at GET /v1/ci-attestations. Empty: no actor can. No actor can ever write.
 	CIReaderAtespaces []string
@@ -227,6 +228,12 @@ func New(cfg Config) (*Server, error) {
 		s.mux.Handle("POST /internal/v1/work-items/{key}/intents/reserve", internal(s.handleReserveWriteIntent))
 		s.mux.Handle("POST /internal/v1/work-items/{key}/intents/{intent_id}/settle", internal(s.handleSettleWriteIntent))
 		s.mux.Handle("GET /internal/v1/work-items/{key}", internal(s.handleGetWorkItemState))
+
+		storyboard := func(h http.HandlerFunc) http.Handler {
+			return auth.RefuseActors(logger, s.internalAuth.Require(cfg.StoryboardReaderSubjects, nil, h))
+		}
+		s.mux.Handle("GET /internal/v1/storyboard/experiments", storyboard(s.handleListExperiments))
+		s.mux.Handle("GET /internal/v1/storyboard/experiments/{exp_id}/{name}", storyboard(s.handleStoryboardExperiment))
 
 		// The ledger of an experiment (RFC 4 section 6).
 		s.mux.Handle("GET /internal/v1/experiments/{exp_id}/{name}", internal(s.handleGetExperimentObject))

@@ -1,4 +1,4 @@
-"""Read the merged and open pull requests that GitHub shows to everyone.
+"""Read the pull requests that GitHub shows to everyone.
 
 The facts stay in one JSON object in a private bucket. The title and the text
 of a pull request name its issues; the text itself is never kept. Each field of
@@ -62,6 +62,7 @@ _GO_SPACE = (
     "\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004"
     "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
 )
+_EXPERIMENT = re.compile(r"factory/exp-(home-[1-9][0-9]*)-[a-f0-9]+")
 _TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
 
@@ -177,18 +178,31 @@ def _pull(item, chosen):
         for key in closing_keys(title, text)[0]
         if key.startswith(chosen.project + "-")
     ]
+    branch = item["head"].get("ref", "")
+    experiment = _EXPERIMENT.fullmatch(branch) if chosen.project == "HOME" else None
+    # Closed experiments stay out of the story's list of open and merged work.
+    if not (merged >= chosen.since if merged else item["state"] == "open"):
+        closes = []
     # invariant: HOME-2722-1
     if not (
         _typed(base["ref"], str) == "main"
         and own
         and author.lower() in chosen.authors
-        # A week that ended before the start keeps its count.
-        and (merged >= chosen.since if merged else item["state"] == "open")
-        and closes
+        and (closes or experiment)
     ):
         return number, updated, None
     # A lone surrogate is valid JSON, but no public object can hold it.
     title = title.encode("utf-8", "replace").decode()
+    names = named_keys(chosen.project, title, text) | set(closes)
+    extra = {}
+    if experiment:
+        names.add(experiment[1].upper())
+        extra = dict(
+            headRefName=branch,
+            state="merged" if merged else item["state"],
+            createdAt=opened,
+            closedAt=_utc(item["closed_at"]) if item.get("closed_at") else None,
+        )
     # The text gives its issue keys only.
     # invariant: HOME-2722-3
     return (
@@ -202,7 +216,8 @@ def _pull(item, chosen):
             updatedAt=updated,
             author=author,
             closes=closes,
-            names=sorted(named_keys(chosen.project, title, text) | set(closes)),
+            names=sorted(names),
+            **extra,
         ),
     )
 
@@ -329,15 +344,25 @@ def _read(state, chosen, now):
             newest = min(pulls[0][1], _stamp(now)) if pulls else state["cursor"]
             newest = max(newest, state["cursor"])
         for number, updated, fact in pulls:
-            known = state["pulls"].get(str(number))
+            key = str(number)
+            known = state["pulls"].get(key) or state["experimentPulls"].get(key)
             if updated < floor or (known and updated < known["updatedAt"]):
                 continue
+            state["pulls"].pop(key, None)
+            state["experimentPulls"].pop(key, None)
             if fact:
-                state["pulls"][str(number)] = fact
-            else:
-                state["pulls"].pop(str(number), None)
+                # Older publishers require a Closes line on each entry in pulls.
+                table = "pulls" if fact["closes"] else "experimentPulls"
+                state[table][key] = fact
         if not pulls or pulls[-1][1] < floor:
-            state.update({"cursor": newest, "pass": None, "complete": True})
+            state.update(
+                {
+                    "cursor": newest,
+                    "pass": None,
+                    "complete": True,
+                    "experimentsComplete": True,
+                }
+            )
             return page - first + 1, None
         state["pass"] = dict(page=max(page, first + 1), newest=newest)
     return MAX_REQUESTS, None
@@ -345,6 +370,10 @@ def _read(state, chosen, now):
 
 def _stamp(at):
     return at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _all_pulls(state):
+    return _typed(state["pulls"], dict) | _typed(state.get("experimentPulls", {}), dict)
 
 
 def _check(state):
@@ -360,7 +389,8 @@ def _check(state):
         _utc(state["pass"]["newest"])
         if _typed(state["pass"]["page"], int) < 1:
             raise ValueError("unknown page")
-    for number, fact in _typed(state["pulls"], dict).items():
+    _typed(state.get("experimentsComplete", False), bool)
+    for number, fact in _all_pulls(state).items():
         if not re.fullmatch(r"[1-9][0-9]{0,15}", number):
             raise ValueError("unknown number")
         _typed(fact["title"], str)
@@ -371,7 +401,18 @@ def _check(state):
         if fact["mergedAt"] is not None:
             _utc(fact["mergedAt"])
         keys = [_typed(key, str) for key in _typed(fact["names"], list)]
-        if not fact["closes"] or not set(keys).issuperset(_typed(fact["closes"], list)):
+        if "headRefName" in fact:
+            match = _EXPERIMENT.fullmatch(fact["headRefName"])
+            if not match or match[1].upper() not in keys:
+                raise ValueError("unknown experiment branch")
+            if fact["state"] not in ("merged", "closed", "open"):
+                raise ValueError("unknown experiment state")
+            _utc(fact["createdAt"])
+            if fact["closedAt"] is not None:
+                _utc(fact["closedAt"])
+        elif not fact["closes"]:
+            raise ValueError("no issue")
+        if not set(keys).issuperset(_typed(fact["closes"], list)):
             raise ValueError("unknown keys")
 
 
@@ -401,6 +442,16 @@ def _load(store, bucket, chosen):
     wanted = _wanted(chosen)
     if state is not None:
         if state["settings"] == wanted:
+            if "experimentPulls" not in state:
+                # Keep the story available during the first full experiment read.
+                state.update(
+                    {
+                        "cursor": chosen.since,
+                        "pass": None,
+                        "experimentPulls": {},
+                        "experimentsComplete": False,
+                    }
+                )
             return state
         # Other settings choose other pull requests, so the fill starts again.
         LOG.warning("the GitHub settings changed: the fill of the state starts again")
@@ -412,6 +463,8 @@ def _load(store, bucket, chosen):
         "pass": None,
         "nextRead": state["nextRead"] if state else chosen.since,
         "pulls": {},
+        "experimentPulls": {},
+        "experimentsComplete": False,
     }
 
 
@@ -433,7 +486,7 @@ def _facts(state):
         return None
     return [
         dict(fact, number=number)
-        for number, fact in sorted((int(n), f) for n, f in state["pulls"].items())
+        for number, fact in sorted((int(n), f) for n, f in _all_pulls(state).items())
     ]
 
 
@@ -452,8 +505,8 @@ def last_facts(store, bucket, chosen):
     return _facts(state)
 
 
-def refresh(store, bucket, chosen, now):
-    """Return the facts, or None until the first fill reached the start date."""
+def refresh(store, bucket, chosen, now, *, with_experiments=False):
+    """Return facts after the first fill, optionally with the experiment index."""
     state = _load(store, bucket, chosen)
     pages = 0
     if now >= datetime.fromisoformat(state["nextRead"]):
@@ -470,10 +523,13 @@ def refresh(store, bucket, chosen, now):
     LOG.info(
         "GitHub pull requests: %d pages read, %d in the state, complete %s",
         pages,
-        len(state["pulls"]),
+        len(_all_pulls(state)),
         str(state["complete"]).lower(),
     )
-    return _facts(state)
+    facts = _facts(state)
+    if with_experiments:
+        return facts, facts if state["experimentsComplete"] else None
+    return facts
 
 
 # invariant: HOME-2722-2

@@ -1,0 +1,224 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://jomcgi.dev/factory-storyboard/schema/v1/experiments.schema.json",
+  "title": "Factory experiments v1",
+  "oneOf": [
+    {
+      "$ref": "#/definitions/experiments"
+    }
+  ],
+  "definitions": {
+    "experiments": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "experiments"
+        },
+        "generatedAt": {
+          "$ref": "#/definitions/experimentTime"
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ExperimentRun"
+          }
+        }
+      },
+      "required": ["version", "kind", "generatedAt", "runs"],
+      "additionalProperties": false
+    },
+    "experimentTime": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?Z$"
+    },
+    "experimentMetrics": {
+      "type": "object",
+      "patternProperties": {
+        "^[a-z][a-z0-9_]{0,63}$": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ExperimentRun": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^HOME-[1-9][0-9]*-[a-f0-9]+$"
+        },
+        "issueKey": {
+          "type": "string",
+          "pattern": "^HOME-[1-9][0-9]*$"
+        },
+        "target": {
+          "type": "string"
+        },
+        "contractPath": {
+          "type": "string"
+        },
+        "metric": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "direction": {
+          "enum": ["min", "max"]
+        },
+        "guards": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "metric": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              },
+              "maxRegressionPct": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": ["metric", "maxRegressionPct"],
+            "additionalProperties": false
+          }
+        },
+        "outcome": {
+          "enum": [
+            "pr_merged",
+            "pr_open",
+            "pr_closed",
+            "no_pr",
+            "baseline_failed",
+            "stopped"
+          ]
+        },
+        "stopReason": {
+          "type": "string"
+        },
+        "prNumber": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "prState": {
+          "enum": ["open", "merged", "closed"]
+        },
+        "prTitle": {
+          "type": "string"
+        },
+        "startedAt": {
+          "$ref": "#/definitions/experimentTime"
+        },
+        "finishedAt": {
+          "$ref": "#/definitions/experimentTime"
+        },
+        "baselineMetric": {
+          "type": "number"
+        },
+        "bestMetric": {
+          "type": "number"
+        },
+        "deltaPct": {
+          "type": "number"
+        },
+        "baselineMetrics": {
+          "$ref": "#/definitions/experimentMetrics"
+        },
+        "bestMetrics": {
+          "$ref": "#/definitions/experimentMetrics"
+        },
+        "trialsSubmitted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "trialsKept": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "totalMicrodollars": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "trials": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ExperimentTrial"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "issueKey",
+        "target",
+        "contractPath",
+        "metric",
+        "direction",
+        "guards",
+        "outcome",
+        "stopReason",
+        "baselineMetrics",
+        "bestMetrics",
+        "trialsSubmitted",
+        "trialsKept",
+        "totalMicrodollars",
+        "trials"
+      ],
+      "additionalProperties": false
+    },
+    "ExperimentTrial": {
+      "type": "object",
+      "properties": {
+        "trial": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "explorer": {
+          "type": "string"
+        },
+        "hypothesis": {
+          "type": "string"
+        },
+        "gate1Status": {
+          "enum": ["pass", "fail", "skipped"]
+        },
+        "gate1FailedCheck": {
+          "type": "string"
+        },
+        "gate2Metric": {
+          "type": "number"
+        },
+        "baselineMetric": {
+          "type": "number"
+        },
+        "deltaPct": {
+          "type": "number"
+        },
+        "decision": {
+          "enum": [
+            "kept",
+            "discarded_gate1",
+            "discarded_no_improvement",
+            "discarded_unconfirmed",
+            "discarded_guard_regression",
+            "rejected_patch"
+          ]
+        },
+        "microdollars": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "trial",
+        "explorer",
+        "hypothesis",
+        "gate1Status",
+        "decision",
+        "microdollars"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

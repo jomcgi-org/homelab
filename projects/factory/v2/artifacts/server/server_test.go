@@ -115,6 +115,18 @@ func newMemObjects() *memObjects {
 	return &memObjects{objects: make(map[string][]byte)}
 }
 
+func (m *memObjects) List(_ context.Context, prefix string) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var keys []string
+	for key := range m.objects {
+		if strings.HasPrefix(key, prefix) {
+			keys = append(keys, key)
+		}
+	}
+	return keys, nil
+}
+
 func (m *memObjects) Get(_ context.Context, key string) ([]byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -183,6 +195,11 @@ func newHarness(t *testing.T, mode string, otlpEndpoint string, ownedPools []sto
 				Audiences:     []string{"factory-artifacts"},
 				User:          authenticationv1.UserInfo{Username: "system:serviceaccount:factory:author-runner"},
 			}
+		case "storyboard-tok":
+			tr.Status = authenticationv1.TokenReviewStatus{
+				Authenticated: true, Audiences: []string{"factory-artifacts"},
+				User: authenticationv1.UserInfo{Username: "system:serviceaccount:factory:factory-storyboard"},
+			}
 		case "bridge-tok":
 			tr.Status = authenticationv1.TokenReviewStatus{
 				Authenticated: true,
@@ -214,6 +231,7 @@ func newHarness(t *testing.T, mode string, otlpEndpoint string, ownedPools []sto
 		Objects:                  obj,
 		ActorVerifier:            verifier,
 		TokenReviewer:            reviewer,
+		StoryboardReaderSubjects: []string{"system:serviceaccount:factory:factory-storyboard"},
 		AllowedInternalSubjects:  []string{"system:serviceaccount:factory:author-runner"},
 		AllowedInternalSPIFFEIDs: []string{"spiffe://cluster.local/ns/factory/sa/author-runner"},
 		AllowedStreamSubjects:    []string{"system:serviceaccount:t3-ate:t3-ate-bridge"},

@@ -419,6 +419,9 @@ v2:
     ciAttesterSubjects: []
     # More subjects that can read candidate_ci_v1. Each internal caller can.
     ciReaderSubjects: []
+    # Only the standard instance serves the three storyboard ledger files.
+    storyboardReaderSubjects:
+      - system:serviceaccount:factory:factory-storyboard
     # The atespaces whose actors can read it, at GET /v1/ci-attestations.
     ciReaderAtespaces: []
     ownedPools:

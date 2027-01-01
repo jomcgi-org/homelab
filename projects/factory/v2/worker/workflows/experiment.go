@@ -240,6 +240,14 @@ func ExperimentWorkflow(ctx workflow.Context, in ExperimentInput) (res Experimen
 	defer func() {
 		if !workflow.IsContinueAsNewError(retErr) {
 			x.cleanup()
+			if workflow.GetVersion(ctx, "experiment-outcome-ledger", workflow.DefaultVersion, 1) >= 1 {
+				if err := x.recordOutcome(res, retErr); err != nil {
+					workflow.GetLogger(ctx).Error("experiment outcome write failed", "experiment", x.expID, "error", err)
+					if retErr == nil {
+						retErr = err
+					}
+				}
+			}
 			x.tellPerf(res, retErr)
 		}
 	}()
@@ -1170,6 +1178,37 @@ func (x *experimentRun) cleanup() {
 	if err := workflow.ExecuteActivity(ctx, x.apply.ReclaimExperimentBudget, x.budget("", 0)).Get(ctx, nil); err != nil {
 		workflow.GetLogger(ctx).Error("experiment budget reclaim failed", "experiment", s.IssueKey, "error", err)
 	}
+}
+
+func (x *experimentRun) recordOutcome(res ExperimentResult, runErr error) error {
+	ctx, cancel := x.cleanContext(x.ctx)
+	defer cancel()
+	s := &x.state
+	out := experiment.Outcome{
+		Ref: x.ref(), BestSHA: s.BestSHA, BaselineMetrics: s.BaselineMetrics, BestMetrics: s.BestMetrics,
+		Outcome: "no_pr", StopReason: x.reason, PRNumber: res.PRNumber, PRURL: res.PRURL,
+		TrialsSubmitted: s.Trials, StartedAt: s.StartedAt.UTC(), FinishedAt: workflow.Now(ctx).UTC(),
+	}
+	if l := s.Limits; l != nil {
+		out.TargetArea, out.Metric, out.Direction = l.TargetArea, l.Metric, l.Direction
+	}
+	var app *temporal.ApplicationError
+	switch {
+	case res.PRNumber > 0:
+		out.Outcome = "pr_open"
+	case x.ctx.Err() != nil:
+		out.Outcome, out.StopReason = "stopped", "cancelled"
+	case x.reason == ExperimentStopped:
+		out.Outcome = "stopped"
+	case errors.As(runErr, &app) && app.Type() == experiment.BaselineFailed:
+		out.Outcome, out.StopReason = "baseline_failed", "baseline_failed"
+	case runErr != nil:
+		out.Outcome, out.StopReason = "stopped", "failed"
+		if app != nil && app.Type() == experiment.EvaluatorStale {
+			out.StopReason = ExperimentEvaluatorStale
+		}
+	}
+	return workflow.ExecuteActivity(ctx, x.acts.RecordExperimentOutcome, out).Get(ctx, nil)
 }
 
 // tellPerf sends the end of the experiment to the perf orchestrator that started

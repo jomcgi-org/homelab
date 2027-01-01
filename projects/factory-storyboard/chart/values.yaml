@@ -29,6 +29,7 @@ workloads:
         - {peer: itsaplan-api, port: 3000}
     env:
       - {name: PUBLIC_PROJECT, value: HOME}
+      - {name: EXPERIMENTS_API_URL, value: "http://factory-artifacts.factory.svc:8080"}
       # PR titles and review findings (HOME-965). The site rejects unknown
       # fields: jomcgi.dev prod accepts them from chart 0.165.6.
       - {name: PUBLISH_REVIEW_DETAIL, value: "true"}

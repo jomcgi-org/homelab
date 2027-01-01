@@ -2616,3 +2616,64 @@ def test_ingest_uses_only_the_settings_of_its_bucket(monkeypatch, full_cycle):
     monkeypatch.delenv("T3_USAGE_BUCKET")
     with pytest.raises(RuntimeError, match="T3_USAGE_BUCKET is not set"):
         runtime.ingest()
+
+
+def test_experiments_use_the_live_board_and_a_separate_write(monkeypatch, full_cycle):
+    Store(monkeypatch, [(4, "s", "t", OPENED, "Reply")], merged_at=FINISHED)
+    monkeypatch.setenv("EXPERIMENTS_API_URL", "http://artifacts")
+    monkeypatch.setenv("GITHUB_SOURCE", "true")
+    monkeypatch.setattr(runtime.github_source, "settings", lambda env: None)
+    monkeypatch.setattr(
+        runtime.github_source, "refresh", lambda *args, **kwargs: ([], [])
+    )
+    monkeypatch.setattr(runtime, "private_store", lambda *args: (None, "private"))
+    calls = []
+
+    def reader(url):
+        assert url == "http://artifacts"
+
+        def get(path):
+            calls.append(path)
+            if path == "":
+                return (
+                    b'{"experiments":["HOME-4-a","HOME-5-a","HOME-6-a","OTHER-1-abc"]}'
+                )
+            return None
+
+        return get
+
+    monkeypatch.setattr(runtime.experiments_source, "reader", reader)
+    written = []
+    monkeypatch.setattr(
+        runtime,
+        "publish_experiments",
+        lambda s3, bucket, doc: written.append((bucket, doc)),
+    )
+    full_cycle(FINISHED, board((4, 1, []), (5, 1, [7])))
+    assert calls == ["", "/HOME-4-a/contract.yaml"]
+    assert written == [
+        (
+            "bucket",
+            {
+                "version": 1,
+                "kind": "experiments",
+                "generatedAt": "2026-11-02T12:00:00Z",
+                "runs": [],
+            },
+        )
+    ]
+
+
+def test_experiment_withdrawal_only_drops_rows(monkeypatch):
+    s3 = MagicMock()
+    old = json.loads((Path(__file__).parent / "fixtures/experiments.json").read_text())
+    s3.get_object.return_value = {"Body": BytesIO(json.dumps(old).encode())}
+    writes = []
+    monkeypatch.setattr(
+        runtime, "publish_experiments", lambda s3, bucket, doc: writes.append(doc)
+    )
+    # One issue leaves. No PR can be confirmed while GitHub is unavailable.
+    runtime.withdraw_experiments(
+        s3, "bucket", {r["issueKey"] for r in old["runs"][:-1]}, None
+    )
+    assert writes == [dict(old, runs=old["runs"][3:-1])]

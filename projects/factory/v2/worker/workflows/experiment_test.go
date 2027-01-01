@@ -315,6 +315,18 @@ func (x *expWorld) clean(t *testing.T) {
 	}
 }
 
+func (x *expWorld) outcome(t *testing.T) experiment.Outcome {
+	t.Helper()
+	var out experiment.Outcome
+	if err := json.Unmarshal(x.lab.Objects[x.status().ExpID+"/outcome.json"], &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Schema != "experiment_outcome_v1" || out.StartedAt.IsZero() || out.FinishedAt.IsZero() || out.FinishedAt.After(x.env.Now()) {
+		t.Fatalf("invalid outcome: %+v", out)
+	}
+	return out
+}
+
 // finish plays the experiment to its end (OPT-6).
 func (x *expWorld) finish(t *testing.T, in workflows.ExperimentInput, reason string) workflows.ExperimentResult {
 	t.Helper()
@@ -333,6 +345,16 @@ func (x *expWorld) finish(t *testing.T, in workflows.ExperimentInput, reason str
 	}
 	if x.github.PRs != want || len(x.github.Pushes) != want || (res.PRNumber != 0) != (want == 1) {
 		t.Errorf("%d pull requests, want %d: %+v", x.github.PRs, want, res)
+	}
+	out := x.outcome(t)
+	expected := "no_pr"
+	if want == 1 {
+		expected = "pr_open"
+	} else if reason == workflows.ExperimentStopped {
+		expected = "stopped"
+	}
+	if out.Outcome != expected || out.StopReason != reason || out.PRNumber != res.PRNumber || out.PRURL != res.PRURL || out.TrialsSubmitted != res.Trials || out.BestSHA != res.BestSHA {
+		t.Errorf("outcome = %+v, result = %+v", out, res)
 	}
 	if res.BaselineSHA != x.lab.Baseline() || res.BaselineMetrics["speed"] != 100 || x.started["MeasureBaseline"] != 1 {
 		t.Errorf("baseline = %+v", res)
@@ -915,7 +937,7 @@ func TestExperimentContinuesAsNewWithItsActors(t *testing.T) {
 	if !errors.As(err, &next) {
 		t.Fatalf("error = %v\n%s", err, strings.Join(x.trace, "\n"))
 	}
-	if x.started["ReclaimExperimentBudget"]+x.started["DeleteActor"] != 0 || len(x.parked()) == 0 || x.github.PRs != 0 {
+	if x.started["RecordExperimentOutcome"]+x.started["ReclaimExperimentBudget"]+x.started["DeleteActor"] != 0 || len(x.parked()) == 0 || x.github.PRs != 0 {
 		t.Fatalf("the first run ended the experiment: %s", x.lifecycle())
 	}
 	var in workflows.ExperimentInput
@@ -958,6 +980,9 @@ func TestExperimentCancelReturnsItsUnits(t *testing.T) {
 		t.Fatalf("error = %v, pull requests = %d", err, x.github.PRs)
 	}
 	x.clean(t)
+	if out := x.outcome(t); out.Outcome != "stopped" || out.StopReason != "cancelled" {
+		t.Fatalf("outcome = %+v", out)
+	}
 }
 
 func TestExperimentStopsBeforeAnActorWithoutABaseline(t *testing.T) {
@@ -971,6 +996,9 @@ func TestExperimentStopsBeforeAnActorWithoutABaseline(t *testing.T) {
 			}
 			if err := x.start(expInput()); err == nil {
 				t.Fatal("the experiment ran")
+			}
+			if out := x.outcome(t); broken && (out.Outcome != "baseline_failed" || out.DeltaPct != nil) {
+				t.Fatalf("outcome = %+v", out)
 			}
 			if x.started["ReserveGrant"] != 0 || x.github.PRs != 0 {
 				t.Fatalf("started = %v", x.started)

@@ -80,3 +80,30 @@ func TestClientPutGetAndSigning(t *testing.T) {
 		t.Fatalf("missing key error = %v, want ErrNotFound", err)
 	}
 }
+
+func TestListPages(t *testing.T) {
+	for _, broken := range []bool{false, true} {
+		var requests int
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests++
+			want := "list-type=2&prefix=experiments%2F"
+			if requests == 2 {
+				want = "continuation-token=a%2Bb%2Fc%3D&" + want
+			}
+			if r.Method != "GET" || r.URL.Path != "/bucket" || r.URL.RawQuery != want || !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 ") {
+				t.Errorf("bad request %v", r)
+			}
+			if requests == 1 || broken {
+				io.WriteString(w, `<ListBucketResult><Contents><Key>experiments/b</Key></Contents><IsTruncated>true</IsTruncated><NextContinuationToken>a+b/c=</NextContinuationToken></ListBucketResult>`)
+			} else {
+				io.WriteString(w, `<ListBucketResult><Contents><Key>experiments/a</Key></Contents></ListBucketResult>`)
+			}
+		}))
+		c := NewClient(StaticCredentials(Credentials{srv.URL, "garage", "bucket", "id", "secret"}))
+		keys, err := c.List(t.Context(), "experiments/")
+		srv.Close()
+		if (err != nil) != broken || requests != 2 || (!broken && strings.Join(keys, ",") != "experiments/b,experiments/a") {
+			t.Fatalf("keys %v, err %v, requests %d", keys, err, requests)
+		}
+	}
+}
