@@ -431,6 +431,9 @@ type ArtifactEntry struct {
 
 // TurnManifest matches turn-agent's committed manifest.json contract.
 type TurnManifest struct {
+	PreBundle struct {
+		Status string `json:"status"`
+	} `json:"pre_bundle,omitzero"`
 	TurnID           string          `json:"turn_id"`
 	Role             string          `json:"role"`
 	CLI              string          `json:"cli"`

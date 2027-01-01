@@ -257,7 +257,8 @@ func TestPrePushReviewReadsTheInspectedRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	runTestGit(t, fx.workDir, "mv", "hello.txt", "b/hello.txt")
-	runTestGit(t, fx.workDir, "commit", "-qm", "feat: move a file")
+	runTestGit(t, fx.workDir, "commit", "-qm", "feat: move a file", "-m", "Group the greetings so readers can find them.", "-m", "Activation: none")
+	runTestGit(t, fx.workDir, "commit", "--allow-empty", "-qm", "style: apply pre-bundle fixes")
 	bPath := filepath.Join(t.TempDir(), "patch.bundle")
 	runTestGit(t, fx.workDir, "bundle", "create", bPath, base+"..HEAD")
 	patch, err := os.ReadFile(bPath)
@@ -267,9 +268,12 @@ func TestPrePushReviewReadsTheInspectedRules(t *testing.T) {
 	head := runTestGit(t, fx.workDir, "rev-parse", "HEAD")
 	art := newMemArtifacts()
 	art.blobs["a/patch.bundle"] = patch
-	art.blobs["a/manifest.json"], _ = json.Marshal(review.TurnManifest{
+	manifest := review.TurnManifest{
 		TurnID: "a", Role: "coder", BaseSHA: base, HeadSHA: head, TreeSHA: runTestGit(t, fx.workDir, "rev-parse", "HEAD^{tree}"),
-	})
+		SessionID: "private-session", FallbackReason: "private diagnostic",
+	}
+	manifest.PreBundle.Status = "repaired"
+	art.blobs["a/manifest.json"], _ = json.Marshal(manifest)
 	tip := "v1"
 	var requests []review.RulesRequest
 	acts := &AuthorApplyActivities{
@@ -290,6 +294,15 @@ func TestPrePushReviewReadsTheInspectedRules(t *testing.T) {
 	})
 	if err != nil || insp.ArtifactOutcome != TurnOutcomeChanges {
 		t.Fatalf("InspectAuthorTurn = %+v, %v", insp, err)
+	}
+	body := string(art.blobs["a/"+insp.FrozenBodyKey])
+	for _, want := range []string{"Group the greetings", "2 files changed", "1 deletion", "Activation: none", "passed after automatic fixes"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q in frozen body %q", want, body)
+		}
+	}
+	if strings.Contains(body, "private") || strings.Contains(body, "style:") {
+		t.Errorf("unexpected metadata in frozen body %q", body)
 	}
 	stage := StagePrePushReviewInputsInput{
 		AuthorTurnID: "a", ReviewTurnID: "r", Repository: "o/r", BaseRef: "main", BaseSHA: base, HeadSHA: head,
