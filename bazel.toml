@@ -111,6 +111,7 @@ allow_manual_build_files = [
     "projects/factory/toolchain/BUILD",
     "projects/factory/v2/artifacts/migrations/BUILD",
     "projects/factory/v2/evaluation/BUILD",
+    "projects/factory/v2/mutation-audit/BUILD",
     "projects/factory/v2/seeds/BUILD",
     "projects/factory/v2/seeds/claude/BUILD",
     "projects/factory/v2/seeds/codex/BUILD",
