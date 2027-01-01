@@ -5,14 +5,54 @@ a merged PR or a person ([work_item.go](../../workflows/work_item.go),
 [activities.go](../../author/activities.go),
 [delivery.go](../../author/delivery.go)). TLC and everystate check it in CI.
 
-**A clean model check proves the model, not the Go code.** The Go replay test
-([work_item_delivery_replay_test.go](../../workflows/work_item_delivery_replay_test.go))
-runs the same traces against the real workflow and the real author-apply
-activities. It also runs 600 seeds of random faults and events. A change to
-this protocol updates the model and the replay traces in the same PR.
+The [Go replay test](../../workflows/work_item_delivery_replay_test.go) runs
+the model's traces against the real workflow and the real author-apply
+activities. A change to this protocol updates the model and the replay traces
+in the same PR.
 
 The operator stop has its own model
 ([work_item_stop](../work_item_stop/README.md)).
+
+## Replay a seed
+
+[`TestWorkItemDeliverySimulation`](../../workflows/work_item_delivery_sim_test.go)
+runs seeds 0 through 599. The first 512 seeds cover every subset of nine fault
+classes. Each seed also selects whether the workflow can continue as new
+(`continue`) and whether a person can start another run (`second`).
+
+Set `SIM_SEED` to one signed 64-bit decimal integer. From the repository root,
+run this command to see its trace.
+
+```sh
+SIM_SEED=511 go test ./projects/factory/v2/worker/workflows -run '^TestWorkItemDeliverySimulation$' -count=1 -v
+```
+
+`SIM_FAULTS` replaces the selected classes. Use `none` or a comma-separated
+list without spaces or duplicates. Each enabled class can act when the
+run reaches the relevant step.
+
+| Class | Fault |
+|---|---|
+| `refuse` | A dependency refuses a call. |
+| `lost` | A call takes effect and loses its answer. |
+| `ci` | A required check fails on the head or during a queue removal. |
+| `remove` | The queue removes the head independently of a push or a conflict. |
+| `main` | A commit on main conflicts with the head. |
+| `push` | The formatter or a person pushes. |
+| `hold` | A person holds the PR or asks for changes. |
+| `author` | A later author turn fails, times out or gives an empty or refused patch. |
+| `review` | The review before the push finds a defect, fails or gives no usable report. |
+
+The simulator checks each step and reports the first violation with its
+trace and replay command. These overrides expose a defect in the workflow.
+The push and removal share a timestamp on the mock clock. `newRemoval`
+treats the removal as already handled, and the run queues the same head again.
+
+| `SIM_SEED` | `SIM_FAULTS` | Removal | Violation |
+|---|---|---|---|
+| 376 | `lost,ci,remove,hold,review,continue` | Merge CI failed | `NoFutileRequeue` |
+| 343 | `remove,push,author,continue,second` | Manual | `QueuedIsReady` |
+| 580 | `lost,ci,remove,hold,review,continue` | Invalid merge commit | `QueuedIsReady` |
 
 ## What is modelled
 

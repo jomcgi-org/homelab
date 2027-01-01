@@ -380,7 +380,10 @@
       "projects/factory/v2/worker/author/pushguard.go"
     ],
     "spec": "projects/factory/v2/worker/specs/work_item_delivery/work_item_delivery.tla",
-    "simulation": "projects/factory/v2/worker/workflows/work_item_delivery_replay_test.go"
+    "simulation": [
+      "projects/factory/v2/worker/workflows/work_item_delivery_replay_test.go",
+      "projects/factory/v2/worker/workflows/work_item_delivery_sim_test.go"
+    ]
   },
   {
     "name": "v2 work item stop and compensation",

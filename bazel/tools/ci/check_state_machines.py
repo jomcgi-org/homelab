@@ -11,6 +11,7 @@ def check(root):
     if not isinstance(entries, list) or not entries:
         raise ValueError("The registry must be a nonempty list")
     names = set()
+    registered = set()
     for entry in entries:
         name = entry["name"]
         owners = entry["owner_paths"]
@@ -20,13 +21,22 @@ def check(root):
         for path in owners:
             if not path.startswith("projects/"):
                 raise ValueError(f"{name}: invalid owner path {path}")
-        artifacts = [entry["spec"], entry["simulation"]]
-        if not all(artifacts) and not re.fullmatch(
+        spec, simulation = entry["spec"], entry["simulation"]
+        if isinstance(simulation, list):
+            if not simulation:
+                raise ValueError(f"{name}: empty simulation list")
+            simulations = simulation
+        else:
+            simulations = [] if simulation is None else [simulation]
+        if (spec is None or not simulations) and not re.fullmatch(
             r"https://factory-plan\.jomcgi\.dev/factory/issue/HOME-[1-9]\d*",
             entry.get("ticket", ""),
         ):
             raise ValueError(f"{name}: missing model ticket")
-        for path in owners + [p for p in artifacts if p is not None]:
+        artifacts = ([] if spec is None else [spec]) + simulations
+        for path in owners + artifacts:
+            if not isinstance(path, str):
+                raise ValueError(f"{name}: invalid registry path {path}")
             target = root / path
             if (
                 not path
@@ -36,7 +46,7 @@ def check(root):
                 or (path in artifacts and not target.is_file())
             ):
                 raise ValueError(f"{name}: invalid registry path {path}")
-    registered = {e[k] for e in entries for k in ("spec", "simulation") if e[k]}
+        registered.update(artifacts)
     for path in sorted(model_files(root) - registered):
         raise ValueError(f"Model {path} has no registry entry")
 

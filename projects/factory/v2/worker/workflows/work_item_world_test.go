@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -51,10 +52,11 @@ type worldPR struct {
 
 // worldRemoval is one removal from the merge queue.
 type worldRemoval struct {
-	reason string
-	ci     bool // a required check failed on the merge of the head and main
-	head   string
-	at     time.Time
+	reason   string
+	ci       bool // a required check failed on the merge of the head and main
+	head     string
+	at       time.Time
+	answered bool // the delivery poll sent an infrastructure removal to backoff
 }
 
 // worldCommit is one commit on the item's branch.
@@ -123,6 +125,12 @@ type itemWorld struct {
 	needs     string // the fact that the last read showed for an author round
 	needsMain int    // the commits on main at that read
 	idle      bool   // the last read showed a PR that only the run can move
+
+	// History for the delivery invariants. A fresh run resets the poll and
+	// requeue count. The branch history survives across runs.
+	readRemoval *worldRemoval // the removal at the last successful delivery poll
+	requeues    int           // infrastructure removals answered for this head in this run
+	personHead  string        // newest commit of a person observed on the branch
 }
 
 func newItemWorld(t testing.TB) *itemWorld {
@@ -131,6 +139,8 @@ func newItemWorld(t testing.TB) *itemWorld {
 		blobs: map[string][]byte{}, bases: map[string]string{}, keys: map[string]string{},
 	}
 	w.begin, w.commit = w.beginTurn, w.endTurn
+	w.afterStep = w.checkDelivery
+	w.around = w.deliveryAttempt
 	return w
 }
 
@@ -158,9 +168,10 @@ func (w *itemWorld) byPerson(sha string) bool {
 	return false
 }
 
-// removal is why the queue removed the PR's head, or nil.
+// removal is an unanswered removal of the current head. GitHub still
+// reports an older removal after a push or a requeue.
 func (pr *worldPR) removal() *worldRemoval {
-	if n := len(pr.removals); n > 0 && pr.removals[n-1].head == pr.head && !pr.queued {
+	if n := len(pr.removals); n > 0 && pr.removals[n-1].head == pr.head && !pr.removals[n-1].answered {
 		return &pr.removals[n-1]
 	}
 	return nil
@@ -188,6 +199,74 @@ func (w *itemWorld) cause(pr *worldPR) string {
 // owned reports whether CI, the queue, GitHub or a person has the PR.
 func (pr *worldPR) owned() bool {
 	return pr.queued || pr.landing || pr.checks == "pending" || pr.hold == "person"
+}
+
+// CheckDone can violate Record before an enqueue ever reaches GitHub. Compare
+// the answer with the facts at the read, even if the branch has moved since.
+func (w *itemWorld) deliveryAttempt(ctx context.Context, _ *activity.Info, body func(context.Context) (any, error)) (any, error) {
+	out, err := body(ctx)
+	poll, ok := out.(author.CheckDeliveryStatusResult)
+	if !ok || err != nil {
+		return out, err
+	}
+	if w.idle && (poll.State == "waiting" || poll.State == "merging") {
+		w.broken("WaitHasOwner: the poll waits for a PR that only the run can move")
+	}
+	if r := w.readRemoval; r != nil {
+		requeue := poll.QueueAction == author.QueueActionRequeue
+		switch {
+		case r.ci && (requeue || poll.ReadyToEnqueue):
+			w.broken("NoFutileRequeue: the poll sent %.7s back to the queue after CI failed", r.head)
+		case requeue && (r.reason == "failed_checks" || r.reason == "timed_out"):
+			r.answered = true
+			w.requeues++
+		}
+	}
+	return out, nil
+}
+
+// checkDelivery checks state after each step. The transition checks in
+// beginTurn, start and the GitHub writes use the facts before the step.
+func (w *itemWorld) checkDelivery() {
+	if w.main < 1 || w.rounds < 0 || w.fixes < 0 || w.requeues < 0 || w.requeues > author.MaxMergeQueueRequeues {
+		w.broken("TypeOK: main %d, author turns %d, fixes %d, requeues %d", w.main, w.rounds, w.fixes, w.requeues)
+	}
+	if w.rounds-1 > worldMaxRounds || w.fixes >= author.MaxPrePushReviewRounds {
+		w.broken("RoundsBounded: %d rounds after publish and %d fixes", w.rounds-1, w.fixes)
+	}
+	if w.personHead != "" {
+		sha := w.tip
+		for sha != "" && sha != w.personHead {
+			sha = w.commits[sha].parent
+		}
+		if sha == "" {
+			w.broken("NoLostCommit: the branch lost %.7s", w.personHead)
+		}
+	}
+	if w.commits[w.tip].by == "person" {
+		w.personHead = w.tip
+	}
+	for _, pr := range w.prs {
+		head, ok := w.commits[pr.head]
+		if !ok || head.onto < 0 || head.onto > w.main ||
+			!slices.Contains([]string{"pending", "green", "red"}, pr.checks) ||
+			!slices.Contains([]string{"", "asked", "person"}, pr.hold) ||
+			pr.queued && pr.landing || !pr.open && (pr.queued || pr.landing) || pr.open && pr.merged {
+			w.broken("TypeOK: invalid head or PR state for #%d", pr.number)
+		}
+		if !pr.queued {
+			continue
+		}
+		// Main can move while the head is queued. That conflict is for
+		// the queue to resolve, and does not change the head's checks.
+		r := pr.removal()
+		if r != nil && r.ci {
+			w.broken("NoFutileRequeue: %.7s failed CI in the queue and is there again", pr.head)
+		}
+		if pr.checks != "green" || pr.hold != "" || r != nil {
+			w.broken("QueuedIsReady: #%d is queued with checks %q, hold %q, open removal %t", pr.number, pr.checks, pr.hold, r != nil)
+		}
+	}
 }
 
 // --- What GitHub, people and the operator do. ------------------------------
@@ -226,7 +305,7 @@ func (w *itemWorld) queueRemoves(reason string, ci bool) {
 	if pr := w.openPR(); pr != nil && pr.queued {
 		pr.queued = false
 		pr.removals = append(pr.removals, worldRemoval{reason: reason, ci: ci, head: pr.head, at: w.env.Now()})
-		w.note("queue: removed #%d (%s, CI failed: %t)", pr.number, reason, ci)
+		w.note("queue: removed #%d (%s, CI failed: %t) at %s", pr.number, reason, ci, w.env.Now().Format(time.TimeOnly))
 	}
 }
 
@@ -309,6 +388,7 @@ func (w *itemWorld) setTip(sha string) {
 	}
 	w.queueRemoves("manual", false)
 	pr.head, pr.checks = sha, "pending"
+	w.requeues = 0
 	if pr.hold == "asked" {
 		pr.hold = "person"
 	}
@@ -513,6 +593,7 @@ func (w worldGitHub) GetPullRequest(ctx context.Context, _, _ string, number int
 	if err == nil && activity.GetInfo(ctx).ActivityType.Name == "CheckDeliveryStatus" {
 		w.seen, w.idle = read.head, read.open && !read.owned() && !out.MergeUnknown
 		w.needs, w.needsMain = w.cause(read), w.main
+		w.readRemoval = read.removal()
 	}
 	return out, err
 }
@@ -610,7 +691,7 @@ func (w worldGitHub) EnqueuePullRequest(_ context.Context, _, _, _, expectedHead
 			w.broken("NoFutileRequeue: %.7s failed CI in the queue and is there again", pr.head)
 		}
 		pr.queued = true
-		w.note("github: queued #%d at %.7s", pr.number, pr.head)
+		w.note("github: queued #%d (%.7s) at %s", pr.number, pr.head, w.env.Now().Format(time.TimeOnly))
 		return nil
 	})
 }
@@ -658,7 +739,7 @@ func (w worldGitHub) PushBareRepo(_ context.Context, req author.GuardedPushReque
 		if w.openPR() != nil && w.byPerson(w.tip) && !w.byPerson(req.HeadSHA) {
 			w.broken("NoLostCommit: a push of %.7s removed the commit of a person", req.HeadSHA)
 		}
-		w.note("github: pushed %.7s", req.HeadSHA)
+		w.note("github: pushed %.7s at %s", req.HeadSHA, w.env.Now().Format(time.TimeOnly))
 		w.setTip(req.HeadSHA)
 		return nil
 	})
@@ -903,14 +984,17 @@ func (w *itemWorld) run(in workflows.WorkItemInput) itemRun {
 	w.known, w.seen, w.revision = "", "", 0
 	w.starts, w.rounds, w.found, w.inspected, w.idle = 0, 0, false, false, false
 	w.flawed, w.fixes, w.unpushed = false, 0, false
+	w.needs, w.readRemoval, w.requeues = "", nil, 0
 	for {
 		env := w.newEnv(w.start)
+		env.SetOnTimerFiredListener(func(string) { w.locked(w.afterStep) })
 		env.RegisterWorkflow(workflows.WorkItemWorkflow)
 		env.RegisterActivity(&author.AuthorApplyActivities{
 			Artifacts: worldArtifacts{w}, Fencing: worldFence{w}, GitHub: worldGitHub{w}, PushGuard: worldGitHub{w},
 			Tracker: worldTracker{w}, VerifyPatch: w.verifyPatch, Now: env.Now,
 		})
 		err := w.runs(workflows.WorkItemWorkflow, in)
+		w.afterStep()
 		var next *workflow.ContinueAsNewError
 		if !errors.As(err, &next) {
 			out := itemRun{err: err}
@@ -947,6 +1031,9 @@ func (w *itemWorld) start(name string, attempt int) {
 	if name == "CheckDeliveryStatus" && w.idle {
 		w.broken("WaitHasOwner: the run waited for a PR that only the run could move")
 	}
+	if r := w.readRemoval; name == "EnqueuePullRequest" && r != nil && r.ci {
+		w.broken("NoFutileRequeue: the run scheduled an enqueue after CI failed on %.7s", r.head)
+	}
 	w.idle = false
 	if !w.runAccepted {
 		return
@@ -968,7 +1055,8 @@ func (w *itemWorld) ended(run itemRun) {
 	} else {
 		w.note("run: ended as %s", run.result.Status)
 	}
-	for id, state := range w.slots {
+	for _, id := range slices.Sorted(maps.Keys(w.slots)) {
+		state := w.slots[id]
 		if state != "ended" {
 			w.broken("SlotFreed: the run ended, and the slot %s is %s", id, state)
 		}

@@ -52,6 +52,10 @@ type world struct {
 	outages []outage
 	dark    bool // the activity that started last has an outage
 
+	// afterStep observes each environment action, dependency call and activity
+	// attempt under the same lock, including refusals and lost answers.
+	afterStep func()
+
 	// around runs the body of an attempt, and beat is the heartbeat of a body.
 	// gone has the activities of the run that it cancelled: Temporal starts no
 	// other attempt of them.
@@ -158,6 +162,7 @@ func newWorld(t testing.TB) *world {
 		around: func(ctx context.Context, _ *activity.Info, body func(context.Context) (any, error)) (any, error) {
 			return body(ctx)
 		},
+		afterStep: func() {},
 	}
 	w.runner = &worldRunner{w}
 	return w
@@ -188,7 +193,9 @@ func (w *world) call(name string, effect func() error) error {
 	w.calls[name]++
 	if w.onCall != nil {
 		w.onCall(name, w.calls[name])
+		w.afterStep()
 	}
+	defer w.afterStep()
 	f := callOK
 	switch {
 	case w.dark:
@@ -285,6 +292,7 @@ func (w *world) begins(info *activity.Info, before func(activity string, attempt
 	if w.onStart != nil {
 		w.onStart(name, w.started[name], attempt)
 	}
+	w.afterStep()
 }
 
 // step runs f on the main loop of the environment, if the run is open.
@@ -402,6 +410,7 @@ func (o *inOrderActivity) ExecuteActivity(ctx context.Context, in *interceptor.E
 		return nil, temporal.NewNonRetryableApplicationError("the run cancelled the activity", "Cancelled", nil)
 	}
 	defer o.w.order.Unlock()
+	defer o.w.afterStep()
 	return o.w.around(ctx, &info, func(ctx context.Context) (any, error) { return o.Next.ExecuteActivity(ctx, in) })
 }
 
