@@ -1149,6 +1149,28 @@ func TestExperimentReplaysWithALiveModel(t *testing.T) {
 			t.Fatalf("result = %+v, replays used %d units", res, x.replays)
 		}
 	})
+	t.Run("a missing holdout stops before funding", func(t *testing.T) {
+		x := newExpWorld(t, experimenttest.HoldoutContract()...)
+		if err := x.start(replay); err == nil || !strings.Contains(err.Error(), experiment.InvalidContract) ||
+			!strings.Contains(err.Error(), "replay-holdout/sample-v1.tar") || x.started["AllocateExperimentBudget"] != 0 ||
+			x.started["MeasureBaseline"] != 0 || len(x.lab.Turns) != 0 || len(x.turns) != 0 {
+			t.Fatalf("open = %v, activities = %v, turns = %v", err, x.started, x.lab.Turns)
+		}
+	})
+	t.Run("balance covers the maximum private split", func(t *testing.T) {
+		// The lab charges 4 for Gate 1 and 800 for two baseline arms.
+		// A trial needs (2 * 4 + 8) * 100, even with only two fixtures.
+		for budget, want := range map[string]int{"2403": 0, "2404": 1} {
+			edits := experimenttest.HoldoutContract()
+			edits[len(edits)-1] = strings.Replace(edits[len(edits)-1], "6000000", budget, 1)
+			x := newExpWorld(t, edits...)
+			x.lab.Objects["replay-holdout/sample-v1.tar"] = experimenttest.HoldoutPackage(t, "opaque")
+			res := x.finish(t, replay, workflows.ExperimentBudget)
+			if res.Trials != want {
+				t.Errorf("budget %s paid for %d trials, want %d", budget, res.Trials, want)
+			}
+		}
+	})
 	t.Run("the account has no answer", func(t *testing.T) {
 		x := newExpWorld(t, experimenttest.ReplayContract()...)
 		reads, told := 0, false

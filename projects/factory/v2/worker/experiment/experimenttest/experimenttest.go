@@ -5,8 +5,10 @@
 package experimenttest
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -92,6 +94,46 @@ evaluator:
 	}
 }
 
+// HoldoutContract adds the last check to the replay in Gate 1.
+func HoldoutContract() []string {
+	edits := ReplayContract()
+	edits[1] += "\n" + `    - {name: replay_holdout, cmd: "gate stage-holdout"}`
+	edits[len(edits)-1] += "  holdout: {name: sample-v1, max_prs: 8}\n"
+	return edits
+}
+
+// HoldoutPackage builds only a container for the fake evaluator. It contains
+// no review data. The marker stands in for the payload of a Git bundle.
+func HoldoutPackage(t testing.TB, marker string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	add := func(name, data string) {
+		t.Helper()
+		if err := w.WriteHeader(&tar.Header{Name: name, Size: int64(len(data)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("package.json", `{"schema":"reviewer_replay_holdout_v1","max_control_false_blocks":0}`)
+	add("cases.json", "[]")
+	add("rubrics.json", "{}")
+	add("replay-cases.bundle", "# v2 git bundle\n"+marker)
+	var entries []string
+	for i := 1; i <= 2; i++ {
+		data := fmt.Sprintf(`{"pr":%d}`, i)
+		add(fmt.Sprintf("fixtures/%d.json", i), data)
+		entries = append(entries, fmt.Sprintf(`{"pr":%d,"file":"%d.json","sha256":"%x"}`, i, i, sha256.Sum256([]byte(data))))
+	}
+	add("fixtures/manifest.json", `{"schema":"reviewer_replay_fixture_v1","cases":[`+strings.Join(entries, ",")+`]}`)
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
 // Lab is the outside world of the experiment activities.
 type Lab struct {
 	t         testing.TB
@@ -102,6 +144,8 @@ type Lab struct {
 
 	// GateExit is the exit code of the first check of each Gate 1.
 	GateExit int
+	// HoldoutExit affects only the final, private check.
+	HoldoutExit int
 
 	// Charge is broker-meter: it gets the cost of each replay. Artifacts.Settle
 	// puts the cost in the grant of the turn.
@@ -264,6 +308,9 @@ func (l *Lab) RunEvaluatorTurn(ctx context.Context, turn experiment.EvaluatorTur
 			}
 			if l.GateExit != 0 {
 				res.Status, res.ExitCode, gate.Status = evaluation.CheckFailed, l.GateExit, evaluation.StatusPartial
+			}
+			if evaluation.InvokesStageHoldout(check.Cmd) && l.HoldoutExit != 0 {
+				res.Status, res.ExitCode, gate.Status = evaluation.CheckFailed, l.HoldoutExit, evaluation.StatusPartial
 			}
 			gate.Checks = append(gate.Checks, res)
 			if res.Status != evaluation.CheckPassed {

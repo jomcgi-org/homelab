@@ -577,6 +577,23 @@ invariants:
   - projects/factory/reviewer/eval/score.py
   test: //projects/factory/reviewer/eval:score_test
   state: live
+- id: HOME-2849-1
+  statement: Only the Gate 1 replay evaluator turn receives the private package, and explorers and the orchestrator can learn only which check failed.
+  mechanism:
+  - projects/factory/v2/worker/experiment/holdout.go
+  - projects/factory/v2/worker/experiment/patch.go
+  - projects/factory/v2/worker/experiment/history.go
+  - projects/factory/v2/worker/experiment/trial.go
+  test: //projects/factory/v2/worker/experiment:experiment_test
+  state: live
+- id: HOME-2849-2
+  statement: When the contract names a holdout, the controller keeps a commit only if that exact commit passed the pinned holdout in Gate 1.
+  mechanism:
+  - projects/factory/v2/worker/experiment/contract.go
+  - projects/factory/v2/worker/experiment/trial.go
+  - projects/factory/v2/worker/experiment/evaluate.go
+  test: //projects/factory/v2/worker/experiment:experiment_test
+  state: live
 - id: HOME-2822-1
   statement: At most one experiment of a binding is open, because each start uses one workflow ID. The perf orchestrator starts one only when its last check found that no person or label holds the issue, the target is not saturated, no listed delivery run or known peer has an area that overlaps the target area, the provider quota has room and the perf pool holds the budget of the contract. Without a complete list of the runs and their areas it starts nothing.
   mechanism:

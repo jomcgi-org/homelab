@@ -3,7 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +23,7 @@ import (
 	"go.temporal.io/sdk/converter"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/experiment/experimenttest"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
 )
@@ -303,5 +309,79 @@ func TestExperimentStop(t *testing.T) {
 	}
 	if _, err := f.command(t, "", "stop", "--issue=HOME-2806"); err == nil {
 		t.Fatal("a stop needs a name and a reason")
+	}
+}
+
+func TestExperimentPutHoldout(t *testing.T) {
+	const marker = "private-marker"
+	raw := experimenttest.HoldoutPackage(t, marker)
+	for _, source := range []string{"stdin", "file"} {
+		t.Run(source, func(t *testing.T) {
+			var stored []byte
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				if r.URL.Path != "/internal/v1/experiments/replay-holdout/sample-v1.tar" || r.Header.Get("Authorization") != "Bearer test" {
+					t.Error("unexpected artifact request")
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				switch r.Method {
+				case http.MethodGet:
+					if stored == nil {
+						http.Error(w, marker, http.StatusNotFound)
+					} else {
+						_, _ = w.Write(stored)
+					}
+				case http.MethodPut:
+					if stored != nil {
+						t.Error("attempt to overwrite an existing package")
+					}
+					stored, _ = io.ReadAll(r.Body)
+					w.WriteHeader(http.StatusCreated)
+				default:
+					t.Errorf("unexpected %s", r.Method)
+				}
+			}))
+			defer server.Close()
+			dir := t.TempDir()
+			file := func(name string, data []byte) string {
+				t.Helper()
+				path := filepath.Join(dir, name)
+				if err := os.WriteFile(path, data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return path
+			}
+			cfg := file("worker.yaml", []byte(fmt.Sprintf("role: author-apply\nartifactsUrl: %s\nartifactsTokenFile: %s\n", server.URL, file("token", []byte("test")))))
+			f := new(fakeExperimentClient)
+			run := func(name string, data []byte) (string, error) {
+				t.Helper()
+				path, input := "-", string(data)
+				if source == "file" {
+					path, input = file("package.tar", data), ""
+				}
+				return f.command(t, input, "put-holdout", "--config", cfg, "--name", name, "--file", path)
+			}
+			for _, bad := range [][]byte{[]byte(marker), raw[:len(raw)/2], bytes.Replace(raw, []byte("fixture_v1"), []byte("fixture_xx"), 1),
+				bytes.Replace(raw, []byte(`{"pr":1}`), []byte(`{"pr":2}`), 1), append(bytes.Clone(raw), marker...)} {
+				if out, err := run("sample-v1", bad); err == nil || out != "" || strings.Contains(err.Error(), marker) {
+					t.Fatal("invalid package accepted or disclosed")
+				}
+			}
+			if _, err := run("../other", raw); err == nil || requests != 0 {
+				t.Fatal("invalid input reached the artifact service")
+			}
+			out, err := run("sample-v1", raw)
+			var report map[string]any
+			if err != nil || json.Unmarshal([]byte(out), &report) != nil || len(report) != 3 || report["name"] != "sample-v1" ||
+				report["size"] != float64(len(raw)) || report["sha256"] != fmt.Sprintf("%x", sha256.Sum256(raw)) || !bytes.Equal(stored, raw) {
+				t.Fatalf("upload or receipt failed: %v", err)
+			}
+			out, err = run("sample-v1", experimenttest.HoldoutPackage(t, marker+"-changed"))
+			if err == nil || out != "" || strings.Contains(err.Error(), marker) || !bytes.Equal(stored, raw) || f.dialed.Role != "" {
+				t.Fatal("duplicate upload replaced a package, disclosed content or dialed Temporal")
+			}
+		})
 	}
 }

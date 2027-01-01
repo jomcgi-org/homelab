@@ -2,6 +2,7 @@ package experiment
 
 import (
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -115,8 +116,7 @@ func TestReviewReplayContract(t *testing.T) {
 	}
 }
 
-// The live replay changes the same files as the offline contract. Its answers, its
-// fixtures and its budget are not among them.
+// Only the live replay can change prompt modules. Both protect their judges.
 func TestReviewerReplayLiveContract(t *testing.T) {
 	const eval = "projects/factory/reviewer/eval/"
 	raw, err := os.ReadFile("../../../../../" + eval + "experiment.yaml")
@@ -132,11 +132,16 @@ func TestReviewerReplayLiveContract(t *testing.T) {
 		t.Fatalf("issue %s, area %s", c.IssueKey, c.TargetArea)
 	}
 	want := EvaluatorConfig{
-		Mode: EvaluatorBrokerReplay, Model: "claude-sonnet-5-6", ReplayBudgetMicrodollars: 8_000_000,
+		Mode: EvaluatorBrokerReplay, Model: "claude-sonnet-5-6", ReplayBudgetMicrodollars: 10_000_000,
 		MeterMetric: "microdollars_per_pr", UniquePRs: 14,
+		Holdout: &HoldoutConfig{Name: "review-v1", MaxPRs: 8},
 	}
-	if c.Evaluator != want {
+	if !reflect.DeepEqual(c.Evaluator, want) {
 		t.Errorf("evaluator %+v, want %+v", c.Evaluator, want)
+	}
+	last := c.CorrectnessGate.Checks[len(c.CorrectnessGate.Checks)-1]
+	if last.Name != "replay_holdout" || last.Cmd != "/opt/factory-eval/gate stage-holdout" || c.CorrectnessGate.TimeoutS != 2400 {
+		t.Errorf("correctness gate = %+v", c.CorrectnessGate)
 	}
 	if got := c.printedMetrics(); !slices.Equal(got, []string{"control_false_blocks"}) {
 		t.Errorf("the replay prints %v", got)
@@ -149,10 +154,11 @@ func TestReviewerReplayLiveContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(c.EditablePaths, o.EditablePaths) {
-		t.Errorf("editable paths %v, want %v", c.EditablePaths, o.EditablePaths)
+	editable := append(o.EditablePaths, reviewModule+"skills/*.md", reviewModule+"precheck_*.go")
+	if !slices.Equal(c.EditablePaths, editable) {
+		t.Errorf("editable paths %v, want %v", c.EditablePaths, editable)
 	}
-	if err := ValidatePatchPaths(c, c.EditablePaths); err != nil {
+	if err := ValidatePatchPaths(c, append(o.EditablePaths, reviewModule+"skills/new.md", reviewModule+"precheck_new.go")); err != nil {
 		t.Error(err)
 	}
 	immutable := []string{"REVIEW.md", "projects/factory/REVIEW.md"}
@@ -163,6 +169,7 @@ func TestReviewerReplayLiveContract(t *testing.T) {
 	}
 	for _, name := range []string{
 		"experiment.yaml", "evaluator/gate", "evaluator/stage_live.go", "basis_test.go", "feedback_test.go",
+		"skill.go", "precheck.go", "precheck_new_test.go",
 		"activities.go", "bundles.go", "clients.go", "delta.go", "goal.go", "goal_tracker.go", "inline.go", "interfaces.go", "policy.go",
 		"reviewers.go", "rounds.go", "shadow.go", "types.go", "verify.go",
 	} {

@@ -573,3 +573,37 @@ func TestArchiveRejectsCumulativeGuardLoss(t *testing.T) {
 		t.Fatalf("step = %+v, result = %+v, err = %v", step, result, err)
 	}
 }
+
+func TestHoldoutContract(t *testing.T) {
+	const settings = "  holdout: {name: sample-v1, max_prs: 8}\n"
+	const last = "    - {name: private, cmd: gate stage-holdout}\n"
+	live := strings.NewReplacer("bench --all", "gate stage-live", "factory-model check projects/a/specs", "gate stage-live",
+		"benchmark_gate:", last+"benchmark_gate:").Replace(contractYAML)
+	raw := live + replayYAML + settings
+	if _, err := ParseContract([]byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	for name, edit := range map[string][2]string{
+		"missing package setting":      {settings, ""},
+		"missing private check":        {last, ""},
+		"private before another check": {last, last + "    - {name: later, cmd: true}\n"},
+		"repeated":                     {last, "    - {name: extra, cmd: gate stage-holdout}\n" + last},
+		"no visible check":             {"gate stage-live", "gate unit"},
+		"offline":                      {replayYAML, "evaluator:\n  mode: offline\n"},
+		"path":                         {"sample-v1", "../other"},
+		"empty":                        {"sample-v1", `""`},
+		"missing count":                {", max_prs: 8", ""},
+		"too many":                     {"max_prs: 8", "max_prs: 1001"},
+		"no controls":                  {"max_prs: 8", "max_prs: 1"},
+		"unknown field":                {"max_prs: 8", "max_prs: 8, extra: true"},
+	} {
+		if _, err := ParseContract([]byte(strings.Replace(raw, edit[0], edit[1], 1))); err == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+	for _, cmd := range []string{"bench --all", "factory-model check projects/a/specs"} {
+		if _, err := ParseContract([]byte(strings.Replace(contractYAML, cmd, "gate stage-holdout", 1))); err == nil {
+			t.Errorf("accepted stage-holdout instead of %s offline", cmd)
+		}
+	}
+}

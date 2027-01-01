@@ -19,6 +19,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/v2/evaluation"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/experiment"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
 )
@@ -32,11 +33,12 @@ import (
 //	  --baseline-sha=$SHA --issue-id=<n> --evaluator-template=<template>
 const experimentCommand = "experiment"
 
-const experimentUsage = `usage: worker experiment <start|status|stop> [flags]
+const experimentUsage = `usage: worker experiment <start|status|stop|put-holdout> [flags]
 
-  start   check a contract and start its ExperimentWorkflow
-  status  print the state of an experiment as JSON
-  stop    end the loop. The best kept commit still goes to a pull request
+  put-holdout  store a private replay package under a new name
+  start        check a contract and start its ExperimentWorkflow
+  status       print the state of an experiment as JSON
+  stop         end the loop. The best kept commit still goes to a pull request
 `
 
 const (
@@ -78,7 +80,54 @@ func liveCLI() experimentCLI {
 }
 
 func (cli experimentCLI) run(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "put-holdout" {
+		return cli.putHoldout(ctx, args[1:])
+	}
 	return cli.dispatch(ctx, args, experimentCommand, experimentUsage, map[string]actionFlags{"start": cli.start, "status": cli.status, "stop": cli.stop})
+}
+
+// putHoldout talks directly to factory-artifacts. No private input goes to Temporal.
+func (cli experimentCLI) putHoldout(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("worker experiment put-holdout", flag.ContinueOnError)
+	fs.SetOutput(cli.stderr)
+	config := fs.String("config", envOr("FACTORY_V2_CONFIG", "/etc/factory-v2-worker/config.yaml"), "Path to worker YAML config file")
+	name := fs.String("name", "", "New package name without .tar")
+	file := fs.String("file", "", "Tar package from make_holdout.py, or - for stdin")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if *name == "" || *file == "" || fs.NArg() != 0 {
+		return errors.New("expected --name NAME --file FILE")
+	}
+	cfg, err := roles.LoadConfig(*config)
+	if err != nil {
+		return err
+	}
+	if cfg.Role.IsIntsec() || cfg.ArtifactsURL == "" {
+		return errors.New("put-holdout needs the standard factory-artifacts service")
+	}
+	src := cli.stdin
+	if *file != "-" {
+		f, err := os.Open(*file)
+		if err != nil {
+			return errors.New("cannot open holdout package")
+		}
+		defer f.Close()
+		src = f
+	}
+	raw, err := io.ReadAll(io.LimitReader(src, evaluation.MaxHoldoutBytes+1))
+	if err != nil || len(raw) > evaluation.MaxHoldoutBytes {
+		return errors.New("cannot read holdout package within the size limit")
+	}
+	store := &review.HTTPArtifactsStore{BaseURL: cfg.ArtifactsURL, TokenFile: cfg.ArtifactsTokenFile}
+	sum, err := experiment.PutHoldout(ctx, store, *name, raw)
+	if err != nil {
+		return err
+	}
+	return cli.print(map[string]any{"name": *name, "size": len(raw), "sha256": sum})
 }
 
 // actionFlags adds the flags of an action, and returns the function that checks

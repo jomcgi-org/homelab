@@ -1,4 +1,6 @@
 // invariant: HOME-2806-4
+// invariant: HOME-2849-1
+// invariant: HOME-2849-2
 
 package experiment
 
@@ -15,6 +17,7 @@ import (
 	"strings"
 
 	"go.temporal.io/sdk/temporal"
+	"gopkg.in/yaml.v3"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/evaluation"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
@@ -159,6 +162,7 @@ type Limits struct {
 	ReplayBudgetUnits uint64 `json:"replay_budget_units,omitempty"`
 	MeterMetric       string `json:"meter_metric,omitempty"`
 	UniquePRs         int    `json:"unique_prs,omitempty"`
+	HoldoutMaxPRs     int    `json:"holdout_max_prs,omitempty"`
 }
 
 // TargetMet reports whether value reaches the target of the contract.
@@ -221,6 +225,11 @@ func (a *Activities) OpenExperiment(ctx context.Context, in OpenExperimentInput)
 	if c.IssueKey != in.IssueKey {
 		return none, fault(InvalidContract, fmt.Errorf("the contract is for %s, not for %s", c.IssueKey, in.IssueKey))
 	}
+	if h := c.Evaluator.Holdout; h != nil {
+		if err := a.pinHoldout(ctx, in.ExpID, h); err != nil {
+			return none, err
+		}
+	}
 	if err := a.putOnce(ctx, in.ExpID, contractObject, raw); err != nil {
 		return none, err
 	}
@@ -235,6 +244,9 @@ func (a *Activities) OpenExperiment(ctx context.Context, in OpenExperimentInput)
 	if r := c.Evaluator; r.IsBrokerReplay() {
 		limits.BrokerReplay, limits.ReplayModel, limits.ReplayBudgetUnits = true, r.Model, uint64(r.ReplayBudgetMicrodollars)
 		limits.MeterMetric, limits.UniquePRs = r.MeterMetric, r.UniquePRs
+		if h := r.Holdout; h != nil {
+			limits.HoldoutMaxPRs = h.MaxPRs
+		}
 	}
 	return OpenedExperiment{BaselineSHA: baseline, Limits: limits}, nil
 }
@@ -277,7 +289,7 @@ func (a *Activities) MeasureBaseline(ctx context.Context, in MeasureBaselineInpu
 	if err != nil {
 		return none, err
 	}
-	failed, err := failedCheck(c.CorrectnessGate, in.BaselineSHA, report)
+	failed, err := c.failedCheck(in.BaselineSHA, report)
 	if err != nil {
 		return none, badReport("gate 1", err)
 	}
@@ -319,10 +331,26 @@ type StageExplorerInputsInput struct {
 
 const maxExplorerPromptBytes = 40 << 10
 
+// promptContract omits the private input settings and check from both roles.
+// The trial log names a failed check. It carries no private measurements.
+func (c Contract) promptContract(raw string) (string, error) {
+	if c.Evaluator.Holdout == nil {
+		return raw, nil
+	}
+	c.Evaluator.Holdout = nil
+	c.CorrectnessGate.Checks = c.CorrectnessGate.Checks[:len(c.CorrectnessGate.Checks)-1]
+	public, err := yaml.Marshal(c)
+	return string(public), err
+}
+
 // StageExplorerInputs writes the chosen parent, contract and bounded trial history
 // for one turn. The instructions go last so a resident sees the complete request.
 func (a *Activities) StageExplorerInputs(ctx context.Context, in StageExplorerInputsInput) error {
 	c, raw, err := a.contract(ctx, in.ExpID, in.ContractPath)
+	if err != nil {
+		return err
+	}
+	raw, err = c.promptContract(raw)
 	if err != nil {
 		return err
 	}
@@ -746,6 +774,10 @@ type StageCoordinatorInputsInput struct {
 // StageCoordinatorInputs writes the inputs of one coordinate turn.
 func (a *Activities) StageCoordinatorInputs(ctx context.Context, in StageCoordinatorInputsInput) error {
 	c, raw, err := a.contract(ctx, in.ExpID, in.ContractPath)
+	if err != nil {
+		return err
+	}
+	raw, err = c.promptContract(raw)
 	if err != nil {
 		return err
 	}

@@ -1,3 +1,5 @@
+// invariant: HOME-2849-2
+
 // Package experiment holds the immutable oracle of RFC 4: the experiment
 // contract, the path check of a candidate, and the two-stage evaluation. It
 // runs in author-apply. An explorer never grades itself (OPT-2, OPT-4).
@@ -79,8 +81,15 @@ type EvaluatorConfig struct {
 	ReplayBudgetMicrodollars int64  `yaml:"replay_budget_microdollars"`
 	// MeterMetric is the metric of the benchmark that the controller computes from
 	// broker-meter: the cost of one arm for each pull request.
-	MeterMetric string `yaml:"meter_metric"`
-	UniquePRs   int    `yaml:"unique_prs"`
+	MeterMetric string         `yaml:"meter_metric"`
+	UniquePRs   int            `yaml:"unique_prs"`
+	Holdout     *HoldoutConfig `yaml:"holdout,omitempty"`
+}
+
+// HoldoutConfig names an immutable package and bounds the extra Gate 1 reviews.
+type HoldoutConfig struct {
+	Name   string `yaml:"name"`
+	MaxPRs int    `yaml:"max_prs"`
 }
 
 // IsBrokerReplay reports whether the evaluator calls a model.
@@ -192,6 +201,17 @@ func (c Contract) Validate() error {
 func (c Contract) validateEvaluator() (errs []error) {
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Errorf("evaluator: "+format, args...)) }
 	e := c.Evaluator
+	if evaluation.InvokesStageHoldout(c.BenchmarkGate.Cmd) {
+		bad("benchmark_gate cannot run %s", evaluation.StageHoldout)
+	}
+	checks := c.CorrectnessGate.Checks
+	for i, check := range checks {
+		want := e.Holdout != nil && i == len(checks)-1
+		if evaluation.InvokesStageHoldout(check.Cmd) != want {
+			bad("%s requires a holdout and must be its final correctness_gate check", evaluation.StageHoldout)
+			break
+		}
+	}
 	switch e.Mode {
 	case "", EvaluatorOffline:
 		if e != (EvaluatorConfig{Mode: e.Mode}) {
@@ -216,6 +236,15 @@ func (c Contract) validateEvaluator() (errs []error) {
 	}
 	if e.UniquePRs < 1 || e.UniquePRs > maxReplayPRs {
 		bad("unique_prs must be 1 to %d", maxReplayPRs)
+	}
+	if h := e.Holdout; h != nil {
+		if !holdoutName.MatchString(h.Name) {
+			bad("invalid holdout name")
+		}
+		// A private split needs at least one defect and one control.
+		if h.MaxPRs < 2 || h.MaxPRs > maxReplayPRs {
+			bad("holdout max_prs must be 2 to %d", maxReplayPRs)
+		}
 	}
 	// Without a replay, a gate would pass or cost nothing.
 	if !slices.ContainsFunc(c.CorrectnessGate.Checks, func(check evaluation.Check) bool { return evaluation.InvokesStageLive(check.Cmd) }) {
