@@ -109,6 +109,7 @@ type FeatureInput struct {
 	Answered       bool                      `json:"answered,omitempty"`   // AwaitChoice has its answer
 	WaitReason     string                    `json:"wait_reason,omitempty"`
 	Escalation     *FeatureEscalation        `json:"escalation,omitempty"`
+	AskedHuman     bool                      `json:"asked_human,omitempty"` // AwaitChoice question was handed to a person
 	Marks          author.FeatureChoiceMarks `json:"marks,omitzero"`
 	Turns          int                       `json:"turns,omitempty"`
 	TurnFailures   int                       `json:"turn_failures,omitempty"`
@@ -341,7 +342,7 @@ func (f *featureRun) handlers() error {
 		s := f.state
 		return FeatureStatus{
 			IssueKey: s.IssueKey, State: s.State, StopGeneration: s.StopGeneration, Revision: s.Revision, TurnSequence: s.TurnSequence,
-			Answered: s.Answered, WaitReason: s.WaitReason, Escalation: s.Escalation, AskedHuman: s.Marks != (author.FeatureChoiceMarks{}), Children: s.Children,
+			Answered: s.Answered, WaitReason: s.WaitReason, Escalation: s.Escalation, AskedHuman: s.AskedHuman || s.Marks != (author.FeatureChoiceMarks{}), Children: s.Children,
 			TurnSince: f.turnSince,
 		}, nil
 	}); err != nil {
@@ -484,7 +485,7 @@ func (f *featureRun) drain() {
 		}
 		if grant.Marks != nil {
 			if f.state.Escalation != nil && f.state.Escalation.RequestKey == grant.RequestKey {
-				f.state.Marks, f.state.WaitReason = *grant.Marks, "a person decides on more budget: "+author.CutText(grant.Reason, 300)
+				f.state.Marks, f.state.AskedHuman, f.state.WaitReason = *grant.Marks, true, "a person decides on more budget: "+author.CutText(grant.Reason, 300)
 			}
 			continue
 		}
@@ -633,7 +634,7 @@ func (f *featureRun) awaitChoice() error {
 			return err
 		}
 	}
-	s.Marks, s.Answered, s.WaitReason, s.Escalation = author.FeatureChoiceMarks{}, false, "", nil
+	s.Marks, s.AskedHuman, s.Answered, s.WaitReason, s.Escalation = author.FeatureChoiceMarks{}, false, false, "", nil
 	s.Turns, s.TurnFailures, s.VerifyRounds = 0, 0, 0
 	s.State = FeaturePlan
 	for i := range s.Children {
@@ -1256,7 +1257,7 @@ func (f *featureRun) ask(turn *author.OrchestratorTurnRef, reason string) error 
 	if err := f.do(f.apply.RequestFeatureChoice, in, &marks); err != nil {
 		return err
 	}
-	s.State, s.WaitReason, s.Marks = FeatureAwaitChoice, author.CutText(reason, 500), marks
+	s.State, s.WaitReason, s.Marks, s.AskedHuman = FeatureAwaitChoice, author.CutText(reason, 500), marks, true
 	// The factory orchestrator then reads feature-status, so the state comes first.
 	if s.FactoryWorkflowID != "" && workflow.GetVersion(f.ctx, "feature-waiting-signal", workflow.DefaultVersion, 1) >= 1 {
 		tellOrchestrator(f.ctx, s.FactoryWorkflowID, SignalFactoryFeatureWaiting, FeatureWaitingSignal{FeatureKey: s.IssueKey})
