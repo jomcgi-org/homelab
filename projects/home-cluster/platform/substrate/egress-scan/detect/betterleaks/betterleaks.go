@@ -399,8 +399,7 @@ type stepResult struct {
 }
 
 type dfaState struct {
-	// bytes repeats next for each ASCII byte, so that a search needs one load for
-	// most bytes. All other entries are unknown.
+	// bytes repeats next for each nonzero ASCII byte. Slot zero stays unknown.
 	bytes [utf8.RuneSelf]atomic.Pointer[dfaState]
 	// next has one entry for each class and one for the end of the text. It is
 	// nil until a search needs it.
@@ -411,6 +410,19 @@ type dfaState struct {
 	// prev stands for the rune before the position: -1, a newline, a word
 	// character or another one.
 	prev rune
+}
+
+// byteSlot sends non-ASCII bytes and NUL to the same unknown transition.
+// The slow path reads the original byte and decodes a rune if needed.
+var byteSlot = func() (slot [256]byte) {
+	for b := range utf8.RuneSelf {
+		slot[b] = byte(b)
+	}
+	return slot
+}()
+
+func (s *dfaState) stepByte(b byte) *dfaState {
+	return s.bytes[byteSlot[b]&0x7f].Load()
 }
 
 // unknown stands for a transition in dfaState.bytes that a search must look up in
@@ -530,27 +542,23 @@ func (d *dfa) run(q *search, state *dfaState, s []byte) *dfaState {
 		stop := min(i+q.bytes, len(s))
 		q.bytes -= stop - i
 		for i < stop {
-			// Check all eight bytes before indexing the ASCII table. The
-			// masks let the compiler omit eight separate bounds checks.
+			// Once a byte leads to unknown, the rest of the batch stays there.
+			// Replay the batch one byte at a time to find that byte.
 			for ; i+8 <= stop; i += 8 {
 				b := s[i : i+8]
-				if binary.LittleEndian.Uint64(b)&0x8080808080808080 != 0 {
-					break
-				}
-				next := state.bytes[b[0]&0x7f].Load()
-				next = next.bytes[b[1]&0x7f].Load()
-				next = next.bytes[b[2]&0x7f].Load()
-				next = next.bytes[b[3]&0x7f].Load()
-				next = next.bytes[b[4]&0x7f].Load()
-				next = next.bytes[b[5]&0x7f].Load()
-				next = next.bytes[b[6]&0x7f].Load()
-				next = next.bytes[b[7]&0x7f].Load()
+				next := state.stepByte(b[0])
+				next = next.stepByte(b[1])
+				next = next.stepByte(b[2])
+				next = next.stepByte(b[3])
+				next = next.stepByte(b[4])
+				next = next.stepByte(b[5])
+				next = next.stepByte(b[6])
+				next = next.stepByte(b[7])
 				if next == unknown {
 					break
 				}
 				state = next
 			}
-			// A non-ASCII byte or an unknown transition needs a lookup in next.
 			for i < stop && s[i] < utf8.RuneSelf {
 				next := state.bytes[s[i]].Load()
 				if next == unknown {
@@ -846,7 +854,7 @@ func (d *dfa) build(from *dfaState, class int) *dfaState {
 	}
 	if from != nil {
 		for b, c := range d.ascii {
-			if int(c) == class {
+			if b != 0 && int(c) == class {
 				from.bytes[b].Store(state)
 			}
 		}
