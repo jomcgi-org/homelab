@@ -322,6 +322,8 @@ spec:
 {{- if .Values.networkPolicy.cilium }}
 {{- /* Derive upstream MCP egress rules strictly from endpoints present in the rendered catalog. */}}
 {{- $needBrowser := false }}
+{{- $observeService := include "factory.runObserveService" . }}
+{{- $observeNs := ternary .Values.observe.namespace .Values.networkPolicy.bosunBridge.namespace .Values.mcpProxy.routeFactoryRun }}
 {{- $needObserve := false }}
 {{- $needArtifacts := false }}
 {{- $needHistory := false }}
@@ -335,7 +337,7 @@ spec:
 {{- range $ep := ($pol.endpoints | default list) }}
 {{- $u := $ep.url | default "" }}
 {{- if contains "browser-mcp." $u }}{{- $needBrowser = true }}{{- end }}
-{{- if contains "factory-observe." $u }}{{- $needObserve = true }}{{- end }}
+{{- if contains (printf "%s." $observeService) $u }}{{- $needObserve = true }}{{- end }}
 {{- if contains "bosun-artifacts." $u }}{{- $needArtifacts = true }}{{- end }}
 {{- if contains "bosun-history." $u }}{{- $needHistory = true }}{{- end }}
 {{- if contains "bosun-requests." $u }}{{- $needRequests = true }}{{- end }}
@@ -450,8 +452,8 @@ spec:
         {{- end }}
         {{- if $needObserve }}
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: {{ .Values.networkPolicy.bosunBridge.namespace }}
-            app.kubernetes.io/name: factory-observe
+            k8s:io.kubernetes.pod.namespace: {{ $observeNs }}
+            app.kubernetes.io/name: {{ $observeService }}
         {{- end }}
         {{- if $needArtifacts }}
         - matchLabels:

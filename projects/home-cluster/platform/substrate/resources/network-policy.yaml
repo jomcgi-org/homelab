@@ -404,6 +404,15 @@ spec:
         - ports:
             - port: "8080"
               protocol: TCP
+    # The code-runner child can inherit the proxy route before cutover.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory-discord
+            app.kubernetes.io/name: factory-mcp-proxy
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
     # personal-mcp's read-only home tools, with the actor JWT the gateway
     # injects. The service admits Bosun's homelab atespace only (HOME-1936;
     # projects/personal-mcp).

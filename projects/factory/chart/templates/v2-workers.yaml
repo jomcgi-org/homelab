@@ -18,7 +18,7 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $sm := .Values.v2.sessionMesh | default dict }}
 {{- $re := .Values.v2.remoteExec | default dict }}
 {{- $runRoute := .Values.v2.factoryRun | default dict }}
-{{- $observeHost := printf "factory-observe.%s.svc.%s" .Values.observe.namespace .Values.clusterDomain }}
+{{- $observeHost := include "factory.runObserveHost" . }}
 {{- $observeURL := printf "http://%s:8080/repository/mcp" $observeHost }}
 {{- $observeAtespaces := list }}
 {{- if $runRoute.enabled }}

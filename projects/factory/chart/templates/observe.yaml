@@ -35,16 +35,13 @@ allowlists, strips env values, and redacts secret-shaped output.
 {{- if $o.enabled }}
 {{- $ns := $o.namespace }}
 {{- $name := "factory-observe" }}
-{{- $atespaces := $o.toolAtespaces | default list }}
-{{- $gloves := $o.glovesAtespaces | default list }}
-{{- /* The factory's coder, reviewer and planner agents get only factory_sql (HOME-1163). */}}
-{{- $factoryAgents := include "factory.factoryAgentAtespaces" . | fromJsonArray }}
-{{- /* They are admitted only with that limit, never through ACTOR_JWT_ATESPACES. */}}
-{{- range $a := $factoryAgents }}
-{{- if or (has $a $atespaces) (has $a $gloves) }}
-{{- fail (printf "factory agent atespace %s is also a Discord agent's: each atespace has one factory_sql login" $a) }}
-{{- end }}
-{{- end }}
+{{- $actors := include "factory.observeAtespaces" . | fromJson }}
+{{- $atespaces := $actors.discord }}
+{{- $gloves := $actors.gloves }}
+{{- $factoryAgents := $actors.factory }}
+{{- $ciLog := $actors.ciLog }}
+{{- $repoCI := $actors.repoCI }}
+{{- $readers := $actors.readers }}
 {{- $namespaces := concat ($o.namespaces | default (list)) (list $o.argocdNamespace) | uniq | sortAlpha }}
 {{- /* The gloves-off agent's text must never reach the normal agent (HOME-938). */}}
 {{- range $glove := $gloves }}
@@ -67,32 +64,6 @@ allowlists, strips env values, and redacts secret-shaped output.
 {{- $bb = $o.buildbuddy }}
 {{- if or (not $bb.host) (not $bb.itemPath) }}
 {{- fail "observe.buildbuddy.enabled needs observe.buildbuddy.host and itemPath" }}
-{{- end }}
-{{- end }}
-{{- /* Coder atespaces with repositories[].ciLog may call ci_log only. */}}
-{{- $ciLog := list }}
-{{- $repoCI := list }}
-{{- if $bb }}
-{{- range $r := .Values.repositories }}
-{{- if $r.ciLog }}
-{{- if has $r.namespace $atespaces }}
-{{- fail (printf "repositories %s: a ciLog namespace must not be a Discord tool atespace" $r.name) }}
-{{- end }}
-{{- if (index ($.Values.observe.repositoryReads | default dict) ($r.name | default "")) }}
-{{- $repoCI = append $repoCI $r.namespace }}
-{{- else }}
-{{- $ciLog = append $ciLog $r.namespace }}
-{{- end }}
-{{- end }}
-{{- end }}
-{{- end }}
-{{- $readers := list }}
-{{- range $r := .Values.repositories }}
-{{- if (index ($.Values.observe.repositoryReads | default dict) ($r.name | default "")) }}
-{{- $readers = append $readers $r.namespace }}
-{{- if $.Values.v2.enabled }}
-{{- $readers = append $readers (include "factory.reviewerNamespace" (dict "root" $ "binding" $r)) }}
-{{- end }}
 {{- end }}
 {{- end }}
 {{- if or $atespaces $factoryAgents $readers }}
@@ -284,7 +255,7 @@ spec:
             {{- end }}
             {{- if $ciLog }}
             - name: CI_LOG_ATESPACES
-              value: {{ join "," ($ciLog | uniq | sortAlpha) | quote }}
+              value: {{ join "," $ciLog | quote }}
             {{- end }}
             - name: TRIAGE_DATABASE_URL
               valueFrom:
@@ -418,7 +389,11 @@ spec:
                   path: trust-bundle.pem
 {{- if .Values.networkPolicy.cilium }}
 ---
+{{- if .Values.mcpProxy.enabled }}
+# Bosun can still reach observe through atenet-egress. Out: the API server,
+{{- else }}
 # Only Substrate's egress gateway connects in. Out: the API server,
+{{- end }}
 # Prometheus, factory-db and the actor JWT issuer. DNS for cluster names is
 # the cluster baseline's.
 apiVersion: cilium.io/v2
@@ -429,7 +404,7 @@ metadata:
   labels:
     {{- include "factory.labels" . | nindent 4 }}
   annotations:
-    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/sync-wave: {{ ternary "-3" "-1" .Values.mcpProxy.enabled | quote }}
 spec:
   endpointSelector:
     matchLabels:
@@ -439,7 +414,12 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
             app: atenet-egress
-        {{- if .Values.factoryRun.enabled }}
+        {{- if .Values.mcpProxy.enabled }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app.kubernetes.io/name: factory-mcp-proxy
+        {{- end }}
+        {{- if and .Values.factoryRun.enabled (not .Values.mcpProxy.routeFactoryRun) }}
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.broker.namespace }}
             app.kubernetes.io/name: {{ include "factory.factoryRunName" . }}

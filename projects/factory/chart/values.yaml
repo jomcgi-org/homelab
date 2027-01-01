@@ -212,6 +212,11 @@ itsaplan:
       name: edge
       namespace: edge
 
+# Stage the proxy before moving the factory-run catalog and its callers.
+mcpProxy:
+  enabled: false
+  routeFactoryRun: false
+
 observe:
   enabled: false
   namespace: factory-discord

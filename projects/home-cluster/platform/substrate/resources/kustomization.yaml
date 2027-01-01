@@ -253,7 +253,7 @@ patches:
         value: --fork-parent-jwt-audiences=substrate-fork-parent,factory-run
       - op: add
         path: /spec/template/spec/containers/0/args/-
-        value: --fork-allowed-mcp-hosts=factory-observe.factory-discord.svc:8080,bosun-artifacts.factory-discord.svc:8080,bosun-history.factory-discord.svc:8080,bosun-requests.factory-discord.svc:8080,browser-mcp.factory-discord.svc:8080,github-mcp.factory-discord.svc:8082,hindsight-api.hindsight.svc:8888,hindsight-api.hindsight-discord.svc:8888,scotland-mcp.jomcgi.dev:443
+        value: --fork-allowed-mcp-hosts=factory-observe.factory-discord.svc:8080,factory-mcp-proxy.factory-discord.svc:8080,bosun-artifacts.factory-discord.svc:8080,bosun-history.factory-discord.svc:8080,bosun-requests.factory-discord.svc:8080,browser-mcp.factory-discord.svc:8080,github-mcp.factory-discord.svc:8082,hindsight-api.hindsight.svc:8888,hindsight-api.hindsight-discord.svc:8888,scotland-mcp.jomcgi.dev:443
       - op: add
         path: /spec/template/spec/containers/0/args/-
         value: --fork-workers-ai-secret-uri=ate-secret://k8s.io/default/{atespace}/factory-workers-ai/api-token

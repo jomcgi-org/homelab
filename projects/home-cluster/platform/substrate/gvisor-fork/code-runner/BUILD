@@ -35,7 +35,10 @@ js_binary(
     testonly = True,
     data = [":runtime"],
     entry_point = "test_run.mjs",
-    visibility = ["//projects/factory/run:__pkg__"],
+    visibility = [
+        "//projects/factory/run:__pkg__",
+        "//projects/factory/tests/mcp-proxy:__pkg__",
+    ],
 )
 
 js_test(
