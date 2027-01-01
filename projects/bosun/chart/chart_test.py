@@ -699,8 +699,10 @@ def test_only_the_enabled_image_index_gets_the_bucket_and_egress() -> None:
         "toEndpoints": _peer("garage", "app.kubernetes.io/name", "garage"),
         "toPorts": _port("3900"),
     }
-    for deployed in (False, True):
-        docs = _render(use_deploy_values=deployed)
+    for docs in (
+        _render(),
+        _render("bridge.imageIndex.enabled=false", use_deploy_values=True),
+    ):
         pod, env = _bridge(docs)
         assert "factory.jomcgi.dev/garage-client" not in bridge_labels(docs)
         assert "IMAGE_INDEX_S3_DIR" not in env
@@ -709,7 +711,7 @@ def test_only_the_enabled_image_index_gets_the_bucket_and_egress() -> None:
         policy = _one(docs, "CiliumNetworkPolicy", "discord-bridge")
         assert garage not in policy["spec"]["egress"]
 
-    docs = _render("bridge.imageIndex.enabled=true")
+    docs = _render(use_deploy_values=True)
     pod, env = _bridge(docs)
     assert bridge_labels(docs)["factory.jomcgi.dev/garage-client"] == "true"
     assert env["IMAGE_INDEX_S3_DIR"] == "/var/run/secrets/bosun-images"
@@ -1785,6 +1787,7 @@ def test_wrong_values_of_the_peer_tools_fail_the_render() -> None:
 
 _NO_ARCHIVE = (
     "bridge.archive.enabled=false",
+    "bridge.imageIndex.enabled=false",
     "bridge.backfill.enabled=false",
     "bridge.requests.enabled=false",
 )
