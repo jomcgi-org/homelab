@@ -143,7 +143,7 @@ ADMITTED_JOBS = {
     ("ate-system", "code-runner-provision-1"),
     ("ate-system", "code-runner-provision-13"),
     ("ate-system", "code-runner-provision-14"),
-    ("ate-system", "factory-v2-fork-provision-47"),
+    ("ate-system", "factory-v2-fork-provision-48"),
     ("ate-system", "gvisor-fork-conformance-9"),
     ("ate-system", "gvisor-fork-x5-6"),
 }

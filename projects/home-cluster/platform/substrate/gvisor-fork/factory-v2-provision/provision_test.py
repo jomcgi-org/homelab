@@ -55,12 +55,17 @@ _CLAUDE_REVIEWER_SEED_IMAGE = (
     "2026.12.30.12.34.17-a3cef96ff"
     "@sha256:f5e6ed9e1fdc7266f25dc31413915b1f7a4c5aef68747201219b98c4893f93a0"
 )
-_CODEX_RESIDENT_SEED_IMAGE = (
+_CODEX_EXPLORER_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:"
-    "2026.12.29.21.27.17-f26e559be"
-    "@sha256:ac7511aa598aad8e2447a062cf58843166846d46ef20de5b6f7251249e3d17a2"
+    "2027.01.01.00.29.00-ee00678fb"
+    "@sha256:f6252e0366694f0529bb5fed8ee7093be3ef7992b4307df100ca877e0e5531da"
 )
-_CLAUDE_RESIDENT_SEED_IMAGE = (
+_CLAUDE_EXPLORER_SEED_IMAGE = (
+    "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:"
+    "2027.01.01.00.29.00-ee00678fb"
+    "@sha256:1492e5b528ab8ed7e4057844d7bf40442e04e98171925c5f1e552dbc604489f9"
+)
+_CLAUDE_ORCHESTRATOR_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:"
     "2026.12.29.21.27.17-f26e559be"
     "@sha256:7b0d0a53e3d77a111147fe95f18938fa4515c1ffab72f6fcf9236773bc2ae60d"
@@ -89,7 +94,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-d2077e5332da"
     "@sha256:735263772a150509ff31bfbe805d337c764ef860eaf416efec6782946aa93b75"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-47"
+_PROVISION_JOB = "factory-v2-fork-provision-48"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -246,16 +251,16 @@ def _pool(filename: str, pool_name: str) -> dict:
         (
             "coder-v2-systrap",
             "factory-r-homelab",
-            "coder-v2-systrap-r4",
+            "coder-v2-systrap-r5",
             "coder-v2-systrap",
-            _CODEX_RESIDENT_SEED_IMAGE,
+            _CODEX_EXPLORER_SEED_IMAGE,
         ),
         (
             "coder-v2-systrap-claude",
             "factory-r-homelab",
-            "coder-v2-systrap-claude-r4",
+            "coder-v2-systrap-claude-r5",
             "coder-v2-systrap",
-            _CLAUDE_RESIDENT_SEED_IMAGE,
+            _CLAUDE_EXPLORER_SEED_IMAGE,
         ),
         (
             "reviewer-v2-systrap",
@@ -276,14 +281,14 @@ def _pool(filename: str, pool_name: str) -> dict:
             "factory-r-homelab-orchestrator",
             "orchestrator-v2-r5",
             "orchestrator-v2",
-            _CLAUDE_RESIDENT_SEED_IMAGE,
+            _CLAUDE_ORCHESTRATOR_SEED_IMAGE,
         ),
         (
             "factory-orchestrator-v2",
             "factory-r-homelab-factory-orchestrator",
             "factory-orchestrator-v2-r5",
             "orchestrator-v2",
-            _CLAUDE_RESIDENT_SEED_IMAGE,
+            _CLAUDE_ORCHESTRATOR_SEED_IMAGE,
         ),
         (
             "evaluator-v2",

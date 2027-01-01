@@ -46,8 +46,8 @@ const (
 	explorerRunning = "running"
 	explorerStopped = "stopped"
 
-	defaultExplorerTemplate       = "coder-v2-systrap-r4"
-	defaultExplorerClaudeTemplate = "coder-v2-systrap-claude-r4"
+	defaultExplorerTemplate       = "coder-v2-systrap-r5"
+	defaultExplorerClaudeTemplate = "coder-v2-systrap-claude-r5"
 	defaultExplorerPool           = "coder-v2-systrap"
 	defaultExperimentTurn         = 30 * 60
 	defaultInitialPlanLimit       = 10 * time.Minute
@@ -130,9 +130,9 @@ func (in ExperimentInput) ExplorerConfig(contractCLI, contractModel string) (cli
 	template = strings.TrimSpace(in.ExplorerTemplate)
 	var templateCLI string
 	switch template {
-	case defaultExplorerTemplate:
+	case defaultExplorerTemplate, "coder-v2-systrap-r4":
 		templateCLI = "codex"
-	case defaultExplorerClaudeTemplate:
+	case defaultExplorerClaudeTemplate, "coder-v2-systrap-claude-r4":
 		templateCLI = "claude"
 	}
 	contractCLI = cmp.Or(contractCLI, "codex")

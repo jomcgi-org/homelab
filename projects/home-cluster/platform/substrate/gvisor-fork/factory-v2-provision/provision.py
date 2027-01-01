@@ -306,7 +306,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab",
-        name="coder-v2-systrap-r4",
+        name="coder-v2-systrap-r5",
         workload="coder-v2-systrap",
         filename="coder-v2-systrap",
         fork=False,
@@ -318,7 +318,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab",
-        name="coder-v2-systrap-claude-r4",
+        name="coder-v2-systrap-claude-r5",
         workload="coder-v2-systrap",
         filename="coder-v2-systrap-claude",
         fork=False,
