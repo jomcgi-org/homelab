@@ -25,6 +25,7 @@ spec:
       labels:
         app: microvm-assets-init
     spec:
+      priorityClassName: factory-elastic
       restartPolicy: OnFailure
       automountServiceAccountToken: false
       securityContext:

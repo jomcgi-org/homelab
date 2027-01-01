@@ -191,6 +191,7 @@ spec:
       annotations:
         checksum/script: {{ .Files.Get "files/factory_auth_trust_sync.py" | sha256sum }}
     spec:
+      priorityClassName: factory-platform
       serviceAccountName: factory-auth-trust-sync
       restartPolicy: OnFailure
       securityContext:

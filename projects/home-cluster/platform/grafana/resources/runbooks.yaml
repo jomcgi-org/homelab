@@ -37,6 +37,7 @@ spec:
       labels:
         app.kubernetes.io/name: runbooks
     spec:
+      priorityClassName: factory-platform
       serviceAccountName: runbooks
       automountServiceAccountToken: false
       securityContext:

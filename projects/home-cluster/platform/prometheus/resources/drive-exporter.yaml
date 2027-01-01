@@ -15,6 +15,7 @@ spec:
       labels:
         app.kubernetes.io/name: drive-exporter
     spec:
+      priorityClassName: factory-platform
       tolerations:
         - operator: Exists
       automountServiceAccountToken: false

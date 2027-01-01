@@ -18,6 +18,7 @@ spec:
       labels:
         {{- include "otel-collector.selectorLabels" . | nindent 8 }}
     spec:
+      priorityClassName: factory-platform
       serviceAccountName: {{ include "otel-collector.serviceAccountName" . }}
       automountServiceAccountToken: false
       containers:

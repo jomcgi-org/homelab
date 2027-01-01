@@ -48,6 +48,7 @@ spec:
       labels:
         app: egress-engine-provision
     spec:
+      priorityClassName: factory-elastic
       serviceAccountName: ate-client
       restartPolicy: Never
       terminationGracePeriodSeconds: 30

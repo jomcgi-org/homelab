@@ -24,6 +24,7 @@ spec:
       labels:
         {{- include "broker-meter.labels" . | nindent 8 }}
     spec:
+      priorityClassName: factory-platform
       serviceAccountName: {{ .Values.service.name }}
       automountServiceAccountToken: false
       enableServiceLinks: false

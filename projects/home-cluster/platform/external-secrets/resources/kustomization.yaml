@@ -10,6 +10,12 @@ resources:
 # deletes these CRDs. Remove one by hand after its objects are gone.
 patches:
   - target:
+      kind: Deployment
+    patch: |-
+      - op: add
+        path: /spec/template/spec/priorityClassName
+        value: factory-platform
+  - target:
       group: apiextensions.k8s.io
       kind: CustomResourceDefinition
     patch: |-

@@ -24,7 +24,7 @@ def objects():
         [os.environ.get("KUSTOMIZE_BIN", "kustomize"), "build", HERE / "drill"],
         text=True,
     )
-    assert "factory" not in rendered
+    assert "factory" not in rendered.replace("priorityClassName: factory-elastic", "")
     docs = list(yaml.safe_load_all(rendered))
     assert {doc["metadata"]["namespace"] for doc in docs} == {NAMESPACE}
     return {(doc["kind"], doc["metadata"]["name"]): doc for doc in docs}
@@ -44,6 +44,11 @@ def test_the_drill_restores_the_archive_of_the_database(objects, pod):
     files = objects["ConfigMap", config]["data"]
     assert files.keys() == {"drill.sh", "recovery.yaml", "store.yaml"}
     recovery = yaml.safe_load(files["recovery.yaml"])
+    assert (
+        pod["priorityClassName"]
+        == recovery["spec"]["priorityClassName"]
+        == "factory-elastic"
+    )
     assert recovery["metadata"] == {"name": "scratch", "namespace": NAMESPACE}
     assert recovery["spec"]["imageName"] == database["spec"]["imageName"]
     (archive,) = database["spec"]["plugins"]

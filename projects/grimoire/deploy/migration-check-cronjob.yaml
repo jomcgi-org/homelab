@@ -25,6 +25,7 @@ spec:
           labels:
             app.kubernetes.io/name: grimoire-migration-check
         spec:
+          priorityClassName: factory-elastic
           serviceAccountName: grimoire-migration-check
           automountServiceAccountToken: false
           restartPolicy: Never

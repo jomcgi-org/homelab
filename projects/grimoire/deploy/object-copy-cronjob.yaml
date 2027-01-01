@@ -28,6 +28,7 @@ spec:
           labels:
             app.kubernetes.io/name: grimoire-object-copy
         spec:
+          priorityClassName: factory-elastic
           serviceAccountName: grimoire-object-copy
           automountServiceAccountToken: false
           restartPolicy: Never

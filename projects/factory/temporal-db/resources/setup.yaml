@@ -129,6 +129,7 @@ spec:
       labels:
         app.kubernetes.io/name: temporal-db-setup
     spec:
+      priorityClassName: factory-platform
       serviceAccountName: temporal-db-setup
       restartPolicy: OnFailure
       securityContext:
@@ -181,6 +182,7 @@ spec:
       labels:
         app.kubernetes.io/name: temporal-db-setup
     spec:
+      priorityClassName: factory-platform
       serviceAccountName: temporal-db-setup
       restartPolicy: OnFailure
       securityContext:

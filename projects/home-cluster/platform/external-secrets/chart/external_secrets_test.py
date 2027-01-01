@@ -191,7 +191,15 @@ def test_vendored_crds_are_never_pruned_or_deleted():
         "upstream/crds.yaml",
         "upstream/operator.yaml",
     ]
-    [patch] = kustomization["patches"]
+    [priority, patch] = kustomization["patches"]
+    assert priority["target"] == {"kind": "Deployment"}
+    assert yaml.safe_load(priority["patch"]) == [
+        {
+            "op": "add",
+            "path": "/spec/template/spec/priorityClassName",
+            "value": "factory-platform",
+        }
+    ]
     assert patch["target"] == {
         "group": "apiextensions.k8s.io",
         "kind": "CustomResourceDefinition",

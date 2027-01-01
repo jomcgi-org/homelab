@@ -21,6 +21,7 @@ spec:
       labels:
         {{- include "otel-collector.logs.selectorLabels" . | nindent 8 }}
     spec:
+      priorityClassName: factory-platform
       serviceAccountName: {{ include "otel-collector.logs.fullname" . }}
       {{- with .Values.logs.tolerations }}
       tolerations:

@@ -73,6 +73,7 @@ patches:
       spec:
         template:
           spec:
+            priorityClassName: factory-platform
             containers:
               - name: manager
                 resources:
