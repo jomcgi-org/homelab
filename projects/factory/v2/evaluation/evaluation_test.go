@@ -83,7 +83,11 @@ func TestHoldoutPlan(t *testing.T) {
 	const cmd = "/opt/factory-eval/gate stage-holdout"
 	p := Plan{
 		Schema: PlanSchema, BaseSHA: sha, CandidateSHA: sha, TimeoutS: 1, Stage: StageGate1,
-		BrokerReplay: true, ReplayModel: "claude-test", Checks: []Check{{Name: "private", Cmd: cmd}},
+		BrokerReplay: true, ReplayModel: "claude-test",
+		Checks: []Check{
+			{Name: "visible", Cmd: "/opt/factory-eval/gate stage-live"},
+			{Name: "private", Cmd: cmd},
+		},
 		HoldoutSHA256: strings.Repeat("b", 64), HoldoutMaxPRs: 2,
 	}
 	raw, err := json.Marshal(p)

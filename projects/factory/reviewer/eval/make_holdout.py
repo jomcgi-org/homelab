@@ -4,6 +4,12 @@
 
 PRIVATE_DIR contains cases.json, rubrics.json and a package.json object with
 max_control_false_blocks. Keep both paths outside the checkout.
+
+Building the archive does not enable the private check. The worker must stage
+holdout.tar as an evaluator input and pin its SHA-256 in holdout_sha256.
+holdout_max_prs bounds the number of distinct PRs, including controls.
+Gate 1 runs the broker_replay check `gate stage-holdout` after `gate stage-live`
+once the gate and worker changes in HOME-2849 land.
 """
 
 import argparse

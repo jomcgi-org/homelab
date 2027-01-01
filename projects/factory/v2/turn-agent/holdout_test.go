@@ -119,14 +119,16 @@ func TestHoldoutArchive(t *testing.T) {
 	}
 }
 
-const privateStage = `sh -ec '
+const privateStageScript = `
 	test -f .replay-holdout/manifest.json
 	test -f .replay-holdout/2.json
 	cat .replay-holdout/1.json
 	cat .replay-holdout/1.json >&2
 	mkdir .replay-stage
 	cp .replay-holdout/1.json .replay-stage/prompts.json
-' stage-holdout`
+`
+
+const privateStage = "sh -ec '" + privateStageScript + "' stage-holdout"
 
 const privateRunner = `
 case "$*" in
@@ -147,15 +149,25 @@ func holdoutPlan(r evaluationRepo, raw []byte, cmd string) string {
 }
 
 func TestHoldoutNoDecision(t *testing.T) {
-	for _, name := range []string{"missing", "changed", "incomplete", "stage fails", "no prompts"} {
+	for _, name := range []string{"missing", "changed", "incomplete", "old gate", "stage fails", "no prompts"} {
 		t.Run(name, func(t *testing.T) {
 			privateDir(t)
-			r := replayRepo(t, privateRunner+"exit 1")
+			// Only the incomplete replay should reach the private runner.
+			// A successful runner must never rescue a failed stage.
+			runner := privateRunner + "exit 0"
+			if name == "incomplete" {
+				runner = privateRunner + "exit 1"
+			}
+			r := replayRepo(t, runner)
 			raw := holdoutTar(t)
 			cmd := privateStage
 			switch name {
+			case "old gate":
+				// A seed that predates the gate mode prints usage and exits 64.
+				cmd = "sh -c 'echo usage >&2; exit 64' stage-holdout"
 			case "stage fails":
-				cmd = "sh -c 'cat .replay-holdout/1.json >&2; exit 3' stage-holdout"
+				// Even a complete prompts file cannot turn this into a decision.
+				cmd = "sh -ec '" + privateStageScript + "exit 3' stage-holdout"
 			case "no prompts":
 				cmd = "true stage-holdout"
 			}
@@ -174,8 +186,12 @@ func TestHoldoutNoDecision(t *testing.T) {
 			if err == nil || readErr != nil || len(blobs) != 0 || strings.Contains(fmt.Sprint(err, log.String()), "secret-") {
 				t.Fatalf("err = %v, blobs = %q, log = %s", err, blobs, &log)
 			}
-			if (name == "missing" || name == "changed") && log.Len() != 0 {
-				t.Fatal("a check ran without a verified package")
+			wantLog := "gate 1: visible\nvisible\ngate 1: private replay\n"
+			if name == "missing" || name == "changed" {
+				wantLog = ""
+			}
+			if log.String() != wantLog {
+				t.Fatalf("log = %q, want %q", log.String(), wantLog)
 			}
 		})
 	}
