@@ -117,3 +117,214 @@ tests:
       - expr: cluster_pressure_level
         eval_time: 15m
         exp_samples: [{labels: cluster_pressure_level, value: 1}]
+  - name: a responder that passes is not blind
+    interval: 1m
+    input_series:
+      - series: 'factory_v2_cluster_incident_last_success_timestamp_seconds{pod="a"}'
+        values: "0+60x60"
+      - series: 'factory_v2_cluster_incident_last_success_timestamp_seconds{pod="b"}'
+        values: "0x60"
+    promql_expr_test:
+      - expr: cluster_operator_blind
+        eval_time: 5m
+        exp_samples: [{labels: cluster_operator_blind, value: 0}]
+      - expr: cluster_operator_blind
+        eval_time: 60m
+        exp_samples: [{labels: cluster_operator_blind, value: 0}]
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ClusterOperatorBlind
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: ClusterOperatorBlind
+        exp_alerts: []
+  - name: a responder that fails or stops is blind
+    interval: 1m
+    input_series:
+      - series: 'factory_v2_cluster_incident_last_success_timestamp_seconds'
+        values: "0+60x30 1800x60"
+    promql_expr_test:
+      - expr: cluster_operator_blind
+        eval_time: 50m
+        exp_samples: [{labels: cluster_operator_blind, value: 0}]
+      - expr: cluster_operator_blind
+        eval_time: 51m
+        exp_samples: [{labels: cluster_operator_blind, value: 1}]
+      - expr: cluster_operator_blind
+        eval_time: 60m
+        exp_samples: [{labels: cluster_operator_blind, value: 1}]
+      - expr: cluster_operator_blind
+        eval_time: 61m
+        exp_samples: [{labels: cluster_operator_blind, value: 1}]
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: ClusterOperatorBlind
+        exp_alerts: []
+      - eval_time: 51m
+        alertname: ClusterOperatorBlind
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: ClusterOperatorBlind
+        exp_alerts: []
+      - eval_time: 61m
+        alertname: ClusterOperatorBlind
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Nothing looks for cluster incidents or a stopped factory pipeline"
+              action: "Check the author-runner and author-apply workers and the schedule of cluster-operator-incident."
+              graph: "cluster_operator_blind"
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/ClusterOperatorBlind"
+  - name: a new worker has ten minutes for its first pass
+    interval: 1m
+    input_series:
+      - series: 'factory_v2_cluster_incident_last_success_timestamp_seconds'
+        values: "0+60x30 0x4 2100+60x30"
+    promql_expr_test:
+      - expr: cluster_operator_blind
+        eval_time: 33m
+        exp_samples: [{labels: cluster_operator_blind, value: 1}]
+      - expr: cluster_operator_blind
+        eval_time: 37m
+        exp_samples: [{labels: cluster_operator_blind, value: 0}]
+      - expr: cluster_operator_blind
+        eval_time: 60m
+        exp_samples: [{labels: cluster_operator_blind, value: 0}]
+    alert_rule_test:
+      - eval_time: 33m
+        alertname: ClusterOperatorBlind
+        exp_alerts: []
+      - eval_time: 37m
+        alertname: ClusterOperatorBlind
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: ClusterOperatorBlind
+        exp_alerts: []
+  - name: a worker that starts again and again is blind
+    interval: 1m
+    input_series:
+      - series: 'factory_v2_cluster_incident_last_success_timestamp_seconds'
+        values: "0x40"
+    promql_expr_test:
+      - expr: cluster_operator_blind
+        eval_time: 20m
+        exp_samples: [{labels: cluster_operator_blind, value: 0}]
+      - expr: cluster_operator_blind
+        eval_time: 21m
+        exp_samples: [{labels: cluster_operator_blind, value: 1}]
+      - expr: cluster_operator_blind
+        eval_time: 31m
+        exp_samples: [{labels: cluster_operator_blind, value: 1}]
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ClusterOperatorBlind
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: ClusterOperatorBlind
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: ClusterOperatorBlind
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Nothing looks for cluster incidents or a stopped factory pipeline"
+              action: "Check the author-runner and author-apply workers and the schedule of cluster-operator-incident."
+              graph: "cluster_operator_blind"
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/ClusterOperatorBlind"
+  - name: a worker that is gone is blind
+    interval: 1m
+    input_series:
+      - series: 'factory_v2_cluster_incident_last_success_timestamp_seconds'
+        values: "0+60x30"
+    promql_expr_test:
+      - expr: cluster_operator_blind
+        eval_time: 34m
+        exp_samples: [{labels: cluster_operator_blind, value: 0}]
+      - expr: cluster_operator_blind
+        eval_time: 36m
+        exp_samples: [{labels: cluster_operator_blind, value: 1}]
+      - expr: cluster_operator_blind
+        eval_time: 46m
+        exp_samples: [{labels: cluster_operator_blind, value: 1}]
+    alert_rule_test:
+      - eval_time: 34m
+        alertname: ClusterOperatorBlind
+        exp_alerts: []
+      - eval_time: 36m
+        alertname: ClusterOperatorBlind
+        exp_alerts: []
+      - eval_time: 46m
+        alertname: ClusterOperatorBlind
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Nothing looks for cluster incidents or a stopped factory pipeline"
+              action: "Check the author-runner and author-apply workers and the schedule of cluster-operator-incident."
+              graph: "cluster_operator_blind"
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/ClusterOperatorBlind"
+  - name: a cluster without the responder is not blind
+    interval: 1m
+    promql_expr_test:
+      - expr: cluster_operator_blind
+        eval_time: 60m
+        exp_samples: [{labels: cluster_operator_blind, value: 0}]
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: ClusterOperatorBlind
+        exp_alerts: []
+  - name: a blocked author queue is blind before the responder gets old
+    interval: 1m
+    input_series:
+      - series: 'factory_v2_cluster_incident_last_success_timestamp_seconds'
+        values: "0+60x60"
+      - series: 'approximate_backlog_count{job="temporal-server",exported_namespace="factory",task_type="Activity",taskqueue="author_apply"}'
+        values: "0x20 3x40"
+      - series: 'activity_success{job="temporal-server",exported_namespace="factory",taskqueue="author_apply"}'
+        values: "5x60"
+    promql_expr_test:
+      - expr: cluster_operator_blind
+        eval_time: 35m
+        exp_samples: [{labels: cluster_operator_blind, value: 0}]
+      - expr: cluster_operator_blind
+        eval_time: 37m
+        exp_samples: [{labels: cluster_operator_blind, value: 1}]
+      - expr: cluster_operator_blind
+        eval_time: 47m
+        exp_samples: [{labels: cluster_operator_blind, value: 1}]
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: ClusterOperatorBlind
+        exp_alerts: []
+      - eval_time: 37m
+        alertname: ClusterOperatorBlind
+        exp_alerts: []
+      - eval_time: 47m
+        alertname: ClusterOperatorBlind
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Nothing looks for cluster incidents or a stopped factory pipeline"
+              action: "Check the author-runner and author-apply workers and the schedule of cluster-operator-incident."
+              graph: "cluster_operator_blind"
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/ClusterOperatorBlind"
+  - name: an author queue that moves is not blind
+    interval: 1m
+    input_series:
+      - series: 'factory_v2_cluster_incident_last_success_timestamp_seconds'
+        values: "0+60x60"
+      - series: 'approximate_backlog_count{job="temporal-server",exported_namespace="factory",task_type="Activity",taskqueue="author_apply"}'
+        values: "3x60"
+      - series: 'activity_success{job="temporal-server",exported_namespace="factory",taskqueue="author_apply"}'
+        values: "0+1x60"
+    promql_expr_test:
+      - expr: cluster_operator_blind
+        eval_time: 60m
+        exp_samples: [{labels: cluster_operator_blind, value: 0}]
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: ClusterOperatorBlind
+        exp_alerts: []

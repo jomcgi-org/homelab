@@ -2056,7 +2056,7 @@ def test_v2_factory_orchestrator_is_on_for_both_author_roles_in_homelab_only(
     assert enabled == ({"author-runner", "author-apply"} if use_deploy else set())
 
 
-def test_only_author_apply_queries_cluster_pressure():
+def test_only_the_apply_roles_query_prometheus():
     docs = _render()
     for role in _V2_ROLES:
         pod = _one(docs, "Deployment", role)["spec"]["template"]["spec"]
@@ -2070,7 +2070,7 @@ def test_only_author_apply_queries_cluster_pressure():
             for rule in _one(docs, "CiliumNetworkPolicy", role)["spec"]["egress"]
             if "app.kubernetes.io/name: prometheus" in yaml.safe_dump(rule)
         ]
-        if role != "author-apply":
+        if role not in ("author-apply", "review-apply"):
             assert not urls and not rules
             continue
         assert urls == ["http://prometheus.prometheus.svc:9090"]
@@ -2096,3 +2096,19 @@ def test_only_author_apply_queries_cluster_pressure():
                 ],
             }
         ]
+
+
+def test_capacity_review_blocks_only_when_enforced():
+    for extra, want in (
+        ((), "false"),
+        (("v2.review.clusterOperatorEnforce=true",), "true"),
+    ):
+        docs = _render(*extra)
+        for role in _V2_ROLES:
+            pod = _one(docs, "Deployment", role)["spec"]["template"]["spec"]
+            values = [
+                e["value"]
+                for e in pod["containers"][0].get("env", [])
+                if e["name"] == "CLUSTER_OPERATOR_ENFORCE"
+            ]
+            assert values == ([want] if role == "review-apply" else [])

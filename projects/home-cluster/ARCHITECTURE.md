@@ -101,6 +101,98 @@ Prometheus stores local metrics for Grafana, Alertmanager sends alerts to Discor
 
 **Why.** Cilium must supply pod networking before the in-cluster reconciler can run. Bootstrap hands ownership to ArgoCD so Git supplies the desired state after installation. Self-healing is on at both Application levels. Pruning is off at the outer root and deletion protection is on for the child Application, because cascading a root deletion could remove every platform Application. [Root sync policy](factory-root-application.yaml) · [Child protection](root/root-application.yaml) · [Bootstrap](bootstrap-gitops.sh) · [Applications](platform/kustomization.yaml)
 
+## Capacity and priority
+
+Two layers keep the cluster inside its capacity. Layer 1 acts in seconds to minutes and needs no person. Layer 2 (ClusterOperator) finds the cause and asks for a change in Git. Code makes each decision, and no model reads the metrics.
+
+```mermaid
+flowchart TD
+  subgraph L1["Layer 1: shed load"]
+    Prio["Five PriorityClasses"]
+    Signal["cluster_pressure_level"]
+    Treasury["TreasuryWorkflow"]
+    Orch["Orchestrators"]
+  end
+  subgraph L2["Layer 2: ClusterOperator"]
+    Review["Capacity review in review-apply"]
+    Incident["cluster-operator-incident pass"]
+  end
+  Signal -->|limits the budget| Treasury
+  Signal -->|defers new work| Orch
+  Signal -->|reports pressure| Review
+  Signal -->|reports repeated shedding| Incident
+  Prio -->|names what gives way| Review
+  Review -->|publishes a check and choices| PR["Pull request"]
+  Incident -->|files a repair| Coder["Coding agent"]
+  Incident -->|files choices| Joe["Joe"]
+  Alert["ClusterOperatorBlind alert"] -->|watches| Incident
+  Alert -->|notifies| Joe
+  Coder -->|opens| PR
+```
+
+The scheduler evicts the lowest tier first. [Classes](platform/priority/priority-class.yaml)
+
+| Tier | PriorityClass | Value | Gives way |
+| --- | --- | --- | --- |
+| 1 | `factory-platform` | 100000 | Never by choice |
+| 2 | `factory-control` | 50000 | Never by choice |
+| 3 | `workload-standard` | 20000 | Third |
+| 4 | `factory-delivery` | 10000 | Second, at level 2 |
+| 5 | `factory-elastic` | 1000 | First, at level 1. It evicts no other pod |
+
+Level 1 starts above 85% RAM on one node or above 80% of a bucket quota. Level 2 starts above 92% RAM on one node, above 85% on two nodes, above 90% of a bucket quota, or at DiskPressure. [Runbook](platform/prometheus/resources/rules/cluster-pressure.md)
+
+**Capacity review.** `review-apply` checks each pull request before it publishes the code review. The diff only tells it which files it can skip. It reads the other manifests whole, at the merge base and at the head, and compares the workloads. These changes start the review:
+
+- CPU or memory requests and limits, replicas or an autoscaler, with its bounds and targets
+- A priority class, a volume claim, its class or a Garage quota
+- A new workload
+- A manifest that GitHub cannot show, or a changed capacity line that the review cannot explain
+
+Other pull requests cost no query. The demand uses the full replica count, the maximum of the autoscaler and the Kubernetes default of a request from its limit. Demand that the files do not show is **unknown**, for example a value without its template. An unknown answer never says that the cluster has room.
+
+The review adds the new pods and volumes to the headroom at p95 of the last 24 hours. It reports a pull request that grows while one of these is true:
+
+- A node would use more than 85% of its memory
+- No node has free requests for a new pod
+- A disk would be above 80%, without the 5% that only root can use, or reports DiskPressure
+- A bucket is above 80% of its quota. A pull request that only raises this quota is relief, and passes
+- The pressure level is 1 or higher
+
+The report has two to four choices that free the resource that is full. For memory and CPU, they name workloads of Tier 5, 4 and 3 on the same node. For a disk, they name old data and the largest claim of the node. For a bucket, they name old objects. The report says so when the metrics show no candidate. It names no node, because the pull request is public.
+
+| Mode | `v2.review.clusterOperatorEnforce` | Effect |
+| --- | --- | --- |
+| Observe | `false`, the default | The `cluster capacity` check is neutral, and a comment has the choices. Errors and missing data block nothing |
+| Enforce | `true`, after 10 pull requests without a false report | `factory review` waits until the cluster has room, the pull request is smaller, or a human approver approves the head |
+
+Enforce fails closed. The worker does not start without Prometheus or the record of the write intents. A failed call is an error that Temporal retries, and no review is published. Unknown demand and missing data of a node, disk or bucket block. A node without complete data never counts as room.
+
+The answer goes to the verdict inside the process, so a check or status of another App with the same name changes nothing. Each check and comment has a write intent in factory-artifacts first, so a retry does not write it twice. A later head without a trigger marks the old comment as superseded.
+
+`factory_v2_capacity_review_prs_total` counts toward the 10. It starts again with the pod, and the `cluster capacity` checks on GitHub stay.
+
+**Incident responder.** The pass runs every 5 minutes. It files one issue for each incident in any 24 hours, and none while that issue is open. The write intent has the time of the last issue, so a restart or midnight does not start the 24 hours again.
+
+| Incident | Trigger | Issue goes to |
+| --- | --- | --- |
+| `pipeline-stall` | Open work and no finished stage for 15 minutes, or 60 minutes while a coder or reviewer turn runs. Also a task queue that does not move for 15 minutes | Joe, with two to four choices |
+| `disk-pressure` | A node reports DiskPressure for 5 minutes | Joe, with two to four choices |
+| `repeated-shedding` | Level 2 for 15 minutes, or three steps to level 2 in one hour | Joe, with two to four choices |
+| `stuck-pvc` | A claim that a pod uses is Pending for 10 minutes | Coding agent |
+| `oom-kill` | A container was OOMKilled in the last hour | Coding agent, or Joe at level 1 or higher |
+
+A stalled pipeline and level 2 both stop coding agents, so a repair issue would wait for the fault that it must repair. These incidents go to Joe.
+
+- **Progress** is a finished stage: a grant, a turn, a review before the push, a published bundle, a CI run, a queue entry or an outcome. Polls such as `CheckDeliveryStatus` do not count. Missing metrics are an error, and not progress.
+- **Open work** includes reviews, features and items before their admission. Work that waits for CI or the merge queue counts after 75 minutes. Work that waits for a person does not count, and neither does a time when all providers have no quota.
+- **Duration** needs a sample at both ends, so a new series or a gap in the data is no incident.
+- **Shedding** counts steps to level 2. Level 1 stops only Tier 5, which is there to give way. No metric counts the pods of Tier 3 or 4 that the scheduler evicts, so the responder does not see a single eviction.
+
+The responder needs the workers that it watches. The `ClusterOperatorBlind` alert comes from Prometheus and needs neither. It fires when no pass succeeds for 30 minutes, when the metrics of the responder disappear, or when an author queue does not move. [Runbook](platform/prometheus/resources/rules/cluster-pressure.md)
+
+**Why.** Layer 1 protects the control plane but hides a cluster that is too small. Layer 2 makes that visible before a merge and after an incident. The review keeps its result outside the findings of the code review, because a stored review must not depend on the load of the cluster.
+
 ## Nodes and sandboxing
 
 The [host firewall](nodes/factory-firewall.nft) uses a separate nftables table, `inet factory_fw`, with a default-drop input policy. On the wired interfaces, cluster peers can reach WireGuard and the listed node services. Pods and decrypted WireGuard traffic arrive on Cilium interfaces. Operators reach node-1 over Tailscale. Node bootstrap disables rpcbind.
@@ -156,5 +248,6 @@ This table lists live controls only. **On** describes the checked-in configurati
 | Use short-lived service account tokens for local node-1 operator sessions with the existing session RBAC | 2026-11-21 | [HOME-710](https://factory-plan.jomcgi.dev/factory/issue/HOME-710#comment-9315) |
 | Keep Substrate snapshots in a one-copy Garage with a one-day expiry. Other buckets keep two copies | 2026-12-03 | [HOME-136](https://factory-plan.jomcgi.dev/factory/issue/HOME-136) |
 | Run agent workloads (workers, snapshot Garage) only on labelled agent nodes, off the operator workstation node. `atelet` later returned to all nodes (HOME-1516) so `DeleteActor` can terminate actors on any node. The reviewer pool of factory v1 only preferred these nodes (HOME-1659). Each pool of factory v2 requires them | 2026-12-03 | Joe's request in a session, no comment link; [Agent nodes](README.md#agent-nodes) |
+| Use five priority tiers and a pressure signal. Add a capacity review that only observes for its first 10 pull requests, and an incident responder | 2026-12-31 | [HOME-2903](https://factory-plan.jomcgi.dev/factory/issue/HOME-2903) |
 
 See [Platform architecture §1, Cluster](platform/ARCHITECTURE.md#1-cluster) for how the factory cluster reconciles workloads, and the [agent reference](../../docs/agents/reference.md) for the operator documentation index.

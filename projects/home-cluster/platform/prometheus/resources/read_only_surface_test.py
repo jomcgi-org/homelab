@@ -152,7 +152,7 @@ def test_pushgateway_admits_only_its_pushers_and_prometheus():
     ]
 
 
-def test_pressure_reader_is_only_author_apply():
+def test_factory_readers_are_only_the_apply_roles():
     policy = next(
         d for d in docs("network-policy.yaml") if d["metadata"]["name"] == "prometheus"
     )
@@ -166,6 +166,7 @@ def test_pressure_reader_is_only_author_apply():
         {
             "k8s:io.kubernetes.pod.namespace": "factory",
             "app.kubernetes.io/name": "factory-v2-worker",
-            "factory.jomcgi.dev/v2-role": "author-apply",
+            "factory.jomcgi.dev/v2-role": role,
         }
+        for role in ("author-apply", "review-apply")
     ]

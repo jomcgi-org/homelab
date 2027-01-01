@@ -141,6 +141,7 @@ configMapGenerator:
       - runbooks/FactoryEgressIPChanged.json
       - runbooks/CloudflareCredentialRefused.json
       - runbooks/ClusterDeliveryDeferred.json
+      - runbooks/ClusterOperatorBlind.json
       - runbooks/ClusterPressureIncomplete.json
       - runbooks/CloudflarePublishFailing.json
       - runbooks/ArgoCDAppStuck.json

@@ -39,6 +39,11 @@ spec:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-v2-worker
             factory.jomcgi.dev/v2-role: author-apply
+        # The capacity review of pull requests (HOME-2905).
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory
+            app.kubernetes.io/name: factory-v2-worker
+            factory.jomcgi.dev/v2-role: review-apply
         # The factory chart's read-only observe MCP server (HOME-504).
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory-discord

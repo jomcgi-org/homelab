@@ -49,6 +49,21 @@ groups:
       - record: cluster_pressure_state
         labels: {level: shed_delivery}
         expr: cluster_pressure_level == bool 2
+      # The incident responder runs in author-apply every five minutes, so it
+      # cannot report its own end. A worker starts with zero, and a pass sets the
+      # time. A cluster that never had the responder is not blind.
+      - record: cluster_operator_blind
+        expr: |
+          group(
+            (time() - max(factory_v2_cluster_incident_last_success_timestamp_seconds) > 1200)
+            or (absent(factory_v2_cluster_incident_last_success_timestamp_seconds)
+              and on () count(last_over_time(factory_v2_cluster_incident_last_success_timestamp_seconds[6d])))
+            or (
+              (min_over_time(sum by (taskqueue) (approximate_backlog_count{job="temporal-server",exported_namespace="factory",taskqueue=~"author_(runner|apply)"})[15m:1m]) > 0)
+              and (sum by (taskqueue) (approximate_backlog_count{job="temporal-server",exported_namespace="factory",taskqueue=~"author_(runner|apply)"} offset 15m) > 0)
+              unless on (taskqueue) (sum by (taskqueue) (increase(activity_success{job="temporal-server",exported_namespace="factory"}[15m])) > 0)
+            )
+          ) or vector(0)
       - alert: ClusterDeliveryDeferred
         expr: cluster_pressure_level == 2
         for: 10m
@@ -71,3 +86,14 @@ groups:
           graph: "cluster_pressure_degraded"
           threshold: "1"
           runbook: "https://factory-runbooks.jomcgi.dev/ClusterPressureIncomplete"
+      - alert: ClusterOperatorBlind
+        expr: cluster_operator_blind == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Nothing looks for cluster incidents or a stopped factory pipeline"
+          action: "Check the author-runner and author-apply workers and the schedule of cluster-operator-incident."
+          graph: "cluster_operator_blind"
+          threshold: "1"
+          runbook: "https://factory-runbooks.jomcgi.dev/ClusterOperatorBlind"

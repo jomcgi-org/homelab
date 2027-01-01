@@ -354,7 +354,7 @@ func TestHTTPGitHubClientListCheckRunsIncludesLatestCommitStatuses(t *testing.T)
 		switch r.URL.Path {
 		case "/repos/jomcgi-org/homelab/commits/" + headSHA + "/check-runs":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"check_runs":[{"id":100,"name":"semgrep-cloud-platform/scan","head_sha":"` + headSHA + `","status":"completed","conclusion":"success","app":{"id":42}}]}`))
+			_, _ = w.Write([]byte(`{"check_runs":[{"id":100,"name":"semgrep-cloud-platform/scan","head_sha":"` + headSHA + `","status":"completed","conclusion":"success","external_id":"write-1","app":{"id":42,"slug":"semgrep"}}]}`))
 		case "/repos/jomcgi-org/homelab/commits/" + headSHA + "/statuses":
 			w.Header().Set("Content-Type", "application/json")
 			// GitHub returns statuses newest first: pr-checks succeeded after an earlier pending status.
@@ -377,6 +377,12 @@ func TestHTTPGitHubClientListCheckRunsIncludesLatestCommitStatuses(t *testing.T)
 	checks, err := client.ListCheckRuns(context.Background(), "jomcgi-org", "homelab", headSHA)
 	if err != nil {
 		t.Fatalf("ListCheckRuns: %v", err)
+	}
+	// Only a check run has an App, so a status never stands for one.
+	for _, c := range checks {
+		if run := c.ID == 100; c.IsStatus == run || (c.AppSlug == "semgrep") != run || (c.ExternalID == "write-1") != run {
+			t.Errorf("the source of a check is wrong: %+v", c)
+		}
 	}
 	green, pending := review.EvaluateRequiredChecks([]string{"pr-checks"}, headSHA, checks)
 	if !green || len(pending) != 0 {

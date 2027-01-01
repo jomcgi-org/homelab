@@ -354,6 +354,7 @@
             "fullCheckout": { "type": "boolean" },
             "residentEnabled": { "type": "boolean" },
             "candidateCIEnabled": { "type": "boolean" },
+            "clusterOperatorEnforce": { "type": "boolean" },
             "residentPool": { "type": "string", "minLength": 1 },
             "residentTemplate": { "type": "string", "minLength": 1 }
           }

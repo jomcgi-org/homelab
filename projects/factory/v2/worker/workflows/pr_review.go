@@ -44,6 +44,9 @@ const (
 
 	maxKnownHeads = 8
 
+	// QueryReviewStatus returns a PRReviewStatus.
+	QueryReviewStatus = "review-status"
+
 	// defaultWorkItemBinding is the binding of each work item that v2 starts.
 	defaultWorkItemBinding = "homelab"
 
@@ -158,6 +161,17 @@ type PRReviewResult struct {
 	Status       string `json:"status"`
 	Verdict      string `json:"verdict,omitempty"`
 	ShadowMode   bool   `json:"shadow_mode,omitempty"`
+}
+
+// PRReviewStatus answers the review-status query. An idle run stays open for a
+// day, so the open run alone does not say that the PR has work.
+type PRReviewStatus struct {
+	PRNumber int `json:"pr_number"`
+	// WorkingSince is when the present round was due, with its tries again. It is
+	// zero while the PR waits for its checks, a person, quota or the next try of a
+	// turn.
+	WorkingSince time.Time `json:"working_since,omitzero"`
+	LastVerdict  string    `json:"last_verdict,omitempty"`
 }
 
 // PRReviewWorkflow coordinates head tracking, shared admission, Systrap review
@@ -335,6 +349,12 @@ func noReportReason(err error) string {
 func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (_ PRReviewResult, retErr error) {
 	state := in
 	headCh := workflow.GetSignalChannel(ctx, SignalPRHeadUpdated)
+	var workingSince time.Time
+	if err := workflow.SetQueryHandler(ctx, QueryReviewStatus, func() (PRReviewStatus, error) {
+		return PRReviewStatus{PRNumber: state.PRNumber, WorkingSince: workingSince, LastVerdict: state.LastVerdict}, nil
+	}); err != nil {
+		return PRReviewResult{}, err
+	}
 
 	var workflowID, runID string
 	if info := workflow.GetInfo(ctx); info != nil {
@@ -823,10 +843,16 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (_ PRReviewResult, re
 
 		if state.Dirty {
 			newHead = false
+			if workingSince.IsZero() {
+				workingSince = workflow.Now(ctx)
+			}
 			end, err := round()
 			// The round read the PR after each signal that it took. The others wait
 			// in the channel.
 			state.Dirty = err != nil || end == roundStale || end == roundRejected
+			if !state.Dirty {
+				workingSince = time.Time{}
+			}
 			if newHead || !state.Dirty {
 				unfinished = 0
 			}

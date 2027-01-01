@@ -30,6 +30,9 @@ const (
 	// UpdateWorkItemDecide accepts an authenticated operator decision (/decide).
 	UpdateWorkItemDecide = "work-item-decide"
 
+	// QueryWorkItemStatus returns a WorkItemStatus.
+	QueryWorkItemStatus = "work-item-status"
+
 	defaultAuthorAtespace = "factory-r-homelab"
 
 	defaultWorkItemMaxTurnDuration = 30 * time.Minute
@@ -177,6 +180,18 @@ type WorkItemInput struct {
 	ForceContinueAsNew    bool                     `json:"force_continue_as_new,omitempty"`
 	FactoryWorkflowID     string                   `json:"factory_workflow_id,omitempty"` // the factory orchestrator, which gets the outcome
 	BaselineUnits         uint64                   `json:"baseline_units,omitempty"`      // what older runs of the item spent
+}
+
+// WorkItemStatus answers the work-item-status query.
+type WorkItemStatus struct {
+	Repository string `json:"repository"`
+	PRNumber   int    `json:"pr_number,omitempty"`
+	// AwaitingDelivery says that the item waits for the review, the checks or the
+	// merge queue of its PR.
+	AwaitingDelivery bool `json:"awaiting_delivery,omitempty"`
+	// OutsideSince is when the item began its present wait for CI, or for the next
+	// change of its PR. Zero: the item waits for nothing outside the factory.
+	OutsideSince time.Time `json:"outside_since,omitzero"`
 }
 
 // WorkItemResult is the compact terminal receipt of WorkItemWorkflow.
@@ -372,6 +387,14 @@ func deliverWorkItem(
 			MaximumInterval:    30 * time.Second,
 			MaximumAttempts:    3,
 		},
+	}
+
+	var outsideSince time.Time
+	deliveryState := ""
+	if err := workflow.SetQueryHandler(ctx, QueryWorkItemStatus, func() (WorkItemStatus, error) {
+		return WorkItemStatus{Repository: state.Repository, PRNumber: state.PRNumber, AwaitingDelivery: state.AwaitingDelivery, OutsideSince: outsideSince}, nil
+	}); err != nil {
+		return WorkItemResult{}, err
 	}
 
 	// Register operator /steer UpdateWorkflow handler with pre-history validation.
@@ -886,6 +909,9 @@ rounds:
 				}
 			}
 
+			if now := del.State + " " + state.PRHeadSHA; now != deliveryState {
+				deliveryState, outsideSince = now, workflow.Now(ctx)
+			}
 			needsEnqueue, needsRound := false, false
 			switch del.State {
 			case "merged":
@@ -977,6 +1003,7 @@ rounds:
 					state.BaseSHA = firstNonEmpty(del.BaseSHA, state.BaseSHA)
 				}
 				state.AwaitingDelivery = false
+				deliveryState, outsideSince = "", time.Time{}
 				continue
 			}
 
@@ -1210,6 +1237,7 @@ rounds:
 			// goes to the author without a review, as a finding does. No result is no
 			// reason to wait: pr-checks on GitHub is the gate.
 			if workflow.GetVersion(ctx, "work-item-pre-push-ci", workflow.DefaultVersion, 1) >= 1 {
+				outsideSince = workflow.Now(ctx)
 				ciCtx, cancelCI := workflow.WithCancel(ctx)
 				future := workflow.ExecuteActivity(workflow.WithActivityOptions(ciCtx, workflow.ActivityOptions{
 					TaskQueue:              AuthorApplyTaskQueue,
@@ -1242,6 +1270,7 @@ rounds:
 					}
 				}
 				cancelCI()
+				outsideSince = time.Time{}
 				if stopped {
 					return handleStop()
 				}

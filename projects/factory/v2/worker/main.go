@@ -31,6 +31,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/census"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/clusterop"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/experiment"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/intsec"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/payloadguard"
@@ -407,7 +408,7 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 		authorActs.Perf = &livePerfWaker{Temporal: temporalClient}
 		authorActs.Experiments, authorActs.Contracts = &liveExperimentRunner{Temporal: temporalClient}, parsePerfContract
 		authorActs.Outcomes = author.NewOutcomeMetrics(reg)
-		if base := strings.TrimRight(strings.TrimSpace(os.Getenv("PROMETHEUS_URL")), "/"); base != "" {
+		if base := prometheusURL(); base != "" {
 			authorActs.Pressure = pressure.PrometheusProvider{URL: base}
 		}
 		if base := strings.TrimRight(strings.TrimSpace(cfg.BrokerURL), "/"); base != "" {
@@ -419,11 +420,16 @@ func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient
 			Artifacts: authorActs.Artifacts, Runner: &liveEvaluatorRunner{Temporal: temporalClient, Grants: runnerActs}, Ledger: ledger, Author: authorActs,
 			Budget: authorActs, MeterSettle: meterSettle,
 		})
-		w.RegisterActivity(buildAuthorApplyPassActivities(cfg, temporalClient, meter, newOutcomeAuditorMetrics(reg)))
+		passActs := buildAuthorApplyPassActivities(cfg, temporalClient, meter, newOutcomeAuditorMetrics(reg))
+		passActs.ClusterIncidents = buildClusterIncidents(cfg, temporalClient, func() *clusterop.IncidentMetrics { return clusterop.NewIncidentMetrics(reg) })
+		w.RegisterActivity(passActs)
 		w.RegisterActivity(runnerActs.ExecuteScheduledPass)
 	case roles.RoleReviewApply:
-		reviewActs := buildReviewApplyActivities(cfg)
-		w.RegisterActivity(reviewActs)
+		reviewer, err := buildPRReviewer(cfg, clusterop.NewReviewMetrics(reg))
+		if err != nil {
+			return err
+		}
+		w.RegisterActivity(reviewer)
 		w.RegisterActivity(runnerActs.ExecuteScheduledPass)
 	case roles.RoleIntsecApply:
 		intsecApplyActs, err := buildIntsecApplyActivities(cfg)

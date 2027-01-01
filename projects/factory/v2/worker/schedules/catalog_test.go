@@ -81,6 +81,7 @@ func TestCatalogCompletenessAndPlannerSchedules(t *testing.T) {
 		schedules.PassFixVerdicts,
 		schedules.PassTLAChecks,
 		schedules.PassSemgrepSync,
+		schedules.PassClusterOperatorIncident,
 		schedules.PassFable,
 		schedules.PassArbiter,
 		schedules.PassFactoryMemoryAudit,

@@ -307,10 +307,14 @@ spec:
           imagePullPolicy: {{ $wimg.pullPolicy | default "IfNotPresent" }}
           args:
             - --config=/etc/factory-v2-worker/config.yaml
-          {{- if eq $role "author-apply" }}
+          {{- if has $role (list "author-apply" "review-apply") }}
           env:
             - name: PROMETHEUS_URL
               value: http://prometheus.prometheus.svc:9090
+          {{- if eq $role "review-apply" }}
+            - name: CLUSTER_OPERATOR_ENFORCE
+              value: {{ $rev.clusterOperatorEnforce | quote }}
+          {{- end }}
           {{- if $budget }}
             - name: BROKER_METER_ENDPOINT
               value: {{ printf "%s.%s.svc:%d" $meter.service $meter.namespace (int $meter.port) | quote }}
@@ -620,7 +624,7 @@ spec:
             - port: {{ $meter.port | quote }}
               protocol: TCP
     {{- end }}
-    {{- if eq $role "author-apply" }}
+    {{- if has $role (list "author-apply" "review-apply") }}
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: prometheus
@@ -633,6 +637,8 @@ spec:
             http:
               - method: GET
                 path: "^/api/v1/query([?].*)?$"
+    {{- end }}
+    {{- if eq $role "author-apply" }}
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ $.Values.networkPolicy.bosunBridge.namespace }}
