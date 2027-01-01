@@ -57,11 +57,11 @@ type linePlace struct {
 // findingKey tells two findings on one place apart.
 type findingKey struct {
 	linePlace
-	title, detail string
+	title, detail, unconfirmed string
 }
 
 func keyOf(f Finding) findingKey {
-	return findingKey{linePlace{f.ID, cleanRepoPath(f.Path), f.Line}, f.Title, f.Detail}
+	return findingKey{linePlace{f.ID, cleanRepoPath(f.Path), f.Line}, f.Title, f.Detail, f.Unconfirmed}
 }
 
 // lineComments are the comments for the findings on an added line or a context
@@ -91,7 +91,8 @@ func lineComments(findings, observed []Finding, files []PullRequestFile) ([]Line
 	return out, from
 }
 
-// lineBody is the title, the detail as normal Markdown and the ID in small text.
+// lineBody uses the same bounded detail and uncertainty as the summary.
+// The ID follows in small text.
 func lineBody(f Finding, observed bool) string {
 	label := f.Severity
 	if observed {
@@ -208,7 +209,7 @@ func (r reviewText) format(room int) string {
 			fixed++
 		}
 		how[c.ID] = c.how
-		c.Detail = ""
+		c.Detail, c.Unconfirmed = "", ""
 		closed = append(closed, c.Finding)
 	}
 	status := fmt.Sprintf("**Open:** %d blocking, %d advisory.", len(blocking), len(advisory))
@@ -222,7 +223,7 @@ func (r reviewText) format(room int) string {
 		}
 	}
 	for _, f := range cleared {
-		how[f.ID], f.Detail = "Human gate cleared", ""
+		how[f.ID], f.Detail, f.Unconfirmed = "Human gate cleared", "", ""
 		closed = append(closed, f)
 	}
 	parts := []string{status}

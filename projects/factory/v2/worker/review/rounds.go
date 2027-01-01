@@ -98,13 +98,14 @@ func openFindings(findings []Finding, lenses, changedPaths []string) []Finding {
 			open = append(open, Finding{
 				ID: f.ID, Severity: f.Severity, Path: f.Path, Line: f.Line,
 				Title: oneLine(f.Title, maxTitleBytes), Detail: BoundNote(f.Detail, maxStoredDetailBytes),
+				Unconfirmed: oneLine(f.Unconfirmed, maxTitleBytes),
 			})
 		}
 	}
 	slices.SortStableFunc(open, compareFindings)
 	if len(stateJSON(open)) > maxOpenBytes {
 		for i := range open {
-			open[i].Detail = ""
+			open[i].Detail, open[i].Unconfirmed = "", ""
 		}
 	}
 	for len(stateJSON(open)) > maxOpenBytes {
@@ -336,8 +337,21 @@ func (r laterRound) settle(reported []Finding) []Finding {
 	for _, p := range r.prior {
 		prior[key(p.ID)] = p
 	}
+	// Conflicting accounts give no answer, even if a later entry repeats one.
+	conflicted := map[string]bool{}
 	for _, acc := range r.account {
-		account[key(acc.ID)] = acc
+		id := key(acc.ID)
+		if conflicted[id] {
+			continue
+		}
+		acc.Status = strings.ToLower(strings.TrimSpace(acc.Status))
+		acc.Note = strings.TrimSpace(acc.Note)
+		if prev, ok := account[id]; ok && (prev.Status != acc.Status || prev.Note != acc.Note) {
+			delete(account, id)
+			conflicted[id] = true
+			continue
+		}
+		account[id] = acc
 	}
 	out, seen := slices.Clone(reported), map[string]bool{}
 	for i := range out {

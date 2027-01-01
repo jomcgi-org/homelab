@@ -51,6 +51,32 @@ func TestFeedbackKeepsParagraphsAndLists(t *testing.T) {
 	}
 }
 
+func TestUnconfirmedEvidenceFitsTheFinding(t *testing.T) {
+	f := Finding{
+		ID: "a:race", Severity: SeverityHigh, Title: "Lost update", Detail: strings.Repeat("detail ", 2000),
+		Unconfirmed: "  No reply\nfrom @owner.  ",
+	}
+	const note = "Unconfirmed: No reply from ＠owner."
+	line := lineBody(f, false)
+	if !strings.Contains(line, "\n\n"+note+"\n\ndetail") || len(line) > maxLineBodyBytes || !strings.HasSuffix(line, "<sub>`a:race`</sub>") {
+		t.Errorf("line comment = %q", line)
+	}
+	verdict := ComputeVerdict(VerdictInput{Findings: []Finding{f}})
+	for name, text := range map[string]string{
+		"check":    verdict.Summary,
+		"comment":  reviewText{verdict: verdict, findings: []Finding{f}}.format(maxCommentBytes),
+		"advisory": formatAdvisorySummary([]Finding{f}),
+	} {
+		if !strings.Contains(text, "\n  "+note+"\n") || len(text) > maxSummaryBytes {
+			t.Errorf("%s = %q", name, text)
+		}
+	}
+	f.Unconfirmed = strings.Repeat("@owner ", 2000)
+	if got := lineBody(f, false); len(got) > maxLineBodyBytes || !strings.Contains(got, cutMark+"\n\ndetail") {
+		t.Error("a long uncertainty line displaced the detail")
+	}
+}
+
 // An open code block would take the ID at the end of a line comment.
 func TestALineCommentClosesItsCodeBlock(t *testing.T) {
 	const fence = "\x60\x60\x60"

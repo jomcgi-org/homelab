@@ -485,6 +485,28 @@ func TestPerfGates(t *testing.T) {
 				p.quota.pressure = map[string]author.QuotaPressure{"codex": {Exhausted: true}}
 			}, author.PerfMetrics{Waiting: 1}, "exhausted",
 		},
+		"the default orchestrator exhausted its quota": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				p.quota.pressure["claude"] = author.QuotaPressure{Exhausted: true}
+			}, author.PerfMetrics{Waiting: 1}, "Treasury paused elastic work (claude: exhausted)",
+		},
+		"the orchestrator is in reserve": {
+			func(p *perfWorld, in *author.PerfInput) {
+				in.OrchestratorCLI = " Claude "
+				p.quota.pressure["claude"] = author.QuotaPressure{Warning: true}
+			}, author.PerfMetrics{Waiting: 1}, "Treasury paused elastic work (claude: reserve)",
+		},
+		"only codex runs": {
+			func(p *perfWorld, in *author.PerfInput) {
+				in.OrchestratorCLI = "codex"
+				p.quota.pressure["claude"] = author.QuotaPressure{Exhausted: true}
+			}, author.PerfMetrics{Ready: 1}, "",
+		},
+		"no separate reading for the orchestrator": {
+			func(p *perfWorld, _ *author.PerfInput) {
+				delete(p.quota.pressure, "claude")
+			}, author.PerfMetrics{Ready: 1}, "",
+		},
 		"an empty pool": {
 			func(p *perfWorld, _ *author.PerfInput) { p.meter.Spend(perfPath, 11*usd) }, author.PerfMetrics{Short: 1}, "perf pool has",
 		},
@@ -620,12 +642,16 @@ func TestStagePerf(t *testing.T) {
 		}
 	}
 	var snapshot struct {
-		Schema     string                     `json:"schema"`
-		Candidates []struct{ Status string }  `json:"candidates"`
-		Quota      map[string]json.RawMessage `json:"quota"`
+		Schema             string                     `json:"schema"`
+		Candidates         []struct{ Status string }  `json:"candidates"`
+		Quota              map[string]json.RawMessage `json:"quota"`
+		OrchestratorPacing *author.ToolPacing         `json:"orchestrator_pacing"`
 	}
 	if err := json.Unmarshal(p.artifacts.Inputs["turn/perf.json"], &snapshot); err != nil || snapshot.Schema != "perf_snapshot_v1" || len(snapshot.Candidates) != 1 || len(snapshot.Quota) != 2 {
 		t.Fatalf("snapshot = %+v, %v", snapshot, err)
+	}
+	if tp := snapshot.OrchestratorPacing; tp == nil || tp.Tool != "claude" || !tp.AllowElastic {
+		t.Errorf("orchestrator pacing = %+v", tp)
 	}
 	if len(p.artifacts.Inputs["turn/base.bundle"]) == 0 {
 		t.Fatal("the turn has no base")

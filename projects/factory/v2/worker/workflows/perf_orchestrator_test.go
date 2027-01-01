@@ -613,14 +613,14 @@ func TestPerfFollowsRolloutsWhileAnExperimentRuns(t *testing.T) {
 		{old, ""}, {old, "evaluator-v2-r10"}, {"evaluator-v2-r10", "evaluator-v2-r7"}, {"evaluator-v2-r10", "evaluator-v2-r10"},
 	} {
 		env.OnActivity("InspectPerf", mock.Anything, mock.MatchedBy(func(in author.PerfInput) bool {
-			return in.EvaluatorTemplate == step.current && in.Active.EvaluatorTemplate == old
+			return in.OrchestratorCLI == "codex" && in.EvaluatorTemplate == step.current && in.Active.EvaluatorTemplate == old
 		})).Return(author.PerfState{Open: true, DefaultEvaluatorTemplate: step.deployed}, nil).Once()
 	}
 	env.RegisterDelayedCallback(func() {
 		env.SignalWorkflow(workflows.SignalPerfStop, workflows.PerfStopSignal{})
 	}, 150*time.Minute)
 	env.ExecuteWorkflow(workflows.PerfOrchestratorWorkflow, workflows.PerfOrchestratorInput{
-		EvaluatorTemplate: old, Active: &author.PerfRun{IssueKey: featKey, EvaluatorTemplate: old},
+		OrchestratorCLI: "codex", EvaluatorTemplate: old, Active: &author.PerfRun{IssueKey: featKey, EvaluatorTemplate: old},
 	})
 	if err := env.GetWorkflowError(); err != nil {
 		t.Fatal(err)

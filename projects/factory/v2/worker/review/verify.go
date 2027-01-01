@@ -770,6 +770,9 @@ func formatLensSummary(heading, label string, advisory []Finding, limit int) str
 			line += fmt.Sprintf(" (`%s`)", location)
 		}
 		line += ": " + inlineText(f.Title, maxAdvisoryLabelBytes)
+		if note := oneLine(f.Unconfirmed, maxTitleBytes); note != "" {
+			line += "\n  Unconfirmed: " + note
+		}
 		if detail := inlineText(f.Detail, maxAdvisoryDetailBytes); detail != "" {
 			line += "\n  " + detail
 		}

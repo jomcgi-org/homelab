@@ -420,6 +420,66 @@ func TestStagePortfolio(t *testing.T) {
 	}
 }
 
+func TestPortfolioPreviewKeepsFullCandidatesInTheSnapshot(t *testing.T) {
+	p := newPortfolio(t)
+	long := strings.Repeat("a", 1999) + "界" + strings.Repeat("z", 2000) + " THE END\n"
+	p.tracker.Edit(featureID, func(i *featuretest.Issue) { i.Description = long })
+	for n := 2; n <= 43; n++ {
+		p.tracker.Add(featuretest.Issue{Title: fmt.Sprintf("Candidate %d", n), Description: long})
+	}
+	in := author.PortfolioInput{TurnID: "turn", Binding: "homelab", Project: "HOME", Repository: "o/r", BaseRef: "main", MaxActive: 4}
+	res, err := p.StagePortfolio(t.Context(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot author.PortfolioSnapshot
+	if err := json.Unmarshal(p.artifacts.Inputs["turn/portfolio.json"], &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Candidates) != 40 || snapshot.OmittedCandidates != 3 {
+		t.Fatalf("staged %d candidates, omitted %d", len(snapshot.Candidates), snapshot.OmittedCandidates)
+	}
+	for _, n := range []int{0, 20, 39} {
+		if c := snapshot.Candidates[n]; c.Description != long || c.Key == "" {
+			t.Errorf("candidate %d has key %q and %d bytes of text", n+1, c.Key, len(c.Description))
+		}
+	}
+	prompt := string(p.artifacts.Inputs["turn/prompt.md"])
+	if strings.Count(prompt, "Description truncated at 2000 bytes in this preview.") != 20 ||
+		strings.Count(prompt, "> "+strings.Repeat("a", 1999)+"\n") != 20 || strings.Contains(prompt, "THE END") ||
+		!strings.Contains(prompt, "Candidate 20\n") || !strings.Contains(prompt, "Candidate 21\n") ||
+		!strings.Contains(prompt, "Candidate 40\n") || strings.Contains(prompt, "Candidate 41\n") {
+		t.Error("the prompt did not preview 20 bounded descriptions plus 20 compact summaries")
+	}
+	for _, want := range []string{
+		"Descriptions truncated in this preview: 20.",
+		"Additional candidates beyond the 20 detailed previews (summary only): 20.",
+		"Candidates omitted at the tracker read limit: 3.",
+		`"unconfirmed": "..."`,
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt lacks %q", want)
+		}
+	}
+	if strings.Contains(prompt, "portfolio.json") {
+		t.Error("prompt tells the actor to read portfolio.json, which turn-agent does not hydrate")
+	}
+	if raw, err := json.Marshal(res.State); err != nil || len(raw) >= 4<<10 || strings.Contains(string(raw), "THE END") {
+		t.Errorf("Temporal state has %d bytes, err = %v", len(raw), err)
+	}
+	if next := p.inspect(in); next.Fingerprint != res.State.Fingerprint {
+		t.Error("the same snapshot changed its fingerprint")
+	}
+	p.tracker.Edit(featureID, func(i *featuretest.Issue) { i.Description += "Changed beyond the preview." })
+	if next := p.inspect(in); next.Fingerprint != res.State.Fingerprint {
+		t.Error("an edit past the preview cap should not wake a blind turn")
+	}
+	p.tracker.Edit(featureID, func(i *featuretest.Issue) { i.Description = "Visible change\n" + long })
+	if next := p.inspect(in); next.Fingerprint == res.State.Fingerprint {
+		t.Error("the fingerprint missed a visible description change")
+	}
+}
+
 func TestTransferPortfolioBudget(t *testing.T) {
 	p := newPortfolio(t)
 	p.priority("urgent")
@@ -480,7 +540,7 @@ func TestTransferPortfolioBudget(t *testing.T) {
 
 func TestRequestPortfolioChoice(t *testing.T) {
 	p := newPortfolio(t)
-	question := `{"kind": "request_human_choice", "issue_key": "HOME-100", "question": "Which one?", "options": [
+	question := `{"kind": "request_human_choice", "issue_key": "HOME-100", "question": "Which one?", "unconfirmed": "Cost\nper run.", "options": [
 		{"label": "First", "detail": "d", "recommended": true}, {"label": "Second", "detail": "d"}]}`
 	ref := p.commitFactory(question)
 	in := author.RequestPortfolioChoiceInput{Turn: &ref, Project: "HOME", IssueKey: featureKey, RequestKey: "k"}
@@ -492,7 +552,7 @@ func TestRequestPortfolioChoice(t *testing.T) {
 	marks, err := p.RequestPortfolioChoice(t.Context(), in)
 	issue := p.tracker.Get(featureID)
 	if err != nil || !marks.Labelled || !marks.Assigned || issue.Assignee != featuretest.Joe || len(issue.Comments) != 1 ||
-		!strings.Contains(issue.Comments[0], "## Choices") || !strings.Contains(issue.Comments[0], "**First** (Recommended)") {
+		!strings.Contains(issue.Comments[0], "Unconfirmed: Cost per run.\n\n## Choices") || !strings.Contains(issue.Comments[0], "**First** (Recommended)") {
 		t.Fatalf("marks = %+v, %v, issue = %+v", marks, err, issue)
 	}
 	// The issue has a person now: nothing starts it, and no turn asks again.

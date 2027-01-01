@@ -544,6 +544,7 @@ func (p *perfRun) input() author.PerfInput {
 	p.trim()
 	s := &p.state
 	return author.PerfInput{
+		OrchestratorCLI:   s.OrchestratorCLI,
 		FactoryWorkflowID: s.FactoryWorkflowID, EvaluatorTemplate: s.EvaluatorTemplate,
 		ReplayEvaluatorTemplate: s.ReplayEvaluatorTemplate,
 		Binding:                 s.Binding, Project: s.Project, Repository: s.Repository, BaseRef: s.BaseRef, Active: s.Active, Targets: s.Targets, Notes: s.Notes,

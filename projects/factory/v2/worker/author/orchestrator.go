@@ -362,7 +362,7 @@ var purposeTask = map[string]string{
 		"or ask a person with `request_human_choice`.",
 	PurposeVerify: "All sub-issues are done. Check each item of the Done-when list against the merged code in `/workspace` and the outcomes below. " +
 		"When every item passes, use `close_feature` with one report entry for each item. When an item fails, file the missing work with `sync_subtasks`. " +
-		"Never report an item that you did not check as a pass.",
+		"If you cannot verify an item, do not guess. On `close_feature`, set `incomplete` to true and explain what is missing in `incomplete_reason`. The feature stays open.",
 }
 
 // gatedPaths tells an orchestrator which changes wait for Joe (FACT-11). Its
@@ -391,8 +391,8 @@ var intentHelp = map[string]string{
 	IntentStartWorkItem:      `{"kind": "start_work_item", "issue_key": "HOME-N", "reason": "..."}`,
 	IntentTransferBudget:     `{"kind": "transfer_budget", "issue_key": "HOME-N", "amount_units": 5000000, "reason": "..."}` + "\n  One million units are $1. A sub-issue can get at most twice its initial budget in total.",
 	IntentCancelWorkItem:     cancelHelp,
-	IntentRequestHumanChoice: `{"kind": "request_human_choice", "question": "...", "options": [{"label": "...", "detail": "...", "recommended": true}, {"label": "...", "detail": "..."}]}` + "\n  2 to 4 options, one of them recommended. It must be the only intent.",
-	IntentCloseFeature:       `{"kind": "close_feature", "summary": "...", "done_when_digest": "%s", "report": [{"item": 1, "verdict": "pass", "evidence": "file, test or PR that proves it"}]}` + "\n  It must be the only intent.",
+	IntentRequestHumanChoice: `{"kind": "request_human_choice", "question": "...", "unconfirmed": "...", "options": [{"label": "...", "detail": "...", "recommended": true}, {"label": "...", "detail": "..."}]}` + "\n  2 to 4 options, one of them recommended. It must be the only intent. The optional top-level `unconfirmed` field holds one sentence about what you could not verify.",
+	IntentCloseFeature:       `{"kind": "close_feature", "summary": "...", "done_when_digest": "%s", "incomplete": false, "incomplete_reason": "...", "report": [{"item": 1, "verdict": "pass", "evidence": "file, test or PR that proves it"}]}` + "\n  It must be the only intent. Omit `incomplete` and `incomplete_reason` when every item passes.",
 }
 
 // StageOrchestratorInputs writes the instructions and the base bundle of an
@@ -1161,7 +1161,11 @@ func postChoice(ctx context.Context, tracker FeatureTracker, project *TrackerPro
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n\n%s\n\n## Choices\n\n", in.intro, plainText(in.choice.Question))
+	fmt.Fprintf(&b, "%s\n\n%s\n\n", in.intro, plainText(in.choice.Question))
+	if note := oneLine(in.choice.Unconfirmed); note != "" {
+		fmt.Fprintf(&b, "Unconfirmed: %s\n\n", CutText(note, 300))
+	}
+	b.WriteString("## Choices\n\n")
 	for i, o := range in.choice.Options {
 		fmt.Fprintf(&b, "%d. **%s**", i+1, oneLine(o.Label))
 		if o.Recommended {

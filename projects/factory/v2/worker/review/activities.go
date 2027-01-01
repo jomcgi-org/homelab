@@ -196,6 +196,21 @@ func (a *ReviewApplyActivities) sharedHead(ctx context.Context, owner, repo stri
 	return slices.ContainsFunc(open, func(number int) bool { return number != pr.Number }), nil
 }
 
+// CheckAuthorshipWaiver checks the current head even when the policy requires
+// a model review of a maintainer's pull request. It is a package function so
+// Temporal does not register it as an activity on ReviewApplyActivities.
+func CheckAuthorshipWaiver(ctx context.Context, a *ReviewApplyActivities, owner, repo string, pr *PullRequest) (bool, error) {
+	if !containsFold(a.Policy.HumanApprovers, pr.Author) {
+		return false, nil
+	}
+	shared, err := a.sharedHead(ctx, owner, repo, pr)
+	if err != nil {
+		return false, err
+	}
+	waived, _, err := a.evalAuthorshipWaiver(ctx, owner, repo, pr, shared)
+	return waived, err
+}
+
 // evalAuthorshipWaiver reads the evidence of the authorship of pr from GitHub and
 // evaluates it for the head of pr (FACT-11). It returns the reason of a waiver.
 // It reads nothing for a PR that the facts of pr already exclude, such as a PR of
@@ -678,19 +693,11 @@ func (a *ReviewApplyActivities) stageInputs(ctx context.Context, in StageReviewI
 	talk := NewDiscussion(a.Policy, comments, pr.HeadSHA)
 	trusted, prior := talk.Trusted, talk.prior
 
-	// Only a PR of a maintainer needs the read of the shared head.
-	author := ""
-	if containsFold(a.Policy.HumanApprovers, pr.Author) {
-		sharedHead, err := a.sharedHead(ctx, in.Owner, in.Repo, pr)
-		if err != nil {
-			return StageReviewInputsResult{}, err
-		}
-		authorWaiver, _, err := a.evalAuthorshipWaiver(ctx, in.Owner, in.Repo, pr, sharedHead)
-		if err != nil {
-			return StageReviewInputsResult{}, err
-		}
-		author = verifiedAuthor(pr, authorWaiver)
+	authorWaiver, err := CheckAuthorshipWaiver(ctx, a, in.Owner, in.Repo, pr)
+	if err != nil {
+		return StageReviewInputsResult{}, err
 	}
+	author := verifiedAuthor(pr, authorWaiver)
 
 	quotaRetryAt := a.quotaRetryAt(ctx, cli, firstNonEmpty(in.ReviewerAtespace, a.ReviewerAtespace))
 	if in.Request > 1 && !quotaRetryAt.IsZero() {

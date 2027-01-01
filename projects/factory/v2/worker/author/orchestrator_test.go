@@ -498,7 +498,7 @@ func TestTransferChildBudgetStopsAtTwiceTheEnvelope(t *testing.T) {
 
 func TestFeatureChoiceIsKeyedAndGivesTheMarksBack(t *testing.T) {
 	f := newFeature(t)
-	ref := f.commit(author.PurposePlan, `{"kind": "request_human_choice", "question": "Which store?", "options": [
+	ref := f.commit(author.PurposePlan, `{"kind": "request_human_choice", "question": "Which store?", "unconfirmed": "  Backup\nstatus from @ops. ", "options": [
 		{"label": "Postgres", "detail": "We run it.", "recommended": true}, {"label": "SQLite", "detail": "Simple."}]}`)
 	in := author.RequestFeatureChoiceInput{Turn: &ref, Project: "HOME", FeatureKey: featureKey, FeatureIssueID: featureID, RequestKey: "run-1"}
 	marks, err := f.RequestFeatureChoice(t.Context(), in)
@@ -509,7 +509,7 @@ func TestFeatureChoiceIsKeyedAndGivesTheMarksBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	issue := f.tracker.Get(featureID)
-	if len(issue.Comments) != 1 || !strings.Contains(issue.Comments[0], "## Choices\n\n1. **Postgres** (Recommended): We run it.") ||
+	if len(issue.Comments) != 1 || !strings.Contains(issue.Comments[0], "Which store?\n\nUnconfirmed: Backup status from ＠ops.\n\n## Choices\n\n1. **Postgres** (Recommended): We run it.") ||
 		issue.Assignee != featuretest.Joe || len(issue.Labels) != 1 {
 		t.Fatalf("feature = %+v", issue)
 	}
@@ -549,7 +549,7 @@ func TestFeatureChoiceFallsBackWhenLabelCreationForbidden(t *testing.T) {
 		t.Fatalf("403 CreateLabel: marks = %+v, err = %v", marks, err)
 	}
 	issue := f.tracker.Get(featureID)
-	if len(issue.Comments) != 1 || issue.Assignee != featuretest.Joe || len(issue.Labels) != 0 {
+	if len(issue.Comments) != 1 || !strings.Contains(issue.Comments[0], "Retry?\n\n## Choices\n\n") || issue.Assignee != featuretest.Joe || len(issue.Labels) != 0 {
 		t.Fatalf("feature after 403 fallback = %+v", issue)
 	}
 
@@ -613,6 +613,11 @@ func TestCloseFeatureNeedsDoneChildrenAndAFullReport(t *testing.T) {
 	if !strings.Contains(prompt, "2. The docs name it.") {
 		t.Fatalf("the instructions do not have the list:\n%s", prompt)
 	}
+	for _, want := range []string{"do not guess", "`incomplete`", "`incomplete_reason`", `"unconfirmed": "..."`} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("verify prompt lacks %q", want)
+		}
+	}
 	sum := digestInPrompt.FindStringSubmatch(prompt)[1]
 	closeWith := func(sum string, report ...author.AcceptanceItem) error {
 		raw, _ := json.Marshal(report)
@@ -626,6 +631,20 @@ func TestCloseFeatureNeedsDoneChildrenAndAFullReport(t *testing.T) {
 
 	refused(t, closeWith(sum, one, two), author.RefusedAcceptance) // the child is open
 	f.tracker.Edit(child.ID, func(i *featuretest.Issue) { i.Column = featuretest.Done })
+	for _, tc := range []struct {
+		field, want string
+	}{
+		{`"incomplete": true`, "the acceptance report is incomplete"},
+		{`"incomplete_reason": "No rollout evidence."`, "No rollout evidence."},
+	} {
+		raw, _ := json.Marshal([]author.AcceptanceItem{one, two})
+		ref := f.commit(author.PurposeVerify, fmt.Sprintf(`{"kind":"close_feature", "summary":"All good.", "done_when_digest":%q, "report":%s, %s}`, sum, raw, tc.field))
+		err := f.CloseFeature(t.Context(), author.CloseFeatureInput{Turn: ref, Project: "HOME", FeatureIssueID: featureID, BudgetRunID: "run"})
+		refused(t, err, author.RefusedAcceptance)
+		if _, text := author.Refusal(err); !strings.Contains(text, tc.want) {
+			t.Errorf("refusal text %q lacks %q", text, tc.want)
+		}
+	}
 	refused(t, closeWith(sum), author.RefusedTurn) // no report
 	refused(t, closeWith(sum, one), author.RefusedAcceptance)
 	refused(t, closeWith(sum, one, one), author.RefusedAcceptance)

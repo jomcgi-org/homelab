@@ -50,7 +50,8 @@ const (
 	// maxFeatureBudget is the most that one start_feature can ask for.
 	maxFeatureBudget = 2 * FeatureBudgetMicros
 
-	// The limits of a snapshot. A candidate needs a read of its own.
+	// Bound tracker reads separately from the detailed preview in prompt.md.
+	maxSnapshotCandidates  = 40
 	maxPortfolioCandidates = 20
 	maxPortfolioListed     = 30
 	maxPortfolioActive     = 16
@@ -577,7 +578,12 @@ type portfolioIssue struct {
 	SubIssues   int      `json:"sub_issues,omitempty"`
 	Wait        string   `json:"wait,omitempty"` // why the factory does not start it now
 	TextSHA256  string   `json:"text_sha256,omitempty"`
-	Description string   `json:"-"`
+	requestText string   // only for the prompt of a feature request
+}
+
+type portfolioCandidate struct {
+	portfolioIssue
+	Description string `json:"description,omitempty"`
 }
 
 type portfolioEnvelope struct {
@@ -591,7 +597,7 @@ type PortfolioSnapshot struct {
 
 	Schema      string                   `json:"schema"`
 	TakenAt     time.Time                `json:"taken_at"`
-	Candidates  []portfolioIssue         `json:"candidates"`
+	Candidates  []portfolioCandidate     `json:"candidates"`
 	Held        []portfolioIssue         `json:"held"`
 	InProgress  []portfolioIssue         `json:"in_progress"`
 	Active      []PortfolioRun           `json:"active"`
@@ -604,7 +610,9 @@ type PortfolioSnapshot struct {
 	Escalations []PortfolioEscalation    `json:"escalations"`
 	Outcomes    OutcomeSummary           `json:"outcomes"`
 
-	FeatureRequests []portfolioIssue `json:"feature_requests,omitempty"`
+	// These rows looked eligible in Todo, but the read limit left them unchecked.
+	OmittedCandidates int              `json:"omitted_candidates,omitempty"`
+	FeatureRequests   []portfolioIssue `json:"feature_requests,omitempty"`
 
 	Groups     []WorkGroup `json:"groups,omitempty"` // of the open runs and the experiment
 	Experiment string      `json:"experiment,omitempty"`
@@ -891,6 +899,7 @@ func (a *AuthorApplyActivities) portfolio(ctx context.Context, in PortfolioInput
 			p.InProgress = append(p.InProgress, b.entry(issue, ""))
 		}
 	}
+	reads := 0
 	for i := range b.todo {
 		row := &b.todo[i]
 		if !row.topLevel() {
@@ -911,10 +920,12 @@ func (a *AuthorApplyActivities) portfolio(ctx context.Context, in PortfolioInput
 			}
 			continue
 		}
-		if len(p.Candidates) >= maxPortfolioCandidates {
+		if reads >= maxSnapshotCandidates {
+			p.OmittedCandidates++
 			continue
 		}
 		// A row of a list has no links, and can hide a parent.
+		reads++
 		issue, err := b.tracker.GetTrackerIssue(ctx, row.ID)
 		if err != nil {
 			return nil, err
@@ -938,7 +949,7 @@ func (a *AuthorApplyActivities) portfolio(ctx context.Context, in PortfolioInput
 		} else {
 			m.Deferred++
 		}
-		p.Candidates = append(p.Candidates, b.entry(issue, wait))
+		p.Candidates = append(p.Candidates, portfolioCandidate{portfolioIssue: b.entry(issue, wait), Description: issue.Description})
 	}
 	if p.FeatureRequests, m.PendingRequests, err = b.pendingRequests(ctx); err != nil {
 		return nil, err
@@ -981,15 +992,21 @@ func (p *PortfolioSnapshot) fingerprint(busy []AreaPeer) (string, error) {
 		Effective   int
 		Quota       map[string]QuotaPressure
 		PoolTier    uint64
-		// Empty for a portfolio without a name, so its digest stays the same.
-		Groups []WorkGroup `json:",omitempty"`
+		// Omit empty fields to preserve the digest of an unchanged portfolio.
+		Groups            []WorkGroup `json:",omitempty"`
+		OmittedCandidates int         `json:",omitempty"`
 	}
 	for _, run := range p.Active {
 		run.WaitReason, run.Areas = "", slices.Sorted(slices.Values(run.Areas))
 		doc.Active = append(doc.Active, run)
 	}
-	for _, c := range p.Candidates {
-		doc.Candidates = append(doc.Candidates, candidate{c, c.Description})
+	doc.OmittedCandidates = p.OmittedCandidates
+	for i, c := range p.Candidates {
+		desc := ""
+		if i < maxPortfolioCandidates {
+			desc = CutText(strings.TrimSpace(c.Description), maxCandidateText)
+		}
+		doc.Candidates = append(doc.Candidates, candidate{c.portfolioIssue, desc})
 	}
 	for _, i := range p.Held {
 		doc.Held = append(doc.Held, i.Key)
@@ -1031,7 +1048,6 @@ func comparePeers(x, y AreaPeer) int {
 func (b *board) entry(issue *TrackerIssue, wait string) portfolioIssue {
 	out := portfolioIssue{
 		Key: issue.Identifier, Title: CutText(oneLine(issue.Title), 200), Areas: b.project.areas(issue), Wait: wait,
-		Description: CutText(strings.TrimSpace(issue.Description), maxCandidateText),
 	}
 	if issue.Priority != nil {
 		out.Priority = CutText(oneLine(*issue.Priority), 20)
@@ -1079,8 +1095,8 @@ const factoryIntentHelp = "- `{\"kind\": \"start_feature\", \"issue_key\": \"HOM
 	"- `{\"kind\": \"cancel_work_item\", \"issue_key\": \"HOME-N\", \"mode\": \"hard_stop\", \"reason\": \"...\"}`\n" +
 	"  Only for an issue under Open Runs that no person owns. `hard_stop` ends the run and returns its unspent budget, and then only an operator can start the issue again. " +
 	"`abort_turn` ends only the current turn of the orchestrator of a feature.\n" +
-	"- `{\"kind\": \"request_human_choice\", \"issue_key\": \"HOME-N\", \"question\": \"...\", \"options\": [{\"label\": \"...\", \"detail\": \"...\", \"recommended\": true}, {\"label\": \"...\", \"detail\": \"...\"}]}`\n" +
-	"  2 to 4 options, one of them recommended.\n" +
+	"- `{\"kind\": \"request_human_choice\", \"issue_key\": \"HOME-N\", \"question\": \"...\", \"unconfirmed\": \"...\", \"options\": [{\"label\": \"...\", \"detail\": \"...\", \"recommended\": true}, {\"label\": \"...\", \"detail\": \"...\"}]}`\n" +
+	"  2 to 4 options, one of them recommended. The optional top-level `unconfirmed` field holds one sentence about what you could not verify.\n" +
 	requestIntentHelp
 
 // StagePortfolio writes the snapshot, the base bundle and the instructions of a
@@ -1168,11 +1184,29 @@ func (a *AuthorApplyActivities) portfolioText(in PortfolioInput, p *PortfolioSna
 		}
 	}
 	section("Candidates In Todo", len(p.Candidates))
-	for _, i := range p.Candidates {
-		line(i)
-		if i.Description != "" {
-			b.WriteString(quoted(i.Description) + "\n")
+	shown := min(len(p.Candidates), maxPortfolioCandidates)
+	truncated := 0
+	for _, i := range p.Candidates[:shown] {
+		line(i.portfolioIssue)
+		if text := strings.TrimSpace(i.Description); text != "" {
+			b.WriteString(quoted(CutText(text, maxCandidateText)) + "\n")
+			if len(text) > maxCandidateText {
+				truncated++
+				fmt.Fprintf(&b, "  - Description truncated at %d bytes in this preview.\n", maxCandidateText)
+			}
 		}
+	}
+	if truncated > 0 {
+		fmt.Fprintf(&b, "\nDescriptions truncated in this preview: %d.\n", truncated)
+	}
+	if more := len(p.Candidates) - shown; more > 0 {
+		fmt.Fprintf(&b, "\nAdditional candidates beyond the %d detailed previews (summary only): %d.\n\n", maxPortfolioCandidates, more)
+		for _, i := range p.Candidates[shown:] {
+			line(i.portfolioIssue)
+		}
+	}
+	if p.OmittedCandidates > 0 {
+		fmt.Fprintf(&b, "\nCandidates omitted at the tracker read limit: %d.\n", p.OmittedCandidates)
 	}
 	b.WriteString(requestSection(p.FeatureRequests, in.AdmittedToday))
 	section("Held Issues", len(p.Held))

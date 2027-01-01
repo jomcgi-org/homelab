@@ -139,9 +139,10 @@ type ChoiceOption struct {
 }
 
 type humanChoiceIntent struct {
-	Kind     string         `json:"kind"`
-	Question string         `json:"question"`
-	Options  []ChoiceOption `json:"options"`
+	Kind        string         `json:"kind"`
+	Question    string         `json:"question"`
+	Unconfirmed string         `json:"unconfirmed,omitempty"`
+	Options     []ChoiceOption `json:"options"`
 }
 
 // AcceptanceItem is the verdict on one item of the Done-when list.
@@ -152,10 +153,12 @@ type AcceptanceItem struct {
 }
 
 type closeFeatureIntent struct {
-	Kind           string           `json:"kind"`
-	Summary        string           `json:"summary"`
-	DoneWhenDigest string           `json:"done_when_digest"`
-	Report         []AcceptanceItem `json:"report"`
+	Kind             string           `json:"kind"`
+	Summary          string           `json:"summary"`
+	DoneWhenDigest   string           `json:"done_when_digest"`
+	Report           []AcceptanceItem `json:"report"`
+	Incomplete       bool             `json:"incomplete,omitempty"`
+	IncompleteReason string           `json:"incomplete_reason,omitempty"`
 }
 
 // orchestratorIntents are the intents of one turn, each decoded into its own
@@ -377,7 +380,15 @@ func (in *humanChoiceIntent) validate() error {
 	return nil
 }
 
+var errIncompleteReport = errors.New("the acceptance report is incomplete")
+
 func (in *closeFeatureIntent) validate() error {
+	if in.Incomplete || in.IncompleteReason != "" {
+		if reason := CutText(oneLine(in.IncompleteReason), 300); reason != "" {
+			return fmt.Errorf("%w: %s", errIncompleteReport, reason)
+		}
+		return errIncompleteReport
+	}
 	if s := strings.TrimSpace(in.Summary); s == "" || len(s) > 2000 {
 		return errors.New("needs a summary of at most 2000 bytes")
 	}
@@ -478,6 +489,9 @@ func (a *AuthorApplyActivities) committedIntents(ctx context.Context, ref Orches
 		return orchestratorIntents{}, err
 	}
 	intents, err := parseIntents(text, ref.FeatureKey, ref.Purpose)
+	if errors.Is(err, errIncompleteReport) {
+		return orchestratorIntents{}, refuse(RefusedAcceptance, "%v", err)
+	}
 	if err != nil {
 		return orchestratorIntents{}, refuse(RefusedTurn, "%v", err)
 	}

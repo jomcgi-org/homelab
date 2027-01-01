@@ -266,8 +266,8 @@ func (b *board) pendingRequests(ctx context.Context) (shown []portfolioIssue, pe
 			continue
 		}
 		entry := b.entry(issue, "")
-		entry.Description = requestText(issue)
-		entry.TextSHA256 = requestTextSHA256(entry.Description)
+		entry.requestText = requestText(issue)
+		entry.TextSHA256 = requestTextSHA256(entry.requestText)
 		shown = append(shown, entry)
 		pending++
 	}
@@ -306,7 +306,7 @@ func requestSection(requests []portfolioIssue, admittedToday int) string {
 	fmt.Fprintf(&b, "%s\nThe factory can still admit %d of them today. Leave each other request that you would admit without an intent, and a later turn gets it.\n\n",
 		requestTask, max(maxDailyFRAdmits-admittedToday, 0))
 	for _, r := range requests {
-		fmt.Fprintf(&b, "- %s\n%s\n", r.Key, quoted(r.Description))
+		fmt.Fprintf(&b, "- %s\n%s\n", r.Key, quoted(r.requestText))
 	}
 	return b.String()
 }

@@ -145,6 +145,9 @@ func BuildReviewPrompt(in PromptInput) string {
 		var list strings.Builder
 		for _, f := range prior {
 			fmt.Fprintf(&list, "- %s [%s] %s (%s:%d)\n", untrustedLine(f.ID), f.Severity, untrustedLine(f.Title), untrustedLine(f.Path), f.Line)
+			if note := oneLine(f.Unconfirmed, maxTitleBytes); note != "" {
+				fmt.Fprintf(&list, "  Unconfirmed: %s\n", note)
+			}
 			for line := range strings.Lines(f.Detail) {
 				list.WriteString("  " + strings.TrimSpace(line) + "\n")
 			}
@@ -213,6 +216,7 @@ func BuildReviewPrompt(in PromptInput) string {
 	fmt.Fprintf(&b, "After you opened %s under `/workspace/<path>`, output a single JSON findings report matching:\n", toOpen)
 	b.WriteString("```json\n{\"summary\": \"...\", \"findings\": [{\"id\": \"<path>:<rule>\", \"severity\": \"critical|high|medium|low\", \"path\": \"...\", \"line\": 1, \"title\": \"...\", \"detail\": \"...\"}], \"previous\": []}\n```\n")
 	b.WriteString("When the change does not touch the line of a finding, add `\"cause\"` to it: the changed file, and how that change introduced or exposed the failure.\n")
+	b.WriteString("Use the optional `unconfirmed` field of a finding for one short sentence about what you could not verify.\n")
 	b.WriteString("People read each `detail` as Markdown in a PR comment. Write 2 or 3 short sentences, or a few short bullets: the cause with the input or state that fails, its effect, and the fix or the decision that resolves it. Do not repeat the title. When the detail has more than one point, put a blank line (`\\n\\n` in the JSON string) between paragraphs and before a list.\n")
 	// Claude Code's own ReportFindings tool tells the model not to print its
 	// findings as text, and a turn result holds only the last message.

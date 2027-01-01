@@ -331,6 +331,8 @@ type PerfInput struct {
 	Active     *PerfRun     `json:"active,omitempty"`
 	Targets    []PerfTarget `json:"targets,omitempty"`
 	Notes      string       `json:"notes,omitempty"`
+	// OrchestratorCLI defaults to Claude. The experiment itself uses Codex.
+	OrchestratorCLI string `json:"orchestrator_cli,omitempty"`
 	// FactoryWorkflowID knows the areas of the runs that it started.
 	FactoryWorkflowID string `json:"factory_workflow_id,omitempty"`
 	// EvaluatorTemplate is the one that the next experiment gets.
@@ -415,6 +417,9 @@ type perfSnapshot struct {
 	Quota      map[string]QuotaPressure `json:"quota"`
 	Busy       []AreaPeer               `json:"busy"`
 	Blind      string                   `json:"blind,omitempty"`
+
+	// Only a separate tool with its own quota needs a second gate.
+	OrchestratorPacing *ToolPacing `json:"orchestrator_pacing,omitempty"`
 
 	state  PerfState
 	bundle []byte
@@ -529,6 +534,10 @@ func (a *AuthorApplyActivities) perf(ctx context.Context, in PerfInput) (*perfSn
 	}
 	m.ClusterPressure = r.admissionPressure()
 	p.Quota, p.Pacing = r.Quota, r.Pacing
+	orchTool := cmp.Or(strings.ToLower(strings.TrimSpace(in.OrchestratorCLI)), "claude")
+	if tp, ok := r.Tools[orchTool]; orchTool != "codex" && ok {
+		p.OrchestratorPacing = &tp
+	}
 	m.QuotaPercent = highestQuota(p.Quota)
 	for _, t := range in.Targets {
 		if !slices.ContainsFunc(p.Candidates, func(c perfCandidate) bool { return c.ContractPath == t.ContractPath }) {
@@ -644,6 +653,10 @@ func (a *AuthorApplyActivities) gatePerf(ctx context.Context, c *perfCandidate, 
 	}
 	if !p.Pacing.AllowElastic {
 		c.Wait = fmt.Sprintf("Treasury paused elastic work (%s)", p.Pacing.Mode)
+		return nil
+	}
+	if tp := p.OrchestratorPacing; tp != nil && !tp.AllowElastic {
+		c.Wait = fmt.Sprintf("Treasury paused elastic work (%s: %s)", tp.Tool, tp.Mode)
 		return nil
 	}
 	if c.Status = perfReady; p.PerfPool < c.BudgetUnits {

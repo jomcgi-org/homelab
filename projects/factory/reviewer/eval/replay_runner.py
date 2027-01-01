@@ -61,6 +61,7 @@ OPTIONAL_FIELDS = {
     "rollout_evidence": str,
     "rollout_check": str,
     "decision_option": str,
+    "unconfirmed": str,
 }
 _FENCED_OBJECT = re.compile(r"```(?:json\w*)?\s*\{", re.IGNORECASE | re.ASCII)
 _HUNK = re.compile(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
@@ -623,7 +624,9 @@ def run(argv):
     parser.add_argument("--bundle", type=Path, help="a Git bundle with each head")
     parser.add_argument("--split", choices=("dev", "holdout"), default="dev")
     parser.add_argument("--max-prs", type=int)
-    parser.add_argument("--holdout-dir", type=Path, help="the extracted private package")
+    parser.add_argument(
+        "--holdout-dir", type=Path, help="the extracted private package"
+    )
     parser.add_argument(
         "--fixtures",
         type=Path,

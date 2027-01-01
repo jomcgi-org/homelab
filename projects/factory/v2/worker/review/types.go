@@ -361,6 +361,7 @@ type Finding struct {
 	StartLine       int    `json:"start_line,omitempty"`
 	Title           string `json:"title"`
 	Detail          string `json:"detail,omitempty"`
+	Unconfirmed     string `json:"unconfirmed,omitempty"`
 	Defer           bool   `json:"defer,omitempty"`
 	Earlier         bool   `json:"earlier,omitempty"`
 	Cause           string `json:"cause,omitempty"`
