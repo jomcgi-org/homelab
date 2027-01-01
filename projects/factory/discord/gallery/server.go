@@ -31,6 +31,7 @@ const (
 type Store interface {
 	SearchImages(context.Context, archive.ImageSearchArgs) ([]archive.ImageRecord, error)
 	ImageTagChildren(context.Context, string, []string, string) ([]string, error)
+	ImageChannelCounts(context.Context, string, []string) (map[string]int, error)
 	OpenImage(context.Context, string, []string, int64) (archive.ImageRecord, error)
 }
 
@@ -58,6 +59,9 @@ var css string
 
 //go:embed app.js
 var js string
+
+//go:embed favicon.svg
+var favicon string
 
 func serve(w http.ResponseWriter, contentType, data string) {
 	w.Header().Set("Content-Type", contentType+"; charset=utf-8")
@@ -94,6 +98,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/_static/app.css":
 		serve(w, "text/css", css)
+		return
+	case "/_static/favicon.svg":
+		serve(w, "image/svg+xml", favicon)
 		return
 	case "/":
 		hd.Set("Vary", GroupsHeader)
@@ -148,21 +155,38 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 type channel struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// compareChannels puts channels before threads, then sorts by name.
+func compareChannels(a, b channel) int {
+	rank := func(c channel) int {
+		if strings.Contains(c.Name, " / ") {
+			return 1
+		}
+		return 0
+	}
+	return cmp.Or(
+		cmp.Compare(rank(a), rank(b)),
+		cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)),
+		cmp.Compare(a.ID, b.ID),
+	)
 }
 
 // Never serialize an archive record. The client gets a same-origin path,
 // not an object key, and Discord IDs stay strings even in JavaScript.
 type photo struct {
-	Src     string   `json:"src"`
-	Jump    string   `json:"jump"`
-	Channel string   `json:"channel"`
-	Author  string   `json:"author"`
-	Date    string   `json:"date"`
-	Caption string   `json:"caption"`
-	Summary string   `json:"summary"`
-	Tags    []string `json:"tags"`
+	Src       string   `json:"src"`
+	Jump      string   `json:"jump"`
+	Channel   string   `json:"channel"`
+	ChannelID string   `json:"channel_id"`
+	Author    string   `json:"author"`
+	Date      string   `json:"date"`
+	Caption   string   `json:"caption"`
+	Summary   string   `json:"summary"`
+	Tags      []string `json:"tags"`
 }
 
 type results struct {
@@ -208,7 +232,6 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request, server string, 
 	byID := len(filter) >= 15 && hindsightview.ValidServerID(filter)
 	for _, id := range g.Open {
 		name := cmp.Or(g.Channels[id], id)
-		out.Channels = append(out.Channels, channel{id, name})
 		// A link from image_search can name a channel or a thread. /places
 		// displays a thread as "parent / thread".
 		_, thread, _ := strings.Cut(name, " / ")
@@ -216,8 +239,14 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request, server string, 
 			a.AllowedChannels = append(a.AllowedChannels, id)
 		}
 	}
+	// A filter for a closed or unknown channel never reaches the archive, not
+	// even for the counts.
 	if len(a.AllowedChannels) > 0 {
-		if err := h.loadResults(r.Context(), a, g, &out); err != nil {
+		err := h.loadResults(r.Context(), a, g, &out)
+		if err == nil {
+			err = h.loadChannels(r.Context(), a, g, filter != "", &out)
+		}
+		if err != nil {
 			var param *archive.ParamError
 			if errors.As(err, &param) {
 				http.Error(w, "Invalid date or page.", http.StatusBadRequest)
@@ -229,6 +258,22 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request, server string, 
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+// loadChannels lists the open channels that have images. A channel that the
+// filter selects stays in the list without images.
+func (h *Handler) loadChannels(ctx context.Context, a archive.ImageSearchArgs, g hindsightview.GuildNames, filtered bool, out *results) error {
+	counts, err := h.Store.ImageChannelCounts(ctx, a.GuildID, g.Open)
+	if err != nil {
+		return err
+	}
+	for _, id := range g.Open {
+		if n := counts[id]; n > 0 || filtered && slices.Contains(a.AllowedChannels, id) {
+			out.Channels = append(out.Channels, channel{id, cmp.Or(g.Channels[id], id), n})
+		}
+	}
+	slices.SortFunc(out.Channels, compareChannels)
+	return nil
 }
 
 func (h *Handler) loadResults(ctx context.Context, a archive.ImageSearchArgs, g hindsightview.GuildNames, out *results) error {
@@ -246,14 +291,15 @@ func (h *Handler) loadResults(ctx context.Context, a archive.ImageSearchArgs, g 
 			continue
 		}
 		out.Images = append(out.Images, photo{
-			Src:     fmt.Sprintf("/%s/image/%d", server, row.ID),
-			Jump:    "https://discord.com/channels/" + server + "/" + row.ChannelID + "/" + row.MessageID,
-			Channel: cmp.Or(g.Channels[row.ChannelID], row.ChannelID),
-			Author:  cmp.Or(row.AuthorName, row.AuthorID),
-			Date:    archive.SnowflakeTime(row.MessageID).UTC().Format("2 Jan 2006"),
-			Caption: row.Caption,
-			Summary: row.Summary,
-			Tags:    row.Tags,
+			Src:       fmt.Sprintf("/%s/image/%d", server, row.ID),
+			Jump:      "https://discord.com/channels/" + server + "/" + row.ChannelID + "/" + row.MessageID,
+			Channel:   cmp.Or(g.Channels[row.ChannelID], row.ChannelID),
+			ChannelID: row.ChannelID,
+			Author:    cmp.Or(row.AuthorName, row.AuthorID),
+			Date:      archive.SnowflakeTime(row.MessageID).UTC().Format("2 Jan 2006"),
+			Caption:   row.Caption,
+			Summary:   row.Summary,
+			Tags:      row.Tags,
 		})
 		if len(out.Images) == pageSize {
 			if len(rows) > pageSize {

@@ -180,6 +180,48 @@ func TestGalleryImageScopeAndPaging(t *testing.T) {
 	}
 }
 
+// A count must not reveal images in a channel or server outside the list.
+// invariant: HOME-2855-1
+func TestImageChannelCounts(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := t.Context()
+	viewer := &Store{DB: pgtest.AsRole(t, s.DB, imageViewer)}
+	for _, i := range []struct{ key, guild, channel string }{
+		{"a", guild, general}, {"b", guild, general}, {"c", guild, random}, {"d", other, general},
+	} {
+		row := imageRow(i.key)
+		row.GuildID, row.ChannelID = i.guild, i.channel
+		createImage(t, s, row)
+	}
+	const empty = "1501965852042339999"
+	for _, tc := range []struct {
+		guild    string
+		channels []string
+		want     map[string]int
+	}{
+		{guild, []string{general, random, empty}, map[string]int{general: 2, random: 1}},
+		{guild, []string{general}, map[string]int{general: 2}},
+		{other, []string{general, random}, map[string]int{general: 1}},
+		{guild, []string{empty}, map[string]int{}},
+		{guild, []string{}, map[string]int{}},
+		{guild, nil, map[string]int{}},
+	} {
+		got, err := viewer.ImageChannelCounts(ctx, tc.guild, tc.channels)
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("counts in %s %q: got %v, %v, want %v", tc.guild, tc.channels, got, err, tc.want)
+		}
+	}
+	for _, server := range []string{"", "server"} {
+		if _, err := viewer.ImageChannelCounts(ctx, server, []string{general}); err == nil {
+			t.Errorf("counts for server %q: want an error", server)
+		}
+	}
+	// An empty list must return before it uses the database.
+	if got, err := (&Store{}).ImageChannelCounts(ctx, guild, nil); err != nil || len(got) != 0 {
+		t.Errorf("empty list: %v, %v", got, err)
+	}
+}
+
 func TestImageViewerReadsOnlyImages(t *testing.T) {
 	s, r, ro := setup(t)
 	ctx := t.Context()

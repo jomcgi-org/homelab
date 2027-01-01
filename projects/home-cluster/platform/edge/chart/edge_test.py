@@ -1397,10 +1397,15 @@ def test_discord_viewer_is_locked_per_server_with_strict_csp(
         if name == "admins":
             assert rule["matches"] == [{"path": {"type": "PathPrefix", "value": "/"}}]
         elif name == "index":
-            assert rule["matches"] == [
+            want = [
                 {"path": {"type": "Exact", "value": "/"}},
                 {"path": {"type": "Exact", "value": "/_static/app.css"}},
             ]
+            if viewer == "gallery":
+                want.append(
+                    {"path": {"type": "Exact", "value": "/_static/favicon.svg"}}
+                )
+            assert rule["matches"] == want
         else:
             server = name.removeprefix("server-")
             assert rule["matches"] == [

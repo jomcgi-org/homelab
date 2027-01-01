@@ -35,6 +35,9 @@ type fixture struct {
 	search            archive.ImageSearchArgs
 	tagServer, prefix string
 	tagChannels       []string
+	counts            map[string]int
+	countServer       string
+	countChannels     []string
 	readServer        string
 	readChannels      []string
 	reads             []string
@@ -52,6 +55,7 @@ func newViewer() (*Handler, *fixture) {
 			Caption: "<img onerror=alert(1)>", ObjectKey: key, Summary: "Fishing boat",
 			Tags: []string{"places/sea/boats"},
 		}},
+		counts: map[string]int{open: 1},
 	}
 	return &Handler{Servers: []string{guild, other}, Store: f, Bucket: f, Places: f}, f
 }
@@ -66,6 +70,11 @@ func (f *fixture) SearchImages(_ context.Context, a archive.ImageSearchArgs) ([]
 func (f *fixture) ImageTagChildren(_ context.Context, s string, channels []string, prefix string) ([]string, error) {
 	f.tagServer, f.tagChannels, f.prefix = s, channels, prefix
 	return []string{"places/sea/boats"}, nil
+}
+
+func (f *fixture) ImageChannelCounts(_ context.Context, s string, channels []string) (map[string]int, error) {
+	f.countServer, f.countChannels = s, channels
+	return f.counts, f.err
 }
 
 func (f *fixture) OpenImage(_ context.Context, s string, channels []string, id int64) (archive.ImageRecord, error) {
@@ -124,7 +133,17 @@ func TestRoutes(t *testing.T) {
 	request(t, h, "GET", "/healthz", "", 204)
 	request(t, h, "HEAD", base+"image/7", "", 200)
 	request(t, h, "GET", "/_static/app.css", "", 200)
+	w = request(t, h, "GET", "/_static/favicon.svg", "", 200)
+	if w.Header().Get("Content-Type") != "image/svg+xml; charset=utf-8" || !strings.HasPrefix(w.Body.String(), "<svg ") ||
+		strings.Contains(w.Body.String(), "<style") {
+		t.Errorf("favicon: %v %s", w.Header(), w.Body.String())
+	}
 	page := request(t, h, "GET", base, "", 200).Body.String()
+	for path, body := range map[string]string{"/": request(t, h, "GET", "/", "", 200).Body.String(), base: page} {
+		if !strings.Contains(body, `<link rel="icon" type="image/svg+xml" href="/_static/favicon.svg" />`) {
+			t.Errorf("%s has no favicon link", path)
+		}
+	}
 	js := request(t, h, "GET", base+"_static/app.js", "", 200).Body.String()
 	if strings.Contains(page, "<style") || strings.Contains(page, " style=") || !strings.Contains(page, `<script src="_static/app.js" defer></script>`) ||
 		!strings.Contains(js, ".textContent") || strings.Contains(js, "innerHTML") || strings.Contains(js, "insertAdjacentHTML") {
@@ -159,6 +178,7 @@ func TestSearchAndTagsUseTheSameOpenChannels(t *testing.T) {
 			t.Fatalf("search and tag scope: %+v", f)
 		}
 		if len(out.Images) != 1 || out.Images[0].Src != base+"image/7" || out.Images[0].Jump != "https://discord.com/channels/"+guild+"/"+open+"/"+msg ||
+			out.Images[0].ChannelID != open ||
 			out.Images[0].Caption != f.rows[0].Caption || !slices.Equal(out.Children, []string{"places/sea/boats"}) {
 			t.Fatalf("results: %+v", out)
 		}
@@ -170,6 +190,42 @@ func TestSearchAndTagsUseTheSameOpenChannels(t *testing.T) {
 	}
 }
 
+func TestChannelListHasCountsAndAStableOrder(t *testing.T) {
+	const (
+		beta   = "1501965852042331010"
+		alpha  = "1501965852042331011"
+		twin   = "1501965852042331012"
+		thread = "1501965852042331013"
+		empty  = "1501965852042331014"
+		apple  = "1501965852042331015"
+	)
+	h, f := newViewer()
+	f.names.Open = []string{thread, apple, twin, empty, beta, alpha}
+	f.names.Channels = map[string]string{
+		beta: "beta", alpha: "Alpha", twin: "beta", thread: "alpha / Zebra", apple: "Alpha / apple", empty: "quiet", closed: "secret room",
+	}
+	// A count for a closed channel must not add it to the list.
+	f.counts = map[string]int{beta: 2, alpha: 1, twin: 4, thread: 5, apple: 3, closed: 9}
+	all := []channel{{alpha, "Alpha", 1}, {beta, "beta", 2}, {twin, "beta", 4}, {apple, "Alpha / apple", 3}, {thread, "alpha / Zebra", 5}}
+	withEmpty := slices.Insert(slices.Clone(all), 3, channel{empty, "quiet", 0})
+	for _, tc := range []struct {
+		filter string
+		want   []channel
+	}{{"", all}, {beta, all}, {"zebra", all}, {empty, withEmpty}, {"%23Quiet", withEmpty}} {
+		w := request(t, h, "GET", base+"api/images?channel="+tc.filter, "", 200)
+		var out results
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(out.Channels, tc.want) {
+			t.Errorf("channels for %q: got %v, want %v", tc.filter, out.Channels, tc.want)
+		}
+		if f.countServer != guild || !slices.Equal(f.countChannels, f.names.Open) {
+			t.Errorf("count scope: %s %v", f.countServer, f.countChannels)
+		}
+	}
+}
+
 func TestEmptyOrClosedScopeNeverQueriesTheArchive(t *testing.T) {
 	for _, channel := range []string{"", closed, "secret+room"} {
 		h, f := newViewer()
@@ -177,7 +233,7 @@ func TestEmptyOrClosedScopeNeverQueriesTheArchive(t *testing.T) {
 			f.names.Open = []string{}
 		}
 		w := request(t, h, "GET", base+"api/images?channel="+channel, "authentik Admins", 200)
-		if f.search.GuildID != "" || f.tagServer != "" || strings.Contains(w.Body.String(), closed) || strings.Contains(w.Body.String(), "secret room") {
+		if f.search.GuildID != "" || f.tagServer != "" || f.countServer != "" || strings.Contains(w.Body.String(), closed) || strings.Contains(w.Body.String(), "secret room") {
 			t.Fatalf("closed filter %q: %+v %s", channel, f, w.Body.String())
 		}
 	}
@@ -227,12 +283,12 @@ func TestPlacesFreshnessGatesSearchPageAndBookmarkedImages(t *testing.T) {
 	unavailable := func() {
 		t.Helper()
 		f.search = archive.ImageSearchArgs{}
-		f.tagServer, f.readServer = "", ""
+		f.tagServer, f.countServer, f.readServer = "", "", ""
 		f.reads = nil
 		for _, path := range []string{base, base + "api/images", base + "image/7"} {
 			request(t, h, "GET", path, "authentik Admins", 503)
 		}
-		if f.search.GuildID != "" || f.tagServer != "" || f.readServer != "" || len(f.reads) != 0 {
+		if f.search.GuildID != "" || f.tagServer != "" || f.countServer != "" || f.readServer != "" || len(f.reads) != 0 {
 			t.Fatal("expired scope reached storage")
 		}
 	}

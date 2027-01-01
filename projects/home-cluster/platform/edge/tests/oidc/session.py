@@ -219,10 +219,16 @@ for viewer, endpoint in [("hindsight", "api/stats"), ("gallery", "image/1")]:
     member = session(host, "member", path=f"/{homelab}/")
     for path in [f"/{homelab}", f"/{homelab}/{endpoint}"]:
         status, _, body = member(path)
-        assert status == 200 and json.loads(body) == {"authorization": None}, (path, status)
+        assert status == 200 and json.loads(body) == {"authorization": None}, (
+            path,
+            status,
+        )
         print(host, path, "member", status)
-    # Root / and /_static/app.css admit members and overwrite any spoofed header.
-    for path in ["/", "/_static/app.css"]:
+    # The index paths admit members and overwrite any spoofed header.
+    index_paths = ["/", "/_static/app.css"]
+    if viewer == "gallery":
+        index_paths.append("/_static/favicon.svg")
+    for path in index_paths:
         status, _, body = member(path, extra_headers={header: "authentik Admins"})
         assert status == 200 and json.loads(body) == {
             "authorization": None,
@@ -248,7 +254,10 @@ for viewer, endpoint in [("hindsight", "api/stats"), ("gallery", "image/1")]:
     print(host, "/", "operator", status)
     for path in [f"/{other}/", f"/{homelab}/{endpoint}"]:
         status, _, body = admin(path)
-        assert status == 200 and json.loads(body) == {"authorization": None}, (path, status)
+        assert status == 200 and json.loads(body) == {"authorization": None}, (
+            path,
+            status,
+        )
         print(host, path, "operator", status)
     for role in ["factory-operator", "applicant"]:
         session(host, role, expected=403, path=f"/{homelab}/")
