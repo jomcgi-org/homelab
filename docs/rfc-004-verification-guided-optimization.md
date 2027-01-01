@@ -263,12 +263,9 @@ A new request replaces it.
 
 ### Activation of the history files
 
-The worker stages `history.json` as soon as this change deploys, but the pinned explorer seeds ignore it.
-Codex on `coder-v2-systrap-r4` is the default explorer. `explorer_cli: claude` selects `coder-v2-systrap-claude-r4`.
-Both templates pin `f26e559be` seeds, whose `turn-agent` predates `hydrateHistory`. Explorers on them have no `/work/history/` and use only the log summary in the prompt.
-
-**Activation:** A follow-up change must pin Codex and Claude seeds built from a commit with `hydrateHistory` in new template revisions, `coder-v2-systrap-r5` and `coder-v2-systrap-claude-r5`.
-It must also select them as the explorer templates in [`experiment.go`](../projects/factory/v2/worker/workflows/experiment.go).
+[`experiment.go`](../projects/factory/v2/worker/workflows/experiment.go) selects `coder-v2-systrap-r5` for Codex by default.
+Set `explorer_cli: claude` to select `coder-v2-systrap-claude-r5`.
+Both templates pin seeds built from `ee00678fb`. Their `turn-agent` runs `hydrateHistory` to expose the trials from `history.json` under `/work/history/`.
 
 ### Stop conditions
 

@@ -361,8 +361,8 @@ func (x *expWorld) at(d time.Duration, step func()) {
 
 func TestExperimentExplorerGrants(t *testing.T) {
 	const (
-		codex  = "coder-v2-systrap-r4"
-		claude = "coder-v2-systrap-claude-r4"
+		codex  = "coder-v2-systrap-r5"
+		claude = "coder-v2-systrap-claude-r5"
 		sonnet = "\n  explorer_cli: claude\n  explorer_model: claude-sonnet-5-6"
 	)
 	for name, tc := range map[string]struct {
@@ -377,6 +377,8 @@ func TestExperimentExplorerGrants(t *testing.T) {
 		"input changes model":               {sonnet, "", "claude-opus-5-6", "", "claude", "claude-opus-5-6", claude},
 		"Claude template alone":             {"", "", "", claude, "claude", "claude-opus-5-6", claude},
 		"Codex template overrides contract": {sonnet, "", "", codex, "codex", "gpt-6.3-astra", codex},
+		"explicit r4 Claude":                {"", "", "", "coder-v2-systrap-claude-r4", "claude", "claude-opus-5-6", "coder-v2-systrap-claude-r4"},
+		"explicit r4 Codex":                 {sonnet, "", "", "coder-v2-systrap-r4", "codex", "gpt-6.3-astra", "coder-v2-systrap-r4"},
 		"custom template":                   {sonnet, "codex", "gpt-6.2-astra", "custom", "codex", "gpt-6.2-astra", "custom"},
 	} {
 		t.Run(name, func(t *testing.T) {

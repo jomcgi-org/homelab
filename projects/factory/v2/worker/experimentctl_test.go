@@ -239,7 +239,7 @@ func TestExperimentStartRefuses(t *testing.T) {
 		"wrong default model":   {contract: good, args: startArgs("--explorer-model=claude-opus-5-6"), want: "explorer_model"},
 		"wrong Claude model":    {contract: good, args: startArgs("--explorer-cli=claude", "--explorer-model=gpt-6.3-astra"), want: "explorer_model"},
 		"model with whitespace": {contract: good, args: startArgs("--explorer-model=gpt-6.3-astra "), want: "explorer_model"},
-		"wrong template":        {contract: good, args: startArgs("--explorer-cli=claude", "--explorer-template=coder-v2-systrap-r4"), want: "explorer_template"},
+		"wrong template":        {contract: good, args: startArgs("--explorer-cli=claude", "--explorer-template=coder-v2-systrap-r5"), want: "explorer_template"},
 		"an unknown field":      {contract: good + "extra: 1\n", args: startArgs(), want: "extra"},
 		"a short commit":        {contract: good, args: startArgs("--baseline-sha=abc"), want: "full commit ID"},
 		"no issue ID":           {contract: good, args: startArgs("--issue-id=0"), want: "--issue-id"},
@@ -363,8 +363,10 @@ func TestExperimentPutHoldout(t *testing.T) {
 				}
 				return f.command(t, input, "put-holdout", "--config", cfg, "--name", name, "--file", path)
 			}
-			for _, bad := range [][]byte{[]byte(marker), raw[:len(raw)/2], bytes.Replace(raw, []byte("fixture_v1"), []byte("fixture_xx"), 1),
-				bytes.Replace(raw, []byte(`{"pr":1}`), []byte(`{"pr":2}`), 1), append(bytes.Clone(raw), marker...)} {
+			for _, bad := range [][]byte{
+				[]byte(marker), raw[:len(raw)/2], bytes.Replace(raw, []byte("fixture_v1"), []byte("fixture_xx"), 1),
+				bytes.Replace(raw, []byte(`{"pr":1}`), []byte(`{"pr":2}`), 1), append(bytes.Clone(raw), marker...),
+			} {
 				if out, err := run("sample-v1", bad); err == nil || out != "" || strings.Contains(err.Error(), marker) {
 					t.Fatal("invalid package accepted or disclosed")
 				}

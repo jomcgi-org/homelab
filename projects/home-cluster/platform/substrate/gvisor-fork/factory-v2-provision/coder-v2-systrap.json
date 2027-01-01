@@ -1,7 +1,7 @@
 {
   "metadata": {
     "atespace": "factory-r-homelab",
-    "name": "coder-v2-systrap-r4"
+    "name": "coder-v2-systrap-r5"
   },
   "workerSelector": {
     "matchLabels": {
@@ -11,7 +11,7 @@
   "containers": [
     {
       "name": "coder",
-      "image": "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.29.21.27.17-f26e559be@sha256:ac7511aa598aad8e2447a062cf58843166846d46ef20de5b6f7251249e3d17a2",
+      "image": "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2027.01.01.00.29.00-ee00678fb@sha256:f6252e0366694f0529bb5fed8ee7093be3ef7992b4307df100ca877e0e5531da",
       "command": ["/usr/local/bin/turn-agent", "--mode=direct"],
       "env": [
         {
