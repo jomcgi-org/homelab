@@ -16,7 +16,7 @@ require (
 	github.com/jomcgi-org/ate-mesh v0.1.2
 	github.com/klauspost/compress v1.21.0
 	github.com/lib/pq v1.12.3
-	github.com/parquet-go/parquet-go v0.34.1
+	github.com/parquet-go/parquet-go v0.34.2
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
 	github.com/spf13/viper v1.21.0
