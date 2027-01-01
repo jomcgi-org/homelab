@@ -59,18 +59,20 @@ func TestLargeAdditionQuestion(t *testing.T) {
 
 func TestObserveOnlyFindings(t *testing.T) {
 	const id = "experiment.yaml:evaluation-integrity:unsafe"
+	lenses := []string{evaluationLens}
+	discussion := NewDiscussion(GatePolicy{ObserveModeLenses: lenses}, nil, "")
 	paths := []string{"experiment.yaml"}
 	high := Finding{ID: id, Path: paths[0], Severity: SeverityHigh, Title: "@user <!--", Detail: strings.Repeat("é", 5000)}
 	for _, f := range []Finding{{ID: id + ":human-gate"}, {ID: id, Kind: KindHold}, {ID: ModelFindingPrefix + id}, {ID: SemgrepFindingID + ":" + id}, {ID: "a:evaluation-integrity-extra"}, {ID: "evaluation-integrity:"}} {
 		f.Path = paths[0]
-		if IsObserveOnlyFinding(f, nil, paths) {
+		if IsObserveOnlyFinding(f, lenses, paths) {
 			t.Errorf("observed protected or unrelated finding %+v", f)
 		}
 	}
-	if !IsObserveOnlyFinding(Finding{ID: "experiment.yaml:evaluation-integrity", Path: paths[0]}, nil, paths) {
+	if !IsObserveOnlyFinding(Finding{ID: "experiment.yaml:evaluation-integrity", Path: paths[0]}, lenses, paths) {
 		t.Fatal("missing exact lens")
 	}
-	in := VerdictInput{ChangedPaths: paths, RequiredChecksGreen: true, VerifiedMaintainer: true, Findings: []Finding{high, {ID: id + "-low", Severity: SeverityLow}, {ID: id + "-med", Severity: SeverityMedium}, {ID: id + "-defer", Severity: SeverityHigh, Defer: true}}}
+	in := VerdictInput{ObserveModeLenses: lenses, ChangedPaths: paths, RequiredChecksGreen: true, VerifiedMaintainer: true, Findings: []Finding{high, {ID: id + "-low", Severity: SeverityLow}, {ID: id + "-med", Severity: SeverityMedium}, {ID: id + "-defer", Severity: SeverityHigh, Defer: true}}}
 	v := ComputeVerdict(in)
 	if v.Verdict != VerdictApproved || !slices.Equal(v.ObservedFindings, []Finding{high}) || len(v.BlockingFindings) != 0 || !strings.Contains(v.Summary, observedHeading) || strings.Contains(v.Summary, "<!--") || strings.Contains(v.Summary, "@") {
 		t.Fatalf("wrong observation: %+v", v)
@@ -79,14 +81,14 @@ func TestObserveOnlyFindings(t *testing.T) {
 	if !strings.Contains(text, "0 blocking, 3 advisory. **Observe mode (would block):** 1.") || strings.Count(text, observedHeading) != 1 || strings.Count(text, "@user") != 0 {
 		t.Fatal(text)
 	}
-	if got := (Discussion{}).BeforePush([]Finding{high}, nil, paths); len(got) != 0 {
+	if got := discussion.BeforePush([]Finding{high}, nil, paths); len(got) != 0 {
 		t.Fatal(got)
 	}
 	in.ObserveModeLenses = []string{}
 	if v := ComputeVerdict(in); v.Verdict != VerdictChangesRequested || len(v.ObservedFindings) != 0 {
 		t.Fatal(v)
 	}
-	in.ObserveModeLenses = nil
+	in.ObserveModeLenses = lenses
 	in.Findings = slices.Repeat([]Finding{high}, 100)
 	in.Semgrep.Configured = true
 	in.ModelViolations = []ModelVerifyReceipt{{Config: "evaluation-integrity"}}
@@ -97,6 +99,8 @@ func TestObserveOnlyFindings(t *testing.T) {
 }
 
 func TestObserveOnlyRequiresChangedLensPathAndExactRule(t *testing.T) {
+	lenses := []string{evaluationLens}
+	discussion := NewDiscussion(GatePolicy{ObserveModeLenses: lenses}, nil, "")
 	long := "evaluation-integrity:" + strings.Repeat("x", 100) + "/experiment.yaml"
 	for _, tc := range []struct{ path, id string }{
 		{long, long[:maxFindingIDBytes]},
@@ -124,8 +128,8 @@ func TestObserveOnlyRequiresChangedLensPathAndExactRule(t *testing.T) {
 			paths = nil
 		}
 		fs := []Finding{{ID: tc.id, Path: tc.path, Severity: SeverityHigh}}
-		v := ComputeVerdict(VerdictInput{RequiredChecksGreen: true, Findings: fs, ChangedPaths: paths})
-		if v.Verdict != VerdictChangesRequested || len(v.ObservedFindings) != 0 || len(openFindings(fs, nil, paths)) != 1 || len(BlockingNotes((Discussion{}).BeforePush(fs, nil, paths))) != 1 {
+		v := ComputeVerdict(VerdictInput{ObserveModeLenses: lenses, RequiredChecksGreen: true, Findings: fs, ChangedPaths: paths})
+		if v.Verdict != VerdictChangesRequested || len(v.ObservedFindings) != 0 || len(openFindings(fs, lenses, paths)) != 1 || len(BlockingNotes(discussion.BeforePush(fs, nil, paths))) != 1 {
 			t.Errorf("failed to block %q on %q: %+v", tc.id, tc.path, v)
 		}
 	}
@@ -150,7 +154,12 @@ func TestObserveEvaluationSurfaces(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			v := ComputeVerdict(VerdictInput{Findings: report.Findings, ChangedPaths: []string{"./" + p}, RequiredChecksGreen: true})
+			in := VerdictInput{Findings: report.Findings, ChangedPaths: []string{"./" + p}, RequiredChecksGreen: true}
+			if v := ComputeVerdict(in); v.Verdict != VerdictChangesRequested || len(v.BlockingFindings) != 1 || len(v.ObservedFindings) != 0 {
+				t.Errorf("default policy for %s: %+v", p, v)
+			}
+			in.ObserveModeLenses = []string{evaluationLens}
+			v := ComputeVerdict(in)
 			if v.Verdict != VerdictApproved || len(v.ObservedFindings) != 1 || len(report.Findings[0].ID) > 100 {
 				t.Errorf("%s: %+v", p, v)
 			}
@@ -213,7 +222,7 @@ func (s *observationStore) GetBlob(_ context.Context, turn, name string) ([]byte
 func TestEvaluationIntegrityObservationBlob(t *testing.T) {
 	for _, ids := range [][]string{{}, {"evaluation-integrity:guard"}} {
 		store := &observationStore{}
-		a := ReviewApplyActivities{Artifacts: store}
+		a := ReviewApplyActivities{Artifacts: store, Policy: GatePolicy{ObserveModeLenses: []string{evaluationLens}}}
 		out := VerifyAndPublishResult{HeadSHA: "head", Verdict: VerdictApproved, ObservedWouldBlockCount: len(ids), ObservedWouldBlockIDs: ids}
 		err := a.recordObservation(t.Context(), "turn", "wakes/0002/", "o/r", 7, []string{"main.go", "experiment.yaml"}, out)
 		var got lensObservation

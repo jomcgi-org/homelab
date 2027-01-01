@@ -824,7 +824,7 @@ func TestFirstPushHonorsObservePolicy(t *testing.T) {
 	for _, tc := range []struct {
 		lenses []string
 		pass   bool
-	}{{nil, true}, {[]string{}, false}} {
+	}{{nil, false}, {[]string{}, false}, {[]string{"evaluation-integrity"}, true}} {
 		art := newMemArtifacts()
 		digest := seedReviewTurn(art, "r", `{"summary":"Check holdout","findings":[{"id":"experiment.yaml:evaluation-integrity:holdout","path":"experiment.yaml","severity":"high"}]}`, "experiment.yaml")
 		acts := AuthorApplyActivities{Artifacts: art, ReviewPolicy: review.GatePolicy{ObserveModeLenses: tc.lenses}}
@@ -840,7 +840,7 @@ func TestFirstPushObservesDeletedEvaluationFile(t *testing.T) {
 	for _, tc := range []struct {
 		lenses []string
 		pass   bool
-	}{{nil, true}, {[]string{}, false}} {
+	}{{nil, false}, {[]string{}, false}, {[]string{"evaluation-integrity"}, true}} {
 		art := newMemArtifacts()
 		digest := seedReviewTurn(art, "r-del", `{"summary":"Removed holdout","findings":[{"id":"evaluation-integrity:dropped-holdout","path":"`+deleted+`","severity":"high"}]}`, "main.go")
 		acts := AuthorApplyActivities{Artifacts: art, ReviewPolicy: review.GatePolicy{ObserveModeLenses: tc.lenses}}

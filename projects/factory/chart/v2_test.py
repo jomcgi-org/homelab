@@ -2100,8 +2100,8 @@ def test_only_the_apply_roles_query_prometheus():
 
 def test_capacity_review_blocks_only_when_enforced():
     for extra, want in (
-        ((), "false"),
-        (("v2.review.clusterOperatorEnforce=true",), "true"),
+        ((), "true"),
+        (("v2.review.clusterOperatorEnforce=false",), "false"),
     ):
         docs = _render(*extra)
         for role in _V2_ROLES:
