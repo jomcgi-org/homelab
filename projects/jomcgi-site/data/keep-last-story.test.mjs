@@ -563,3 +563,72 @@ test("names each kind of rule, and no value", () => {
   const nested = JSON.stringify(goal).replace('["DEMO-1","DEMO-2"]', deep);
   assert.match(brokenRule("goal", nested), /^#\/definitions\//);
 });
+
+// The experiment ledger stands beside the manifest of the mirror. It is no
+// object of the story, so the table of the story has no row for it.
+const ledger = (runs) =>
+  JSON.stringify({
+    version: 1,
+    kind: "experiments",
+    generatedAt: "2026-12-26T10:00:00Z",
+    runs,
+  });
+const LEDGER = `${MIRROR}/experiments.json`;
+
+test("the release gets the experiment ledger with the story", () => {
+  const body = ledger([]);
+  const after = run({ ...sections(NEW), ...newer, [LEDGER]: body });
+  assert.equal(after.status, 0, after.stderr);
+  assert.deepEqual(factory(after.files), {
+    ...copyOf(newer),
+    "factory/experiments.json": body,
+  });
+  assert.match(after.stdout, /^factory: copied the experiment ledger$/m);
+  // A mirror with no ledger yet gives a whole release without one.
+  const first = run({ ...sections(NEW), ...newer });
+  assert.equal(first.status, 0, first.stderr);
+  assert.deepEqual(factory(first.files), copyOf(newer));
+  assert.match(first.stdout, /^factory: no experiment ledger yet$/m);
+  assert.equal(first.asks.filter((address) => address === LEDGER).length, 1);
+});
+
+test("a ledger that does not fit leaves the release without one, and a person sees it", () => {
+  for (const mode of ["sync", "refresh"]) {
+    const after = run(
+      {
+        ...sections(NEW),
+        ...newer,
+        [LEDGER]: ledger([{ id: "HOME-1-a", hypothesis: SECRET }]),
+        // The ledger that the site has is never read.
+        ...live({ "factory/experiments.json": ledger([]) }),
+      },
+      { mode },
+    );
+    assert.equal(after.status, 20, after.stderr);
+    assert.equal(
+      line(after.stderr),
+      "factory: the experiment ledger does not fit the schema of this build, " +
+        "first rule #/definitions/ExperimentRun/required: copied none",
+    );
+    // The story of the same run is new.
+    assert.deepEqual(factory(after.files), copyOf(newer));
+    assert.match(after.stdout, /^factory: copied 5 objects$/m);
+    assert.ok(!after.asks.some((address) => address.startsWith(SITE)));
+  }
+});
+
+test("a kept story still gets the new ledger", () => {
+  const body = ledger([]);
+  const after = run({
+    ...sections(NEW),
+    ...unknown,
+    [LEDGER]: body,
+    ...live(before.files),
+  });
+  assert.equal(after.status, 20, after.stderr);
+  assert.match(line(after.stderr), /kept the snapshot that the site has$/);
+  assert.deepEqual(factory(after.files), {
+    ...factory(before.files),
+    "factory/experiments.json": body,
+  });
+});

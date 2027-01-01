@@ -1,5 +1,6 @@
 import type {
   Documents,
+  Experiments,
   Goal,
   Issue,
   IssueEntry,
@@ -30,6 +31,9 @@ export interface Snapshot {
   /** The issue records this page has read. A null record failed to load. */
   issues: Record<string, Issue | null>;
   sessions: Record<string, Session | null>;
+  /** The ledger of the experiment runs. It is there on the pages that show it.
+   * Null or absent: the publisher has written none yet, or it did not load. */
+  experiments?: Experiments | null;
 }
 /** A project's name for readers. The tracker's board keys are short codes;
  * the page names the work they hold (Joe, 2026-12-01, HOME-965). */
@@ -46,6 +50,13 @@ export const projectName = (id: string, title?: string) =>
 export const paths = {
   work: "/factory/work",
   metrics: "/factory/metrics",
+  experiments: "/factory/experiments",
+  run: (id: string) => `/factory/experiments/${encodeURIComponent(id)}`,
+  contract: (path: string) =>
+    `https://github.com/jomcgi-org/homelab/blob/main/${path
+      .split("/")
+      .map(encodeURIComponent)
+      .join("/")}`,
   goal: (id: string) => `/factory/goals/${encodeURIComponent(id)}`,
   issue: (key: string) => `/factory/issues/${encodeURIComponent(key)}`,
   session: (id: string) => `/factory/sessions/${encodeURIComponent(id)}`,
@@ -316,6 +327,27 @@ export function createLoader() {
     index.sort((a, b) => natural.compare(a.issueKey, b.issueKey));
     return { manifest, story, goals, index, all };
   }
+  /** The ledger of the experiments stands beside the manifest, and is no object
+   * of it. A page that does not show it does not wait for it, and no page
+   * depends on it. A ledger that is not there, or that does not fit the schema,
+   * is null. A ledger that loaded stays for its manifest, and a later read that
+   * fails keeps it on the page until a read passes. */
+  let ledger: { of: Manifest; value: Experiments } | undefined;
+  async function experiments(of: Manifest, signal: AbortSignal) {
+    if (ledger?.of === of) return ledger.value;
+    try {
+      const value = parse(await read("/data/factory/experiments.json", signal));
+      if (!validate("experiments", value)) {
+        ledger = undefined;
+        return null;
+      }
+      ledger = { of, value };
+      return value;
+    } catch {
+      signal.throwIfAborted();
+      return ledger?.value ?? null;
+    }
+  }
   /** `route` is the page, and the issue in the sheet over it when one is open.
    * `quick` leaves out the transcripts of an issue. */
   const load = async (
@@ -359,13 +391,29 @@ export function createLoader() {
           .map((key) => [key, manifest.sessions[key]!]),
       );
     }
-    const sessions = await collection("session", entries, signal);
+    const routes = [route ?? []].flat().map(factoryRoute);
+    // Each page with no route, and the two pages of the experiments.
+    const wanted =
+      route === undefined ||
+      routes.some(({ kind }) => kind === "experiments" || kind === "runs");
+    const [sessions, runs] = await Promise.all([
+      collection("session", entries, signal),
+      wanted ? experiments(manifest, signal) : (ledger?.value ?? null),
+    ]);
     // A transcript page names its place in its issue's history.
     if ([route ?? []].flat().some((at) => factoryRoute(at).kind === "sessions"))
       for (const session of Object.values(sessions))
         if (session) await issue(session.issueKey);
     signal.throwIfAborted();
-    return { manifest, story, goals, index, issues, sessions };
+    return {
+      manifest,
+      story,
+      goals,
+      index,
+      issues,
+      sessions,
+      experiments: runs,
+    };
   };
   return Object.assign(load, { held, warm, record });
 }
@@ -390,17 +438,21 @@ export const lateAfter = 48 * 3_600_000;
 export const isLate = (snapshot: Snapshot, now = Date.now()) =>
   now - Date.parse(newestEvent(snapshot) ?? "") > lateAfter;
 
+/** The kind of a page and the name in its address. One run of an experiment
+ * has the kind `runs`, and its address is under that of the list. */
 export function factoryRoute(path: string) {
-  const page = /^\/factory\/(work|metrics)\/?$/.exec(path);
+  const page = /^\/factory\/(work|metrics|experiments)\/?$/.exec(path);
   if (page) return { kind: page[1], id: "" };
-  const match = /^\/factory\/(goals|issues|sessions)\/([^/]+)\/?$/.exec(path);
+  const match =
+    /^\/factory\/(goals|issues|sessions|experiments)\/([^/]+)\/?$/.exec(path);
   let id = "";
   try {
     id = decodeURIComponent(match?.[2] ?? "");
   } catch {
     /* Invalid routes show the same unavailable state. */
   }
-  return { kind: match?.[1], id };
+  const kind = match?.[1] === "experiments" ? "runs" : match?.[1];
+  return { kind, id };
 }
 
 const issueKey = new RegExp(contract.definitions.issueKey.pattern);

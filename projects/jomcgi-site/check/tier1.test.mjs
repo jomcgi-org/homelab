@@ -683,6 +683,9 @@ test("Factory addresses reach their own shells in Cloudflare rule order", () => 
     rewrite(`/factory/models${slash}`, "/factory/models/");
     rewrite(`/factory/work${slash}`, "/factory/work");
     rewrite(`/factory/metrics${slash}`, "/factory/metrics");
+    rewrite(`/factory/experiments${slash}`, "/factory/experiments");
+    for (const id of ["run", "HOME-900001-abc1", "DEMO%2F104"])
+      rewrite(`/factory/experiments/${id}${slash}`, "/factory/experiments/run");
     for (const [kind, entry] of [
       ["goals", "project"],
       ["issues", "issue"],
@@ -701,6 +704,7 @@ test("Factory addresses reach their own shells in Cloudflare rule order", () => 
     "/factory/goals/DEMO-104/more",
     "/factory/issues/DEMO-104/more",
     "/factory/sessions/demo/more",
+    "/factory/experiments/HOME-900001-abc1/more",
   ])
     assert.equal(matchRedirect(rules, path), undefined, path);
 });

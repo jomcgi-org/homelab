@@ -151,7 +151,7 @@
   padding-block: 11px;
 }
 
-/* The factory's own bar: its three views and the time of the data. It
+/* The factory's own bar: its four views and the time of the data. It
  * stays at the top of the screen, so every view is one press away. */
 .factory .factory-bar {
   position: sticky;
@@ -169,6 +169,24 @@
 .factory .factory-bar-time {
   margin: 0;
   white-space: nowrap;
+}
+/* On a narrow page the four views need the whole row. The time of the data
+ * has a line above them. The line is there before the data, so the page does
+ * not move when the time comes. Only the row of the views stays at the top of
+ * the screen. */
+@media (max-width: 36rem) {
+  .factory .factory-bar {
+    padding-top: 1.5rem;
+  }
+  /* Under the tools of Work the bar does not stay, so it does not move up. */
+  .factory .factory-bar:not(:has(~ * .work-tools)) {
+    top: -1.5rem;
+  }
+  .factory .factory-bar-time {
+    position: absolute;
+    inset: 0 auto auto 0;
+    line-height: 1.5rem;
+  }
 }
 /* A jump lands below the bar. */
 .factory [id],

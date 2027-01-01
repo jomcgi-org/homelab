@@ -1,4 +1,5 @@
 import { vi } from "vitest";
+import experimentsRaw from "../../../../factory-storyboard/fixtures/experiments.json?raw";
 import manifestRaw from "../../../../factory-storyboard/fixtures/manifest.json?raw";
 import type {
   Manifest,
@@ -23,6 +24,7 @@ const objects = import.meta.glob<string>(
 export function fixtureFiles(): Map<string, string> {
   return new Map([
     ["/data/factory/manifest.json", manifestRaw],
+    ["/data/factory/experiments.json", experimentsRaw],
     ...Object.entries(objects).map(
       ([path, raw]) =>
         [`/data/factory/objects/${path.split("/").at(-1)!}`, raw] as [

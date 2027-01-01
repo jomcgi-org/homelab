@@ -17,7 +17,11 @@ export function factoryFixtures(): Plugin {
         const path = request.url?.split("?")[0] ?? "";
         response.setHeader("Content-Type", "application/json; charset=utf-8");
         response.setHeader("Cache-Control", "no-store");
-        if (/^\/(manifest\.json|objects\/[a-f0-9]{64}\.json)$/.test(path)) {
+        if (
+          /^\/(manifest\.json|experiments\.json|objects\/[a-f0-9]{64}\.json)$/.test(
+            path,
+          )
+        ) {
           try {
             response.end(await readFile(resolve(fixtures, path.slice(1))));
             return;

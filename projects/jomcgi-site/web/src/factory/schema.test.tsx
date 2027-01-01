@@ -25,7 +25,15 @@ describe("snapshot v1 fixtures", () => {
       ...Object.values(manifest.issues),
       ...Object.values(manifest.sessions),
     ];
-    expect(new Set(paths).size).toBe(files.size - 1);
+    // The manifest and the ledger of the experiments have no hash in their
+    // names.
+    expect(new Set(paths).size).toBe(files.size - 2);
+    expect(
+      validate(
+        "experiments",
+        JSON.parse(files.get("/data/factory/experiments.json")!),
+      ),
+    ).toBe(true);
     for (const path of paths) {
       const raw = files.get(`/data/factory/${path}`)!;
       const data = JSON.parse(raw) as Documents[

@@ -120,8 +120,12 @@ function nameOf(path: string, snapshot: Snapshot) {
   const { kind, id } = factoryRoute(path);
   if (kind === "goals")
     return projectName(id, lookup(snapshot.goals, id)?.title);
-  if (kind === "issues") return id;
-  return { work: "Work", metrics: "Metrics" }[kind ?? ""] ?? "Overview";
+  if (kind === "issues" || kind === "runs") return id;
+  return (
+    { work: "Work", metrics: "Metrics", experiments: "Experiments" }[
+      kind ?? ""
+    ] ?? "Overview"
+  );
 }
 /** An issue and a session keep the list the reader opened them from. */
 const inList = (path: string) =>
@@ -129,6 +133,7 @@ const inList = (path: string) =>
 /** The tab of the factory's bar that a kind of page belongs to. */
 function sectionOf(kind = "") {
   if (kind === "metrics") return "metrics";
+  if (kind === "experiments" || kind === "runs") return "experiments";
   return ["work", "issues", "sessions"].includes(kind) ? "work" : "overview";
 }
 
@@ -636,11 +641,16 @@ function Factory({ shell }: { shell?: string }) {
         <a className="skip-link" href="#factory-content">
           Skip to factory content
         </a>
-        {/* The factory's own bar: its three views, on every page. */}
+        {/* The factory's own bar: its four views, on every page. */}
         <div className="factory-bar">
           <TabList value={section} onChange={() => {}} aria-label="Factory">
             <Tab value="overview" label="Overview" href="/factory" />
             <Tab value="work" label="Work" href={paths.work} />
+            <Tab
+              value="experiments"
+              label="Experiments"
+              href={paths.experiments}
+            />
             <Tab value="metrics" label="Metrics" href={paths.metrics} />
           </TabList>
           {newest && (
@@ -718,6 +728,12 @@ export function FactoryWorkPage() {
 export function FactoryMetricsPage() {
   return <Factory shell="metrics" />;
 }
+export function FactoryExperimentsPage() {
+  return <Factory shell="experiments" />;
+}
+export function FactoryRunPage() {
+  return <Factory shell="runs" />;
+}
 export function FactoryProjectPage() {
   return <Factory shell="goals" />;
 }
@@ -732,6 +748,8 @@ export function FactorySessionPage() {
 export const KIND_PAGES: Record<string, () => React.JSX.Element> = {
   work: FactoryWorkPage,
   metrics: FactoryMetricsPage,
+  experiments: FactoryExperimentsPage,
+  runs: FactoryRunPage,
   goals: FactoryProjectPage,
   issues: FactoryIssuePage,
   sessions: FactorySessionPage,

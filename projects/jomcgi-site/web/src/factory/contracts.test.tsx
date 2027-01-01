@@ -19,6 +19,12 @@ const pages = [
   ],
   ["/factory/work", "Work in progress 3"],
   ["/factory/metrics", "1 issue merged since 6 May"],
+  ["/factory/experiments", "Experiments"],
+  // One run with a merged PR, one with no kept trial, and one with no
+  // measurement at all.
+  ["/factory/experiments/HOME-900001-abc1", "discord/render"],
+  ["/factory/experiments/HOME-900004-abc4", "reviewer/eval"],
+  ["/factory/experiments/HOME-900005-abc5", "envoy-module"],
 ];
 
 describe.each(["light", "dark"] as const)("%s theme", (mode) => {
@@ -133,6 +139,8 @@ it("keeps CSP, the client-route rewrite and the live Factory link", () => {
     "/factory/work/ /factory/work 200",
     "/factory/metrics /factory/metrics 200",
     "/factory/metrics/ /factory/metrics 200",
+    "/factory/experiments /factory/experiments 200",
+    "/factory/experiments/ /factory/experiments 200",
     "/factory/goals /factory/ 200",
     "/factory/goals/ /factory/ 200",
     "/factory/issues /factory/ 200",
@@ -145,6 +153,8 @@ it("keeps CSP, the client-route rewrite and the live Factory link", () => {
     "/factory/issues/:id/ /factory/issues/issue 200",
     "/factory/sessions/:id /factory/sessions/session 200",
     "/factory/sessions/:id/ /factory/sessions/session 200",
+    "/factory/experiments/:id /factory/experiments/run 200",
+    "/factory/experiments/:id/ /factory/experiments/run 200",
   ]);
   expect(SECTIONS.find(({ path }) => path === "/factory")).toMatchObject({
     live: true,

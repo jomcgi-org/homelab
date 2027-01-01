@@ -30,10 +30,12 @@ import { HomePage } from "./home-page";
 import { HikesPage } from "./hikes-page";
 import { NotFoundPage } from "./not-found-page";
 import {
+  FactoryExperimentsPage,
   FactoryIssuePage,
   FactoryMetricsPage,
   FactoryPage,
   FactoryProjectPage,
+  FactoryRunPage,
   FactorySessionPage,
   FactoryWorkPage,
 } from "./factory-page";
@@ -51,6 +53,8 @@ export const PAGES: Record<string, () => React.JSX.Element> = {
   "factory/index.html": FactoryPage,
   "factory/work.html": FactoryWorkPage,
   "factory/metrics.html": FactoryMetricsPage,
+  "factory/experiments.html": FactoryExperimentsPage,
+  "factory/experiments/run.html": FactoryRunPage,
   "factory/goals/project.html": FactoryProjectPage,
   "factory/issues/issue.html": FactoryIssuePage,
   "factory/sessions/session.html": FactorySessionPage,

@@ -33,13 +33,50 @@ it("loads the manifest first, verifies each object, and reuses immutable objects
   const signal = new AbortController().signal;
   const snapshot = await load(signal);
   expect(fetch.mock.calls[0]![0]).toBe("/data/factory/manifest.json");
-  expect(fetch).toHaveBeenCalledTimes(11);
+  // The manifest, its ten objects, and the ledger of the experiments.
+  expect(fetch).toHaveBeenCalledTimes(12);
   expect(snapshot.story?.kind).toBe("story");
+  expect(snapshot.experiments?.runs).toHaveLength(6);
   expect(snapshot.goals["reading-list"]?.kind).toBe("goal");
   expect(snapshot.issues["DEMO-104"]?.kind).toBe("issue");
   expect(snapshot.sessions["demo-build"]?.kind).toBe("session");
-  await load(signal);
-  expect(fetch).toHaveBeenCalledTimes(12);
+  // The next load reads the manifest again, and the ledger with it: the
+  // ledger has no hash in its name, so only a read shows a change.
+  const next = await load(signal);
+  expect(fetch).toHaveBeenCalledTimes(14);
+  expect(fetch.mock.calls.slice(12).map(([url]) => url)).toEqual([
+    "/data/factory/manifest.json",
+    "/data/factory/experiments.json",
+  ]);
+  expect(next.experiments).toEqual(snapshot.experiments);
+  // A move on the page keeps the manifest, and so the ledger.
+  const moved = await load(signal, "/factory/experiments", next);
+  expect(fetch).toHaveBeenCalledTimes(14);
+  expect(moved.experiments).toBe(next.experiments);
+});
+
+it("keeps the ledger of the experiments on the page when a later read fails", async () => {
+  const files = fixtureFiles();
+  const fetch = mockFiles(files);
+  const load = createLoader();
+  const signal = new AbortController().signal;
+  const first = await load(signal, "/factory/experiments");
+  expect(first.experiments?.runs).toHaveLength(6);
+  // A page that does not show the ledger does not read it, and keeps what the
+  // loader has.
+  const reads = () =>
+    fetch.mock.calls.filter(([url]) => url === "/data/factory/experiments.json")
+      .length;
+  const work = await load(signal, "/factory/work");
+  expect(reads()).toBe(1);
+  expect(work.experiments).toBe(first.experiments);
+  files.delete("/data/factory/experiments.json");
+  const later = await load(signal, "/factory/experiments/HOME-900001-abc1");
+  expect(reads()).toBe(2);
+  expect(later.experiments).toBe(first.experiments);
+  // A ledger that does not fit the schema is not shown at all.
+  files.set("/data/factory/experiments.json", '{"version":1,"kind":"story"}');
+  expect((await load(signal, "/factory/experiments")).experiments).toBeNull();
 });
 
 it("isolates missing, malformed, wrongly addressed and mismatched objects", async () => {

@@ -135,7 +135,9 @@ function fixtureManifest(location) {
   const url = new URL(location);
   if (
     url.origin !== "https://factory-data.jomcgi.dev" ||
-    !/^\/(manifest\.json|objects\/[a-f0-9]{64}\.json)$/.test(url.pathname)
+    !/^\/(manifest\.json|experiments\.json|objects\/[a-f0-9]{64}\.json)$/.test(
+      url.pathname,
+    )
   )
     throw new Error(`Unexpected fixture request: ${url}`);
   const file = new URL(

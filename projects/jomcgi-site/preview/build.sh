@@ -6,7 +6,7 @@ pnpm install --frozen-lockfile --ignore-scripts --reporter=silent >&2
 pnpm --dir projects/jomcgi-site/web build >&2
 dist=projects/jomcgi-site/web/dist
 mkdir -p "$dist/data/factory"
-cp -R projects/factory-storyboard/fixtures/{manifest.json,objects} "$dist/data/factory/"
+cp -R projects/factory-storyboard/fixtures/{manifest.json,experiments.json,objects} "$dist/data/factory/"
 node --input-type=module - "$dist" <<'JS'
 import {readdir, readFile} from "node:fs/promises";
 import {staticPath} from "./projects/jomcgi-site/uploader/policy.mjs";

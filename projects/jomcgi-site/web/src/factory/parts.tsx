@@ -73,16 +73,20 @@ export function Arrow({ to }: { to: "right" | "left" | "out" | "down" }) {
     </svg>
   );
 }
-/** The way back up: Factory, then the project, then the issue. */
+/** The way back up: Factory, then the project, then the issue. A run of an
+ * experiment has the list of the experiments above it. */
 export function Trail({
   snapshot,
   goalId,
   issueKey,
+  experiments,
   current,
 }: {
   snapshot?: Snapshot;
   goalId?: string;
   issueKey?: string;
+  /** The page is under the list of the experiments. */
+  experiments?: boolean;
   /** This page's own name, as the last item. */
   current?: string;
 }) {
@@ -94,6 +98,11 @@ export function Trail({
         <BreadcrumbItem href="/factory" isCurrent={false}>
           Factory
         </BreadcrumbItem>
+        {experiments && (
+          <BreadcrumbItem href={paths.experiments} isCurrent={false}>
+            Experiments
+          </BreadcrumbItem>
+        )}
         {goalId && (
           <BreadcrumbItem href={paths.goal(goalId)} isCurrent={false}>
             {projectName(
