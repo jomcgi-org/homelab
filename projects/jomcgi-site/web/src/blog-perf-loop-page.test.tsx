@@ -56,7 +56,7 @@ describe("the performance loop", () => {
     ).toEqual([
       "Cycles fell 57.4%; wall time fell only 26.9%",
       "One file points the loop at a target",
-      "Nine patches, five kept: each drop stopped at a different gate",
+      "Nine patches, five kept: two conflicts, one slow patch, one failed check",
       "A patch goes in; only a score comes out",
       "Loopback flipped −18.6% to +9.0%; Cachegrind repeated 152,189.1 six times",
     ]);
@@ -133,7 +133,9 @@ describe("the performance loop", () => {
     page();
     const contract = framed(/^One file/);
     const blocks = [...contract.querySelectorAll("pre")];
-    expect(blocks.map((block) => block.textContent!.split(":")[0])).toEqual([
+    expect(
+      blocks.map((block) => block.textContent!.trim().split(":")[0]),
+    ).toEqual([
       "editable_paths",
       "immutable_paths",
       "correctness_gate",
@@ -261,8 +263,8 @@ describe("the performance loop", () => {
     const plots = noise.getAllByRole("img");
     expect(plots.map((plot) => plot.getAttribute("aria-label"))).toEqual([
       "Loopback baseline, 3 runs: −7.2%, 0% and +7.1%",
-      "Trial 4, first run: −18.6%",
-      "Trial 4, 3 paired runs: −7.6%, +9.0% and +12.8%, median +9.0%",
+      "Pilot trial 4, first run: −18.6%",
+      "Pilot trial 4, 3 paired runs: −7.6%, +9.0% and +12.8%, median +9.0%",
       "Cachegrind baseline, 6 runs: 0% in each run",
       "Unused function added: +0.09%",
       "Batch getrandom: −6.3%",
@@ -282,7 +284,7 @@ describe("the performance loop", () => {
       "×6 identical",
     ]);
     expect(noise.getByText(/29 Dec 2026/).textContent).toMatch(
-      /30 Dec 2026.*probe patches, not explorer trials/s,
+      /30 Dec 2026.*Cachegrind rows use probe patches, not explorer trials/s,
     );
     expect(
       noise.getByRole("link", { name: "RFC 4" }).getAttribute("href"),
