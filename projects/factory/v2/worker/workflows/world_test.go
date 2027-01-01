@@ -77,6 +77,7 @@ type world struct {
 	commit  func(turnID string) error
 	ends    map[string]error
 	outcome map[string]string
+	digests map[string]string // the committed manifest SHA-256 of each review turn
 	awaits  map[string][]byte // the task token of the activity that waits
 
 	// resident actors stay parked after a turn, and take the next request.
@@ -527,7 +528,10 @@ func (w *world) lifecycle() string {
 }
 
 func (w *world) committed(turnID string) activities.AwaitTurnCommitResult {
-	return activities.AwaitTurnCommitResult{TurnID: turnID, Committed: true, Outcome: cmp.Or(w.outcome[turnID], "succeeded")}
+	return activities.AwaitTurnCommitResult{
+		TurnID: turnID, Committed: true, Outcome: cmp.Or(w.outcome[turnID], "succeeded"),
+		ManifestSHA256: w.digests[turnID],
+	}
 }
 
 // turnEnds is the end of a turn whose commit was pending.

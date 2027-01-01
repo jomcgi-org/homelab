@@ -2,7 +2,7 @@
 # docs/templates/INVARIANTS.yaml describes the fields. IDs are permanent:
 # never reuse or renumber one. docs/THREAT-MODEL.md cites them.
 #
-# A BUILD or _test.go path under connector/ or reviewer/ holds the last marker
+# A BUILD path under connector/ or reviewer/ holds the last marker
 # of a factory v1 rule. HOME-2506 removes the path together with the file.
 invariants:
 - id: FACT-BROWSER-1
@@ -64,14 +64,13 @@ invariants:
   test: //projects/factory/chart:broker_admission_test
   state: live
 - id: FACT-9
-  statement: A review reads its rules from the tip of the base branch and the invariant files from the merge base, never from the pull request.
+  statement: Before and after a push, the v2 reviewer reads rules from the base branch tip and invariant files from the merge base.
   mechanism:
   - projects/factory/v2/worker/review/activities.go
   - projects/factory/v2/worker/review/policy.go
   - projects/factory/v2/worker/review/rules.go
-  - projects/factory/v2/worker/review/rules_test.go
-  - projects/factory/reviewer/review/rules_test.go
-  state: unproven
+  test: //projects/factory/v2/worker/review:review_test
+  state: live
 - id: HOME-644-1
   statement: The choices parser ignores choices inside raw HTML blocks opened after thematic breaks.
   mechanism: []
@@ -91,26 +90,27 @@ invariants:
   test: //projects/factory/v2/artifacts/store:store_test
   state: live
 - id: FACT-10
-  statement: An error, a timeout or an unparseable answer gives no pass, no enqueue and no token.
+  statement: The review-apply worker accepts a turn only with a clean exit, verified manifest and artifacts, complete file coverage and a valid report.
   mechanism:
   - projects/factory/v2/worker/review/activities.go
   - projects/factory/v2/worker/review/verify.go
-  - projects/factory/v2/worker/intsec/apply.go
-  - projects/factory/v2/worker/intsec/verify.go
-  - projects/factory/v2/worker/author/activities.go
-  - projects/factory/v2/worker/experiment/patch.go
-  state: unproven
+  - projects/factory/v2/worker/review/delta.go
+  - projects/factory/v2/worker/review/reviewers.go
+  test: //projects/factory/v2/worker/review:review_test
+  state: live
 - id: FACT-19
   statement: A work item run delivers only the pull request of its own branch in the bound repository.
   mechanism:
   - projects/factory/v2/worker/author/activities.go
   state: unproven
 - id: HOME-193-1
-  statement: A new or edited comment of a trusted login on a ready pull request starts a new review of its head.
+  statement: A new trusted comment or a change to its text starts a fresh v2 review of the same ready PR head.
   mechanism:
   - projects/factory/v2/worker/workflows/pr_review.go
+  - projects/factory/v2/worker/review/activities.go
   - projects/factory/v2/worker/review/basis.go
-  state: unproven
+  test: //projects/factory/v2/worker/workflows:workflows_test
+  state: live
 - id: FACT-11
   statement: A `factory review` pass, and an approval that clears a human gate, count only for the PR head commit that they name, and a merge group commit passes only when that head passed.
   mechanism:
@@ -262,11 +262,13 @@ invariants:
   mechanism: []
   state: retired
 - id: HOME-278-1
-  statement: The default human gate covers the files that configure its lists, determine its verdict or define its required check.
+  statement: The default human gate in review-apply covers changes to its lists, the verdict logic and the definitions of required checks.
   mechanism:
   - projects/factory/v2/worker/roles/roles.go
-  - projects/factory/reviewer/config/config_test.go
-  state: unproven
+  - projects/factory/v2/worker/review/policy.go
+  - projects/factory/v2/worker/review/verify.go
+  test: //projects/factory/v2/worker/roles:roles_test
+  state: live
 - id: FACT-20
   statement: After restart, the reviewer cancels a recently closed PR's persisted review root once a check completion succeeds.
   mechanism: []

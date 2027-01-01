@@ -191,6 +191,67 @@ func TestLoadBaseRulesReadsNoHead(t *testing.T) {
 	}
 }
 
+func TestReviewUsesBaseRulesAndMergeBaseInvariants(t *testing.T) {
+	gh, store := onePR(), newFakeArtifactsStore()
+	gh.comparison.MergeBase = "fork"
+	gh.files = []review.PullRequestFile{changed("INVARIANTS.yaml")}
+	const old = "invariants:\n- id: A-1\n  state: live\n"
+	gh.fileData = map[string][]byte{
+		"main:REVIEW.md":       []byte("Rule on main"),
+		"head:REVIEW.md":       []byte("Rule on the PR"),
+		"fork:INVARIANTS.yaml": []byte(old),
+		"base:INVARIANTS.yaml": []byte("invariants: []"),
+		"head:INVARIANTS.yaml": []byte("invariants: []"),
+	}
+	acts, _ := reviewerOf(gh, store)
+	prep, err := acts.PrepareReview(t.Context(), prepareOf(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prep.RulesDigest != review.ComputeDigest(map[string][]byte{"REVIEW.md": []byte("Rule on main")}) ||
+		prep.InvariantBaseDigest != review.ComputeDigest(map[string][]byte{"INVARIANTS.yaml": []byte(old)}) ||
+		!prep.HumanGateNeeded {
+		t.Fatalf("the PR removed an invariant from the merge base: %+v", prep)
+	}
+	stage := stageOf("head")
+	stage.InvariantBaseDigest, stage.ReviewerModel = prep.InvariantBaseDigest, prep.ReviewerModel
+	staged, err := acts.StageReviewInputs(t.Context(), stage)
+	prompt := string(store.stagedInputs["t/prompt.md"])
+	if err != nil || staged.BasisHash != prep.BasisHash || !strings.Contains(prompt, "Rule on main") || strings.Contains(prompt, "Rule on the PR") {
+		t.Fatalf("staged rules differ from the base branch: %+v, %v", staged, err)
+	}
+	in := publishOf("t", seedValidBundle(t, store, "t", readAll("INVARIANTS.yaml"), `{"summary":"ok","findings":[]}`))
+	in.BasisHash = staged.BasisHash
+	if pub, err := acts.VerifyAndPublishReview(t.Context(), in); err != nil || pub.Verdict != review.VerdictWaitingHumanGate {
+		t.Fatalf("the removed invariant needs approval: %+v, %v", pub, err)
+	}
+}
+
+func TestReviewNeedsTheMergeBase(t *testing.T) {
+	for _, req := range []review.RulesRequest{
+		{Repository: "o/r", BaseRef: "main"},
+		{Repository: "o/r", MergeBase: "fork"},
+	} {
+		if _, err := review.LoadBaseRules(t.Context(), &refFiles{}, req); err == nil {
+			t.Errorf("loaded rules without both refs: %+v", req)
+		}
+	}
+
+	gh, store := onePR(), newFakeArtifactsStore()
+	gh.comparison.MergeBase = "" // The base branch tip is still available.
+	acts, writer := reviewerOf(gh, store)
+	if _, err := acts.PrepareReview(t.Context(), prepareOf("")); err == nil {
+		t.Error("prepared a review without the merge base")
+	}
+	if _, err := acts.StageReviewInputs(t.Context(), stageOf("head")); err == nil || len(store.stagedInputs) != 0 {
+		t.Error("staged a review without the merge base")
+	}
+	in := publishOf("t", seedValidBundle(t, store, "t", readAll("a.go"), `{"summary":"ok","findings":[]}`))
+	if _, err := acts.VerifyAndPublishReview(t.Context(), in); err == nil || len(writer.checkRuns) != 0 {
+		t.Error("published a review without the merge base")
+	}
+}
+
 // PrepareReview and StageReviewInputs give the reviewer the rules of the changed
 // directories, and an outage of one of them stops the review.
 func TestReviewReadsScopedRules(t *testing.T) {

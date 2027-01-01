@@ -1,3 +1,5 @@
+// invariant: HOME-278-1
+
 package roles_test
 
 import (
@@ -151,6 +153,38 @@ func TestPRChecksRequireHumanReview(t *testing.T) {
 		if !got.Needed {
 			t.Errorf("default human gate misses %q", p)
 		}
+	}
+}
+
+func TestDefaultGateProtectsReviewApply(t *testing.T) {
+	cfg := roles.Config{Role: roles.RoleReviewApply, TemporalAddress: "127.0.0.1:7233"}
+	if err := cfg.NormalizeAndValidate(); err != nil {
+		t.Fatal(err)
+	}
+	policy := review.GatePolicy{HumanGatePaths: cfg.HumanGatePaths}
+	for _, path := range []string{
+		"projects/factory/v2/worker/roles/roles.go",
+		"projects/factory/v2/worker/main.go",
+		"projects/factory/v2/worker/review/activities.go",
+		"projects/factory/v2/worker/review/basis.go",
+		"projects/factory/v2/worker/review/policy.go",
+		"projects/factory/v2/worker/review/rules.go",
+		"projects/factory/v2/worker/review/types.go",
+		"projects/factory/v2/worker/review/verify.go",
+		"projects/factory/chart/gate/gate_config.json",
+		"projects/factory/chart/gate/gate_config_test.py",
+		".github/workflows/pr-checks.yml",
+		".github/actions/example/action.yml",
+	} {
+		gate := review.EvaluateHumanGates(policy, review.GateEvalInput{ChangedPaths: []string{path}})
+		got := review.ComputeVerdict(review.VerdictInput{Gate: gate, RequiredChecksGreen: true})
+		if got.Verdict != review.VerdictWaitingHumanGate || got.Conclusion != review.ConclusionFailure {
+			t.Errorf("%s without approval: got %s (%s)", path, got.Verdict, got.Conclusion)
+		}
+	}
+	prompt := review.GateEvalInput{ChangedPaths: []string{"projects/factory/v2/worker/review/prompt.go"}}
+	if gate := review.EvaluateHumanGates(policy, prompt); gate.Needed {
+		t.Errorf("a prompt change alone needs normal review: %+v", gate)
 	}
 }
 

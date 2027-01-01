@@ -2,6 +2,7 @@
 // invariant: FACT-10
 // invariant: FACT-11
 // invariant: HOME-121-1
+// invariant: HOME-193-1
 // invariant: HOME-294-1
 // invariant: HOME-1519-1
 // invariant: HOME-1519-2
@@ -318,13 +319,9 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 	if err != nil {
 		return PrepareReviewResult{}, fmt.Errorf("list check runs: %w", err)
 	}
-	cmp, err := a.GitHubReader.CompareCommits(ctx, in.Owner, in.Repo, pr.BaseRef, pr.HeadSHA)
+	mergeBase, err := a.reviewMergeBase(ctx, in.Owner, in.Repo, pr)
 	if err != nil {
-		return PrepareReviewResult{}, fmt.Errorf("compare base..head: %w", err)
-	}
-	mergeBase := cmp.MergeBase
-	if mergeBase == "" {
-		mergeBase = pr.BaseSHA
+		return PrepareReviewResult{}, err
 	}
 	res.MergeBase = mergeBase
 
@@ -618,13 +615,9 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 	if err != nil {
 		return StageReviewInputsResult{}, fmt.Errorf("list PR comments: %w", err)
 	}
-	cmp, err := a.GitHubReader.CompareCommits(ctx, in.Owner, in.Repo, pr.BaseRef, pr.HeadSHA)
+	mergeBase, err := a.reviewMergeBase(ctx, in.Owner, in.Repo, pr)
 	if err != nil {
-		return StageReviewInputsResult{}, fmt.Errorf("compare base..head: %w", err)
-	}
-	mergeBase := cmp.MergeBase
-	if mergeBase == "" {
-		mergeBase = pr.BaseSHA
+		return StageReviewInputsResult{}, err
 	}
 
 	rulesMap, rulesExcerpts, err := a.readBaseRules(ctx, in.Owner, in.Repo, pr.BaseRef, files)
@@ -951,13 +944,9 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	if err != nil {
 		return VerifyAndPublishResult{}, fmt.Errorf("list check runs: %w", err)
 	}
-	cmp, err := a.GitHubReader.CompareCommits(ctx, in.Owner, in.Repo, pr.BaseRef, pr.HeadSHA)
+	mergeBase, err := a.reviewMergeBase(ctx, in.Owner, in.Repo, pr)
 	if err != nil {
-		return VerifyAndPublishResult{}, fmt.Errorf("compare base..head: %w", err)
-	}
-	mergeBase := cmp.MergeBase
-	if mergeBase == "" {
-		mergeBase = pr.BaseSHA
+		return VerifyAndPublishResult{}, err
 	}
 	treeSHA, err := a.GitHubReader.GetCommitTree(ctx, in.Owner, in.Repo, pr.HeadSHA)
 	if err != nil {
@@ -1492,6 +1481,19 @@ func (a *ReviewApplyActivities) fetchModelBlobs(ctx context.Context, owner, repo
 	return blobs, nil
 }
 
+// The base branch can advance after the PR branches off. Its tip cannot
+// replace the merge base when GitHub omits it from the comparison.
+func (a *ReviewApplyActivities) reviewMergeBase(ctx context.Context, owner, repo string, pr *PullRequest) (string, error) {
+	cmp, err := a.GitHubReader.CompareCommits(ctx, owner, repo, pr.BaseRef, pr.HeadSHA)
+	if err != nil {
+		return "", fmt.Errorf("compare base..head: %w", err)
+	}
+	if cmp == nil || strings.TrimSpace(cmp.MergeBase) == "" {
+		return "", errors.New("compare base..head: missing merge base")
+	}
+	return cmp.MergeBase, nil
+}
+
 func (a *ReviewApplyActivities) readBaseRules(ctx context.Context, owner, repo, baseRef string, files []PullRequestFile) (map[string][]byte, []RuleExcerpt, error) {
 	return loadRules(ctx, a.GitHubReader, owner, repo, baseRef, a.rulesFilePaths(), extractChangedPaths(files))
 }
@@ -1550,7 +1552,7 @@ func filterTrustedComments(policy GatePolicy, comments []Comment) []BasisComment
 		if c.Editor != "" && !strings.EqualFold(c.Editor, c.Author) {
 			continue
 		}
-		if len(policy.TrustedCommenters) > 0 && !containsFold(policy.TrustedCommenters, c.Author) && !containsFold(policy.HumanApprovers, c.Author) {
+		if !containsFold(policy.TrustedCommenters, c.Author) && !containsFold(policy.HumanApprovers, c.Author) {
 			continue
 		}
 		if strings.HasPrefix(strings.TrimSpace(c.Body), helmDiffMarker) {

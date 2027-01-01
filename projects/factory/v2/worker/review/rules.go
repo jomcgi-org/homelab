@@ -189,6 +189,9 @@ func loadInvariants(ctx context.Context, gh FileReader, owner, repo, mergeBase s
 
 // readFiles reads names at ref. The result has no entry for a missing file.
 func readFiles(ctx context.Context, gh FileReader, owner, repo, ref string, names []string) (map[string][]byte, error) {
+	if strings.TrimSpace(ref) == "" {
+		return nil, errors.New("review rules and invariants require an explicit ref")
+	}
 	data, errs := make([][]byte, len(names)), make([]error, len(names))
 	// A few files need no reads side by side.
 	slots := make(chan struct{}, min(maxRuleReads, 1+len(names)/maxRuleReads))
