@@ -154,11 +154,13 @@ const LOOP_LABEL =
   "tests, TLA+ specs and evaluator code are locked. Gate 1 checks correctness " +
   "with unit tests, conformance and TLA+ specs; a failure is discarded. Gate " +
   "2 benchmarks with Cachegrind and paired A/B runs under wall-time and " +
-  "allocation guards; no gain or a guard hit is discarded. A confirmed gain " +
-  "moves the ratchet, a Pareto archive with best_sha. The explorers rebase " +
-  "onto best_sha and get the hotspot profile and the read-only trial " +
-  "history. The kept patches stack into 1 PR, which goes through PR review " +
-  "and the merge queue.";
+  "allocation guards; no gain or a guard hit does not advance best_sha, " +
+  "though measured non-winners can still enter the Pareto archive. A confirmed " +
+  "gain moves the ratchet, a Pareto archive with best_sha. The controller " +
+  "hands explorers the next staged base (best_sha or an archive parent), the " +
+  "hotspot profile and the read-only trial history; author-apply rebases stale " +
+  "patches during grading. The kept patches stack into 1 PR, which goes " +
+  "through PR review and the merge queue.";
 
 function LoopWide() {
   const e1 = { x: 24, y: 140, w: 150, h: 56 };
@@ -172,7 +174,7 @@ function LoopWide() {
   return (
     <svg
       className="opt-art"
-      data-from="66"
+      data-from="69"
       viewBox="0 0 1104 440"
       role="img"
       aria-label={LOOP_LABEL}
@@ -214,7 +216,7 @@ function LoopWide() {
       <Head x={e1.x} y={e1.y + 28} to="right" />
       <Head x={e2.x} y={e2.y + 28} to="right" />
       <T x={g1.x} y={back - 10} halo>
-        rebase onto <C>best_sha</C> + hotspot profile · read-only trial history
+        next base + hotspot profile · read-only trial history
       </T>
 
       {/* The path of a patch that wins. */}
@@ -319,13 +321,13 @@ function LoopWide() {
         </T>
       </Node>
 
-      {/* What a gate drops. */}
+      {/* What a gate stops from advancing. */}
       {(
         [
-          [g1, "fail"],
-          [g2, "no gain or guard hit"],
+          [g1, "fail", "discard"],
+          [g2, "no gain or guard hit", "no advance"],
         ] as const
-      ).map(([gate, why]) => {
+      ).map(([gate, why, outcome]) => {
         const x = gate.x + gate.w / 2;
         const foot = gate.y + gate.h;
         return (
@@ -340,7 +342,7 @@ function LoopWide() {
               {why}
             </T>
             <T x={x} y={foot + 78} at="middle" kind="muted">
-              discard
+              {outcome}
             </T>
           </g>
         );
@@ -361,7 +363,7 @@ function LoopNarrow() {
   return (
     <svg
       className="opt-art"
-      data-until="66"
+      data-until="69"
       viewBox="0 0 340 664"
       role="img"
       aria-label={LOOP_LABEL}
@@ -401,7 +403,7 @@ function LoopNarrow() {
       <Head x={down} y={e1.y} to="down" />
       <Head x={to2} y={e2.y} to="down" />
       <T x={24} y={back - 10}>
-        rebase onto <C>best_sha</C> + hotspot profile
+        next base + hotspot profile
       </T>
 
       <path
@@ -488,10 +490,10 @@ function LoopNarrow() {
 
       {(
         [
-          [g1, ["fail"]],
-          [g2, ["no gain or", "guard hit"]],
+          [g1, ["fail"], "discard"],
+          [g2, ["no gain or", "guard hit"], "no advance"],
         ] as const
-      ).map(([gate, why]) => {
+      ).map(([gate, why, outcome]) => {
         const y = gate.y + gate.h / 2;
         const x = gate.x + gate.w;
         return (
@@ -508,7 +510,7 @@ function LoopNarrow() {
               </T>
             ))}
             <T x={x + 61} y={y + 24} at="middle" kind="muted">
-              discard
+              {outcome}
             </T>
           </g>
         );
@@ -616,7 +618,7 @@ function RatchetWide({
   return (
     <svg
       className="opt-art"
-      data-from="66"
+      data-from="69"
       viewBox="0 0 1104 470"
       role="img"
       aria-label={label}
@@ -888,7 +890,7 @@ export function RatchetChart(props: RatchetProps) {
   return (
     <>
       <RatchetWide {...props} />
-      <div className="opt-ratchet" data-until="66">
+      <div className="opt-ratchet" data-until="69">
         <RatchetNarrow {...props} />
         <ol className="opt-key">
           {props.trials.map((trial, i) => (
@@ -1052,8 +1054,8 @@ function NoiseArt({
   return (
     <svg
       className="opt-art"
-      data-from={wide ? "42" : undefined}
-      data-until={wide ? undefined : "42"}
+      data-from={wide ? "44" : undefined}
+      data-until={wide ? undefined : "44"}
       viewBox={wide ? `0 0 704 ${axis + 22}` : `0 0 340 ${axis + 22}`}
       role="img"
       aria-label={label}

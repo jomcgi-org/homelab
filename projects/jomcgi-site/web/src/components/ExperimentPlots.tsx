@@ -197,6 +197,8 @@ export function Contract({ clauses }: { clauses: Clause[] }) {
 }
 
 export type LedgerTrial = {
+  /** The number of the trial in its run. Without it, the row counts from 1. */
+  number?: number;
   explorer: string;
   idea: string;
   /** The gate that dropped the patch, from 0, and one word for the cause. */
@@ -321,51 +323,57 @@ export function TrialLedger({
         </div>
       )}
       <ol className={classes("experiment-ledger-rows", className)}>
-        {rows.map(({ explorer, idea, stop, measured, kept, best }, i) => (
-          <li
-            className="experiment-ledger-row"
-            data-kept={kept || undefined}
-            key={i}
-          >
-            <span className="experiment-ledger-id">{i + 1}</span>
-            <span className="experiment-ledger-who">{explorer}</span>
-            <span className="experiment-ledger-idea">{idea}</span>
-            {gates.map((gate, at) => {
-              const state =
-                !stop || at < stop.gate
-                  ? kept && at === gates.length - 1
-                    ? "kept"
-                    : "pass"
-                  : at === stop.gate
-                    ? "stop"
-                    : undefined;
-              return (
-                <span className="experiment-gate" data-state={state} key={gate}>
-                  {state === "stop" && (
-                    <>
-                      <span className="experiment-sr">{gate}: </span>
-                      <Glyph shape="stop" /> {stop!.word}
-                    </>
-                  )}
-                  {(state === "pass" || state === "kept") && (
-                    <span className="experiment-sr">{gate}: pass</span>
-                  )}
-                </span>
-              );
-            })}
-            <Best
-              value={best}
-              max={max}
-              kept={kept}
-              missed={kept ? undefined : measured}
-              label={
-                kept && best !== undefined
-                  ? format(best)
-                  : measured !== undefined && `${format(measured)} not kept`
-              }
-            />
-          </li>
-        ))}
+        {rows.map(
+          ({ number, explorer, idea, stop, measured, kept, best }, i) => (
+            <li
+              className="experiment-ledger-row"
+              data-kept={kept || undefined}
+              key={i}
+            >
+              <span className="experiment-ledger-id">{number ?? i + 1}</span>
+              <span className="experiment-ledger-who">{explorer}</span>
+              <span className="experiment-ledger-idea">{idea}</span>
+              {gates.map((gate, at) => {
+                const state =
+                  !stop || at < stop.gate
+                    ? kept && at === gates.length - 1
+                      ? "kept"
+                      : "pass"
+                    : at === stop.gate
+                      ? "stop"
+                      : undefined;
+                return (
+                  <span
+                    className="experiment-gate"
+                    data-state={state}
+                    key={gate}
+                  >
+                    {state === "stop" && (
+                      <>
+                        <span className="experiment-sr">{gate}: </span>
+                        <Glyph shape="stop" /> {stop!.word}
+                      </>
+                    )}
+                    {(state === "pass" || state === "kept") && (
+                      <span className="experiment-sr">{gate}: pass</span>
+                    )}
+                  </span>
+                );
+              })}
+              <Best
+                value={best}
+                max={max}
+                kept={kept}
+                missed={kept ? undefined : measured}
+                label={
+                  kept && best !== undefined
+                    ? format(best)
+                    : measured !== undefined && `${format(measured)} not kept`
+                }
+              />
+            </li>
+          ),
+        )}
       </ol>
       <p className="experiment-ledger-tally">{tally}</p>
     </div>

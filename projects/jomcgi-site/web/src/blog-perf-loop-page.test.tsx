@@ -181,7 +181,9 @@ describe("the performance loop", () => {
       "dropped",
     ]);
     expect(
-      figure(/^Five of nine patches/).getByText(/stopped on budget/),
+      figure(/^Five of nine patches/).getByText(
+        /30 Dec 2026.*stopped on budget/,
+      ),
     ).toBeTruthy();
   });
 

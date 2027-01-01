@@ -616,7 +616,7 @@ function Factory({ shell }: { shell?: string }) {
   const story = snapshot?.story;
   // The publisher's chart notice is for older readers. Overview and Metrics
   // explain their own coverage during the transition, with or without T3 usage.
-  // Work and a project have none of the charts that the notice is about.
+  // Work, projects and experiments have none of the charts that the notice is about.
   const chartNotice =
     story &&
     (/^The review, speed and token charts count only the factory's own coders\. Their newest data is from \d+ [A-Za-z]+ \d{4}\.$/.test(
@@ -632,6 +632,8 @@ function Factory({ shell }: { shell?: string }) {
       chartNotice &&
       (kind === "work" ||
         kind === "goals" ||
+        kind === "experiments" ||
+        kind === "runs" ||
         (/^\/factory(?:\/metrics)?\/?$/.test(path) &&
           spansTransition(story.charts.shippedPerWeek, newest)))
     );

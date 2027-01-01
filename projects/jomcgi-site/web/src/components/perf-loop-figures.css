@@ -82,19 +82,19 @@
   display: none;
   max-width: none;
 }
-@container optfig (width >= 42rem) {
-  .opt-art[data-from="42"] {
+@container optfig (width >= 44rem) {
+  .opt-art[data-from="44"] {
     display: block;
   }
-  [data-until="42"] {
+  [data-until="44"] {
     display: none;
   }
 }
-@container optfig (width >= 66rem) {
-  .opt-art[data-from="66"] {
+@container optfig (width >= 69rem) {
+  .opt-art[data-from="69"] {
     display: block;
   }
-  .opt-figure [data-until="66"] {
+  .opt-figure [data-until="69"] {
     display: none;
   }
 }
@@ -155,6 +155,23 @@
   font-style: normal;
   font-weight: 600;
   fill: var(--color-text-primary);
+}
+/* Below 340px (such as a 360px phone with 20px gutters), the narrow drawing
+ * scales slightly below 1:1. Raise the 14px labels to 15px so every word stays
+ * at least 14px on screen. */
+@container optfig (width < 21.25rem) {
+  .opt-art:not([data-from])
+    .opt-t:not(
+      [data-kind="strong"],
+      [data-kind="value"],
+      [data-kind="note"],
+      [data-kind="total"]
+    ),
+  .opt-art:not([data-from]) .opt-code,
+  .opt-art:not([data-from]) .opt-plain,
+  .opt-art:not([data-from]) .opt-name {
+    font-size: 15px;
+  }
 }
 
 /* The parts of the loop are ink. The path of a patch that wins is the one hue,

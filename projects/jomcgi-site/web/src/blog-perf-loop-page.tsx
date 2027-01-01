@@ -140,7 +140,8 @@ function Ratchet() {
       source={
         <>
           {pr} · Rust fast path of the Envoy module · estimated cycles for each
-          request, on a scale from zero · 9 trials, stopped on budget
+          request, on a scale from zero · 30 Dec 2026 · 9 trials, stopped on
+          budget
         </>
       }
     >

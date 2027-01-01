@@ -472,7 +472,9 @@ function Trials({ run }: { run: ExperimentRun }) {
         baseline={baseline}
         format={formatMeasure}
         trials={trials.map((trial) => ({
-          explorer: trial.explorer,
+          number: trial.trial,
+          // A worker id like "exp-HOME-2828-e1" is wide for the Explorer column.
+          explorer: trial.explorer.replace(/^exp-[A-Za-z]+-\d+-/, ""),
           idea: trial.hypothesis,
           stop: stopOf(trial),
           measured: trial.gate2Metric,
