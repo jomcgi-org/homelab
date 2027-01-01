@@ -17,12 +17,38 @@ CLASS = "factory-platform"
 
 
 def test_platform_priority_class():
-    resource = yaml.safe_load((FACTORY / "priority/priority-class.yaml").read_text())
-    assert resource["kind"] == "PriorityClass"
-    assert resource["metadata"]["name"] == CLASS
-    assert resource["value"] == 100000
-    assert resource["globalDefault"] is False
-    assert resource["preemptionPolicy"] == "PreemptLowerPriority"
+    docs = [
+        doc
+        for doc in yaml.safe_load_all(
+            (FACTORY / "priority/priority-class.yaml").read_text()
+        )
+        if doc
+    ]
+    by_name = {doc["metadata"]["name"]: doc for doc in docs}
+    assert set(by_name) == {
+        CLASS,
+        "workload-standard",
+        "factory-delivery",
+        "factory-elastic",
+    }
+    expected = {
+        CLASS: (100000, "PreemptLowerPriority"),
+        "workload-standard": (20000, "PreemptLowerPriority"),
+        "factory-delivery": (10000, "PreemptLowerPriority"),
+        "factory-elastic": (1000, "Never"),
+    }
+    for name, (value, policy) in expected.items():
+        resource = by_name[name]
+        assert resource["kind"] == "PriorityClass"
+        assert resource["metadata"]["name"] == name
+        assert resource["value"] == value
+        assert resource["globalDefault"] is False
+        assert resource["preemptionPolicy"] == policy
+        annotations = resource["metadata"]["annotations"]
+        assert annotations["argocd.argoproj.io/sync-wave"] == "-10"
+        assert (
+            annotations["argocd.argoproj.io/sync-options"] == "Prune=false,Delete=false"
+        )
 
 
 @pytest.mark.parametrize(

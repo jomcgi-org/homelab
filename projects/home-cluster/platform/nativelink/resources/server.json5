@@ -51,11 +51,11 @@
             bucket: "${BUCKET}",
             access_key_id: "${AWS_ACCESS_KEY_ID}",
             secret_access_key: "${AWS_SECRET_ACCESS_KEY}",
-            // Keep under Garage's cas/ 30-day lifecycle prefix while isolating
+            // Keep under Garage's cas/ 7-day lifecycle prefix while isolating
             // uncompressed ExactSize objects from prior LZ4-wrapped S3 keys.
             key_prefix: "cas/v2/",
-            // 25 days: 5-day safety buffer before Garage's 30-day lifecycle expiry.
-            consider_expired_after_s: 2160000,
+            // 5 days: 2-day safety buffer before Garage's 7-day lifecycle expiry.
+            consider_expired_after_s: 432000,
             max_concurrent_requests: 32,
             max_concurrent_reads: 24,
             retry: {
@@ -176,7 +176,7 @@
             secret_access_key: "${AWS_SECRET_ACCESS_KEY}",
             key_prefix: "asset-ac/",
             // Match CAS_MAIN_STORE expiry so asset references never outlive their blobs.
-            consider_expired_after_s: 2160000,
+            consider_expired_after_s: 432000,
             max_concurrent_requests: 32,
             max_concurrent_reads: 24,
             retry: {
