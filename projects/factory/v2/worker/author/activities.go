@@ -475,18 +475,31 @@ func (a *AuthorApplyActivities) InspectAuthorTurn(ctx context.Context, in Inspec
 	return res, nil
 }
 
+const maxObservedChangedPathBytes = 2048
+
 func changedPathsOf(files []review.PullRequestFile) []string {
 	var paths []string
 	for _, f := range files {
-		if f.Path != "" {
+		if f.Path != "" && review.EvaluationPath(f.Path) {
 			paths = append(paths, f.Path)
 		}
-		if f.PreviousPath != "" && f.PreviousPath != f.Path {
+		if f.PreviousPath != "" && f.PreviousPath != f.Path && review.EvaluationPath(f.PreviousPath) {
 			paths = append(paths, f.PreviousPath)
 		}
 	}
 	slices.Sort(paths)
-	return slices.Compact(paths)
+	paths = slices.Compact(paths)
+	var bounded []string
+	used := 2
+	for _, p := range paths {
+		need := len(p) + 3
+		if used+need > maxObservedChangedPathBytes {
+			break
+		}
+		used += need
+		bounded = append(bounded, p)
+	}
+	return bounded
 }
 
 // candidateBasis gives the basis_hash of a review before the push. PrepareReview
@@ -736,10 +749,7 @@ func (a *AuthorApplyActivities) EvaluatePrePushReview(ctx context.Context, in Ev
 	if err != nil {
 		return EvaluatePrePushReviewResult{}, err
 	}
-	changedPaths := in.ChangedPaths
-	if len(changedPaths) == 0 {
-		changedPaths = in.TargetFiles
-	}
+	changedPaths := append(slices.Clone(in.TargetFiles), in.ChangedPaths...)
 	findings := talk.BeforePush(report.Findings, report.Previous, changedPaths)
 
 	unresolvedHold := false
