@@ -6,12 +6,10 @@ The pass `fix-verdicts` records whether each fix moved its metric
 follow the [evolution contract](../../../docs/agents/evolution.md#improvements-earn-their-place):
 a 72-hour window from the verified rollout, and one final verdict.
 
-**The pass has no effect yet.** The worker gives it an empty store, and empty
-clients of Argo CD, GitHub and the tracker
-([HOME-2508](https://factory-plan.jomcgi.dev/factory/issue/HOME-2508)). Nothing
-files the proposals of `delivery-metrics`
-([HOME-2509](https://factory-plan.jomcgi.dev/factory/issue/HOME-2509)). Factory
-v1 ran this protocol until its pause on 2026-12-13.
+The v2 worker files proposals in HOME and stores their baselines through
+factory-artifacts. The Outcome Auditor checks merge and revert records,
+Argo CD deployment history and GitHub chart receipts. The worker posts each
+verdict to the HOME issue.
 
 ```mermaid
 stateDiagram-v2
@@ -26,10 +24,11 @@ stateDiagram-v2
 ```
 
 - **Filing.** Each proposal names a `metric` (one of `FixMetrics`) and a
-  one-line `cause`. The stored row holds the fingerprint, the metric, the
-  cause and the baseline: the metric over the 72 hours before filing. At
-  decision time the pass measures both windows again with the current
-  definition, and saves the values that it used.
+  one-line `cause`. The worker excludes `rebase_rounds_mean` because it has
+  no source for rebase counts. The worker saves the fingerprint, metric, cause
+  and baseline. The baseline covers the 72 hours before filing. At decision
+  time the pass measures both windows again with the current definition
+  and saves the values it used.
 - **Refiling.** `ValidateFixProposal` refuses a fingerprint whose fix is
   filed, merged, observing or accepted. It refuses a rejected fingerprint when
   the cause is the same after case and spaces are normalized.

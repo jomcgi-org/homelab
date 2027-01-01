@@ -57,7 +57,8 @@ type ScanPage struct {
 }
 
 type ScanFailure struct {
-	RetryAt time.Time `json:"retry_at"`
+	DeferOnly bool      `json:"defer_only,omitempty"`
+	RetryAt   time.Time `json:"retry_at"`
 }
 
 // ArgoRelease is the live software-factory status with oldest deployment first.

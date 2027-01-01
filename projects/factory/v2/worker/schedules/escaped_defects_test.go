@@ -116,6 +116,7 @@ type fakeEscapeStore struct {
 	recorded []schedules.EscapeFinding
 	partials int
 	failures int
+	deferred []time.Time
 }
 
 func (f *fakeEscapeStore) NextDueScan(_ context.Context, _ time.Time) (*schedules.DueEscapeScan, error) {
@@ -142,6 +143,26 @@ func (f *fakeEscapeStore) CommitEscapePage(_ context.Context, _ string, found []
 func (f *fakeEscapeStore) RecordScanFailure(_ context.Context, _ string, _ time.Time) error {
 	f.failures++
 	return nil
+}
+
+func (f *fakeEscapeStore) DeferScan(_ context.Context, _ string, retry time.Time) error {
+	f.deferred = append(f.deferred, retry)
+	return nil
+}
+
+func TestRateLimitsNeverConsumeScanFailures(t *testing.T) {
+	now := time.Now()
+	st := &fakeEscapeStore{}
+	gh := &fakeEscapeGitHub{err: errors.Join(errors.New("blame"), schedules.ErrEscapeRateLimited)}
+	scanner := schedules.EscapeDefectScanner{Store: st, GitHub: gh, Now: func() time.Time { return now }}
+	for i := range schedules.MaxEscapeFailures {
+		st.due = []*schedules.DueEscapeScan{{NodeID: "node", Failures: schedules.MaxEscapeFailures - 1}}
+		res, err := scanner.Scan(t.Context())
+		if err != nil || res != (schedules.EscapeScanResult{}) || st.failures != 0 || st.partials != 0 || len(st.deferred) != i+1 || !st.deferred[i].Equal(now.Add(time.Hour)) {
+			t.Fatalf("attempt %d: %+v %v store %+v", i, res, err, st)
+		}
+		now = now.Add(time.Hour)
+	}
 }
 
 type fakeEscapeGitHub struct {

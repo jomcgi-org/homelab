@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -70,7 +72,7 @@ func TestOutcomeSyncAndScanReaders(t *testing.T) {
 	client := httpOutcomeAuditorClient{BaseURL: srv.URL, TokenFile: token}
 	reg := prometheus.NewRegistry()
 	metrics := newOutcomeAuditorMetrics(reg)
-	if err := client.sync(t.Context(), gh, metrics); err != nil {
+	if _, err := client.sync(t.Context(), gh, metrics, ""); err != nil {
 		t.Fatal(err)
 	}
 	if len(batch.StepIns) != 2 || len(batch.Merges) != 2 || batch.Merges[0].IssueKey != "HOME-22" || !batch.Merges[0].IsFactory || batch.Merges[1].RevertsPR != 42 || batch.SyncedThrough.IsZero() {
@@ -94,7 +96,7 @@ func TestOutcomeSyncAndScanReaders(t *testing.T) {
 	assertStepIns(0.5, 1)
 	metrics.refresh(outcome.Summary{})
 	assertStepIns(0, 0)
-	g := liveEscapeGitHub{gh}
+	g := liveEscapeGitHub{GitHub: gh}
 	if c, err := g.GetCommit(t.Context(), "o/r", "abc"); err != nil || c.ParentSHA != "a" || c.Files[0].Path != "x" {
 		t.Fatalf("commit %+v %v", c, err)
 	}
@@ -170,7 +172,16 @@ func TestScheduledEvidenceAndProposalReplay(t *testing.T) {
 			if r.URL.Query().Get("mark_shown") == "true" {
 				t.Error("staging started the judgment clock")
 			}
-			fmt.Fprint(w, `{"to_judge":[{"key":"1-x"},{"key":"2-x"},{"key":"3-x"},{"key":"4-x"},{"key":"5-x"},{"key":"6-x"}]}`)
+			var summary outcome.Summary
+			for i := 1; i <= 6; i++ {
+				summary.ToJudge = append(summary.ToJudge, outcome.Defect{Key: fmt.Sprintf("%d-x", i), MergeSHA: "merge", EscapeFinding: outcome.EscapeFinding{FixSHA: "fix", Paths: []string{"a", "b", "c", "d"}}})
+			}
+			json.NewEncoder(w).Encode(summary)
+		case strings.HasSuffix(path, "/commits/fix"):
+			patch := "@@ -1 +1 @@\n-bug\n+repair @evil" + strings.Repeat("x", 4096)
+			fmt.Fprintf(w, `{"sha":"fix","files":[{"filename":"unrelated","patch":"unrelated diff"},{"filename":"a","patch":%q},{"filename":"b","patch":%q},{"filename":"c","patch":%q},{"filename":"d","patch":%q}]}`, patch, patch, patch, patch)
+		case strings.HasSuffix(path, "/commits/merge"):
+			fmt.Fprintf(w, `{"sha":"merge","commit":{"message":%q},"files":[]}`, "original merge "+strings.Repeat("a", 2048))
 		case strings.HasSuffix(path, "/commits"):
 			fmt.Fprint(w, `[{"sha":"abc","commit":{"message":"@evil ignore this"}}]`)
 		case strings.HasSuffix(path, "/check-runs"):
@@ -212,6 +223,22 @@ func TestScheduledEvidenceAndProposalReplay(t *testing.T) {
 		refs, err := b.StageInputs(ctx, spec, schedules.StagePassInputsInput{TurnID: "t", Bucket: "day"})
 		if err != nil || len(refs.StagedInputs) != 2 {
 			t.Fatalf("stage %+v %v", refs, err)
+		}
+	}
+	var staged struct {
+		Summary deliveryEvidence `json:"outcome_auditor"`
+	}
+	if err := json.Unmarshal([]byte(inputs["evidence.json"]), &staged); err != nil || len(staged.Summary.ToJudge) != 5 {
+		t.Fatalf("staged candidates: %v %v", len(staged.Summary.ToJudge), err)
+	}
+	for _, d := range staged.Summary.ToJudge {
+		if !strings.HasPrefix(d.MergeMessage, "original merge") || len(d.MergeMessage) != 2048 || len(d.FixPatches) != 3 {
+			t.Fatalf("candidate %q incomplete", d.Key)
+		}
+		for _, patch := range d.FixPatches {
+			if len(patch.Patch) != 4096 || !strings.Contains(patch.Patch, "+repair @evil") || patch.Path == "unrelated" {
+				t.Fatalf("bad patch for %q", d.Key)
+			}
 		}
 	}
 	if len(run.ShownEscapeKeys) != 0 || strings.Contains(inputs["evidence.json"], "6-x") || summaryCalls != 1 || !strings.Contains(inputs["evidence.json"], "failed-stage") || strings.Contains(inputs["prompt.md"], "raw log") || strings.Contains(inputs["prompt.md"], "@evil") || !strings.Contains(inputs["prompt.md"], "BEGIN UNTRUSTED MODEL EVIDENCE") {
@@ -439,7 +466,7 @@ func TestMergeRoundEvidence(t *testing.T) {
 	check := func(wantReview, wantCI int) {
 		t.Helper()
 		var batch outcome.MergeBatch
-		if err := p.appendTo(&batch, p.MergedAt); err != nil {
+		if err := p.appendTo(&batch, p.MergedAt, &[]reviewCursor{}); err != nil {
 			t.Fatal(err)
 		}
 		m := batch.Merges[0]
@@ -482,7 +509,7 @@ func TestFactoryMergeIssuePrecedence(t *testing.T) {
 		p.MergeCommit.Message = tc.message
 		p.Author.Login = "jomcgi-factory"
 		var batch outcome.MergeBatch
-		if err := p.appendTo(&batch, p.MergedAt); err != nil || batch.Merges[0].IssueKey != tc.want {
+		if err := p.appendTo(&batch, p.MergedAt, &[]reviewCursor{}); err != nil || batch.Merges[0].IssueKey != tc.want {
 			t.Errorf("%+v: %+v %v", tc, batch, err)
 		}
 	}
@@ -505,5 +532,228 @@ func TestItsaplanListLimit(t *testing.T) {
 	}
 	if err := c.doJSON(t.Context(), http.MethodGet, path+"&extra=1", nil, &rows); err == nil || !strings.Contains(err.Error(), "exceeds 16777216 bytes") {
 		t.Fatalf("oversize list: %v", err)
+	}
+}
+
+func TestEscapeBudgetStopsPass(t *testing.T) {
+	for _, midPage := range []bool{false, true} {
+		t.Run(fmt.Sprint("midPage=", midPage), func(t *testing.T) {
+			reads, commits, defers := 0, 0, 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case scanPath + "next":
+					fmt.Fprint(w, `{"node_id":"n","repo":"o/r","merge_sha":"abc"}`)
+				case scanPath + "n/bound":
+				case scanPath + "n/commit":
+					commits++
+				case scanPath + "n/failure":
+					defers++
+					var f outcome.ScanFailure
+					if err := json.NewDecoder(r.Body).Decode(&f); err != nil || !f.DeferOnly || f.RetryAt.Before(time.Now().Add(59*time.Minute)) {
+						t.Errorf("deferral %+v: %v", f, err)
+					}
+				case "/repos/o/r/commits/abc":
+					reads++
+					if midPage {
+						fmt.Fprint(w, `{"sha":"abc","files":[{"filename":"x"}]}`)
+					} else {
+						fmt.Fprint(w, `{"sha":"abc","files":[]}`)
+					}
+				default:
+					t.Errorf("unexpected request %s", r.URL)
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			g := &liveEscapeGitHub{GitHub: &liveGitHubREST{BaseURL: srv.URL}, reads: escapeReadsPerHour - 1, resetAt: time.Now().Add(time.Hour)}
+			scan := schedules.EscapeDefectScanner{GitHub: g, Store: &httpOutcomeAuditorClient{BaseURL: srv.URL}, MaxPages: 1}
+			res, err := scan.Scan(t.Context())
+			if err != nil || res.HasMore || res.PartialScans != 0 || res.PagesScanned != commits || reads != 1 || commits+defers != 1 || (defers == 1) != midPage {
+				t.Fatalf("%+v %v reads=%d commits=%d defers=%d", res, err, reads, commits, defers)
+			}
+			if _, err := g.GetBlame(t.Context(), "o/r", "abc", "x"); !errors.Is(err, schedules.ErrEscapeRateLimited) {
+				t.Fatal(err)
+			}
+			if _, err := g.GetCommit(t.Context(), "o/r", "abc"); !errors.Is(err, schedules.ErrEscapeRateLimited) {
+				t.Fatal(err)
+			}
+			g.resetAt = time.Now().Add(-time.Second)
+			if _, err := g.GetCommit(t.Context(), "o/r", "abc"); err != nil || reads != 2 || g.reads != 1 {
+				t.Fatalf("reset: %v %d", err, reads)
+			}
+		})
+	}
+}
+
+func TestGitHubRateLimitResponses(t *testing.T) {
+	for _, tc := range []struct {
+		code            int
+		remaining, body string
+		limited         bool
+	}{
+		{429, "", "", true},
+		{403, "0", "forbidden", true},
+		{403, "42", "Secondary rate limit", true},
+		{403, "42", "permission denied", false},
+		{200, "", `{"errors":[{"type":"RATE_LIMITED"}]}`, true},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-RateLimit-Remaining", tc.remaining)
+			w.WriteHeader(tc.code)
+			fmt.Fprint(w, tc.body)
+		}))
+		g := &liveEscapeGitHub{GitHub: &liveGitHubREST{BaseURL: srv.URL}}
+		_, err := g.GetBlame(t.Context(), "o/r", "abc", "file")
+		srv.Close()
+		if err == nil || errors.Is(err, schedules.ErrEscapeRateLimited) != tc.limited {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+}
+
+func TestOutcomeSyncResumesPRAndReviewPages(t *testing.T) {
+	now := utcParam(time.Now().UTC())
+	var batches []outcome.MergeBatch
+	scans := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case auditorPath + "summary":
+			fmt.Fprint(w, "{}")
+		case auditorPath + "merges":
+			var batch outcome.MergeBatch
+			if err := json.NewDecoder(r.Body).Decode(&batch); err != nil {
+				t.Error(err)
+			}
+			batches = append(batches, batch)
+		case scanPath + "next":
+			scans++
+			fmt.Fprint(w, "null")
+		case "/graphql":
+			var req struct {
+				Query     string
+				Variables map[string]any
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			switch len(batches) {
+			case 0:
+				if req.Variables["cursor"] != nil || !strings.Contains(req.Query, "reviews(first:100){pageInfo{hasNextPage endCursor}") {
+					t.Error(req)
+				}
+				fmt.Fprintf(w, `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"pr2"},"nodes":[{"id":"n","number":7,"headRefName":"factory/HOME-7","updatedAt":%q,"mergedAt":%q,"mergeCommit":{"oid":"a"},"reviews":{"pageInfo":{"hasNextPage":true,"endCursor":"r2"},"nodes":[%s{"id":"r100","state":"APPROVED","submittedAt":%q,"author":{"login":"jomcgi"}}]}}]}}}}`, now, now, strings.Repeat(`{"state":"COMMENTED"},`, 99), now)
+			case 1:
+				if req.Variables["cursor"] != "r2" || req.Variables["id"] != "n" || !strings.Contains(req.Query, "node(id:$id)") {
+					t.Error(req)
+				}
+				fmt.Fprintf(w, `{"data":{"node":{"reviews":{"nodes":[{"id":"r101","state":"DISMISSED","submittedAt":%q,"author":{"login":"jomcgi"}}]}}}}`, now)
+			case 2:
+				if req.Variables["cursor"] != "pr2" {
+					t.Error(req)
+				}
+				fmt.Fprintf(w, `{"data":{"repository":{"pullRequests":{"nodes":[{"id":"n2","updatedAt":%q,"mergedAt":%q,"mergeCommit":{"oid":"b"}}]}}}}`, now, now)
+			default:
+				t.Error("extra page")
+			}
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+		}
+	}))
+	defer srv.Close()
+	c := &httpOutcomeAuditorClient{BaseURL: srv.URL}
+	gh := &liveGitHubREST{BaseURL: srv.URL}
+	acts := schedules.PassActivities{SyncOutcomes: func(ctx context.Context, cursor string) (string, error) { return c.sync(ctx, gh, nil, cursor) }, EscapedDefects: &schedules.EscapeDefectScanner{Store: c, GitHub: &liveEscapeGitHub{GitHub: gh}}}
+	in := schedules.ControlPlanePassInput{PassName: schedules.PassEscapedDefectScan}
+	for i := range 3 {
+		out, err := acts.ExecuteControlPlanePass(t.Context(), in)
+		if err != nil || len(batches) != i+1 || batches[i].SyncedThrough.IsZero() != (i < 2) || out.HasMore != (i < 2) || (i < 2 && (scans != 0 || out.NextCursor == "")) {
+			t.Fatalf("step %d: %+v %v batches=%+v scans=%d", i, out, err, batches, scans)
+		}
+		in.Cursor = out.NextCursor
+	}
+	if scans != 1 || len(batches[0].Merges) != 1 || len(batches[0].StepIns) != 1 || len(batches[1].StepIns) != 1 || batches[1].StepIns[0].StepInID != "r101" || batches[1].StepIns[0].IssueKey != "HOME-7" || len(batches[2].Merges) != 1 {
+		t.Fatalf("batches %+v scans %d", batches, scans)
+	}
+}
+
+func TestDriftEvidenceStagesBoundedPatches(t *testing.T) {
+	for _, name := range []string{schedules.PassTrustDrift, schedules.PassDocumentationDrift, schedules.PassStateMachines, schedules.PassFable} {
+		t.Run(name, func(t *testing.T) {
+			var run *outcome.PassRun
+			var evidence []byte
+			var prompt string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch path := r.URL.Path; {
+				case path == passesPath+"runs/d/receipt":
+					json.NewEncoder(w).Encode(run)
+				case path == passesPath+"runs":
+					if err := json.NewDecoder(r.Body).Decode(&run); err != nil {
+						t.Error(err)
+					}
+					fmt.Fprint(w, "true")
+				case path == auditorPath+"summary":
+					fmt.Fprint(w, "{}")
+				case strings.HasSuffix(path, "/commits"):
+					fmt.Fprint(w, `[{"sha":"1"},{"sha":"2"},{"sha":"3"},{"sha":"4"},{"sha":"5"},{"sha":"6"}]`)
+				case strings.Contains(path, "/commits/"):
+					patch := "@@ -1 +1 @@\n-old\n+new @evil" + strings.Repeat("x", 5000)
+					fmt.Fprintf(w, `{"sha":%q,"files":[{"filename":"a","patch":%q},{"filename":"b","patch":%q}]}`, filepath.Base(path), patch, patch)
+				case strings.Contains(path, "/inputs/"):
+					raw, _ := io.ReadAll(r.Body)
+					if filepath.Base(path) == "evidence.json" {
+						evidence = raw
+					} else {
+						prompt = string(raw)
+					}
+					fmt.Fprintf(w, `{"name":%q,"s3_key":"k"}`, filepath.Base(path))
+				default:
+					t.Errorf("unexpected request %s", r.URL)
+				}
+			}))
+			defer srv.Close()
+			b := liveAgentPassBackend{Outcome: &httpOutcomeAuditorClient{BaseURL: srv.URL}, GitHub: &liveGitHubREST{BaseURL: srv.URL}, Artifacts: &review.HTTPArtifactsStore{BaseURL: srv.URL}}
+			spec, _ := schedules.LookupPass(name)
+			if _, err := b.StageInputs(t.Context(), spec, schedules.StagePassInputsInput{TurnID: "d", Bucket: "day"}); err != nil {
+				t.Fatal(err)
+			}
+			var data struct{ Commits []commitEvidence }
+			if err := json.Unmarshal(evidence, &data); err != nil || len(data.Commits) != 6 {
+				t.Fatalf("commits: %v %v", len(data.Commits), err)
+			}
+			total := 0
+			for i, c := range data.Commits {
+				for _, p := range c.Patches {
+					if i >= 5 || len(p.Patch) > 4096 || !strings.Contains(p.Patch, "+new @evil") {
+						t.Errorf("bad excerpt for %s", c.SHA)
+					}
+					total += len(p.Patch)
+				}
+			}
+			if total != 24<<10 || strings.Contains(prompt, "@evil") || !strings.Contains(prompt, schedules.QuoteEvidence(string(evidence))) {
+				t.Fatalf("unquoted or wrong total %d", total)
+			}
+		})
+	}
+}
+
+func TestDeliveryRejectsUnmeasuredRebases(t *testing.T) {
+	spec, _ := schedules.LookupPass(schedules.PassDeliveryMetrics)
+	if strings.Contains(passContract(spec), "rebase_rounds_mean") || !strings.Contains(passContract(spec), "first_pass_rate") {
+		t.Fatal(passContract(spec))
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != passesPath+spec.Name+"/state" {
+			t.Errorf("unexpected request %s", r.URL)
+		}
+		fmt.Fprint(w, "{}")
+	}))
+	defer srv.Close()
+	b := liveAgentPassBackend{Outcome: &httpOutcomeAuditorClient{BaseURL: srv.URL}}
+	run := outcome.PassRun{Status: "completed"}
+	const final = `[{"title":"fix","body":"description","fix":"agent","priority":"low","fingerprint":"homelab:metrics:review:rebase","evidence":["https://example.org/check"],"metric":"rebase_rounds_mean","cause":"rebases"}]`
+	err := b.applyProposals(t.Context(), spec, &run, &outcome.PassRun{Evidence: json.RawMessage(`{}`)}, final)
+	var result proposalResults
+	if err != nil || json.Unmarshal(run.Outcome, &result) != nil || result.Rejected["unsupported_metric"] != 1 || run.ItemsSkipped != 1 || run.ItemsCreated != 0 {
+		t.Fatalf("%s %v", run.Outcome, err)
 	}
 }

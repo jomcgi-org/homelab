@@ -42,6 +42,8 @@ const (
 	EscapeStateRejected       = outcome.EscapeStateRejected
 )
 
+var ErrEscapeRateLimited = errors.New("escaped defect scan: github read budget or rate limit reached")
+
 var (
 	fixSubjectRE     = regexp.MustCompile(`(?i)^(fix(\([^)]*\))?!?:|revert(\([^)]*\))?!?:|revert ")`)
 	revertSubjectRE  = regexp.MustCompile(`(?i)^(revert(\([^)]*\))?!?:|revert ")`)
@@ -233,6 +235,7 @@ type EscapeScanStore interface {
 	PersistScanBound(ctx context.Context, nodeID string, since, until time.Time) error
 	CommitEscapePage(ctx context.Context, nodeID string, found []EscapeFinding, next time.Time, nextSHA string, done, partial bool, at time.Time) error
 	RecordScanFailure(ctx context.Context, nodeID string, retryAt time.Time) error
+	DeferScan(ctx context.Context, nodeID string, retryAt time.Time) error
 }
 
 // EscapeScanResult is the compact (< 16 KiB) result of one escaped-defect pass.
@@ -285,6 +288,9 @@ func (s *EscapeDefectScanner) Scan(ctx context.Context) (EscapeScanResult, error
 
 		found, nextTime, nextSHA, done, partial, err := s.scanOnePage(ctx, *due)
 		if err != nil {
+			if errors.Is(err, ErrEscapeRateLimited) {
+				return res, s.Store.DeferScan(ctx, due.NodeID, now.Add(time.Hour))
+			}
 			if due.Failures+1 < MaxEscapeFailures {
 				_ = s.Store.RecordScanFailure(ctx, due.NodeID, now.Add(time.Hour))
 				return res, err
@@ -299,6 +305,9 @@ func (s *EscapeDefectScanner) Scan(ctx context.Context) (EscapeScanResult, error
 		res.FindingsRecorded += len(found)
 		if partial {
 			res.PartialScans++
+		}
+		if budget, ok := s.GitHub.(interface{ BudgetExhausted() bool }); ok && budget.BudgetExhausted() {
+			return res, nil
 		}
 	}
 

@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/outcome"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/schedules"
@@ -30,11 +31,29 @@ type deliveryWindow struct {
 	NeedsJoe int            `json:"needs_joe"`
 	Items    []deliveryItem `json:"items"`
 }
+type patchEvidence struct {
+	Path  string `json:"path"`
+	Patch string `json:"patch"`
+}
+
+type judgeEvidence struct {
+	outcome.Defect
+	MergeMessage string          `json:"merge_message"`
+	FixPatches   []patchEvidence `json:"fix_patches"`
+}
+
+type deliveryEvidence struct {
+	outcome.Summary
+	ToJudge []judgeEvidence `json:"to_judge"`
+}
+
 type commitEvidence struct {
-	SHA     string   `json:"sha"`
-	Subject string   `json:"subject"`
-	Link    string   `json:"link"`
-	Paths   []string `json:"paths"`
+	committedAt time.Time
+	Patches     []patchEvidence `json:"patches,omitempty"`
+	SHA         string          `json:"sha"`
+	Subject     string          `json:"subject"`
+	Link        string          `json:"link"`
+	Paths       []string        `json:"paths"`
 }
 type checkEvidence struct {
 	Name       string `json:"name"`
@@ -177,19 +196,80 @@ func (b *liveAgentPassBackend) delivery(ctx context.Context, now time.Time) (del
 	return w, nil
 }
 
+func excerpt(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	for limit > 0 && !utf8.RuneStart(s[limit]) {
+		limit--
+	}
+	return s[:limit]
+}
+
+func patchExcerpts(files []schedules.EscapeCommitFile, paths []string, remaining *int) []patchEvidence {
+	var patches []patchEvidence
+	for _, f := range files {
+		if *remaining == 0 {
+			break
+		}
+		if f.Patch == "" || (paths != nil && !slices.Contains(paths, f.Path)) {
+			continue
+		}
+		patch := excerpt(f.Patch, min(*remaining, 4<<10))
+		if patch == "" {
+			continue
+		}
+		patches = append(patches, patchEvidence{Path: f.Path, Patch: patch})
+		*remaining -= len(patch)
+	}
+	return patches
+}
+
+func (b *liveAgentPassBackend) deliveryEvidence(ctx context.Context, limit int) (deliveryEvidence, error) {
+	summary, err := b.Outcome.summary(ctx)
+	if err != nil {
+		return deliveryEvidence{}, err
+	}
+	data := deliveryEvidence{Summary: summary}
+	// Only these enriched candidates can start the judgment window at apply.
+	for _, d := range summary.ToJudge[:min(len(summary.ToJudge), limit)] {
+		if d.FixSHA == "" || d.MergeSHA == "" || len(d.Paths) == 0 {
+			continue
+		}
+		fix, err := b.GitHub.commitDetail(ctx, defaultRepoFull, d.FixSHA)
+		if err != nil {
+			return deliveryEvidence{}, err
+		}
+		remaining := 12 << 10
+		patches := patchExcerpts(fix.Files, d.Paths, &remaining)
+		if len(patches) == 0 {
+			continue
+		}
+		merge, err := b.GitHub.commitDetail(ctx, defaultRepoFull, d.MergeSHA)
+		if err != nil {
+			return deliveryEvidence{}, err
+		}
+		data.ToJudge = append(data.ToJudge, judgeEvidence{Defect: d, MergeMessage: excerpt(merge.Message, 2<<10), FixPatches: patches})
+	}
+	return data, nil
+}
+
 func (b *liveAgentPassBackend) collectEvidence(ctx context.Context, spec schedules.PassSpec, now time.Time) (any, error) {
 	var paths []string
 	days := 7
 	data := map[string]any{}
+	if b.GitHub == nil {
+		return nil, errors.New("evidence requires GitHub")
+	}
 	switch spec.Name {
 	case schedules.PassDeliveryRetrospective:
 		return b.delivery(ctx, now)
 	case schedules.PassDeliveryMetrics:
-		summary, err := b.Outcome.summary(ctx)
+		summary, err := b.deliveryEvidence(ctx, spec.PerRun)
 		if err != nil {
 			return nil, err
 		}
-		summary.ToJudge = summary.ToJudge[:min(len(summary.ToJudge), spec.PerRun)]
+
 		data["outcome_auditor"] = summary
 		paths = []string{"projects/factory", ".github"}
 	case schedules.PassFable:
@@ -197,7 +277,8 @@ func (b *liveAgentPassBackend) collectEvidence(ctx context.Context, spec schedul
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"failed_runs": summary.FailedRuns, "reverts": summary.Reverts, "escaped_defects": summary.RecentDefects}, nil
+		data["failed_runs"], data["reverts"], data["escaped_defects"] = summary.FailedRuns, summary.Reverts, summary.RecentDefects
+		paths = []string{""}
 	case schedules.PassTrustDrift:
 		paths = []string{"AGENTS.md", "REVIEW.md", "projects/factory/REVIEW.md", ".github/CODEOWNERS", ".github/workflows"}
 	case schedules.PassDocumentationDrift:
@@ -208,9 +289,7 @@ func (b *liveAgentPassBackend) collectEvidence(ctx context.Context, spec schedul
 	default:
 		return nil, errors.New("no evidence source for scheduled pass")
 	}
-	if b.GitHub == nil {
-		return nil, errors.New("evidence requires GitHub")
-	}
+
 	since := now.AddDate(0, 0, -days)
 	data["since"] = since
 	seen := map[string]bool{}
@@ -231,17 +310,7 @@ func (b *liveAgentPassBackend) collectEvidence(ctx context.Context, spec schedul
 			}
 			seen[c.SHA] = true
 			title, _, _ := strings.Cut(c.Commit.Message, "\n")
-			rec := commitEvidence{SHA: c.SHA, Subject: title, Link: "https://github.com/" + defaultRepoFull + "/commit/" + c.SHA, Paths: []string{path}}
-			if spec.Name == schedules.PassDocumentationDrift {
-				d, err := (liveEscapeGitHub{b.GitHub}).GetCommit(ctx, defaultRepoFull, c.SHA)
-				if err != nil {
-					return nil, err
-				}
-				rec.Paths = nil
-				for _, f := range d.Files[:min(40, len(d.Files))] {
-					rec.Paths = append(rec.Paths, f.Path)
-				}
-			}
+			rec := commitEvidence{committedAt: c.Commit.Committer.Date, SHA: c.SHA, Subject: title, Link: "https://github.com/" + defaultRepoFull + "/commit/" + c.SHA, Paths: []string{path}}
 			commits = append(commits, rec)
 			if spec.Name == schedules.PassDeliveryMetrics && len(checks) < 40 {
 				var resp struct {
@@ -255,6 +324,28 @@ func (b *liveAgentPassBackend) collectEvidence(ctx context.Context, spec schedul
 						checks = append(checks, check)
 					}
 				}
+			}
+		}
+	}
+	if spec.Name != schedules.PassDeliveryMetrics {
+		slices.SortStableFunc(commits, func(a, b commitEvidence) int { return b.committedAt.Compare(a.committedAt) })
+		remaining := 24 << 10
+		for i := range commits {
+			// Documentation drift also needs file names outside the five excerpts.
+			if i >= 5 && spec.Name != schedules.PassDocumentationDrift {
+				break
+			}
+			rec := &commits[i]
+			detail, err := b.GitHub.commitDetail(ctx, defaultRepoFull, rec.SHA)
+			if err != nil {
+				return nil, err
+			}
+			rec.Paths = nil
+			for _, f := range detail.Files[:min(40, len(detail.Files))] {
+				rec.Paths = append(rec.Paths, f.Path)
+			}
+			if i < 5 {
+				rec.Patches = patchExcerpts(detail.Files, nil, &remaining)
 			}
 		}
 	}
@@ -274,7 +365,8 @@ func passContract(spec schedules.PassSpec) string {
 		text += ` Require verdict ("CONFIRMED_BUG","FALSE_POSITIVE","NEEDS_INVESTIGATION"). For CONFIRMED_BUG only, require repro with test (//package:target) and commit (40 hex digits).`
 	}
 	if spec.FixVerdicts {
-		text += " Require cause (1-300 bytes on one line) and metric from " + strings.Join(slices.Sorted(maps.Keys(schedules.FixMetrics)), ", ") + "."
+		metrics := slices.DeleteFunc(slices.Sorted(maps.Keys(schedules.FixMetrics)), unsupportedMetric)
+		text += " Require cause (1-300 bytes on one line) and metric from " + strings.Join(metrics, ", ") + "."
 	}
 	return text
 }
