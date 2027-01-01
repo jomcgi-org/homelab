@@ -22,6 +22,8 @@ buckets:
         # Met Office warnings that the scotland-connector warnings job writes
         # (HOME-1089); the Scotland connector reads this R2 copy.
         - {bucket: weather-warnings, key: warnings.json}
+        # Standalone experiment outcomes written by factory-storyboard (HOME-2806).
+        - {bucket: factory-experiments, key: experiments.json}
       # Garage buckets of other charts. This release mirrors each one under
       # its own prefix of R2 factory-public, with a read-only key, and the
       # root sync excludes each prefix (HOME-492). No other namespace holds
@@ -69,6 +71,10 @@ buckets:
   # Written by the scotland-connector warnings job with its own write-only
   # key. This release only reads it, for public.copyKeys (HOME-1089).
   - name: weather-warnings
+    access: read
+  # Written by factory-storyboard with its own readwrite key. This release only
+  # reads it, for public.copyKeys with a 60-second cache (HOME-2806).
+  - name: factory-experiments
     access: read
 
 workloads:

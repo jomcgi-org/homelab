@@ -26,6 +26,9 @@ spec:
     namespace: factory
   ignoreDifferences:
     - kind: Secret
+      name: factory-storyboard-factory-experiments-s3
+      jsonPointers: [/data]
+    - kind: Secret
       name: factory-storyboard-factory-public-s3
       jsonPointers: [/data]
     - kind: Secret

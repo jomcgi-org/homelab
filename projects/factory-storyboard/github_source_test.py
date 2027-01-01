@@ -840,7 +840,14 @@ def test_experiment_branches_refill_and_never_reopen_closed_work(monkeypatch):
     store = Bucket(old)
     closed = "2026-12-11T10:00:00Z"
     head = {"ref": "factory/exp-home-2-abc", "repo": {"id": 5}}
+    fresh_story = pull(
+        10,
+        updated_at="2026-12-19T06:00:00Z",
+        merged_at="2026-12-19T06:00:00Z",
+        body="Closes HOME-10",
+    )
     items = [
+        fresh_story,
         pull(2, head=head, body="Refs HOME-2"),
         pull(3, head=head, state="closed", closed_at=closed),
         pull(
@@ -850,14 +857,18 @@ def test_experiment_branches_refill_and_never_reopen_closed_work(monkeypatch):
         pull(6, head=head, user={"login": "stranger"}, body=None),
     ]
     Api(monkeypatch, items)
+    # Before nextRead, the story stays live and experiments wait for the backfill.
     previous, filling = github_source.refresh(
         store, "private", CHOSEN, NOW, with_experiments=True
     )
     assert previous[0]["number"] == 1 and filling is None
+    # On the first upgraded read, the story cursor stays incremental and picks up
+    # the new story PR immediately while the separate backfill pass completes.
     current, complete = github_source.refresh(
         store, "private", CHOSEN, NOW + READ, with_experiments=True
     )
     assert current == complete
+    assert any(p["number"] == 10 for p in current)
     facts = [p for p in current if "headRefName" in p]
     assert [(p["number"], p["state"]) for p in facts] == [
         (2, "open"),
@@ -867,6 +878,56 @@ def test_experiment_branches_refill_and_never_reopen_closed_work(monkeypatch):
     assert all(p["headRefName"] == head["ref"] for p in facts)
     assert [p["names"] for p in facts] == [["HOME-2"], ["HOME-2", "HOME-3"], ["HOME-2"]]
     assert facts[1]["closedAt"] == closed and facts[2]["mergedAt"] == closed
-    assert facts[0]["createdAt"] == items[0]["created_at"]
+    assert facts[0]["createdAt"] == items[1]["created_at"]
     assert github_source.public_work(facts, {"HOME-2", "HOME-3"}) == {}
     assert github_source.last_facts(store, "private", CHOSEN) == current
+
+
+def test_experiment_backfill_spans_cycles_without_stalling_story_updates(monkeypatch):
+    monkeypatch.setattr(github_source, "MAX_REQUESTS", 2)
+    monkeypatch.setattr(github_source, "PAGE_SIZE", 1)
+    old = good_state(monkeypatch)
+    del old["experimentPulls"], old["experimentsComplete"]
+    old["cursor"] = "2026-12-19T00:00:00Z"
+    store = Bucket(old)
+    head = {"ref": "factory/exp-home-2-abc", "repo": {"id": 5}}
+    page1 = pull(
+        10,
+        updated_at="2026-12-19T06:00:00Z",
+        merged_at="2026-12-19T06:00:00Z",
+        body="Closes HOME-10",
+    )
+    page2 = pull(
+        2,
+        updated_at="2026-12-12T10:00:00Z",
+        head=head,
+        state="closed",
+        merged_at="2026-12-12T10:00:00Z",
+        closed_at="2026-12-12T10:00:00Z",
+        body=None,
+    )
+    Api(monkeypatch, [page1, page2])
+    # First cycle: story pass sees page1 immediately and reaches floor on page2;
+    # backfill starts on page1 and spans into the next cycle.
+    monkeypatch.setattr(github_source, "MAX_REQUESTS", 3)
+    story1, exp1 = github_source.refresh(
+        store, "private", CHOSEN, NOW + READ, with_experiments=True
+    )
+    assert any(p["number"] == 10 for p in story1)
+    assert exp1 is None
+    # Second cycle: a brand-new PR arrives on page1; the story sees it right away
+    # while the backfill finishes on the remaining pages.
+    page0 = pull(
+        11,
+        updated_at="2026-12-19T07:00:00Z",
+        merged_at="2026-12-19T07:00:00Z",
+        body="Closes HOME-11",
+    )
+    Api(monkeypatch, [page0, page1, page2])
+    monkeypatch.setattr(github_source, "MAX_REQUESTS", 6)
+    story2, exp2 = github_source.refresh(
+        store, "private", CHOSEN, NOW + READ + READ, with_experiments=True
+    )
+    assert any(p["number"] == 11 for p in story2)
+    assert exp2 == story2
+    assert any(p["number"] == 2 and p.get("headRefName") == head["ref"] for p in exp2)
