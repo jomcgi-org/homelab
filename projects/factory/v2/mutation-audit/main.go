@@ -131,6 +131,7 @@ func (r report) print(w io.Writer, format string) error {
 type options struct {
 	root, contract, oracle, exceptions, mutator, format string
 	limit                                               int
+	shardIndex, shardCount                              int
 	budget                                              time.Duration
 }
 
@@ -173,7 +174,7 @@ func audit(o options) (report, error) {
 		ctx, cancel = context.WithTimeout(ctx, o.budget)
 		defer cancel()
 	}
-	run := 0
+	ordinal := 0
 	for _, f := range tree.editable {
 		edits, err := enumerate(o.mutator, f)
 		if err != nil {
@@ -182,7 +183,15 @@ func audit(o options) (report, error) {
 		fr := fileReport{Path: f.path, Mutants: []mutant{}, Counts: map[string]int{killed: 0, surviving: 0, accepted: 0, notCompiled: 0, notRun: 0}}
 		for _, e := range edits {
 			m := e.describe(f)
-			if (o.limit < 0 || run < o.limit) && ctx.Err() == nil {
+			index := ordinal
+			ordinal++
+			if index%o.shardCount != o.shardIndex {
+				// Only the owning shard checks this exception. A stale ID
+				// that no edit produces stays unmatched on every shard.
+				delete(exceptions, m.ID)
+				continue
+			}
+			if (o.limit < 0 || index < o.limit) && ctx.Err() == nil {
 				data := slices.Replace(slices.Clone(f.data), e.Start, e.End, []byte(e.Replacement)...)
 				status, check, err := c.Gate.run(ctx, tmp, o.oracle, candidate{tree, f.path, data})
 				switch {
@@ -191,7 +200,6 @@ func audit(o options) (report, error) {
 				case err != nil:
 					return r, fmt.Errorf("%s: %w", m.ID, err)
 				default:
-					run++
 					m.Status, m.Check = status, check
 					if reason, ok := exceptions[m.ID]; ok && status == surviving {
 						m.Status, m.Reason = accepted, reason
@@ -243,6 +251,8 @@ func run(args []string, out io.Writer) (int, error) {
 	flags.StringVar(&o.mutator, "mutator", "mutator", "path to the tree-sitter executable")
 	flags.StringVar(&o.format, "format", "text", "text or json")
 	flags.IntVar(&o.limit, "max-mutants", -1, "number to run (-1 for all)")
+	flags.IntVar(&o.shardIndex, "shard-index", 0, "zero-based shard index")
+	flags.IntVar(&o.shardCount, "shard-count", 1, "number of shards")
 	flags.DurationVar(&o.budget, "time-limit", 0, "time for mutants after the baseline, e.g. 5m (0 for unlimited)")
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), "usage: mutation-audit [options] path/to/experiment.yaml")
@@ -254,7 +264,8 @@ func run(args []string, out io.Writer) (int, error) {
 		}
 		return 2, err
 	}
-	if flags.NArg() != 1 || o.limit < -1 || o.budget < 0 || (o.format != "text" && o.format != "json") {
+	if flags.NArg() != 1 || o.limit < -1 || o.budget < 0 || o.shardIndex < 0 || o.shardIndex >= o.shardCount ||
+		(o.format != "text" && o.format != "json") {
 		flags.Usage()
 		return 2, errors.New("invalid arguments")
 	}

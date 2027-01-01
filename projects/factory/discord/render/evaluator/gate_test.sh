@@ -49,6 +49,12 @@ fails() {
 	fi
 }
 
+# The old corpus stops at 12 columns. Raising the limit admits a 13th.
+cp "$area/src/table.rs" "$work/table.rs"
+sed -i 's/MAX_COLUMNS: usize = 12;/MAX_COLUMNS: usize = (12 + 1);/' "$area/src/table.rs"
+fails unit 101 "table::audit::table_size_limits ... FAILED"
+cp "$work/table.rs" "$area/src/table.rs"
+
 # The module still builds when a patch drops its tests or changes an SVG byte.
 sed -i '/^#\[cfg(test)\]/,$d' "$area/src/theme.rs"
 fails unit 1 "tests are missing"

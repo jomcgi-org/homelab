@@ -1,0 +1,78 @@
+{
+  "files": [
+    {
+      "path": "projects/factory/discord/render/src/chart.rs",
+      "counts": {
+        "mutants": 309,
+        "accepted": 6
+      },
+      "accepted": [
+        {
+          "id": "projects/factory/discord/render/src/chart.rs:111:30:boundary:af8f298bce7b2727",
+          "reason": "fit_within sets views to the counted views before any layout pass reads it. Earlier exits never read it."
+        },
+        {
+          "id": "projects/factory/discord/render/src/chart.rs:493:20:arithmetic:0da4037060181420",
+          "reason": "This counter measures a converted JSON number or boolean. Both fit in fewer than 64 bytes, so adding or subtracting the byte charge adds zero."
+        },
+        {
+          "id": "projects/factory/discord/render/src/chart.rs:578:39:comparison:165cc596886203b4",
+          "reason": "The number of distinct names is an integer. A multiple of the 20 px step cannot equal the 190 px height."
+        },
+        {
+          "id": "projects/factory/discord/render/src/chart.rs:583:53:comparison:c4c265a498a2810d",
+          "reason": "For zero rows the step height is zero. The minimum of 190 px then gives the same height as the fallback for the height object."
+        },
+        {
+          "id": "projects/factory/discord/render/src/chart.rs:724:46:boolean:03569e2e12b009fc",
+          "reason": "When the last view spends exactly the remaining steps, the later spent check still returns room before any title is written."
+        },
+        {
+          "id": "projects/factory/discord/render/src/chart.rs:725:9:drop-return:2c8430f2bd3af3c4",
+          "reason": "A failed view charge leaves zero steps. The second spent check returns room before set_titles can change the chart."
+        }
+      ]
+    },
+    {
+      "path": "projects/factory/discord/render/src/table.rs",
+      "counts": {
+        "mutants": 202,
+        "accepted": 6
+      },
+      "accepted": [
+        {
+          "id": "projects/factory/discord/render/src/table.rs:208:23:comparison:3a1c32eb9bbd89b2",
+          "reason": "A word exactly as wide as the line starts on an empty line. Its nonnegative character widths sum to the limit, so the character loop makes no break."
+        },
+        {
+          "id": "projects/factory/discord/render/src/table.rs:297:68:comparison:0928c4ea5274f35b",
+          "reason": "Every advance is a multiple of 0.14 px. The available 356 minus 28 px per column differs from every such sum by at least 0.02 px."
+        },
+        {
+          "id": "projects/factory/discord/render/src/table.rs:308:56:comparison:870f839de5c56ed5",
+          "reason": "The extra cap equals the current column limit. It already fits and is the narrowest cap in the search, so choosing it leaves the limit unchanged."
+        },
+        {
+          "id": "projects/factory/discord/render/src/table.rs:309:60:comparison:02bcbddd5fc6b534",
+          "reason": "An exact fit would make the sum of the replacement width and the other widths equal 356 minus 28 px per column. All widths are multiples of 0.14 px and cannot reach that value."
+        },
+        {
+          "id": "projects/factory/discord/render/src/table.rs:384:52:boundary:beab9f292255c09c",
+          "reason": "The header has at least one column and each row has the same length. The maximum line count exists, so the fallback of two is unreachable."
+        },
+        {
+          "id": "projects/factory/discord/render/src/table.rs:384:52:boundary:626aee601028711b",
+          "reason": "The parser rejects empty columns and rows of a different length. Every call to height has a maximum, so the fallback of zero is unreachable."
+        }
+      ]
+    },
+    {
+      "path": "projects/factory/discord/render/src/theme.rs",
+      "counts": {
+        "mutants": 11,
+        "accepted": 0
+      },
+      "accepted": []
+    }
+  ]
+}

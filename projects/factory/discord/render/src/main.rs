@@ -1,6 +1,10 @@
+// In test builds the immutable modules include the candidate source. This
+// gives Gate 1 access to private functions and keeps the original test names.
+#[cfg_attr(test, path = "../evaluator/chart_test.rs")]
 mod chart;
 mod figure;
 mod html;
+#[cfg_attr(test, path = "../evaluator/table_test.rs")]
 mod table;
 mod theme;
 
@@ -590,6 +594,21 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mermaid_marks_are_whole_words_in_supported_diagrams() {
+        for source in [
+            "graph TD\nA:::not_focal",
+            "graph TD\nA:::compare_only",
+            "graph TD\nA:::éfocal",
+            "sequenceDiagram\nA->>B: compare",
+        ] {
+            assert_eq!(theme::mermaid_classes(source), "", "{source}");
+        }
+        let marked = theme::mermaid_classes("\n  %% note\n  GRAPH TD\nA:::compare");
+        assert!(marked.contains("\nclassDef compare "));
+        assert!(marked.contains("\nclassDef focal "));
+    }
 
     #[test]
     fn rejects_external_resources_before_starting_worker() {
