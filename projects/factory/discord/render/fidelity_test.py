@@ -625,11 +625,51 @@ PELICAN = """<style>
 <path d="M190 120l20-60 90 10-80 14z" fill="orange"/></g></svg></div>"""
 
 
+# A 1.6 s character loop. The hand turns about its wrist in viewBox pixels.
+CHIBI = """<style>
+@keyframes hop{50%{transform:translateY(-12px)}}
+@keyframes wave{from{transform:rotate(-18deg)}to{transform:rotate(18deg)}}
+@keyframes pulse{from{opacity:.2}to{opacity:1}}
+.hop{animation:hop 1.6s ease-in-out infinite;will-change:transform}
+.wave{animation:wave .8s ease-in-out infinite alternate;
+      transform-box:view-box;transform-origin:267px 185px}
+.blush,.stars{animation:pulse .8s ease-in-out infinite alternate}
+</style>
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 380 260">
+<rect width="380" height="260" fill="#ebf2fc"/>
+<g class="stars" fill="#8a4a12">
+  <path d="M54 44l4 15 15 4-15 4-4 15-4-15-15-4 15-4z"/>
+  <path d="M310 58l3 12 12 3-12 3-3 12-3-12-12-3 12-3z"/>
+</g>
+<ellipse cx="180" cy="238" rx="68" ry="6" fill="#dbe4ee"/>
+<g class="hop" stroke="#14233a" stroke-width="4" stroke-linejoin="round">
+  <path d="M145 211v23h27v-23m14 0v23h27v-23" fill="#14233a"/>
+  <path d="M150 159q-30 7-38 38l18 6 9-11v29h82v-30l42 6 6-18-56-20z" fill="#2a6fd1"/>
+  <g class="wave" fill="#f9eceb">
+    <path d="M258 188l-12-24q-3-9 5-7l5 6v-21q4-9 9-1v12l5-17q7-6 8 3l-3 16 7-10q9-3 7 6l-8 23-7 14z"/>
+  </g>
+  <ellipse cx="180" cy="114" rx="74" ry="62" fill="#f9eceb"/>
+  <path d="M106 102q-4-74 74-74t74 74z" fill="#d92e44"/>
+  <path d="M104 90q58-17 150-5l-6 14q-71-10-142 5z" fill="#ffffff"/>
+  <g class="blush" stroke="none" fill="#d92e44">
+    <ellipse cx="137" cy="145" rx="13" ry="6"/>
+    <ellipse cx="223" cy="145" rx="13" ry="6"/>
+  </g>
+  <g fill="none">
+    <circle cx="151" cy="119" r="20"/><circle cx="209" cy="119" r="20"/>
+    <path d="M171 119q9-7 18 0M171 150q9 10 18 0"/>
+    <path d="M216 100l-6 10 9 4-7 10 8 6" stroke-width="2"/>
+  </g>
+  <circle cx="151" cy="120" r="4"/><circle cx="205" cy="120" r="4"/>
+</g></svg>
+<div style="background:#14233a;color:white;text-align:center;padding:8px">Ahoy!</div>"""
+
+
 class Gif(unittest.TestCase):
     def draw(self, source):
         """Returns the frames of a GIF and their delays in ms."""
         status, result = fidelity.draw("/gif", source.encode())
-        self.assertEqual(status, 200, result[:80])
+        self.assertEqual(status, 200)
         self.assertTrue(result.startswith(b"GIF89a") and result.endswith(b";"))
         # A loop without an end.
         self.assertIn(b"\x21\xff\x0bNETSCAPE2.0\x03\x01\0\0\0", result)
@@ -643,6 +683,60 @@ class Gif(unittest.TestCase):
         self.assertGreaterEqual(len(frames), 2)
         self.assertLessEqual(max(frames[0].size), 1024)
         return frames, delays
+
+    def test_character_hops_waves_and_twinkles(self):
+        # /html uses the same strict first-moment check without GIF preparation.
+        status, cause = fidelity.draw("/html", CHIBI.encode())
+        self.assertEqual(status, 422)
+        self.assertTrue(cause == b"unsupported_css")
+        frames, delays = self.draw(CHIBI)
+        self.assertEqual(sum(delays), 1600)
+        self.assertEqual(frames[0].width, 760)
+        # The alternative in render_image uses only the joint in viewBox px.
+        plain = CHIBI.replace(";will-change:transform", "").replace(
+            "transform-box:view-box;", ""
+        )
+        expected, timing = self.draw(plain)
+        self.assertEqual(delays, timing)
+        for frame, other in zip(frames, expected):
+            self.assertIsNone(ImageChops.difference(frame, other).getbbox())
+        middle = next(i for i in range(len(frames)) if sum(delays[: i + 1]) > 800)
+        diff = ImageChops.difference(frames[0], frames[middle])
+        for part, box in {
+            "cap": (285, 20, 435, 100),
+            # Only the rotation takes the fingertips past x=293 in the viewBox.
+            "hand": (586, 225, 630, 370),
+            "stars": (60, 70, 160, 175),
+        }.items():
+            self.assertIsNotNone(diff.crop(box).getbbox(), part)
+        # Compare the same cheek at the bottom and the top of the hop.
+        cheek = frames[0].getpixel((274, 290))
+        flushed = frames[middle].getpixel((274, 266))
+        self.assertGreater(cheek[1] - flushed[1], 50)
+        self.assertIsNone(diff.crop((0, 530, 760, diff.height)).getbbox())
+
+    def test_refusals_name_only_the_cause(self):
+        fill_box = CHIBI.replace(
+            "transform-box:view-box;transform-origin:267px 185px",
+            "transform-box:fill-box;transform-origin:center",
+        )
+        high = '<div style="height:1100px">private</div>' + fidelity.MOVE.decode()
+        cases = [
+            ("<script>private</script>", b"blocked_input"),
+            ('<a href="https://example.org/private">x</a>', b"blocked_input"),
+            ("<scr<style></style>ipt>private</script>", b"blocked_input"),
+            (fill_box, b"unsupported_css"),
+            ('<p style="private-property:wrong">x</p>', b"unsupported_css"),
+            ('<p style="font-family:private">x</p>', b"missing_font_or_glyph"),
+            ("<p>private \u4f60</p>", b"missing_font_or_glyph"),
+            (high, b"page_too_high"),
+            ("<p>private</p>", b"no_motion"),
+        ]
+        for source, cause in cases:
+            with self.subTest(cause=cause):
+                status, body = fidelity.draw("/gif", source.encode())
+                self.assertEqual(status, 422)
+                self.assertTrue(body == cause, "wrong or non-public refusal body")
 
     def test_every_frame_fills_the_canvas_and_keeps_its_border(self):
         frames, _ = self.draw(EDGE_PAGE)
@@ -778,9 +872,18 @@ def setUpModule():
             "TMPDIR": str(tmp),
         },
         stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
         text=True,
     )
+
+    def check_logs():
+        # The refusal cases put this marker in the source and in diagnostics
+        # such as an unknown property or font name. Do not print the log.
+        if "private" in server.stdout.read():
+            raise AssertionError("renderer logged part of a refused page")
+
     unittest.addModuleCleanup(server.stdout.close)
+    unittest.addModuleCleanup(check_logs)
     unittest.addModuleCleanup(server.wait)
     unittest.addModuleCleanup(server.kill)
     address = server.stdout.readline().removeprefix("listening on ").strip()

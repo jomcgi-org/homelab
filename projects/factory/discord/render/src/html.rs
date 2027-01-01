@@ -122,6 +122,72 @@ fn unescape(text: &str, marker: &str, radix: u32) -> String {
     out
 }
 
+// An offline frame needs no browser hint about which layers to prepare.
+// view-box is already the SVG default. Other boxes (notably fill-box) change
+// the pivot, so leave them for --deny-warnings.
+fn redundant_hint(declaration: &str) -> bool {
+    let Some((name, value)) = declaration.split_once(':') else {
+        return false;
+    };
+    match name.trim().to_ascii_lowercase().as_str() {
+        "transform-box" => value.trim().eq_ignore_ascii_case("view-box"),
+        "will-change" => value.split(',').all(|part| {
+            let part = part.trim();
+            part.eq_ignore_ascii_case("transform") || part.eq_ignore_ascii_case("opacity")
+        }),
+        _ => false,
+    }
+}
+
+// Only rewrite whole declarations in a style sheet. Skip strings, comments
+// and function arguments, which can contain the same punctuation.
+fn animation_css(css: &str, out: &mut String) {
+    let mut chars = css.char_indices().peekable();
+    let (mut start, mut depth, mut parens) = (0, 0usize, 0usize);
+    while let Some((at, ch)) = chars.next() {
+        match ch {
+            '\\' => {
+                chars.next();
+            }
+            '"' | '\'' => {
+                while let Some((_, next)) = chars.next() {
+                    if next == '\\' {
+                        chars.next();
+                    } else if next == ch {
+                        break;
+                    }
+                }
+            }
+            '/' if chars.next_if(|(_, c)| *c == '*').is_some() => {
+                while let Some((_, next)) = chars.next() {
+                    if next == '*' && chars.next_if(|(_, c)| *c == '/').is_some() {
+                        break;
+                    }
+                }
+            }
+            '(' => parens += 1,
+            ')' => parens = parens.saturating_sub(1),
+            '{' | '}' | ';' if parens == 0 => {
+                let part = &css[start..at];
+                if depth == 0 || ch == '{' || !redundant_hint(part) {
+                    out.push_str(part);
+                    out.push(ch);
+                } else if ch == '}' {
+                    out.push(ch);
+                }
+                if ch == '{' {
+                    depth += 1;
+                } else if ch == '}' {
+                    depth = depth.saturating_sub(1);
+                }
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push_str(&css[start..]);
+}
+
 // styles_first moves each style element before the rest, in their order. takumi
 // applies the rules of a style element inside an SVG to that SVG only, and its
 // keyframes to nothing.
@@ -137,7 +203,15 @@ pub fn styles_first(source: &str) -> String {
         if start >= last {
             rest.push_str(&source[last..start]);
             last = start + end + "</style>".len();
-            styles.push_str(&source[start..last]);
+            let style = &source[start..start + end];
+            if let Some((tag, css)) = style.split_once('>') {
+                styles.push_str(tag);
+                styles.push('>');
+                animation_css(css, &mut styles);
+                styles.push_str(&source[start + end..last]);
+            } else {
+                styles.push_str(&source[start..last]);
+            }
         }
     }
     styles + &rest + &source[last..]
@@ -211,7 +285,8 @@ fn fonts() -> Result<Vec<PathBuf>, crate::Failure> {
 // the PNG.
 pub fn draw(process: &mut Command, scale: &str, png: &Path) -> Result<(), crate::Failure> {
     limited(process, "takumi");
-    process.args(["--quiet", "--deny-warnings", "image", "-"]);
+    // The server classifies the warnings privately, including on /gif.
+    process.args(["--deny-warnings", "image", "-"]);
     process.args(["--format", "png", "--width", WIDTH, "--dpr", scale]);
     for font in fonts()? {
         process.arg("--font").arg(font);
@@ -314,6 +389,34 @@ mod tests {
         // What the move joins needs the check too.
         let split = "<scr<style></style>ipt>1</script>";
         assert!(allowed(split) && !allowed(&styles_first(split)));
+    }
+
+    #[test]
+    fn only_redundant_animation_hints_leave_the_sheet() {
+        let page = r#"<svg><style>
+            .hop { will-change: transform, opacity;animation:hop 1.6s infinite}
+            .wave{transform-origin:250px 180px; TRANSFORM-BOX: view-box }
+            @keyframes hop{50%{transform:translateY(-12px)}}
+        </style></svg><p>will-change:transform;</p>"#;
+        assert_eq!(
+            styles_first(page),
+            r#"<style>
+            .hop {animation:hop 1.6s infinite}
+            .wave{transform-origin:250px 180px;}
+            @keyframes hop{50%{transform:translateY(-12px)}}
+        </style><svg></svg><p>will-change:transform;</p>"#
+        );
+        for css in [
+            ".wave{transform-box:fill-box;transform-origin:center}",
+            ".hop{will-change:transform,unknown;transform-box:wrong}",
+            r#"p::after{content:"a;will-change:opacity;b"}"#,
+            r"p{--label:a\;will-change:opacity;b:1}",
+            "p{color:red;/*;will-change:transform;*/}",
+            "p{color:var(--x,;will-change:opacity;)}",
+        ] {
+            let page = format!("<style>{css}</style>");
+            assert_eq!(styles_first(&page), page);
+        }
     }
 
     #[test]

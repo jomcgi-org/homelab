@@ -200,6 +200,98 @@ func TestARenderCheckSaysWhyThereIsNoPicture(t *testing.T) {
 	}
 }
 
+func TestPageRefusalsGiveOnlyFixedAdviceAndLogTheCause(t *testing.T) {
+	const source = "private-caption"
+	const diagnostic = "private-diagnostic"
+	for _, tc := range []struct {
+		body, cause, advice string
+	}{
+		{"blocked_input", "blocked_input", "#id"},
+		{"unsupported_css", "unsupported_css", "transform-origin"},
+		{"missing_font_or_glyph", "missing_font_or_glyph", "var(--font-sans)"},
+		{"page_too_high", "page_too_high", "1024"},
+		{"no_motion", "no_motion", "translateY"},
+		{"Unsupported or external input", "", "must move"},
+		{"unsupported_css\n" + diagnostic, "", "must move"},
+		{"no_motion" + strings.Repeat(" ", 100) + source, "", "must move"},
+		{diagnostic, "", "must move"},
+	} {
+		t.Run(tc.advice, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			f := newTools(t)
+			f.b.Render = &HTTPRenderer{BaseURL: srv.URL}
+			_, err := f.b.Render.Render(t.Context(), "gif", []byte(source))
+			if !errors.Is(err, ErrRenderRefused) || err.Error() != ErrRenderRefused.Error() {
+				t.Fatal("expected a fixed refusal")
+			}
+			result := f.call(t, openA, "render_image", renderArgs("gif", source))
+			var out renderRefusal
+			if json.Unmarshal([]byte(result), &out) != nil || out.OK || out.Reason != "refused" ||
+				string(out.Cause) != tc.cause || !strings.Contains(out.Message, tc.advice) {
+				t.Error("wrong refusal or repair advice")
+			}
+			log := f.log.String()
+			want := "kind=gif ok=false reason=refused"
+			if tc.cause != "" {
+				want += " cause=" + tc.cause
+			}
+			if !strings.Contains(log, "render checked") || !strings.Contains(log, want) ||
+				strings.Contains(log, " cause=") != (tc.cause != "") {
+				t.Error("wrong cause in render checked")
+			}
+			if strings.Contains(log+result, source) || strings.Contains(log+result, diagnostic) {
+				t.Error("source or renderer output reached the model or the log")
+			}
+		})
+	}
+}
+
+func TestATurnCanRepairAndAttachARefusedGIF(t *testing.T) {
+	data := gifOf(t, 40, 30, color.Black, color.White)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if bytes.Contains(body, []byte("fill-box")) {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = io.WriteString(w, "unsupported_css")
+			return
+		}
+		w.Header().Set("Content-Type", "image/gif")
+		_, _ = w.Write(data)
+	}))
+	defer srv.Close()
+	f, rep := newTools(t), &fakeReplies{}
+	f.b.Render, f.b.Replies = &HTTPRenderer{BaseURL: srv.URL}, rep
+	draw := func(style string) string {
+		page := "<style>@keyframes wave{50%{transform:rotate(15deg)}}.hand{animation:wave 1.6s infinite;" + style +
+			"}</style><svg viewBox='0 0 40 30'><g class='hand'><circle cx='20' cy='5' r='5'/></g></svg>"
+		return callsTools("", [2]string{"render_image", renderArgs("gif", page)})
+	}
+	sent := f.turn(t, openA, draw("transform-box:fill-box;transform-origin:center"),
+		draw("transform-origin:20px 20px"), says("Ahoy!"))
+	var guide string
+	for _, tool := range sent[0].Tools {
+		if tool.Function.Name == "render_image" {
+			guide = tool.Function.Description
+		}
+	}
+	for _, text := range []string{"transform-box", "will-change", "<animate>", "transform-origin in viewBox px", "@keyframes"} {
+		if !strings.Contains(guide, text) {
+			t.Errorf("render_image lacks %q", text)
+		}
+	}
+	if !strings.Contains(sent[1].result(t, 3), "transform-origin") {
+		t.Error("the model did not get a repair for the pivot")
+	}
+	if len(rep.sent) != 1 || len(rep.sent[0].Files) != 1 || rep.sent[0].Files[0].Name != "gif-1.gif" ||
+		!bytes.Equal(rep.sent[0].Files[0].Data, data) {
+		t.Error("expected one repaired GIF on the reply")
+	}
+}
+
 func TestARenderCheckEndsWithItsTime(t *testing.T) {
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {

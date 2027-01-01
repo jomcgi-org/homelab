@@ -82,6 +82,15 @@ var renderAdvice = map[string]string{
 		"Keep the page under 1024 px high, with few moving parts, blurs and shadows. For a picture that does not move, use html.",
 }
 
+// pageAdvice is also the allowlist for HTTP 422 bodies from a page renderer.
+var pageAdvice = map[renderCause]string{
+	"blocked_input":         "Remove scripts, images, embedded pages and outside resources. Use inline SVG shapes. Each href or url() must point to a #id on this page.",
+	"unsupported_css":       "The renderer cannot draw a CSS property or value. Omit will-change and transform-box. For SVG motion, animate transform or opacity on a <g> with CSS @keyframes. Set transform-origin to the joint in viewBox px.",
+	"missing_font_or_glyph": "A font or glyph is missing. Use var(--font-sans), var(--font-serif) or var(--font-mono). Transliterate unsupported text or replace the symbol with an SVG path.",
+	"page_too_high":         "Shorten the page. Keep a GIF under 1024 px high and a still page under 1365 px. Reduce the SVG height or use fewer rows.",
+	"no_motion":             "The page stays still. Use CSS @keyframes in a <style> and animation: hop 1.6s infinite on a visible group. Set transform:translateY(-12px) at 50% in hop. SVG <animate> does not work. Use html for a still picture.",
+}
+
 // pictureExtension is the file extension of a drawn kind, and the end of its media type.
 func pictureExtension(kind string) string {
 	if kind == "gif" {
@@ -123,10 +132,11 @@ type renderChecked struct {
 // renderRefusal is the result of a render that gave none. Kind is set for a picture
 // of code_run.
 type renderRefusal struct {
-	OK      bool   `json:"ok"`
-	Kind    string `json:"kind,omitempty"`
-	Reason  string `json:"reason"`
-	Message string `json:"message"`
+	OK      bool        `json:"ok"`
+	Kind    string      `json:"kind,omitempty"`
+	Reason  string      `json:"reason"`
+	Cause   renderCause `json:"cause,omitempty"`
+	Message string      `json:"message"`
 }
 
 func (renderRefusal) failedTool(called string) string {
@@ -155,6 +165,10 @@ func refusedRender(ctx context.Context, kind string, err error) renderRefusal {
 		}
 		return renderRefusal{Reason: "timeout", Message: message}
 	case errors.Is(err, ErrRenderRefused) && !errors.Is(err, ErrRenderFailed):
+		var cause renderCause
+		if errors.As(err, &cause) && pageAdvice[cause] != "" {
+			return renderRefusal{Reason: "refused", Cause: cause, Message: pageAdvice[cause]}
+		}
 		return renderRefusal{Reason: "refused", Message: renderAdvice[kind]}
 	}
 	return renderRefusal{Reason: "unavailable", Message: "The renderer is unavailable right now."}
@@ -332,6 +346,10 @@ func decodeRenderArgs(args string, replace *string) (kind, source string, ok boo
 // the source.
 func logRender(ctx context.Context, log *slog.Logger, kind string, out renderChecked, refused *renderRefusal) {
 	if refused != nil {
+		if refused.Cause != "" {
+			log.InfoContext(ctx, "render checked", "kind", kind, "ok", false, "reason", refused.Reason, "cause", string(refused.Cause))
+			return
+		}
 		log.InfoContext(ctx, "render checked", "kind", kind, "ok", false, "reason", refused.Reason)
 		return
 	}
@@ -348,26 +366,26 @@ func addRenderImageTool(t *turnTools, r Renderer, pictures *replyImages) {
 	var used atomic.Int64
 	log := t.log.With("tool", "render_image")
 	t.addWithin(renderTimeout, "render_image",
-		fmt.Sprintf("Draw and attach a picture. "+
-			"Kinds: figure (first choice for data, charts and flows. For 5 numbers or fewer with no trend or ranking, use prose. "+
-			"Put totals and chart into one figure; a second only for a story of two parts. Use the apps pack for filters or live data. %s); "+
-			"vega-lite (only a plot that no form shows, such as a scatter plot; inline data); "+
+		fmt.Sprintf("Draw and attach. "+
+			"figure (first choice for data, charts and flows. For 5 numbers or fewer with no trend or ranking, use prose. "+
+			"Put totals and chart into one figure. Split only for a two-part story. Use the apps pack for filters or live data. %s); "+
+			"vega-lite (only a plot that no form shows, e.g. scatter. Inline data); "+
 			"mermaid (only a sequence, gantt or class diagram on request); "+
 			"html (any other picture with text: a meme, a caption. "+
 			"Fill the 380 px body. Pad inside. CSS wraps its text. "+
 			"Fit an inline <svg> in the page with width=\"100%%\" and viewBox. "+
-			"Tailwind in tw=\"text-ink2\", not class; no script, image or outside URL. "+
+			"Tailwind in tw=\"text-ink2\", never class. No script, image or outside URL. "+
 			"Fonts: var(--font-sans), --font-serif, --font-mono. Colours: var(--color-ink), ink2, surface, band, hairline, focal, comparison); "+
-			"table (plain words: JSON {columns,rows}); "+
-			"svg (only a drawing with little or no text: xmlns, viewBox and a background rect. "+
-			"Its text never wraps, so keep wide margins. No feTurbulence); "+
-			"gif (only when someone asks for motion: html at most 1024 px high, with CSS @keyframes that loop in 1 to 3 seconds, infinite; transform-origin in viewBox px). "+
-			"To fix a preview, send the new source with replace set to its filename. "+
+			"table (text, JSON {columns,rows}); "+
+			"svg (only a drawing with little or no text: xmlns, viewBox, background rect. "+
+			"No wrapping. Keep wide margins. No feTurbulence); "+
+			"gif (only when someone asks for motion: html at most 1024 px high. CSS @keyframes that loop in 1 to 3 s, infinite. Animate transform or opacity on <g>. Set transform-origin in viewBox px. Omit transform-box, will-change and <animate>). "+
+			"Revise with new source and replace set to its filename. "+
 			"Max %d pictures, %d calls per answer.", figureGuide, maxImages, maxRenderCalls),
 		json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{`+
 			`"kind":{"type":"string","enum":["figure","html","mermaid","vega-lite","table","svg","gif"]},`+
 			`"source":{"type":"string","minLength":1,"maxLength":%d,"description":"Without a code fence."},`+
-			`"replace":{"type":"string","description":"Filename of a drawn picture to change, such as figure-1.png."}},`+
+			`"replace":{"type":"string","description":"Filename to change, e.g. figure-1.png."}},`+
 			`"required":["kind","source"],"additionalProperties":false}`, maxRenderSource)),
 		func(ctx context.Context, args string) (any, error) {
 			var replace string

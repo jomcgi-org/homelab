@@ -510,8 +510,24 @@ func renderCallError(ctx context.Context, err error) error {
 	return errRenderDown
 }
 
-// Render posts spec to the kind's route and returns the picture. Its errors are the
-// fixed ones above, with an HTTP status at most.
+// A page refusal carries only an exact code shared with the renderer. Keep
+// ErrRenderRefused in the chain so a later picture still gets its turn.
+type renderCause string
+
+func (renderCause) Error() string { return ErrRenderRefused.Error() }
+func (renderCause) Unwrap() error { return ErrRenderRefused }
+
+func pageRefusal(body io.Reader) error {
+	// The limit exceeds every code. A valid prefix with trailing data fails too.
+	b, err := io.ReadAll(io.LimitReader(body, 64))
+	if cause := renderCause(b); err == nil && pageAdvice[cause] != "" {
+		return cause
+	}
+	return ErrRenderRefused
+}
+
+// Render posts spec to the kind's route and returns the picture. Errors hold
+// no text from the request, the network or the renderer.
 func (h *HTTPRenderer) Render(ctx context.Context, kind string, spec []byte) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(h.BaseURL, "/")+"/"+kind, bytes.NewReader(spec))
 	if err != nil {
@@ -541,6 +557,9 @@ func (h *HTTPRenderer) Render(ctx context.Context, kind string, spec []byte) ([]
 	case http.StatusRequestEntityTooLarge:
 		return nil, ErrRenderTooLarge
 	case http.StatusUnprocessableEntity:
+		if kind == "gif" || kind == "html" || kind == "figure" {
+			return nil, pageRefusal(resp.Body)
+		}
 		return nil, ErrRenderRefused
 	case http.StatusGatewayTimeout:
 		return nil, ErrRenderSpecTimeout

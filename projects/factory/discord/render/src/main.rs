@@ -15,6 +15,11 @@ use tiny_http::{Header, Method, Request, Response, Server};
 const LIMIT: usize = 65536;
 type Failure = (u16, &'static str);
 const INVALID: Failure = (422, "Unsupported or external input");
+const BLOCKED: Failure = (422, "blocked_input");
+const TOO_HIGH: Failure = (422, "page_too_high");
+const NO_MOTION: Failure = (422, "no_motion");
+const CSS: Failure = (422, "unsupported_css");
+const FONT: Failure = (422, "missing_font_or_glyph");
 const INTERNAL: Failure = (500, "Renderer unavailable");
 
 // Largest drawing side the renderers accept before they run: a larger one
@@ -409,7 +414,7 @@ fn worker(route: &str, body: &[u8], input: &Path, svg: &Path) -> Result<Job, Fai
         "/html" | "/gif" => {
             let source = std::str::from_utf8(body).map_err(|_| INVALID)?;
             if !html::allowed(source) {
-                return Err(INVALID);
+                return Err(BLOCKED);
             }
             let png = input.with_file_name(OUTPUT);
             let mut page = source.to_string();
@@ -420,7 +425,7 @@ fn worker(route: &str, body: &[u8], input: &Path, svg: &Path) -> Result<Job, Fai
             } else {
                 page = html::styles_first(source);
                 if !html::allowed(&page) {
-                    return Err(INVALID);
+                    return Err(BLOCKED);
                 }
                 // Both end before the bridge stops waiting, after 15 seconds.
                 let (mut check, mut animation) = (deadline("3"), deadline("10"));
@@ -442,12 +447,52 @@ fn worker(route: &str, body: &[u8], input: &Path, svg: &Path) -> Result<Job, Fai
     })
 }
 
-fn run(mut process: Command) -> Result<(), Failure> {
-    let status = process
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|_| INTERNAL)?;
+enum Engine {
+    Converter,
+    Takumi,
+    PageGif,
+}
+
+// Diagnostics can quote arbitrary parts of a page. Only a fixed cause leaves
+// the worker. If the CLI changes its wording, keep the generic refusal.
+fn warning(stderr: &[u8]) -> Failure {
+    let text = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    for line in text.lines() {
+        let mentions = |words: &[&str]| words.iter().any(|word| line.contains(*word));
+        if mentions(&["glyph", "codepoint", "code point", "missing character"]) {
+            return FONT;
+        }
+        if mentions(&["property", "declaration", "unsupported value", "invalid value"]) {
+            return CSS;
+        }
+        // A progress line can name the fonts that loaded successfully.
+        let font_problem = [
+            "missing", "unknown", "not ", "unavailable", "family", "fallback", "resolve", "no font",
+        ];
+        if line.contains("font") && mentions(&font_problem) {
+            return FONT;
+        }
+        if mentions(&["css", "unsupported style", "unknown style"]) {
+            return CSS;
+        }
+    }
+    INVALID
+}
+
+fn run(mut process: Command, engine: Engine) -> Result<(), Failure> {
+    process.stdout(Stdio::null());
+    process.stderr(match engine {
+        Engine::Takumi => Stdio::piped(),
+        _ => Stdio::null(),
+    });
+    let mut child = process.spawn().map_err(|_| INTERNAL)?;
+    let mut diagnostics = Vec::new();
+    if let Some(mut pipe) = child.stderr.take() {
+        // Bound memory and drain the rest before waiting, even on success.
+        let _ = pipe.by_ref().take(8192).read_to_end(&mut diagnostics);
+        let _ = std::io::copy(&mut pipe, &mut std::io::sink());
+    }
+    let status = child.wait().map_err(|_| INTERNAL)?;
     if status.success() {
         return Ok(());
     }
@@ -456,7 +501,13 @@ fn run(mut process: Command) -> Result<(), Failure> {
     Err(match (status.code(), status.signal()) {
         (Some(124 | 137), _) | (_, Some(9)) => (504, "Render deadline exceeded"),
         (Some(125..=127), _) => INTERNAL,
-        _ => INVALID,
+        _ => match engine {
+            Engine::Takumi => warning(&diagnostics),
+            // Refusal in gif/main.rs. Other engines can use the same codes.
+            Engine::PageGif if status.code() == Some(20) => TOO_HIGH,
+            Engine::PageGif if status.code() == Some(21) => NO_MOTION,
+            _ => INVALID,
+        },
     })
 }
 
@@ -480,21 +531,24 @@ fn rasterize(drawing: &Path, output: &Path, seconds: &str) -> Result<(), Failure
         .arg(drawing)
         .arg("-o")
         .arg(output);
-    run(raster)
+    run(raster, Engine::Converter)
 }
 
 // open_png returns a PNG whose sides are inside the bounds.
-fn open_png(output: &Path) -> Result<File, Failure> {
+fn open_png(output: &Path, max_height: u32) -> Result<File, Failure> {
     let mut header = [0u8; 24];
     let mut png = File::open(output).map_err(|_| INTERNAL)?;
     png.read_exact(&mut header).map_err(|_| INTERNAL)?;
     if !header.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR") {
         return Err(INTERNAL);
     }
-    for bytes in header[16..].chunks_exact(4) {
-        if !(1..=4096).contains(&u32::from_be_bytes(bytes.try_into().unwrap())) {
-            return Err((422, "PNG exceeds output bounds"));
-        }
+    let width = u32::from_be_bytes(header[16..20].try_into().unwrap());
+    let height = u32::from_be_bytes(header[20..24].try_into().unwrap());
+    if height > max_height {
+        return Err(TOO_HIGH);
+    }
+    if height == 0 || !(1..=4096).contains(&width) {
+        return Err((422, "PNG exceeds output bounds"));
     }
     png.rewind().map_err(|_| INTERNAL)?;
     Ok(png)
@@ -538,7 +592,7 @@ fn render(req: &mut Request, dir: &Path) -> Result<(File, &'static str), Failure
     let page = || File::open(&input).map_err(|_| INTERNAL);
     match job.step {
         Step::Draw(process) => {
-            run(process)?;
+            run(process, Engine::Converter)?;
             rasterize(&drawing, &output, "2")?;
         }
         // An agent's SVG and a table have no drawing step, so their raster
@@ -546,17 +600,20 @@ fn render(req: &mut Request, dir: &Path) -> Result<(File, &'static str), Failure
         Step::Raster => rasterize(&input, &output, "5")?,
         Step::Page(mut process) => {
             process.stdin(page()?);
-            run(process)?;
+            run(process, Engine::Takumi)?;
         }
         Step::Animation(mut check, mut animation) => {
             check.stdin(page()?);
-            run(check)?;
+            run(check, Engine::Takumi)?;
+            // At scale one the PNG gives the height before page-gif allocates
+            // its samples. The encoder checks later moments too.
+            open_png(&output, MAX_GIF_SIDE.into())?;
             animation.stdin(page()?);
-            run(animation)?;
+            run(animation, Engine::PageGif)?;
             return Ok((open_gif(&dir.join(ANIMATION))?, "image/gif"));
         }
     }
-    Ok((open_png(&output)?, "image/png"))
+    Ok((open_png(&output, 4096)?, "image/png"))
 }
 
 fn main() {
@@ -590,6 +647,59 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engine_failures_return_only_fixed_causes() {
+        let fail = |engine, diagnostic: &str, code: &str| {
+            let mut process = Command::new("sh");
+            process.args([
+                "-c",
+                r#"printf '%s' "$1" >&2; exit "$2""#,
+                "test",
+                diagnostic,
+                code,
+            ]);
+            run(process, engine).unwrap_err()
+        };
+        assert_eq!(
+            fail(
+                Engine::Takumi,
+                "Loaded 9 fonts\nUnsupported CSS property: private",
+                "1"
+            ),
+            CSS
+        );
+        assert_eq!(fail(Engine::Takumi, "Missing font: private", "1"), FONT);
+        assert_eq!(fail(Engine::Takumi, "Missing glyph: private", "1"), FONT);
+        assert_eq!(fail(Engine::Takumi, "private", "1"), INVALID);
+        assert_eq!(fail(Engine::PageGif, "private", "20"), TOO_HIGH);
+        assert_eq!(fail(Engine::PageGif, "private", "21"), NO_MOTION);
+        assert_eq!(
+            fail(Engine::Converter, "Missing font: private", "21"),
+            INVALID
+        );
+        assert_eq!(fail(Engine::Takumi, "Missing glyph", "124").0, 504);
+        assert_eq!(fail(Engine::Takumi, "Missing glyph", "127"), INTERNAL);
+        let mut noisy = Command::new("sh");
+        noisy.args([
+            "-c",
+            "printf '%100000s' x >&2; echo 'Missing glyph' >&2; exit 1",
+        ]);
+        assert_eq!(run(noisy, Engine::Takumi), Err(INVALID));
+    }
+
+    #[test]
+    fn both_animation_steps_get_the_checked_page() {
+        let page =
+            b"<svg><style>.arm{will-change:transform;animation:wave 1s infinite}</style></svg>";
+        let job = worker("/gif", page, Path::new("in"), Path::new("out")).unwrap();
+        let Step::Animation(check, _) = job.step else {
+            panic!("no first moment check");
+        };
+        assert!(check.get_args().any(|arg| arg == "--deny-warnings"));
+        let input = std::str::from_utf8(&job.input).unwrap();
+        assert!(input.ends_with("<style>.arm{animation:wave 1s infinite}</style><svg></svg>"));
+    }
 
     #[test]
     fn rejects_external_resources_before_starting_worker() {
@@ -627,7 +737,11 @@ mod tests {
         ] {
             assert_eq!(
                 worker(route, body.as_bytes(), Path::new("in"), Path::new("out")).unwrap_err(),
-                INVALID
+                if matches!(route, "/html" | "/gif") {
+                    BLOCKED
+                } else {
+                    INVALID
+                }
             );
         }
     }
@@ -822,7 +936,7 @@ mod tests {
         assert_eq!(gif(760, MAX_GIF_SIDE), Ok(()));
         assert_eq!(gif(760, MAX_GIF_SIDE + 1), Err(422));
         assert_eq!(gif(0, 10), Err(422));
-        assert_eq!(open_png(&file).unwrap_err(), INTERNAL);
+        assert_eq!(open_png(&file, 4096).unwrap_err(), INTERNAL);
         fs::write(&file, b"\x89PNG\r\n\x1a\n").unwrap();
         assert_eq!(open_gif(&file).unwrap_err(), INTERNAL);
         fs::remove_file(&file).unwrap();
