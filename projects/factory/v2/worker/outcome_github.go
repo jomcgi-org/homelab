@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/outcome"
@@ -20,6 +21,11 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/schedules"
 )
 
+func githubRateLimitMessage(message string) bool {
+	message = strings.ToLower(message)
+	return strings.Contains(message, "rate limit") || strings.Contains(message, "rate-limit")
+}
+
 func (g *liveGitHubREST) graphql(ctx context.Context, repo, query string, variables map[string]any, dst any) error {
 	raw, err := json.Marshal(map[string]any{"query": query, "variables": variables})
 	if err != nil {
@@ -27,10 +33,15 @@ func (g *liveGitHubREST) graphql(ctx context.Context, repo, query string, variab
 	}
 	var resp struct {
 		Data   json.RawMessage
-		Errors []json.RawMessage
+		Errors []struct{ Type, Message string }
 	}
 	if err := g.sendJSON(ctx, repo, http.MethodPost, "/graphql", bytes.NewReader(raw), &resp); err != nil {
 		return err
+	}
+	for _, e := range resp.Errors {
+		if e.Type == "RATE_LIMITED" || githubRateLimitMessage(e.Message) {
+			return schedules.ErrEscapeRateLimited
+		}
 	}
 	if len(resp.Errors) > 0 || len(resp.Data) == 0 || string(resp.Data) == "null" {
 		return errors.New("GitHub GraphQL returned incomplete data")
@@ -38,7 +49,36 @@ func (g *liveGitHubREST) graphql(ctx context.Context, repo, query string, variab
 	return json.Unmarshal(resp.Data, dst)
 }
 
-type liveEscapeGitHub struct{ GitHub *liveGitHubREST }
+const escapeReadsPerHour = 1000
+
+// One instance serves all scan activities, including ContinueAsNew runs.
+type liveEscapeGitHub struct {
+	GitHub  *liveGitHubREST
+	mu      sync.Mutex
+	resetAt time.Time
+	reads   int
+}
+
+func (g *liveEscapeGitHub) takeRead() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := time.Now()
+	if !now.Before(g.resetAt) {
+		g.resetAt = now.Add(time.Hour)
+		g.reads = 0
+	}
+	if g.reads >= escapeReadsPerHour {
+		return schedules.ErrEscapeRateLimited
+	}
+	g.reads++
+	return nil
+}
+
+func (g *liveEscapeGitHub) BudgetExhausted() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.reads >= escapeReadsPerHour && time.Now().Before(g.resetAt)
+}
 
 type githubCommit struct {
 	SHA    string
@@ -53,9 +93,16 @@ type githubCommit struct {
 	}
 }
 
-func (g liveEscapeGitHub) GetCommit(ctx context.Context, repo, sha string) (*schedules.EscapeCommitDetail, error) {
+func (g *liveEscapeGitHub) GetCommit(ctx context.Context, repo, sha string) (*schedules.EscapeCommitDetail, error) {
+	if err := g.takeRead(); err != nil {
+		return nil, err
+	}
+	return g.GitHub.commitDetail(ctx, repo, sha)
+}
+
+func (g *liveGitHubREST) commitDetail(ctx context.Context, repo, sha string) (*schedules.EscapeCommitDetail, error) {
 	var c githubCommit
-	if err := g.GitHub.doJSON(ctx, repo, http.MethodGet, "/repos/"+repo+"/commits/"+url.PathEscape(sha), &c); err != nil {
+	if err := g.doJSON(ctx, repo, http.MethodGet, "/repos/"+repo+"/commits/"+url.PathEscape(sha), &c); err != nil {
 		return nil, err
 	}
 	if c.SHA == "" || c.Files == nil {
@@ -77,11 +124,14 @@ func (g *liveGitHubREST) commits(ctx context.Context, repo string, q url.Values)
 	return commits, err
 }
 
-func (g liveEscapeGitHub) ListPathCommits(ctx context.Context, repo, branch, path string, since, until time.Time) ([]schedules.EscapeCommitSummary, error) {
+func (g *liveEscapeGitHub) ListPathCommits(ctx context.Context, repo, branch, path string, since, until time.Time) ([]schedules.EscapeCommitSummary, error) {
 	q := url.Values{"sha": {branch}, "path": {path}, "since": {utcParam(since)}, "until": {utcParam(until)}, "per_page": {"100"}}
 	var result []schedules.EscapeCommitSummary
 	for page := 1; page <= 10; page++ {
 		q.Set("page", strconv.Itoa(page))
+		if err := g.takeRead(); err != nil {
+			return nil, err
+		}
 		rows, err := g.GitHub.commits(ctx, repo, q)
 		if err != nil {
 			return nil, err
@@ -99,7 +149,7 @@ func (g liveEscapeGitHub) ListPathCommits(ctx context.Context, repo, branch, pat
 	return nil, errors.New("path commit history exceeds scan bound")
 }
 
-func (g liveEscapeGitHub) GetBlame(ctx context.Context, repo, sha, path string) ([]schedules.BlameRange, error) {
+func (g *liveEscapeGitHub) GetBlame(ctx context.Context, repo, sha, path string) ([]schedules.BlameRange, error) {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok || sha == "" || path == "" {
 		return nil, errors.New("invalid blame request")
@@ -118,6 +168,9 @@ func (g liveEscapeGitHub) GetBlame(ctx context.Context, repo, sha, path string) 
 				}
 			}
 		}
+	}
+	if err := g.takeRead(); err != nil {
+		return nil, err
 	}
 	if err := g.GitHub.graphql(ctx, repo, query, map[string]any{"owner": owner, "name": name, "oid": sha, "path": path}, &out); err != nil {
 		return nil, err
@@ -243,11 +296,30 @@ const mergeQuery = `query OutcomeMerges($cursor:String){
  pageInfo{hasNextPage endCursor}
  nodes{id number title body createdAt updatedAt mergedAt headRefName author{login}
  mergeCommit{oid message}
- reviews(first:100){pageInfo{hasNextPage} nodes{id state submittedAt author{login}}}
+ reviews(first:100){pageInfo{hasNextPage endCursor} nodes{id state submittedAt author{login}}}
  commits(first:30){pageInfo{hasNextPage} nodes{commit{statusCheckRollup{
  contexts(first:50){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name conclusion}}}
  }}}}
  }}}}`
+
+const reviewQuery = `query OutcomeReviews($id:ID!, $cursor:String!){
+ node(id:$id){... on PullRequest{
+ reviews(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{id state submittedAt author{login}}}
+ }}}`
+
+type pageInfo struct {
+	HasNextPage bool
+	EndCursor   string
+}
+
+type reviewPage struct {
+	PageInfo pageInfo
+	Nodes    []struct {
+		ID, State   string
+		SubmittedAt time.Time
+		Author      struct{ Login string }
+	}
+}
 
 type mergePR struct {
 	ID, Title, Body, HeadRefName   string
@@ -255,15 +327,8 @@ type mergePR struct {
 	CreatedAt, UpdatedAt, MergedAt time.Time
 	Author                         struct{ Login string }
 	MergeCommit                    struct{ OID, Message string }
-	Reviews                        struct {
-		PageInfo struct{ HasNextPage bool }
-		Nodes    []struct {
-			ID, State   string
-			SubmittedAt time.Time
-			Author      struct{ Login string }
-		}
-	}
-	Commits struct {
+	Reviews                        reviewPage
+	Commits                        struct {
 		PageInfo struct{ HasNextPage bool }
 		Nodes    []struct {
 			Commit struct {
@@ -323,7 +388,7 @@ func (p *mergePR) revisionRounds() (review, ci *int) {
 	return &revisions, &fixes
 }
 
-func (p mergePR) appendTo(batch *outcome.MergeBatch, now time.Time) error {
+func (p mergePR) appendTo(batch *outcome.MergeBatch, now time.Time, pending *[]reviewCursor) error {
 	login := strings.ToLower(p.Author.Login)
 	factory := login == "jomcgi-factory" || login == "jomcgi-factory[bot]" || strings.HasPrefix(p.HeadRefName, "factory/")
 	key := homeKeyRE.FindString(p.HeadRefName)
@@ -340,13 +405,12 @@ func (p mergePR) appendTo(batch *outcome.MergeBatch, now time.Time) error {
 	}
 	key = strings.ToUpper(key)
 	if factory {
-		if p.Reviews.PageInfo.HasNextPage {
-			return errors.New("incomplete GitHub reviews")
+		review := reviewCursor{ID: p.ID, Number: p.Number, Key: key}
+		if err := review.appendPage(batch, p.Reviews, now); err != nil {
+			return err
 		}
-		for _, review := range p.Reviews.Nodes {
-			if review.Author.Login == "jomcgi" && (review.State == "APPROVED" || review.State == "DISMISSED") && review.SubmittedAt.After(now.Add(-7*24*time.Hour)) {
-				batch.StepIns = append(batch.StepIns, outcome.StepIn{StepInID: review.ID, Kind: "github_approval", IssueKey: key, PRNumber: p.Number, Actor: review.Author.Login, OccurredAt: review.SubmittedAt})
-			}
+		if review.After != "" {
+			*pending = append(*pending, review)
 		}
 	}
 	if p.MergedAt.IsZero() || p.MergedAt.Before(now.Add(-schedules.EscapeBackfill)) {
@@ -369,64 +433,123 @@ func (p mergePR) appendTo(batch *outcome.MergeBatch, now time.Time) error {
 	return nil
 }
 
-func (c *httpOutcomeAuditorClient) sync(ctx context.Context, g *liveGitHubREST, metrics *outcomeAuditorMetrics) error {
-	now := time.Now().UTC()
-	summary, err := c.summary(ctx)
-	if err != nil {
-		return err
-	}
-	since := now.Add(-schedules.EscapeBackfill)
-	if summary.SyncedThrough != nil && summary.SyncedThrough.Add(-time.Hour).After(since) {
-		since = summary.SyncedThrough.Add(-time.Hour)
-	}
-	batch := outcome.MergeBatch{SyncedThrough: now}
-	var cursor *string
-	for page := 0; ; page++ {
-		if page == 200 {
-			return errors.New("GitHub merge backfill exceeds 10000 PRs")
+type reviewCursor struct {
+	ID, Key, After string
+	Number         int
+}
+
+func (r *reviewCursor) appendPage(batch *outcome.MergeBatch, page reviewPage, now time.Time) error {
+	for _, review := range page.Nodes {
+		if review.Author.Login == "jomcgi" && (review.State == "APPROVED" || review.State == "DISMISSED") && review.SubmittedAt.After(now.Add(-7*24*time.Hour)) {
+			batch.StepIns = append(batch.StepIns, outcome.StepIn{StepInID: review.ID, Kind: "github_approval", IssueKey: r.Key, PRNumber: r.Number, Actor: review.Author.Login, OccurredAt: review.SubmittedAt})
 		}
-		var data struct {
-			Repository struct {
-				PullRequests struct {
-					Nodes    []mergePR
-					PageInfo struct {
-						HasNextPage bool
-						EndCursor   string
-					}
-				}
-			}
-		}
-		if err := g.graphql(ctx, defaultRepoFull, mergeQuery, map[string]any{"cursor": cursor}, &data); err != nil {
+	}
+	if !page.PageInfo.HasNextPage {
+		r.After = ""
+	} else if page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == r.After {
+		return errors.New("missing or repeated GitHub review cursor")
+	} else {
+		r.After = page.PageInfo.EndCursor
+	}
+	return nil
+}
+
+// Keep the initial watermark and cutoff fixed across activity retries and
+// ContinueAsNew. Only the cursors and review identities enter workflow history.
+type mergeSyncCursor struct {
+	Started, Since time.Time
+	After          *string
+	Reviews        []reviewCursor
+}
+
+func (s *mergeSyncCursor) readPage(ctx context.Context, g *liveGitHubREST, batch *outcome.MergeBatch) error {
+	if len(s.Reviews) > 0 {
+		r := &s.Reviews[0]
+		var data struct{ Node struct{ Reviews reviewPage } }
+		if err := g.graphql(ctx, defaultRepoFull, reviewQuery, map[string]any{"id": r.ID, "cursor": r.After}, &data); err != nil {
 			return err
 		}
-		pulls := data.Repository.PullRequests
-		if pulls.Nodes == nil {
-			return errors.New("missing GitHub pull request page")
+		if data.Node.Reviews.Nodes == nil {
+			return errors.New("missing GitHub reviews page")
 		}
-		done := !pulls.PageInfo.HasNextPage
-		for _, p := range pulls.Nodes {
-			if p.UpdatedAt.Before(since) {
-				done = true
-				break
-			}
-			if err := p.appendTo(&batch, now); err != nil {
-				return err
-			}
+		if err := r.appendPage(batch, data.Node.Reviews, s.Started); err != nil {
+			return err
 		}
-		if done {
-			break
+		if r.After == "" {
+			s.Reviews = s.Reviews[1:]
 		}
-		if pulls.PageInfo.EndCursor == "" {
-			return errors.New("missing GitHub pagination cursor")
-		}
-		cursor = &pulls.PageInfo.EndCursor
+		return nil
 	}
-	if err := c.request(ctx, auditorPath+"merges", batch, nil); err != nil {
+
+	var data struct {
+		Repository struct {
+			PullRequests struct {
+				Nodes    []mergePR
+				PageInfo pageInfo
+			}
+		}
+	}
+	if err := g.graphql(ctx, defaultRepoFull, mergeQuery, map[string]any{"cursor": s.After}, &data); err != nil {
 		return err
 	}
-	summary, err = c.summary(ctx)
+	pulls := data.Repository.PullRequests
+	if pulls.Nodes == nil {
+		return errors.New("missing GitHub pull request page")
+	}
+	for _, p := range pulls.Nodes {
+		if p.UpdatedAt.Before(s.Since) {
+			pulls.PageInfo.HasNextPage = false
+			break
+		}
+		if err := p.appendTo(batch, s.Started, &s.Reviews); err != nil {
+			return err
+		}
+	}
+	if !pulls.PageInfo.HasNextPage {
+		s.After = nil
+	} else if pulls.PageInfo.EndCursor == "" || (s.After != nil && pulls.PageInfo.EndCursor == *s.After) {
+		return errors.New("missing or repeated GitHub pagination cursor")
+	} else {
+		s.After = &pulls.PageInfo.EndCursor
+	}
+	return nil
+}
+
+// Each activity commits one PR or review page. A retry replays only that
+// page. The final transaction publishes the start of the scan as its watermark.
+func (c *httpOutcomeAuditorClient) sync(ctx context.Context, g *liveGitHubREST, metrics *outcomeAuditorMetrics, cursor string) (string, error) {
+	var state mergeSyncCursor
+	if cursor == "" {
+		state.Started = time.Now().UTC()
+		summary, err := c.summary(ctx)
+		if err != nil {
+			return "", err
+		}
+		state.Since = state.Started.Add(-schedules.EscapeBackfill)
+		if summary.SyncedThrough != nil && summary.SyncedThrough.Add(-time.Hour).After(state.Since) {
+			state.Since = summary.SyncedThrough.Add(-time.Hour)
+		}
+	} else if err := json.Unmarshal([]byte(cursor), &state); err != nil {
+		return "", err
+	}
+	var batch outcome.MergeBatch
+	if err := state.readPage(ctx, g, &batch); err != nil {
+		return "", err
+	}
+	done := state.After == nil && len(state.Reviews) == 0
+	if done {
+		batch.SyncedThrough = state.Started
+	}
+	if err := c.request(ctx, auditorPath+"merges", batch, nil); err != nil {
+		return "", err
+	}
+	if !done {
+		next, err := json.Marshal(state)
+		return string(next), err
+	}
+	summary, err := c.summary(ctx)
 	if err == nil {
 		metrics.refresh(summary)
 	}
-	return err
+	return "", err
 }

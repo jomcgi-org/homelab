@@ -61,6 +61,18 @@ func TestAuditorScanReceiptAndRoles(t *testing.T) {
 	if err != nil || next.Failures != 1 || !next.Until.Equal(d.Until) {
 		t.Fatalf("retry %+v %v", next, err)
 	}
+	for i := range outcome.MaxEscapeFailures {
+		retry := now.Add(time.Duration(i+3) * time.Hour)
+		if err := s.FailScan(ctx, "a", outcome.ScanFailure{DeferOnly: true, RetryAt: retry}); err != nil {
+			t.Fatal(err)
+		}
+		if due, err := s.NextDueScan(ctx, retry.Add(-time.Second)); err != nil || due != nil {
+			t.Fatalf("not deferred: %+v %v", due, err)
+		}
+		if due, err := s.NextDueScan(ctx, retry); err != nil || due == nil || due.Failures != 1 || !due.Until.Equal(d.Until) || !due.Since.Equal(d.Since) {
+			t.Fatalf("deferral changed scan: %+v %v", due, err)
+		}
+	}
 	page := outcome.ScanPage{Next: d.Until, Done: true, Found: []outcome.EscapeFinding{{NodeID: "other", Behaviour: "bug", FixSHA: "fix", Rule: "candidate", FixedAt: d.Until.Add(-time.Hour), Paths: []string{"x"}}}}
 	if err := s.CommitScan(ctx, "a", page); !errors.Is(err, ErrInvalidInput) {
 		t.Fatal(err)
@@ -131,7 +143,13 @@ func TestAuditorVerdictTransitions(t *testing.T) {
 	seconds := int64(7200)
 	m := outcome.Merge{NodeID: "a", Repo: "o/r", Branch: "main", PRNumber: 1, MergeSHA: "sha", IssueKey: "HOME-1", IsFactory: true, MergedAt: start, StartToMergeSeconds: &seconds}
 	revert := outcome.Merge{NodeID: "b", Repo: "o/r", Branch: "main", PRNumber: 2, MergeSHA: "r", RevertsPR: 1, MergedAt: start.Add(2 * time.Hour)}
-	if err := s.SyncMerges(ctx, outcome.MergeBatch{Merges: []outcome.Merge{revert, m}, SyncedThrough: now}); err != nil {
+	if err := s.SyncMerges(ctx, outcome.MergeBatch{Merges: []outcome.Merge{revert}}); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := s.OutcomeSummary(ctx, now); err != nil || a.SyncedThrough != nil {
+		t.Fatalf("intermediate watermark: %+v %v", a, err)
+	}
+	if err := s.SyncMerges(ctx, outcome.MergeBatch{Merges: []outcome.Merge{m}, SyncedThrough: now}); err != nil {
 		t.Fatal(err)
 	}
 	a, err := s.OutcomeSummary(ctx, now)

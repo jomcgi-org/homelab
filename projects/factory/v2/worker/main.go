@@ -647,10 +647,12 @@ func buildAuthorApplyPassActivities(cfg roles.Config, temporalClient workflowSta
 			Repo:       defaultRepoFull,
 			BaseBranch: defaultBaseBranch,
 		},
-		SyncOutcomes: func(ctx context.Context) error { return auditor.sync(ctx, ghREST, metrics) },
+		SyncOutcomes: func(ctx context.Context, cursor string) (string, error) {
+			return auditor.sync(ctx, ghREST, metrics, cursor)
+		},
 		EscapedDefects: &schedules.EscapeDefectScanner{
 			Store:    auditor,
-			GitHub:   liveEscapeGitHub{ghREST},
+			GitHub:   &liveEscapeGitHub{GitHub: ghREST},
 			MaxPages: 2,
 		},
 		FixVerdicts: &schedules.FixVerdictRunner{

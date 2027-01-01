@@ -149,6 +149,9 @@ type proposalResults struct {
 	Filed    []outcome.Proposal `json:"filed,omitempty"`
 }
 
+// Keep historical verdicts readable until the worker can measure rebases.
+func unsupportedMetric(metric string) bool { return metric == "rebase_rounds_mean" }
+
 func (b *liveAgentPassBackend) applyProposals(ctx context.Context, spec schedules.PassSpec, r, staged *outcome.PassRun, final string) error {
 	parsed, err := schedules.ParseProposals([]byte(final), spec)
 	reasons := parsed.Reasons
@@ -178,6 +181,10 @@ func (b *liveAgentPassBackend) applyProposals(ctx context.Context, spec schedule
 	seen := map[string]bool{}
 	reject := func(reason string) { reasons[reason]++; r.ItemsSkipped++ }
 	for i, p := range parsed.Proposals {
+		if spec.FixVerdicts && unsupportedMetric(p.Metric) {
+			reject("unsupported_metric")
+			continue
+		}
 		if seen[p.Fingerprint] {
 			reject("duplicate")
 			continue

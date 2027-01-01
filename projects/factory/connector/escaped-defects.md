@@ -6,19 +6,18 @@ the rest, and each confirmed defect becomes a reviewer replay case in
 [`cases.json`](../reviewer/eval/cases.json). Joe asked for this work on
 2026-12-04 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1520#comment-23098)).
 
-**The scan has no effect yet.** The pass `escaped-defect-scan` runs each hour,
-but the worker gives it an empty store and an empty GitHub client
-([HOME-2508](https://factory-plan.jomcgi.dev/factory/issue/HOME-2508)). No v2
-code files the proposals that confirm a defect
-([HOME-2509](https://factory-plan.jomcgi.dev/factory/issue/HOME-2509)). Factory
-v1 ran both parts until its pause on 2026-12-13.
+The v2 Outcome Auditor syncs merges and approvals from GitHub each hour.
+The worker saves each page through factory-artifacts before it scans for
+defects. Each worker limits the scan to 1,000 GitHub reads per hour.
+If the budget runs out or GitHub limits a read, the scan stops for the hour.
+The delay does not count as a failed read.
 
 ## Detection
 
 A scan ([`escaped_defects.go`](../v2/worker/schedules/escaped_defects.go))
 covers a merged delivery for 14 days after its merge. It stays six hours behind
 the clock, because a queued merge can reach `main` after its committer date. The
-store must apply both limits, and v2 has no store yet (HOME-2508).
+[artifacts store](../v2/artifacts/store/outcome.go) applies both limits.
 
 1. Read the merge commit's files, at most 60. Generated files are out of
    the scan (`generatedFilePatterns`): `*.sha256`, `*.lock`, `*lock.json`,
@@ -83,14 +82,16 @@ stateDiagram-v2
 
 Git alone cannot prove a defect. A fix that names the original PR is often a
 merge adaptation or a new feature. So the agent of the pass `delivery-metrics`
-judges each candidate. It reads the fix commit and its PR on GitHub, and
-proposes a replay case only when that text states a defect that the original PR
-added. A filed proposal with fingerprint `homelab:metrics:escape:<key>` confirms
+judges each candidate. The worker stages the original merge message and
+excerpts from the fix diff for the files that match. The agent proposes a
+replay case only when the evidence shows that the original PR added the defect.
+A filed proposal with fingerprint `homelab:metrics:escape:<key>` confirms
 the defect. The key is `<original PR>-<behaviour>`, as in `8318-home-644`. Only
 proposals with a filed issue count toward the escape rate.
 
-The 24-hour judgment window starts when the agent first gets the candidate
-(`shown_at`). A candidate that waits stays a candidate, so its week stays open.
+The 24-hour judgment window starts when the worker records a completed
+pass that showed the candidate (`shown_at`). A candidate that waits keeps
+its week open.
 
 The coder of that proposal reads the `factory review` check run on the
 original PR's head. If a blocking finding on that head names the defect, the
@@ -108,7 +109,7 @@ original PR. `escaped_defects` holds the confirmed, unconfirmed and rejected
 counts. `escape_rate` is confirmed defects per merged factory PR. Both are null
 until the week is complete: every merge has a complete, full scan, and no
 candidate waits for judgment. `found_so_far` is a lower bound while the week is
-open. Only tests call the function now (HOME-2508).
+open. The Outcome Auditor reports the rate for the latest complete week.
 
 ## Backfill of 2026-12-04
 

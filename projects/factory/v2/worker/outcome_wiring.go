@@ -108,6 +108,10 @@ func (c *httpOutcomeAuditorClient) CommitEscapePage(ctx context.Context, id stri
 	return c.request(ctx, scanPath+url.PathEscape(id)+"/commit", outcome.ScanPage{Found: found, Next: next, NextSHA: sha, Done: done, Partial: partial, At: at}, nil)
 }
 
+func (c *httpOutcomeAuditorClient) DeferScan(ctx context.Context, id string, retry time.Time) error {
+	return c.request(ctx, scanPath+url.PathEscape(id)+"/failure", outcome.ScanFailure{RetryAt: retry, DeferOnly: true}, nil)
+}
+
 func (c *httpOutcomeAuditorClient) RecordScanFailure(ctx context.Context, id string, retry time.Time) error {
 	return c.request(ctx, scanPath+url.PathEscape(id)+"/failure", outcome.ScanFailure{RetryAt: retry}, nil)
 }

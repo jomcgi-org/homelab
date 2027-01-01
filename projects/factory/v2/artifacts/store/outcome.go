@@ -28,24 +28,14 @@ func (s *Store) SyncMerges(ctx context.Context, b outcome.MergeBatch) error {
 			return ErrInvalidInput
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO factory_v2.outcome_merge AS m
- (node_id,repo,branch,pr_number,merge_sha,issue_key,author_login,is_factory,merged_at,review_rounds,ci_fix_rounds,start_to_merge_seconds,rebase_rounds,coder_tokens,reviewer_tokens)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+ (node_id,repo,branch,pr_number,merge_sha,issue_key,author_login,is_factory,merged_at,review_rounds,ci_fix_rounds,start_to_merge_seconds,rebase_rounds,coder_tokens,reviewer_tokens,reverts_pr,reverts_sha)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,nullif($16,0),nullif($17,''))
  ON CONFLICT(node_id) DO UPDATE SET issue_key=excluded.issue_key, is_factory=excluded.is_factory,
+ reverts_pr=excluded.reverts_pr,reverts_sha=excluded.reverts_sha,
  review_rounds=excluded.review_rounds,ci_fix_rounds=excluded.ci_fix_rounds,
  start_to_merge_seconds=coalesce(excluded.start_to_merge_seconds,m.start_to_merge_seconds),
  rebase_rounds=excluded.rebase_rounds,coder_tokens=coalesce(excluded.coder_tokens,m.coder_tokens),
- reviewer_tokens=coalesce(excluded.reviewer_tokens,m.reviewer_tokens)`, m.NodeID, m.Repo, m.Branch, m.PRNumber, m.MergeSHA, m.IssueKey, m.AuthorLogin, m.IsFactory, m.MergedAt, m.ReviewRounds, m.CIFixRounds, m.StartToMergeSeconds, m.RebaseRounds, m.CoderTokens, m.ReviewerTokens)
-		if err != nil {
-			return err
-		}
-	}
-	// GitHub returns the revert before the PR it undid.
-	for _, m := range b.Merges {
-		if m.RevertsPR <= 0 && m.RevertsSHA == "" {
-			continue
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE factory_v2.outcome_merge SET reverted_at=least(reverted_at,$1)
- WHERE repo=$2 AND (pr_number=$3 OR merge_sha=$4) AND merged_at<$1`, m.MergedAt, m.Repo, m.RevertsPR, m.RevertsSHA)
+ reviewer_tokens=coalesce(excluded.reviewer_tokens,m.reviewer_tokens)`, m.NodeID, m.Repo, m.Branch, m.PRNumber, m.MergeSHA, m.IssueKey, m.AuthorLogin, m.IsFactory, m.MergedAt, m.ReviewRounds, m.CIFixRounds, m.StartToMergeSeconds, m.RebaseRounds, m.CoderTokens, m.ReviewerTokens, m.RevertsPR, m.RevertsSHA)
 		if err != nil {
 			return err
 		}
@@ -61,6 +51,19 @@ func (s *Store) SyncMerges(ctx context.Context, b outcome.MergeBatch) error {
 		}
 	}
 	if !b.SyncedThrough.IsZero() {
+		// A newer page may contain a revert of a PR on an older page.
+		// Resolve both kinds of reference before publishing the watermark.
+		_, err = tx.ExecContext(ctx, `UPDATE factory_v2.outcome_merge m SET reverted_at=r.first_revert
+ FROM (SELECT original.node_id, min(rev.merged_at) AS first_revert
+ FROM factory_v2.outcome_merge rev JOIN factory_v2.outcome_merge original
+ ON original.repo=rev.repo AND original.merged_at<rev.merged_at
+ AND (original.pr_number=rev.reverts_pr OR original.merge_sha=rev.reverts_sha)
+ WHERE rev.reverts_pr IS NOT NULL OR rev.reverts_sha IS NOT NULL
+ GROUP BY original.node_id) r
+ WHERE m.node_id=r.node_id AND (m.reverted_at IS NULL OR m.reverted_at>r.first_revert)`)
+		if err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO factory_v2.scheduled_pass_run(turn_id,pass_name,bucket,status,items_processed,applied_at)
  VALUES($1,'escaped-defect-scan',$2,'synced',$3,$4) ON CONFLICT DO NOTHING`, "sync/"+b.SyncedThrough.UTC().Format(time.RFC3339Nano), b.SyncedThrough.UTC().Format(time.RFC3339), len(b.Merges), b.SyncedThrough)
 		if err != nil {
@@ -144,8 +147,8 @@ func (s *Store) FailScan(ctx context.Context, id string, f outcome.ScanFailure) 
 	if f.RetryAt.IsZero() {
 		return ErrInvalidInput
 	}
-	_, err := s.DB.ExecContext(ctx, `UPDATE factory_v2.escape_scan SET failures=failures+1,retry_at=$2,updated_at=now()
- WHERE node_id=$1 AND scan_until IS NOT NULL AND retry_at IS DISTINCT FROM $2`, id, f.RetryAt)
+	_, err := s.DB.ExecContext(ctx, `UPDATE factory_v2.escape_scan SET failures=CASE WHEN $3 THEN failures ELSE failures+1 END,retry_at=$2,updated_at=now()
+ WHERE node_id=$1 AND scan_until IS NOT NULL AND retry_at IS DISTINCT FROM $2`, id, f.RetryAt, f.DeferOnly)
 	return err
 }
 

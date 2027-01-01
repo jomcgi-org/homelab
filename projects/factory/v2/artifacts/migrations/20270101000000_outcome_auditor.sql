@@ -10,6 +10,8 @@ CREATE TABLE factory_v2.outcome_merge (
     is_factory boolean NOT NULL,
     merged_at timestamptz NOT NULL,
     reverted_at timestamptz,
+    reverts_pr integer,
+    reverts_sha text,
     review_rounds integer,
     ci_fix_rounds integer,
     start_to_merge_seconds bigint,

@@ -148,7 +148,7 @@ type PassActivities struct {
 	DefaultAtespaces   []string
 	SessionMerges      *SessionMergeScanner
 	EscapedDefects     *EscapeDefectScanner
-	SyncOutcomes       func(context.Context) error
+	SyncOutcomes       func(context.Context, string) (string, error)
 	FixVerdicts        *FixVerdictRunner
 	TLAChecker         TLAChecker
 	SemgrepSyncer      SemgrepSyncer
@@ -240,9 +240,16 @@ func (a *PassActivities) ExecuteControlPlanePass(ctx context.Context, in Control
 		if a.EscapedDefects == nil {
 			return ControlPlanePassResult{}, errors.New("escaped-defect-scan: scanner not configured")
 		}
-		if a.SyncOutcomes != nil && in.Cursor == "" {
-			if err := a.SyncOutcomes(ctx); err != nil {
+		if a.SyncOutcomes != nil && in.Cursor != "scanning" {
+			next, err := a.SyncOutcomes(ctx, in.Cursor)
+			if errors.Is(err, ErrEscapeRateLimited) {
+				return ControlPlanePassResult{PassName: spec.Name, Bucket: in.Bucket, Status: "completed"}, nil
+			}
+			if err != nil {
 				return ControlPlanePassResult{}, err
+			}
+			if next != "" {
+				return ControlPlanePassResult{PassName: spec.Name, Bucket: in.Bucket, Status: "completed", NextCursor: next, HasMore: true}, nil
 			}
 		}
 		escRes, err := a.EscapedDefects.Scan(ctx)
