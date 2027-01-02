@@ -222,7 +222,7 @@ describe("the performance loop", () => {
     const both = drawings(/^Explorers never grade/);
     expect(both.map((svg) => svg.getAttribute("viewBox"))).toEqual([
       "0 0 1104 246",
-      "0 0 340 498",
+      "0 0 340 514",
     ]);
     for (const svg of both) {
       expect(svg.getAttribute("aria-label")).toMatch(
