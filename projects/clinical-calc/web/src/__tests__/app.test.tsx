@@ -662,6 +662,15 @@ describe("A6: steps that remove work", () => {
     expect(doses()).toEqual([]);
     expectNoVolume();
     expect(text()).toContain("Record each previous dose");
+
+    // Removing the last dose while Unknown is selected moves focus to the question.
+    addDose("lidocaine", "1", "7");
+    choose("Unknown");
+    press(/^Remove dose 1/);
+    press("Remove dose");
+    expect(doses()).toEqual([]);
+    expect(focusId()).toBe("question");
+    expectNoVolume();
   });
 
   it("clears the doses, keeps the weight and asks the question again", () => {
