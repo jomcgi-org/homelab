@@ -31,6 +31,11 @@ EDITABLE = [
     "src/theme.rs",
 ]
 
+exports_files(
+    EDITABLE,
+    visibility = ["//projects/factory/discord/render/evaluator:__pkg__"],
+)
+
 filegroup(
     name = "editable",
     srcs = EDITABLE,

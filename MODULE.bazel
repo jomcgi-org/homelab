@@ -881,5 +881,8 @@ use_repo(lean, "lean4_linux_amd64")
 tla = use_extension("//bazel/tla:repositories.bzl", "tla")
 use_repo(tla, "everystate_linux_amd64", "temurin21_jre_linux_amd64", "tla2tools")
 
+kani = use_extension("//bazel/kani:repositories.bzl", "kani")
+use_repo(kani, "kani_linux_amd64", "kani_rustc_linux_amd64")
+
 http_test_fixture = use_extension("//bazel/tools/http/test:fixture.bzl", "fixture", dev_dependency = True)
 use_repo(http_test_fixture, "http_archive_fixture")

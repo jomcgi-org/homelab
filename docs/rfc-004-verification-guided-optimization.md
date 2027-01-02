@@ -350,7 +350,7 @@ Two other homelab contracts use the offline evaluator.
 
 | Target | Gate 1 | Gate 2 |
 | --- | --- | --- |
-| [`discord/render`](../projects/factory/discord/render/) ([HOME-2827](https://factory-plan.jomcgi.dev/factory/issue/HOME-2827)) | Unit tests and golden layouts | Cachegrind estimated cycles with time and allocation guards |
+| [`discord/render`](../projects/factory/discord/render/) ([HOME-2827](https://factory-plan.jomcgi.dev/factory/issue/HOME-2827)) | Unit tests, pinned golden outputs, a differential oracle and bounded Kani proofs of table functions | Cachegrind estimated cycles with time and allocation guards |
 | [`egress-scan`](../projects/home-cluster/platform/substrate/egress-scan/) ([HOME-2828](https://factory-plan.jomcgi.dev/factory/issue/HOME-2828)) | Unit tests, zero misses on the secret corpus and the verdicts of the Betterleaks library | Cachegrind estimated cycles of a 512 KiB payload with time and allocation guards |
 
 Other candidates remain in scope.

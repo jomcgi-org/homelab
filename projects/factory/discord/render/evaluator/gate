@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Run from the candidate repository root.
 set -eu
 oracle=$(cd "$(dirname "$0")" && pwd)
@@ -23,6 +23,72 @@ compile() {
 	done <"$oracle/core.externs"
 	"$rust/bin/rustc" --sysroot "$rust" --edition=2021 -Clinker=gcc -Clinker-features=-lld \
 		-L "dependency=$oracle/crates" "$@"
+}
+
+# Tokenize the three staged files before any gate compiles candidate code.
+compile --crate-type proc-macro "$oracle/guard.rs" -o "$work/libguard.so"
+echo 'guard::check!();' | compile --extern "guard=$work/libguard.so" \
+	--crate-type lib --emit metadata - -o "$work/checked.rmeta"
+
+check_dep_info() {
+	python3 -I - "$1" "$RENDER_ROOT" "$work/projects/shared/design-system/tokens/survey" "$oracle" <<'PYTHON'
+import os, sys
+
+dep_file, render_root, tokens_dir, oracle_dir = sys.argv[1:5]
+allowed = {
+    os.path.realpath(os.path.join(render_root, "src", name))
+    for name in ("main.rs", "chart.rs", "figure.rs", "html.rs", "table.rs", "theme.rs")
+} | {
+    os.path.realpath(os.path.join(tokens_dir, name))
+    for name in ("mermaid.json", "tokens.flat.json", "vega-lite.json")
+} | {
+    os.path.realpath(os.path.join(oracle_dir, name))
+    for name in ("renderer.rs", "oracle_driver.rs")
+}
+
+text = open(dep_file, encoding="utf-8").read()
+# Keep only the first rule ("target: dep1 dep2 ..."); subsequent lines are empty phony rules.
+first_line = text.splitlines()[0]
+_, deps_part = first_line.split(":", 1)
+deps = []
+buf = []
+escaped = False
+for ch in deps_part.strip():
+    if escaped:
+        buf.append(ch)
+        escaped = False
+    elif ch == "\\":
+        escaped = True
+    elif ch in (" ", "\t"):
+        if buf:
+            deps.append("".join(buf))
+            buf = []
+    else:
+        buf.append(ch)
+if buf:
+    deps.append("".join(buf))
+
+for dep in deps:
+    real = os.path.realpath(dep)
+    if real not in allowed:
+        sys.stderr.write(f"gate: unexpected source dependency: {dep} ({real})\n")
+        sys.exit(1)
+PYTHON
+}
+
+# Verify macro-expanded file reads (e.g. include_str! via generated! or escapes)
+# stay strictly within the expected renderer sources and survey token files.
+compile -A dead_code --crate-name renderer --crate-type lib \
+	--emit="dep-info=$work/cand.d,metadata=$work/cand.rmeta" "$oracle/oracle_driver.rs"
+check_dep_info "$work/cand.d"
+
+run_oracle() {
+	# Skip LLVM optimization of the renderer, keeping the release cfg and arithmetic.
+	compile -Cdebug-assertions=no -Coverflow-checks=no -A dead_code --crate-name renderer --crate-type rlib \
+		"$oracle/oracle_driver.rs" -o "$work/librenderer.rlib"
+	compile -Copt-level=1 --extern "renderer=$work/librenderer.rlib" \
+		"$oracle/oracle.rs" -o "$work/driver"
+	"$work/driver"
 }
 
 build_microbench() {
@@ -55,7 +121,9 @@ count_instructions() {
 
 case ${1-} in
 unit)
-	compile --test --crate-name factory_discord_render -Copt-level=2 "$RENDER_ROOT/src/main.rs" -o "$work/input_test"
+	compile --test --crate-name factory_discord_render -Copt-level=2 \
+		--emit="dep-info=$work/unit.d,link=$work/input_test" "$RENDER_ROOT/src/main.rs"
+	check_dep_info "$work/unit.d"
 	"$work/input_test" --list --format terse | sed -n 's/: test$//p' | LC_ALL=C sort >"$work/found"
 	missing=$(LC_ALL=C comm -23 "$oracle/input_test.list" "$work/found")
 	if [ -n "$missing" ]; then
@@ -74,13 +142,46 @@ verify)
 		exit 1
 	}
 	;;
+oracle)
+	# Run the candidate before creating oracle.ref so candidate code cannot copy it.
+	run_oracle >"$work/oracle.cand"
+	# Compile the frozen baseline in its own crate root. Keep the relative paths
+	# from theme.rs to the generated tokens in both trees.
+	mkdir "$work/baseline"
+	cp -R "$oracle/projects" "$work/baseline/"
+	baseline=$work/baseline/$area
+	cp "$oracle"/reference/*.rs "$baseline/src/"
+	RENDER_ROOT="$baseline" run_oracle >"$work/oracle.ref"
+	expected_oracle=b85a5d591ec0a87812187a78d80148cd3ea48ec07ffd472b190090c5a813084e
+	echo "$expected_oracle  $work/oracle.ref" | sha256sum --check --quiet || {
+		echo "gate: reference output changed, update expected_oracle and rebuild the image" >&2
+		sha256sum "$work/oracle.ref" >&2
+		exit 70
+	}
+	python3 -I "$oracle/compare.py" "$work/oracle.ref" "$work/oracle.cand"
+	;;
+kani)
+	export HOME="$work" TMPDIR="$work" ORACLE_DIR="$oracle"
+	cp "$oracle/kani_harness.rs" "$work/"
+	cd "$work"
+	# Limit each verifier process to 4.5 GiB of virtual address space.
+	ulimit -v 4718592
+	status=0
+	timeout -k 10s 300s "${KANI_BIN:-/opt/kani/bin/kani-offline}" --output-format terse --jobs 2 kani_harness.rs >kani.log || status=$?
+	cat kani.log
+	[ "$status" -eq 0 ] || exit "$status"
+	grep -Fxq 'Complete - 5 successfully verified harnesses, 0 failures, 5 total.' kani.log || {
+		echo "gate: incomplete Kani verification" >&2
+		exit 1
+	}
+	;;
 microbench)
 	build_microbench
 	count_instructions
 	"$work/microbench" --mode=time
 	;;
 *)
-	echo "usage: gate unit|verify|microbench" >&2
+	echo "usage: gate unit|verify|oracle|kani|microbench" >&2
 	exit 64
 	;;
 esac

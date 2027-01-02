@@ -23,6 +23,13 @@ Look for a temporary `String` from `format!` inside a loop.
 Try `write!` into the final buffer when the error behavior stays the same.
 Reserve capacity only when a cheap bound avoids growth without excess space.
 
+When Gate 1 runs both `oracle` and `kani`, you may rewrite algorithms or use
+`unsafe` fast paths. Explain why each unsafe operation is valid on all inputs.
+The oracle compares outputs with the frozen baseline. Kani proves equivalence
+only for the input ranges in its harnesses. The table proofs use stubs for
+the theme and a subset of `serde_json`. The oracle runs the real parser and
+theme. Keep the proof paths independent of both stubs.
+
 ### Check the mechanism offline
 
 Use cached dependencies and the benchmark's optimization settings.

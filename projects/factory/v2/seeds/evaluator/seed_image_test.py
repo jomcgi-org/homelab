@@ -79,6 +79,7 @@ def test_actor_directories_belong_to_the_user(members) -> None:
         "/usr/bin/python3",
         "/usr/bin/sha256sum",
         "/usr/bin/tar",
+        "/usr/bin/timeout",
         "/usr/bin/valgrind",
         "/usr/libexec/valgrind/cachegrind-amd64-linux",
         "/usr/local/bin/everystate",
@@ -93,12 +94,33 @@ def test_actor_directories_belong_to_the_user(members) -> None:
         "/opt/factory-eval/go/bin/go",
         "/opt/factory-eval/go/pkg/tool/linux_amd64/compile",
         "/opt/factory-eval/go/pkg/tool/linux_amd64/link",
+        "/opt/kani/bin/kani-offline",
+        "/opt/kani/kani-0.69.0/bin/cbmc",
+        "/opt/kani/kani-0.69.0/bin/goto-cc",
+        "/opt/kani/kani-0.69.0/bin/goto-instrument",
+        "/opt/kani/kani-0.69.0/bin/kani-compiler",
+        "/opt/kani/kani-0.69.0/bin/kani-driver",
+        "/opt/kani/kani-0.69.0/bin/kissat",
     ],
 )
 def test_tool_is_executable(members, tool: str) -> None:
     member = _resolve(members, tool)
     assert member.isreg() or member.islnk()
     assert member.mode & 0o111
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "opt/discord-render-oracle/reference/chart.rs",
+        "opt/discord-render-oracle/reference/table.rs",
+        "opt/discord-render-oracle/reference/theme.rs",
+        "opt/kani/kani-0.69.0/license-notes.txt",
+    ],
+)
+def test_reference_and_license_files(members, path: str) -> None:
+    member = members[path]
+    assert member.isreg() and member.uid == 0
 
 
 def test_each_area_has_its_contract() -> None:

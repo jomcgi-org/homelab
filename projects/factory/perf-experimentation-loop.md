@@ -76,9 +76,15 @@ Offline targets run with no network and run all A/B pairs in one turn on the sam
 
 | Target | Gate 1 | Gate 2 |
 | --- | --- | --- |
-| [`discord/render`](discord/render/experiment.yaml) | Rust tests and golden layouts | Lower estimated cycles; guard time and allocations |
+| [`discord/render`](discord/render/experiment.yaml) | Rust tests, golden layouts, `oracle` and `kani` | Lower estimated cycles; guard time and allocations |
 | [`egress-scan`](../home-cluster/platform/substrate/egress-scan/experiment.yaml) | Unit tests and Betterleaks corpus | Lower estimated cycles on a 512 KiB request; guard time and allocations |
 | [`v2/worker/review`](v2/worker/review/experiment.yaml) | Unit tests and 20-PR prompt checks | Lower prompt tokens per PR; guard bytes and allocations |
+
+For Discord, `oracle` compares the candidate with the renderer in the evaluator image.
+It checks every Unicode width, seeded strings and layout examples.
+`kani` proves equal widths and escaping for the inputs in its harnesses.
+With both checks active, explorers may rewrite algorithms or use `unsafe` fast paths.
+A token guard blocks common gate-detection patterns before compile, and PR review still checks safety outside those bounds and any subtle build-mode differences.
 
 We also plan to run this on upstream forks like [`everystate`](https://github.com/jomcgi-org/everystate) (no contract or image in this repo yet): check candidate verdicts, state counts, and counterexamples against Java TLC in Gate 1, then cut Cachegrind instructions in Gate 2.
 
