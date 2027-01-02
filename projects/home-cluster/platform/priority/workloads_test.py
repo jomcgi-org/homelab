@@ -56,6 +56,7 @@ RESOURCES = {
 }
 # Charts published by this repository. Render the source before CI packages it.
 APPS = {
+    "ate-ci-runner-docs",
     "bosun",
     "capacity-forecast",
     "clinical-calc",

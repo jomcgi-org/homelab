@@ -1,0 +1,369 @@
+/* The house language, Survey (docs/visuals.md). The build puts the colour
+ * tokens of projects/shared/design-system before this file. */
+
+/* Latin subsets. SIL Open Font License 1.1: see /licences. */
+@font-face {
+  font-family: "Source Sans 3";
+  src: url("/assets/source-sans-3-5.3.2-latin-wght-normal.woff2")
+    format("woff2");
+  font-weight: 200 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("/assets/source-serif-4-5.3.2-latin-opsz-normal.woff2")
+    format("woff2");
+  font-weight: 200 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/assets/jetbrains-mono-5.3.1-latin-wght-normal.woff2")
+    format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scroll-padding-top: 16px;
+}
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font:
+    17px/1.55 "Source Sans 3",
+    system-ui,
+    sans-serif;
+  overflow-wrap: break-word;
+}
+a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+a:hover {
+  text-decoration-thickness: 2px;
+}
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+main:focus {
+  outline: none;
+}
+.skip {
+  position: absolute;
+  left: -9999px;
+}
+.skip:focus {
+  left: 16px;
+  top: 8px;
+  padding: 8px 12px;
+  background: var(--surface);
+}
+
+/* Layout: the pages on the left, the headings on the right. */
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--edge);
+}
+header a {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+}
+.site {
+  font:
+    600 21px/1.2 "Source Serif 4",
+    Georgia,
+    serif;
+  text-decoration: none;
+}
+.layout {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 860px) 220px;
+  gap: 48px;
+  justify-content: center;
+  padding: 0 24px 96px;
+}
+.layout > nav,
+aside {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  max-height: 100vh;
+  overflow-y: auto;
+  padding: 32px 4px;
+}
+nav ul,
+.contents-inline ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+nav a,
+.contents-inline a {
+  display: block;
+  padding: 5px 0 5px 12px;
+  border-left: 2px solid var(--hairline);
+  text-decoration: none;
+}
+nav a:hover,
+.contents-inline a:hover {
+  border-color: var(--ink);
+}
+nav [aria-current] {
+  border-color: var(--ink);
+  font-weight: 600;
+}
+aside,
+.contents-inline {
+  font-size: 15px;
+}
+aside h2 {
+  margin: 0 0 8px;
+  font: inherit;
+  font-weight: 600;
+}
+.level-3 a {
+  padding-left: 26px;
+  color: var(--ink2);
+}
+main {
+  min-width: 0;
+  padding-top: 32px;
+}
+.contents-inline {
+  display: none;
+}
+@media (max-width: 1279px) {
+  .layout {
+    grid-template-columns: 200px minmax(0, 860px);
+  }
+  aside {
+    display: none;
+  }
+  .contents-inline {
+    display: block;
+  }
+}
+@media (max-width: 839px) {
+  header {
+    padding: 0 16px;
+  }
+  .layout {
+    display: block;
+    padding: 0 16px 64px;
+  }
+  .layout > nav {
+    position: static;
+    max-height: none;
+    padding: 12px 0 0;
+  }
+  .layout > nav ul {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 16px;
+  }
+  .layout > nav a,
+  .contents-inline a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  summary {
+    padding: 10px 0;
+  }
+  main {
+    padding-top: 20px;
+  }
+}
+
+/* Text */
+main > p,
+main > ul,
+main > ol,
+main > blockquote {
+  max-width: 76ch;
+}
+h1,
+main h2 {
+  font-family: "Source Serif 4", Georgia, serif;
+  font-weight: 600;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+h1 {
+  margin: 0 0 8px;
+  font-size: clamp(28px, 5vw, 40px);
+}
+main h2 {
+  margin: 48px 0 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+  font-size: 27px;
+}
+h3 {
+  margin: 32px 0 8px;
+  font-size: 20px;
+  line-height: 1.3;
+}
+.anchor {
+  color: var(--ink2);
+  font-weight: 400;
+  text-decoration: none;
+  opacity: 0;
+}
+:hover > .anchor,
+.anchor:focus {
+  opacity: 1;
+}
+.source {
+  margin: 0 0 24px;
+  color: var(--ink2);
+  font-size: 15px;
+}
+li + li {
+  margin-top: 6px;
+}
+nav li + li,
+.contents-inline li + li {
+  margin-top: 0;
+}
+blockquote {
+  margin: 16px 0;
+  padding-left: 16px;
+  border-left: 2px solid var(--line);
+}
+summary {
+  cursor: pointer;
+}
+code,
+pre {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-variant-ligatures: none;
+}
+code {
+  padding: 1px 4px;
+  border-radius: 2px;
+  background: var(--band);
+  font-size: 0.88em;
+  overflow-wrap: anywhere;
+}
+h1 code,
+h2 code,
+h3 code,
+aside code {
+  background: none;
+  padding: 0;
+}
+pre {
+  margin: 16px 0;
+  padding: 14px 16px;
+  border-radius: 2px;
+  background: var(--band);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-x: auto;
+}
+pre code {
+  padding: 0;
+  font-size: inherit;
+  overflow-wrap: normal;
+}
+
+/* A wide table or drawing scrolls in its own frame, so its text keeps its size. */
+.scroll {
+  overflow-x: auto;
+}
+div.scroll:has(table) {
+  margin: 16px 0;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 16px;
+  line-height: 1.45;
+}
+th,
+td {
+  min-width: 110px;
+  padding: 8px 16px 8px 0;
+  border-bottom: 1px solid var(--hairline);
+  text-align: left;
+  vertical-align: top;
+}
+th {
+  border-bottom-color: var(--line);
+  font-weight: 600;
+}
+.right {
+  text-align: right;
+}
+.center {
+  text-align: center;
+}
+th code,
+td code {
+  overflow-wrap: break-word;
+}
+
+/* Diagrams. The one frame is the neatline: a thin line in a thicker one. */
+figure {
+  margin: 24px 0;
+}
+figure > .scroll {
+  padding: 16px;
+  border: 2px solid var(--line);
+  border-radius: 2px;
+  outline: 1px solid var(--edge);
+  outline-offset: -6px;
+  background: var(--surface);
+}
+figure > .scroll:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+svg {
+  display: block;
+  flex: none;
+  margin: 0 auto;
+  font-family: "Source Sans 3", system-ui, sans-serif;
+}
+.on-surface,
+.on-band {
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 6px;
+  stroke-linejoin: round;
+}
+.on-band {
+  stroke: var(--band);
+}
+figure details {
+  margin-top: 8px;
+  color: var(--ink2);
+  font-size: 15px;
+}
+figure pre {
+  color: var(--ink);
+}
+
+@media print {
+  nav,
+  .contents-inline,
+  aside,
+  .anchor {
+    display: none;
+  }
+}

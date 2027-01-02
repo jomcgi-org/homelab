@@ -1,0 +1,36 @@
+{{- /*
+RELEASE (chart version and image digest) labels each deployment. The check Job
+gets its address and its only egress host from .Values.host. The library takes
+an itemPath for each Secret, made here from vault and item.
+*/}}
+{{- $deploy := index .Values.workloads "ate-ci-runner-docs-deploy" }}
+{{- range $deploy.env }}
+{{- if eq .name "RELEASE" }}
+{{- fail "the deploy Job's RELEASE comes from the chart; do not set it in env" }}
+{{- end }}
+{{- end }}
+{{- $label := printf "chart %s image %s" .Chart.Version (trunc 12 (trimPrefix "sha256:" .Values.image.digest)) }}
+{{- $_ := set $deploy "env" (append $deploy.env (dict "name" "RELEASE" "value" $label)) }}
+{{- $check := index .Values.workloads "ate-ci-runner-docs-check" }}
+{{- if or $check.args $check.network.egress }}
+{{- fail "the check Job's args and egress come from host; do not set them" }}
+{{- end }}
+{{- $_ := set $check "args" (list (printf "https://%s" .Values.host)) }}
+{{- $_ := set $check.network "egress" (list (dict "peer" "public-site" "fqdn" .Values.host "port" 443)) }}
+{{- range .Values.secrets }}
+{{- $op := .onePassword }}
+{{- $_ := set $op "itemPath" (printf "vaults/%s/items/%s" (required "onePassword.vault is required" $op.vault) (required "onePassword.item is required" $op.item)) }}
+{{- $_ := unset $op "vault" }}
+{{- $_ := unset $op "item" }}
+{{- end }}
+{{- range splitList "\n---" (include "factory-library.all" .) }}
+{{- $resource := fromYaml . }}
+{{- if eq $resource.kind "Job" }}
+{{- $_ := set $resource.spec.template.spec "priorityClassName" "workload-standard" }}
+---
+{{ toYaml $resource }}
+{{- else if trim . }}
+---
+{{ trim . }}
+{{- end }}
+{{- end }}

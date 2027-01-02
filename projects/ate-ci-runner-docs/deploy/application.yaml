@@ -1,0 +1,44 @@
+# The documentation of ate-ci-runner at ate-ci-runner.jomcgi.dev. A sync runs the
+# deploy Job, which publishes Worker ate-ci-runner-docs with the token in 1Password
+# item ate-ci-runner-docs-cloudflare, then the PostSync check of the public address. Listed
+# in projects/home-cluster/platform/kustomization.yaml.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ate-ci-runner-docs
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: ghcr.io/jomcgi/homelab/charts
+    chart: ate-ci-runner-docs
+    targetRevision: 0.1.0
+    helm:
+      releaseName: ate-ci-runner-docs
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ate-ci-runner-docs
+  syncPolicy:
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/enforce-version: latest
+        pod-security.kubernetes.io/warn: restricted
+        pod-security.kubernetes.io/audit: restricted
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    retry:
+      limit: -1
+      refresh: true
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m

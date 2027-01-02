@@ -56,6 +56,7 @@ py_test(
     name = "child_applications_test",
     srcs = ["child_applications_test.py"],
     data = [
+        "//projects/ate-ci-runner-docs/deploy:factory_render_inputs",
         "//projects/bosun/deploy:factory_render_inputs",
         "//projects/capacity-forecast/deploy:factory_render_inputs",
         "//projects/clinical-calc/deploy:factory_render_inputs",

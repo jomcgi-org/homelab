@@ -1,0 +1,10 @@
+apiVersion: v2
+name: ate-ci-runner-docs
+description: Deploys the static documentation site of ate-ci-runner to Cloudflare as an assets-only Worker
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+dependencies:
+  - name: factory-library
+    version: "0.1.1"
+    repository: "file://../../shared/helm/factory-library/chart"

@@ -5,10 +5,14 @@ load("@aspect_rules_js//js:defs.bzl", "js_library", "js_test")
 # The token block for a page that takes it as one file.
 exports_files(
     ["tokens/survey/roles.css"],
-    visibility = ["//projects/clinical-calc/web:__pkg__"],
+    visibility = [
+        "//projects/ate-ci-runner-docs/site:__pkg__",
+        "//projects/clinical-calc/web:__pkg__",
+    ],
 )
 
-# The theme of the images that Bosun and the alert relay post in Discord.
+# The theme of the images that Bosun and the alert relay post in Discord, and of
+# the diagrams of the ate-ci-runner documentation.
 exports_files(
     [
         "tokens/survey/mermaid.json",
@@ -16,6 +20,7 @@ exports_files(
         "tokens/survey/vega-lite.json",
     ],
     visibility = [
+        "//projects/ate-ci-runner-docs/site:__pkg__",
         "//projects/factory/alert-relay:__pkg__",
         "//projects/factory/discord/render:__pkg__",
     ],

@@ -31,7 +31,8 @@ pictures, and against commit 554dc255cb on 2026-12-30, with the change that show
 model a preview of its pictures (HOME-2799). The replay package row was reviewed
 against commit ee00678fb8 on 2027-01-01 with the Gate 1 change (HOME-2909).
 The Home Manager rows were reviewed against commit 527a158704 on 2027-01-02
-with the change that stages the app._
+with the change that stages the app. The ate-ci-runner-docs row was reviewed
+against commit b0e8ddb5e9 on 2027-01-02, with the change that adds the site._
 
 This page holds the structure of the threat model for the factory home
 cluster: what is worth protecting, who attacks it, and where untrusted input
@@ -58,6 +59,7 @@ project's `STPA.md`.
 | Household tasks, costs, chat and calendar links | Home Manager stores household data and calendar token hashes in Postgres. Garage holds backups in `home-manager-backups`. |
 | Public-site integrity: jomcgi.dev says what Joe published | The jomcgi-site Worker |
 | Calculator integrity: `lacalc.jomcgi.app` serves the engine that the build verified | The clinical-calc Worker |
+| Documentation integrity: `ate-ci-runner.jomcgi.dev` serves the pages that the build made from the pinned commit | The ate-ci-runner-docs Worker |
 
 ## Attacker positions
 
@@ -90,6 +92,8 @@ flowchart LR
   APPS -- "static output" --> WRK["jomcgi-site Worker"]
   MAIN -- "Argo CD deploy Job" --> CALC["clinical-calc Worker<br/>static files"]
   CALC -- "page and WebAssembly" --> NET
+  MAIN -- "Argo CD deploy Job" --> DOCS["ate-ci-runner-docs Worker<br/>static files"]
+  DOCS -- "pages" --> NET
   WS["workstation, also a node (7)"] -- "holds copies of" --> DATA
 ```
 
@@ -132,6 +136,7 @@ permanent ID.
 | Factory turn to the Bazel session server | Commands, commits and changed files from a prompt-injected agent | `atenet-egress` reaches only `factory-bazel-remote` `:8080`, never the session server of the workstation (PF `substrate/resources/network-policy.yaml`), and that server admits only `atenet-egress`. The gateway adds an actor JWT, whose `sub` owns the session and whose atespace gives the permission. `factory-r-homelab-factory-orchestrator` can list and delete the sessions of others, but runs no command in them. INTSEC, the evaluator and worker tokens get nothing (PF `substrate/scaleset-bridge/deploy/factory-remote-values.yaml`, F `v2/worker/activities/activities.go`). A command runs in a gVisor actor with the egress of an untrusted PR runner. That is wider than the egress of a turn, so data that a turn sends to its session can leave the cluster | None yet |
 | jomcgi-site Worker as the public output path | Data that the factory publishes | The `data/sources.json` list of published objects ([jomcgi-site README](../projects/jomcgi-site/README.md)); `public_content.py` in the CI Format stage | None yet |
 | clinical-calc Worker (`lacalc.jomcgi.app`) as a public calculator | Requests from anyone on the internet; the release that the deploy Job publishes | The Worker serves static files and runs no script (`projects/clinical-calc/wrangler.jsonc`), and the calculation runs in the browser. Two Jobs have one egress host each: the deploy Job reaches only `api.cloudflare.com`, and the PostSync check Job holds no credential and reaches only `lacalc.jomcgi.app` (`projects/clinical-calc/chart/values.yaml`, `chart/templates/workloads.yaml`). Admission lets namespace `clinical-calc` read the Cloudflare token item `jomcgi-app-cloudflare` and the image pull item, and no other (PF `onepassword/admission.yaml`). The check compares the asset names of each page, the policy header and the bytes of the WebAssembly file with the build, and a difference fails the sync (`projects/clinical-calc/check.mjs`) | None yet |
+| ate-ci-runner-docs Worker (`ate-ci-runner.jomcgi.dev`) as a public documentation site | Requests from anyone on the internet; the Markdown files of `jomcgi-org/ate-ci-runner` at the commit and hash that `MODULE.bazel` pins | The Worker serves static files and runs no script (`projects/ate-ci-runner-docs/wrangler.jsonc`). The build shows raw HTML as text and refuses other link schemes, and the policy header allows no script (`projects/ate-ci-runner-docs/site/build_site.py`). Two Jobs have one egress host each: the deploy Job reaches only `api.cloudflare.com`, and the PostSync check Job holds no credential and reaches only `ate-ci-runner.jomcgi.dev` (`projects/ate-ci-runner-docs/chart/values.yaml`, `chart/templates/workloads.yaml`). The deploy Job uses a dedicated Cloudflare item `ate-ci-runner-docs-cloudflare` (Worker publish only, separate from `jomcgi-site-cloudflare`); admission assigns that item and the image pull item to namespace `ate-ci-runner-docs` under `Warn` and `Audit` actions (PF `onepassword/admission.yaml`). The check compares the page document, the stylesheet and the policy header with the build, and a difference fails the sync (`projects/ate-ci-runner-docs/check.mjs`) | None yet |
 | `review-apply` Prometheus reads and public `cluster capacity` PR output | PR diffs and manifests; cluster telemetry | Cilium limits `review-apply` egress to `GET /api/v1/query` on Prometheus `:9090` (F `chart/templates/v2-workers.yaml`), and Prometheus ingress admits `review-apply` on `:9090` (PF `prometheus/resources/network-policy.yaml`). Public `cluster capacity` comments route through `factory-review-broker` (`HOME-952-1`), check runs post to the GitHub API with a reviewer App token minted by that broker, and the output omits node names, itsaplan text, and workloads or volumes in `intsec` namespaces (F `v2/worker/clusterop/`) | None yet |
 
 The factory has no STPA security lens yet.

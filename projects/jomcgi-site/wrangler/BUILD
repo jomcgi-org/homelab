@@ -14,6 +14,7 @@ js_image_layer(
     binary = ":wrangler",
     root = "/app",
     visibility = [
+        "//projects/ate-ci-runner-docs:__pkg__",
         "//projects/clinical-calc:__pkg__",
         "//projects/jomcgi-site:__pkg__",
     ],

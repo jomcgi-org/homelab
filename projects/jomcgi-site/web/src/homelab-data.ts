@@ -333,6 +333,12 @@ export const allProjects: Project[] = [
     path: "projects/clinical-calc",
   },
   {
+    name: "ate-ci-runner-docs",
+    what: "The documentation site of ate-ci-runner, which forks warm CI sandboxes. The build makes static pages from its Markdown files.",
+    status: "not-deployed",
+    path: "projects/ate-ci-runner-docs",
+  },
+  {
     name: "bosun",
     what: "Standalone Helm chart, Argo CD Application and runtime helpers for Bosun on Factory v2 Agent Substrate pools.",
     status: "live",

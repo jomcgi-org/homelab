@@ -1,6 +1,8 @@
 """Chart and Application inputs for consumer DNS renders."""
 
 CONSUMER_DNS_INPUTS = [
+    "//projects/ate-ci-runner-docs/chart",
+    "//projects/ate-ci-runner-docs/deploy:application.yaml",
     "//projects/clinical-calc/chart",
     "//projects/clinical-calc/deploy:application.yaml",
     "//projects/factory-landing/chart",
