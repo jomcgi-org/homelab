@@ -73,6 +73,7 @@ type Broker struct {
 	logger            *slog.Logger
 	slots             chan struct{}
 	actorSlots        chan struct{}
+	modelOnlySlots    chan struct{}
 	once              sync.Once
 }
 
@@ -130,7 +131,7 @@ func New(cfg Config) (*Broker, error) {
 				MaxIdleConns:          32,
 				IdleConnTimeout:       90 * time.Second,
 				TLSHandshakeTimeout:   10 * time.Second,
-				ResponseHeaderTimeout: 60 * time.Second,
+				ResponseHeaderTimeout: 180 * time.Second,
 			},
 		}
 	}
@@ -187,6 +188,7 @@ func New(cfg Config) (*Broker, error) {
 		logger:            logger,
 		slots:             make(chan struct{}, maxConc),
 		actorSlots:        make(chan struct{}, maxConc),
+		modelOnlySlots:    make(chan struct{}, maxConc),
 	}, nil
 }
 
@@ -223,16 +225,17 @@ func (b *Broker) Drain(ctx context.Context) error {
 
 // DataHandler serves the cluster-internal OpenRouter proxy endpoints.
 func (b *Broker) DataHandler() http.Handler {
-	return b.dataHandler(true)
+	return b.dataHandler(true, b.slots)
 }
 
-// ModelOnlyHandler shares Roam's inference policy and slots. It never serves
-// account metadata or proxies requests with the session-mesh credential.
+// ModelOnlyHandler shares Roam's inference policy on its own isolated
+// concurrency slots. It never serves account metadata or proxies requests with
+// the session-mesh credential.
 func (b *Broker) ModelOnlyHandler() http.Handler {
-	return b.dataHandler(false)
+	return b.dataHandler(false, b.modelOnlySlots)
 }
 
-func (b *Broker) dataHandler(roam bool) http.Handler {
+func (b *Broker) dataHandler(roam bool, slots chan struct{}) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		// Reject browser-originated requests outright (defense-in-depth).
@@ -249,10 +252,10 @@ func (b *Broker) dataHandler(roam bool) http.Handler {
 			status := b.handleModelsUser(w, r)
 			b.logCall(r, "", status, start)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/chat/completions":
-			model, status := b.handleInference(w, r, "/v1/chat/completions", false, b.slots, nil)
+			model, status := b.handleInference(w, r, "/v1/chat/completions", false, slots, nil)
 			b.logCall(r, model, status, start)
 		case r.Method == http.MethodPost && (r.URL.Path == "/api/v1/v1/messages" || r.URL.Path == "/api/v1/messages"):
-			model, status := b.handleInference(w, r, "/v1/messages", true, b.slots, nil)
+			model, status := b.handleInference(w, r, "/v1/messages", true, slots, nil)
 			b.logCall(r, model, status, start)
 		case roam && b.mcpUpstreamURL != "" && r.URL.Path == "/mcp" && (r.Method == http.MethodPost || r.Method == http.MethodGet || r.Method == http.MethodDelete):
 			status := b.handleMCP(w, r)

@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	modelCallTimeout = 60 * time.Second
+	modelCallTimeout = 180 * time.Second
 	maxModelAnswer   = 4 << 20
 	maxOutputTokens  = 16_000
 )

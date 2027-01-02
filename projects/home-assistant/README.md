@@ -1,6 +1,6 @@
 # Home Assistant
 
-Home Assistant runs at home.jomcgi.dev for the Authentik Admins and household groups.
+Home Assistant runs at ha.jomcgi.dev for the Authentik Admins and household groups.
 Zigbee2MQTT opens the SONOFF Dongle Max MG24 on node-2 and talks to Home
 Assistant through Mosquitto. Joe chose Zigbee2MQTT over ZHA
 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-913#comment-12891)).
@@ -15,7 +15,7 @@ flowchart LR
 
 ## First setup
 
-1. Open home.jomcgi.dev and create the owner account.
+1. Open ha.jomcgi.dev and create the owner account.
 2. Add the MQTT integration with broker `mosquitto` and port `1883`.
 
 ## Pair a device
@@ -38,7 +38,7 @@ radiator valve for a warning on its display.
 ```mermaid
 flowchart LR
   P[Phone browser] --> A[Authentik: household + MFA]
-  A --> E[Edge: home.jomcgi.dev only]
+  A --> E[Edge: ha.jomcgi.dev only]
   E --> H[HA auth_oidc: same Authentik session]
   H --> D[Heating dashboard]
 ```
@@ -57,7 +57,7 @@ To add a person, invite their email
 1. In the Authentik admin interface, open **Directory → Invitations** and
    create an invitation. Set an expiry, leave **Flow** empty, and set
    **Fixed data** to `{"household_email": "<their email>"}`.
-2. Ask them to open home.jomcgi.dev and sign in with Google, Discord or
+2. Ask them to open ha.jomcgi.dev and sign in with Google, Discord or
    GitHub, using that verified email. After they set up a passkey or a TOTP code,
    Authentik adds them to `household` and deletes the invitation. On later
    sign-ins, someone with an enrolled passkey can also choose **Use a security
@@ -76,7 +76,7 @@ flowchart LR
 To add an existing account by hand, add it to the `household` group.
 
 The owner's password login is the break-glass:
-`https://home.jomcgi.dev/?skip_oidc_redirect=true`.
+`https://ha.jomcgi.dev/?skip_oidc_redirect=true`.
 
 ## Bedroom routines
 

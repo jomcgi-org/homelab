@@ -78,7 +78,7 @@ Public apps at [jomcgi.dev](https://jomcgi.dev) (`/hikes`, `/stars`, `/scotland`
 - [**Stargazing**](projects/stars-forecast/): stargazing spots in Scotland with cloud-cover and darkness forecasts at `jomcgi.dev/stars`.
 - [**Hiking routes**](projects/hikes/): Scottish route finder with weather-based recommendations at `jomcgi.dev/hikes`.
 - [**Grimoire**](projects/grimoire/): D&D campaign manager. Its private campaign app runs at `grimoire.jomcgi.dev`; the public rules and lore corpus is off. See [projects/grimoire/ARCHITECTURE.md](projects/grimoire/ARCHITECTURE.md).
-- [**Home manager**](projects/home-manager/): private household task, renovation, budget and reminder manager backed by CloudNativePG PostgreSQL and an isolated model-only `roam-broker` chat endpoint (staged at zero replicas). See [projects/home-manager/ARCHITECTURE.md](projects/home-manager/ARCHITECTURE.md).
+- [**Home manager**](projects/home-manager/): private household task, renovation, budget and reminder manager at `home.jomcgi.dev`, backed by CloudNativePG PostgreSQL and an isolated model-only `roam-broker` chat endpoint. See [projects/home-manager/ARCHITECTURE.md](projects/home-manager/ARCHITECTURE.md).
 - [**Trip tracker**](projects/trips/): travel routes rebuilt from photo EXIF data, with elevation profiles. Not currently deployed.
 - [**Clinical calculators**](projects/clinical-calc/): Rust-to-WebAssembly local anaesthetic dosing calculator with integrated Gherkin verification and Rust API docs. Argo CD deploys it to a Cloudflare Worker at `lacalc.jomcgi.app`.
 
@@ -115,7 +115,7 @@ projects/               # Services, operators and sites, each with its deploy co
 ├── hindsight/          #   Hindsight memory service of the factory; no factory turn uses it yet
 ├── hindsight-discord/  #   Hindsight memory bank for the Discord agents
 ├── home-assistant/     #   Home Assistant and Zigbee2MQTT
-├── home-manager/       #   Private household task, budget and reminder manager (staged off)
+├── home-manager/       #   Private household task, budget and reminder manager at home.jomcgi.dev
 ├── factory-landing/    #   Private landing page at factory.jomcgi.dev
 ├── factory-public/     #   Garage bucket and R2 mirror for public factory data
 ├── factory-storyboard/ #   Public factory snapshot schema, fixtures and 5-minute live /factory publisher

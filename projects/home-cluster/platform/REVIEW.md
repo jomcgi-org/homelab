@@ -11,9 +11,7 @@ boundary: a rule below broken on them is critical.
   - `codex-admin-authentik-oidc` on the broker's `/admin/codex` route. It
     admits only `authentik Admins` and forwards the access token.
   - `home-assistant-authentik-oidc` on the `home-assistant` route
-    admits `authentik Admins` and `household`. Keep home.jomcgi.dev on
-    Home Assistant until the Home Manager release is ready. Move Home
-    Assistant to ha.jomcgi.dev when enabling Home Manager.
+    (ha.jomcgi.dev) admits `authentik Admins` and `household`.
   - `home-manager-authentik-oidc` admits the same two groups on
     home.jomcgi.dev. Only the edge proxy can send the verified subject,
     name, email and groups to Home Manager.
@@ -122,7 +120,7 @@ boundary: a rule below broken on them is critical.
   - `home-manager-cal` on home.jomcgi.dev accepts only `GET` and `HEAD`
     under `/cal/`. The app validates the capability in each link. The edge
     strips credentials and identity headers, disables caching and limits
-    requests per proxy. The route stays off until the hostname moves.
+    requests per proxy.
   - `artifact-share`: `/s/` on artifact.jomcgi.dev. The signature in the link
     is the credential, and it expires in seven days or less (#8783).
   - `artifact-lib`: `/_lib/` on artifact.jomcgi.dev, `GET` only. Public

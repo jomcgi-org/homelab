@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -40,8 +41,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const { refresh } = useStore();
   const [state, setState] = useState<ChatState | null>(null);
   const [pending, setPending] = useState("");
+  const pendingRef = useRef("");
   const [draft, setDraft] = useState("");
   const [problem, setProblem] = useState("");
+
+  const updatePending = useCallback((value: string) => {
+    pendingRef.current = value;
+    setPending(value);
+  }, []);
 
   const attempt = useCallback(async (work: () => Promise<void>) => {
     setProblem("");
@@ -59,7 +66,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const send = useCallback(
     async (text: string) => {
-      setPending(text);
+      updatePending(text);
       setDraft("");
       setProblem("");
       try {
@@ -75,15 +82,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         }
         setState(next);
         if (next.busy) return; // the poll below goes on
-        setPending("");
+        updatePending("");
         await refresh();
       } catch (error) {
-        setPending("");
+        updatePending("");
         setDraft(text);
         setProblem(messageOf(error));
       }
     },
-    [refresh],
+    [refresh, updatePending],
   );
 
   const busy = state?.busy ?? "";
@@ -94,7 +101,17 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const next = await api.chat();
         setState(next);
         if (!next.busy) {
-          setPending("");
+          const waiting = pendingRef.current;
+          updatePending("");
+          if (waiting) {
+            const asked = next.messages.findLast((m) => m.role === "user");
+            if (asked?.content !== waiting) {
+              setDraft(waiting);
+              setProblem(
+                "The assistant did not finish that message. Try again.",
+              );
+            }
+          }
           void refresh();
         }
       } catch {
@@ -102,7 +119,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
     }, pollEvery);
     return () => clearInterval(timer);
-  }, [busy, refresh]);
+  }, [busy, refresh, updatePending]);
 
   const undo = useCallback(
     (batchId: string) =>

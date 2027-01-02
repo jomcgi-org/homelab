@@ -3,7 +3,7 @@ metadata:
   name: factory - home assistant sign-in
   labels:
     blueprints.goauthentik.io/description: |
-      Home Assistant's own OIDC client at home.jomcgi.dev, behind the edge
+      Home Assistant's own OIDC client at ha.jomcgi.dev, behind the edge
       Gateway's sign-in. It admits authentik Admins and household, and every
       sign-in needs a second factor.
 entries:
@@ -26,8 +26,6 @@ entries:
           [name, authentik Self-signed Certificate],
         ]
       redirect_uris:
-        - matching_mode: strict
-          url: https://home.jomcgi.dev/auth/oidc/callback
         - matching_mode: strict
           url: https://ha.jomcgi.dev/auth/oidc/callback
       authorization_flow:
@@ -57,7 +55,7 @@ entries:
       name: Home Assistant
       policy_engine_mode: any
       provider: !KeyOf home-assistant-provider
-      meta_launch_url: https://home.jomcgi.dev/
+      meta_launch_url: https://ha.jomcgi.dev/
       meta_description: Home Assistant, the house heating controls.
 
   - model: authentik_policies.policybinding

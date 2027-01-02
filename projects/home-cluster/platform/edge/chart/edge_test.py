@@ -286,6 +286,8 @@ def test_no_edge_route_forwards_the_access_token(docs):
         "authentik-no-gateway-oidc",
         "t3-authentik-oidc",
         "home-assistant-authentik-oidc",
+        "home-manager-authentik-oidc",
+        "home-manager-cal-no-gateway-oidc",
         "artifact-admins",
         *(f"artifact-server-{server}" for server in SERVERS),
         "artifact-lib-no-gateway-oidc",
@@ -325,7 +327,7 @@ def test_no_edge_route_forwards_the_access_token(docs):
 
 def test_home_assistant_admits_admins_and_household_on_the_entire_host(docs):
     route = docs["HTTPRoute", "home-assistant"]["spec"]
-    assert route["hostnames"] == ["home.jomcgi.dev"]
+    assert route["hostnames"] == ["ha.jomcgi.dev"]
     ((backend,),) = [rule["backendRefs"] for rule in route["rules"]]
     assert backend == {
         "group": "",
@@ -356,9 +358,10 @@ def test_home_assistant_admits_admins_and_household_on_the_entire_host(docs):
     ]
 
 
-def test_household_is_admitted_on_home_assistant_only(docs):
+def test_household_is_admitted_on_household_routes_only(docs):
+    allowed = {"home-assistant-authentik-oidc", "home-manager-authentik-oidc"}
     for (kind, name), doc in docs.items():
-        if kind == "SecurityPolicy" and name != "home-assistant-authentik-oidc":
+        if kind == "SecurityPolicy" and name not in allowed:
             assert "household" not in str(doc.get("spec", {}))
 
 
@@ -1675,30 +1678,15 @@ def test_roam_enabled_enforces_admins_headers_and_strict_widget_csp(docs):
 
 def test_home_manager_requires_a_separate_host_and_a_narrow_calendar_prefix():
     with pytest.raises(subprocess.CalledProcessError):
-        render_edge("--set", "homeManager.enabled=true")
+        render_edge("--set", "homeAssistant.hostname=home.jomcgi.dev")
     with pytest.raises(subprocess.CalledProcessError):
-        render_edge(
-            "--set",
-            "homeManager.enabled=true,homeAssistant.hostname=ha.jomcgi.dev,homeManager.calPath=/",
-        )
+        render_edge("--set", "homeManager.calPath=/")
 
 
 def test_home_manager_cutover_keeps_the_calendar_separate(docs):
-    assert not any(name.startswith("home-manager") for _, name in docs)
     proxy = ("CiliumNetworkPolicy", "proxy")
-    assert "home-manager" not in str(docs[proxy]["spec"])
-    enabled = render_edge(
-        "--set", "homeManager.enabled=true,homeAssistant.hostname=ha.jomcgi.dev"
-    )
-    assistant = enabled["HTTPRoute", "home-assistant"]["spec"]
-    assert assistant == {
-        **docs["HTTPRoute", "home-assistant"]["spec"],
-        "hostnames": ["ha.jomcgi.dev"],
-    }
-    assert (
-        enabled["SecurityPolicy", "home-assistant-authentik-oidc"]
-        == docs["SecurityPolicy", "home-assistant-authentik-oidc"]
-    )
+    assistant = docs["HTTPRoute", "home-assistant"]["spec"]
+    assert assistant["hostnames"] == ["ha.jomcgi.dev"]
     backend = [
         {
             "group": "",
@@ -1710,13 +1698,13 @@ def test_home_manager_cutover_keeps_the_calendar_separate(docs):
         }
     ]
     for name in ["home-manager", "home-manager-cal"]:
-        route = enabled["HTTPRoute", name]["spec"]
+        route = docs["HTTPRoute", name]["spec"]
         assert route["hostnames"] == ["home.jomcgi.dev"]
         assert route["parentRefs"] == assistant["parentRefs"]
         (rule,) = route["rules"]
         assert rule["backendRefs"] == backend
 
-    (app,) = enabled["HTTPRoute", "home-manager"]["spec"]["rules"]
+    (app,) = docs["HTTPRoute", "home-manager"]["spec"]["rules"]
     assert app["matches"] == [{"path": {"type": "PathPrefix", "value": "/"}}]
     assert app["filters"] == [
         {
@@ -1724,7 +1712,7 @@ def test_home_manager_cutover_keeps_the_calendar_separate(docs):
             "requestHeaderModifier": {"remove": ["Cookie", "Authorization"]},
         }
     ]
-    auth = enabled["SecurityPolicy", "home-manager-authentik-oidc"]["spec"]
+    auth = docs["SecurityPolicy", "home-manager-authentik-oidc"]["spec"]
     assert auth["targetRefs"] == [
         {
             "group": "gateway.networking.k8s.io",
@@ -1748,7 +1736,7 @@ def test_home_manager_cutover_keeps_the_calendar_separate(docs):
         **claims,
     }
 
-    (cal,) = enabled["HTTPRoute", "home-manager-cal"]["spec"]["rules"]
+    (cal,) = docs["HTTPRoute", "home-manager-cal"]["spec"]["rules"]
     assert cal["matches"] == [
         {"method": method, "path": {"type": "PathPrefix", "value": "/cal/"}}
         for method in ["GET", "HEAD"]
@@ -1777,29 +1765,30 @@ def test_home_manager_cutover_keeps_the_calendar_separate(docs):
             "name": "home-manager-cal",
         }
     ]
-    assert enabled["SecurityPolicy", "home-manager-cal-no-gateway-oidc"]["spec"] == {
+    assert docs["SecurityPolicy", "home-manager-cal-no-gateway-oidc"]["spec"] == {
         "targetRefs": targets,
         "authorization": {"defaultAction": "Allow"},
     }
-    assert enabled["BackendTrafficPolicy", "home-manager-cal"]["spec"] == {
+    assert docs["BackendTrafficPolicy", "home-manager-cal"]["spec"] == {
         "targetRefs": targets,
         "rateLimit": {
             "type": "Local",
             "local": {"rules": [{"limit": {"requests": 60, "unit": "Minute"}}]},
         },
     }
-    egress = enabled[proxy]["spec"]["egress"].copy()
-    egress.remove(
-        {
-            "toEndpoints": [
-                {
-                    "matchLabels": {
-                        "k8s:io.kubernetes.pod.namespace": "home-manager",
-                        "app.kubernetes.io/name": "home-manager",
-                    }
+    assert {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "home-manager",
+                    "app.kubernetes.io/name": "home-manager",
                 }
-            ],
-            "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
-        }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+    } in docs[proxy]["spec"]["egress"]
+    disabled = render_edge(
+        "--set", "homeManager.enabled=false,homeAssistant.hostname=home.jomcgi.dev"
     )
-    assert egress == docs[proxy]["spec"]["egress"]
+    assert not any(name.startswith("home-manager") for _, name in disabled)
+    assert "home-manager" not in str(disabled[proxy]["spec"])

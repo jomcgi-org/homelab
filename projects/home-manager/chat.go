@@ -87,10 +87,18 @@ func (c *Chat) Send(ctx context.Context, user User, text string) error {
 	}
 	result := make(chan error, 1)
 	go func() {
-		defer c.release()
+		released := false
+		defer func() {
+			if !released {
+				c.release()
+			}
+		}()
 		turn, cancel := context.WithTimeout(context.WithoutCancel(ctx), turnTimeout)
 		defer cancel()
-		result <- c.turn(turn, user, text)
+		err := c.turn(turn, user, text)
+		released = true
+		c.release()
+		result <- err
 	}()
 	select {
 	case err := <-result:
