@@ -30,6 +30,9 @@ function answer(path) {
   return { status: 200, headers, body: readFileSync(file) };
 }
 
+// The build has the API reference only when the pinned commit has docs/api.md.
+const api = existsSync(join(dist, "api/index.html")) ? ["/api/"] : [];
+
 /** Runs the check once. `fault` changes the answer for a path. */
 async function run(fault = () => {}) {
   const server = createServer((request, response) => {
@@ -93,6 +96,7 @@ for (const [name, fault, message] of [
     "/providers/",
     "/performance/",
     "/multi-repo/",
+    ...api,
   ].map((path) => [
     `status 500 for ${path}`,
     on(path, (r) => (r.status = 500)),
@@ -113,6 +117,26 @@ for (const [name, fault, message] of [
     "a page with stale navigation",
     on("/", edit("Architecture</a>", "Old Architecture</a>")),
     /\/: the page is not of this release/,
+  ],
+  [
+    "a page with the old name of a page in its navigation",
+    on("/cli/", edit("Sizing and multiple repos", "Multiple repositories")),
+    /\/cli\/: the page is not of this release/,
+  ],
+  [
+    "a page without the menus of its header",
+    on("/providers/", edit(/<details class="menu[\s\S]*?<\/details>/g, "")),
+    /\/providers\/: the page is not of this release/,
+  ],
+  [
+    "a table without the names of its columns",
+    on("/performance/", edit(/ data-label="[^"]*"/g, "")),
+    /\/performance\/: the page is not of this release/,
+  ],
+  [
+    "a diagram with the old name of its source",
+    on("/architecture/", edit("Mermaid source", "Diagram as text")),
+    /\/architecture\/: the page is not of this release/,
   ],
   [
     "a page with stale canonical metadata",

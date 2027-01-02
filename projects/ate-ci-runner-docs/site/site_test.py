@@ -22,9 +22,12 @@ ROUTES = {
     "/security/": "SECURITY.md",
     "/cli/": "docs/cli.md",
     "/providers/": "docs/providers.md",
+    # The pinned commit can be older than the API reference.
+    **({"/api/": "docs/api.md"} if "api.md" in DOCS else {}),
     "/performance/": "docs/performance.md",
     "/multi-repo/": "docs/multi-repo.md",
 }
+SOURCES = {source: route for route, source in ROUTES.items()}
 BLOB = "https://github.com/jomcgi-org/ate-ci-runner/blob/main/"
 SVG = "{http://www.w3.org/2000/svg}"
 
@@ -76,7 +79,7 @@ def renderer(tmp_path_factory):
 
 
 def document(text, source="README.md"):
-    return Document("/", source, text)
+    return Document(source, text, SOURCES)
 
 
 # Markdown
@@ -121,7 +124,7 @@ def test_repeated_headings_get_a_number():
     ],
 )  # fmt: skip
 def test_rewrite(source, href, target):
-    assert rewrite(href, source) == target
+    assert rewrite(href, source, SOURCES) == target
 
 
 @pytest.mark.parametrize(
@@ -129,7 +132,22 @@ def test_rewrite(source, href, target):
 )
 def test_rewrite_refuses(href):
     with pytest.raises(SiteError):
-        rewrite(href, "README.md")
+        rewrite(href, "README.md", SOURCES)
+
+
+def test_the_api_reference_follows_its_document(tmp_path):
+    (tmp_path / "docs").mkdir()
+    without = build_site.pages_in(tmp_path)
+    (tmp_path / "docs/api.md").write_text("# API\n")
+    complete = build_site.pages_in(tmp_path)
+    assert complete == build_site.PAGES
+    assert [row for row in complete if row not in without] == [
+        row for row in complete if row[:3] == ("/api/", "docs/api.md", "API reference")
+    ]
+    # The link of an older commit goes to GitHub.
+    for pages, target in ((without, BLOB + "docs/api.md#a"), (complete, "/api/#a")):
+        routes = {source: route for route, source, _, _ in pages}
+        assert rewrite("docs/api.md#a", "README.md", routes) == target
 
 
 def test_broken_links_stop_the_build():
@@ -164,10 +182,32 @@ def test_body():
         in body
     )
     # An empty corner is no header, and a class aligns a cell.
-    assert '<td></td>\n<th class="right">n</th>' in body
-    assert '<td class="right">1</td>' in body
+    assert (
+        '<td role="cell"></td>\n'
+        '<th role="columnheader" scope="col" class="right">n</th>' in body
+    )
+    assert (
+        '<td role="cell">x</td>\n<td role="cell" data-label="n" class="right">1</td>'
+        in body
+    )
     assert "style=" not in body
     assert "<code>a &lt;b&gt; &amp; c\n</code>" in body
+
+
+def test_a_cell_has_the_name_of_its_own_column():
+    body = document(
+        '# A\n\n| `a` & "b" | c |\n| --- | --- |\n| 1 | 2 |\n| 3 | |\n\n'
+        "| d |\n| --- |\n| 4 |\n"
+    ).body(None)
+    assert re.findall(r'<td role="cell" data-label="([^"]*)">(.*?)</td>', body) == [
+        ("a &amp; &quot;b&quot;", "1"),
+        ("c", "2"),
+        ("a &amp; &quot;b&quot;", "3"),
+        ("c", ""),
+        ("d", "4"),
+    ]
+    for role, count in (("table", 2), ("rowgroup", 4), ("row", 5)):
+        assert body.count(f' role="{role}"') == count
 
 
 # Diagrams
@@ -175,7 +215,7 @@ def test_body():
 
 @pytest.mark.parametrize(
     "source, count",
-    [("ARCHITECTURE.md", 3), ("SECURITY.md", 1), ("docs/providers.md", 1)],
+    [("ARCHITECTURE.md", 4), ("SECURITY.md", 1), ("docs/providers.md", 1)],
 )
 def test_the_pinned_diagrams(renderer, source, count):
     blocks = mermaid_blocks(source)
@@ -184,7 +224,7 @@ def test_the_pinned_diagrams(renderer, source, count):
         svg = ElementTree.fromstring(renderer.draw(block, "d9"))
         assert svg.tag == f"{SVG}svg" and svg.get("viewBox")
         words = "".join("".join(svg.itertext()).split())
-        labels = re.findall(r'"([^"]+)"', block) or ["SessionBusy", "runner process"]
+        labels = re.findall(r'"([^"]+)"', block) or ["Ready"]
         for label in labels:
             assert "".join(label.replace("<br/>", "").split()) in words
         for element in svg.iter():
@@ -292,15 +332,21 @@ def test_links_to_github_stay_in_the_repository(site):
         assert (
             f'<a href="{BLOB}{source}">View {source} on GitHub</a>' in site[route].html
         )
+        # The title comes first, and the source is in the footer.
+        main = site[route].html.split('<main id="content" tabindex="-1">\n', 1)[1]
+        body, footer = main.split("<footer>")
+        assert body.startswith("<h1 ")
+        assert " on GitHub</a>" not in body and " on GitHub</a>" in footer
 
 
 def test_each_page_has_its_document(site):
     for route, source in ROUTES.items():
         page = site[route]
         assert page.html.count("<svg ") == len(mermaid_blocks(source))
-        assert page.html.count('aria-current="page"') == 1
+        # Once in the header and once beside the text. A window shows one of them.
+        assert page.html.count('aria-current="page"') == 2
         assert re.search(r'<meta name="description" content="[^"]{40,160}">', page.html)
-        assert f'<a href="{route}" aria-current="page">' in page.html
+        assert page.html.count(f'<a href="{route}" aria-current="page">') == 2
         assert f'href="https://ate-ci-runner.jomcgi.dev{route}"' in page.html
         # Fenced lines that start with a hash are no headings.
         prose = re.sub(r"^\s*```.*?^\s*```", "", text_of(source), flags=re.S | re.M)
@@ -308,6 +354,79 @@ def test_each_page_has_its_document(site):
         body = page.html.split("<main", 1)[1].split("</main>")[0]
         assert len(re.findall(r"<h[1-6] id=", body)) == headings
     assert "/cli/#volumes" in site["/"].links
+
+
+def test_the_header_reaches_each_page_and_heading(site):
+    names = {route: name for route, _, name, _ in build_site.PAGES}
+    assert names["/multi-repo/"] == "Sizing and multiple repos"
+    for route in ROUTES:
+        html = site[route].html
+        header, rest = html.split("<header>", 1)[1].split("</header>", 1)
+        assert f'<span class="here">{names[route]}</span>' in header
+        # One name for both, so the browser closes one when the other opens.
+        menus = dict(
+            re.findall(
+                r'<details class="menu \w+" name="menu"><summary>(.*?)</summary>(.*?)</details>',
+                header,
+            )
+        )
+        assert list(menus) == ["Docs", "On this page"]
+        assert Page(menus["Docs"]).links == list(ROUTES)
+        assert ">Sizing and multiple repos</a>" in menus["Docs"]
+        # The header, the left list and the right list cannot differ.
+        sections = Page(menus["On this page"]).links
+        assert sections == Page(rest.split("<aside>")[1].split("</aside>")[0]).links
+        assert sections == [
+            f"#{slug}" for slug in re.findall(r'<h[23] id="([^"]+)"', rest)
+        ]
+
+
+def test_each_table_cell_names_its_column(site):
+    cells = 0
+    for route in ROUTES:
+        for table in re.findall(r"<table.*?</table>", site[route].html, re.S):
+            head, body = table.split("</thead>")
+            assert head.count("<th ") == head.count(' scope="col"')
+            columns = [
+                re.sub(r"<[^>]+>", "", cell)
+                for cell in re.findall(r"<t[hd] [^>]*>(.*?)</t[hd]>", head)
+            ]
+            for row in re.findall(r"<tr.*?</tr>", body, re.S):
+                labels = [
+                    (re.findall(r'data-label="([^"]*)"', cell) or [""])[0]
+                    for cell in re.findall(r"<td[^>]*>", row)
+                ]
+                assert labels == columns
+                cells += len(labels)
+    assert cells > 100
+    performance = site["/performance/"].html
+    for name in ("Cohort", "Sample", "p50", "p95", "Distribution"):
+        assert f'data-label="{name}"' in performance
+    assert "/api/" in site
+    for name in ("Request", "Success", "Purpose"):
+        assert f'data-label="{name}"' in site["/api/"].html
+
+
+def test_each_diagram_has_a_caption_a_hint_and_its_source(site):
+    [style] = DIST.glob("assets/style.*.css")
+    css = style.read_text()
+    for route, source in ROUTES.items():
+        html = site[route].html
+        count = len(mermaid_blocks(source))
+        assert html.count("<summary>Mermaid source</summary>") == count
+        assert "Diagram as text" not in html
+        figures = re.findall(
+            r'<figure><figcaption>Diagram: [^<]+<span class="pan pan-(\d+)">[^<]+</span>'
+            r'</figcaption>\n<div class="scroll" role="group" tabindex="0" [^>]*>'
+            r'<svg [^>]*?\bwidth="([\d.]+)"',
+            html,
+        )
+        assert len(figures) == count
+        for hint, width in figures:
+            assert abs(int(hint) - build_site.FRAME - float(width)) <= 0.5
+            assert (
+                f"(min-width: {hint}px) {{ .pan-{hint} {{ display: none; }} }}" in css
+            )
 
 
 def test_no_page_needs_more_than_the_policy_allows(site):
@@ -330,6 +449,9 @@ def test_stylesheet(site):
     text = css.decode()
     assert "color-scheme: light dark;" in text
     assert "http" not in text
+    # A link into a page stops below the header, which no Tab in a menu scrolls.
+    assert "scroll-padding-top: calc(var(--covered) + 16px);" in text
+    assert re.search(r"body > header \{[^}]*position: fixed;", text)
     # style.css takes each colour from the token file.
     assert not re.search(
         r"#[0-9a-fA-F]{3,8}\b", text.split("Survey (docs/visuals.md)")[1]

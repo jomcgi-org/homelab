@@ -32,7 +32,7 @@ flowchart LR
 tools that the repository already pins: markdown-it-py for Markdown and mmdr for
 diagrams.
 
-- **Links.** A link to one of the seven documents becomes a link to its page.
+- **Links.** A link to a document of the site becomes a link to its page.
   Each other path becomes a link to the file on GitHub. A heading has the id that
   GitHub gives it. The build stops on a link to a page or a heading that does not
   exist.
@@ -42,6 +42,15 @@ diagrams.
   starts from `default-src 'none'` and allows only the styles and the fonts of
   the site, and images of the site or in `data:`. This control is designed until
   the first release is live.
+- **Navigation.** The header stays in view below 1440 px. It has two native
+  disclosures, **Docs** and **On this page**, because a link into a long page
+  starts far from the top. Without a script, a choice in **On this page** does not
+  close its panel. So the heading stops below the open panel.
+- **Width.** The list of pages stands beside the text from 1024 px, and the list
+  of headings from 1440 px. A wider window never has a narrower text column.
+- **Tables.** At 640 px or less, each row is a block, and each cell shows the name
+  of its column. The build writes that name in `data-label`. ARIA roles keep the
+  table for a screen reader.
 - **Look.** The colours are the roles of
   [the design system](../shared/design-system/README.md), which follow the light
   or dark setting of the browser. The name of the stylesheet has a hash of its
@@ -69,8 +78,10 @@ flowchart LR
 The best layout fits the text column, and each label stands near its own line. A
 flowchart can change from left-to-right to top-to-bottom. Where a line runs along
 the edge of a node, the build moves it away, because the node hides its arrow. A
-drawing keeps its size on a phone and scrolls in its frame. Below it, "Diagram as
-text" shows the Mermaid source.
+drawing keeps its size on a phone and scrolls in its frame. Where it does not fit,
+its caption says so. Only the build knows the width of a drawing, so the build
+adds that rule to the stylesheet. Below the drawing, "Mermaid source" shows the
+Mermaid block.
 
 **Why.** A diagram in the browser needs Mermaid, which is a script. mmdr already
 draws the diagrams that Bosun posts in Discord, and it needs no browser in the

@@ -62,6 +62,12 @@ PAGES = (
         "Webhook jobs, remote exec sessions, user isolation and the HTTP API.",
     ),
     (
+        "/api/",
+        "docs/api.md",
+        "API reference",
+        "Requests, responses and failures of the webhook and remote session endpoints.",
+    ),
+    (
         "/performance/",
         "docs/performance.md",
         "Performance",
@@ -70,11 +76,23 @@ PAGES = (
     (
         "/multi-repo/",
         "docs/multi-repo.md",
-        "Multiple repositories",
+        "Sizing and multiple repos",
         "Sizing, and topologies for more than one repository or GitHub organization.",
     ),
 )
-ROUTES = {source: route for route, source, _, _ in PAGES}
+# A page that the build leaves out while the pinned commit has no such file.
+OPTIONAL = {"docs/api.md"}
+
+# The roles of a table, which a browser drops when a phone stacks its cells.
+TABLE_ROLES = {
+    "thead_open": "rowgroup",
+    "tbody_open": "rowgroup",
+    "tr_open": "row",
+    "th_open": "columnheader",
+    "td_open": "cell",
+}
+# The padding and the two borders of `figure > .scroll` in style.css.
+FRAME = 36
 
 HEADERS = """\
 # Response headers for every file that Cloudflare serves. A page has no script
@@ -128,7 +146,14 @@ def slug_of(text: str, seen: dict[str, int]) -> str:
     return slug
 
 
-def rewrite(href: str, source: str) -> str:
+def pages_in(docs: Path) -> tuple[tuple[str, str, str, str], ...]:
+    """Returns the rows of PAGES that the documents can fill."""
+    return tuple(
+        row for row in PAGES if row[1] not in OPTIONAL or (docs / row[1]).exists()
+    )
+
+
+def rewrite(href: str, source: str, routes: dict[str, str]) -> str:
     """Points a link of a Markdown file at the site, or at the file on GitHub."""
     parts = urlsplit(href)
     if parts.scheme in ("http", "https", "mailto"):
@@ -137,28 +162,29 @@ def rewrite(href: str, source: str) -> str:
         raise SiteError(f"{source}: link with an unknown scheme: {href}")
     fragment = f"#{parts.fragment}" if parts.fragment else ""
     if not parts.path:
-        return fragment or ROUTES[source]
+        return fragment or routes[source]
     # On GitHub, a path that starts with a slash starts at the repository.
     folder = "" if parts.path.startswith("/") else posixpath.dirname(source)
     path = posixpath.normpath(posixpath.join(folder, parts.path.lstrip("/")))
     if path.startswith(".."):
         raise SiteError(f"{source}: link out of the repository: {href}")
-    if path in ROUTES:
-        return ROUTES[path] + fragment
+    if path in routes:
+        return routes[path] + fragment
     return f"{SOURCE}/{path}{fragment}" if path != "." else REPOSITORY
 
 
 class Document:
-    """One Markdown file as a page."""
+    """One Markdown file as a page. `routes` maps each file of the site."""
 
-    def __init__(self, route: str, source: str, text: str):
-        self.route, self.source = route, source
+    def __init__(self, source: str, text: str, routes: dict[str, str]):
+        self.route, self.source, self.routes = routes[source], source, routes
         # Raw HTML stays text, so no document can add a tag to a page.
         self.markdown = MarkdownIt("commonmark", {"html": False}).enable(
             ["table", "strikethrough"]
         )
         self.tokens = self.markdown.parse(text)
         self.headings = self._name_headings()
+        self._label_cells()
         self._rewrite()
 
     def _name_headings(self) -> list[Heading]:
@@ -173,11 +199,32 @@ class Document:
             raise SiteError(f"{self.source}: needs one title, before each heading")
         return headings
 
-    def _rewrite(self) -> None:
+    def _label_cells(self) -> None:
+        """Gives each cell its role, and the name of its column for a phone."""
+        names: list[str] = []
+        column = 0
         for at, token in enumerate(self.tokens):
-            # An empty corner of a table is no header.
-            if token.type == "th_open" and not self.tokens[at + 1].content:
-                token.tag = self.tokens[at + 2].tag = "td"
+            if role := TABLE_ROLES.get(token.type):
+                token.attrSet("role", role)
+            if token.type == "thead_open":
+                names = []
+            elif token.type == "tr_open":
+                column = 0
+            elif token.type == "th_open":
+                names.append(plain_text(self.tokens[at + 1]))
+                if names[-1]:
+                    token.attrSet("scope", "col")
+                else:
+                    # An empty corner of a table is no header.
+                    token.tag = self.tokens[at + 2].tag = "td"
+                    token.attrSet("role", "cell")
+            elif token.type == "td_open":
+                if names[column]:
+                    token.attrSet("data-label", names[column])
+                column += 1
+
+    def _rewrite(self) -> None:
+        for token in self.tokens:
             # The policy allows no inline style, so a class aligns a cell.
             if token.type in ("th_open", "td_open") and "style" in token.attrs:
                 align = str(token.attrs.pop("style")).removeprefix("text-align:")
@@ -187,7 +234,8 @@ class Document:
                     raise SiteError(f"{self.source}: the site has no images yet")
                 if child.type == "link_open":
                     child.attrSet(
-                        "href", rewrite(str(child.attrs["href"]), self.source)
+                        "href",
+                        rewrite(str(child.attrs["href"]), self.source, self.routes),
                     )
 
     @cached_property
@@ -203,7 +251,7 @@ class Document:
         ]
 
     def body(self, renderer: Renderer) -> str:
-        """Returns the HTML of the document, with a contents list after the title."""
+        """Returns the HTML of the document."""
         out, section, drawn = [], self.title, 0
         tokens, options = self.tokens, self.markdown.options
         rules = self.markdown.renderer
@@ -220,7 +268,7 @@ class Document:
             elif token.type == "table_open":
                 label = html.escape(f"Table: {section}")
                 out.append(
-                    f'<div class="scroll" role="group" tabindex="0" aria-label="{label}">\n<table>\n'
+                    f'<div class="scroll" role="group" tabindex="0" aria-label="{label}">\n<table role="table">\n'
                 )
             elif token.type == "table_close":
                 out.append("</table>\n</div>\n")
@@ -230,8 +278,6 @@ class Document:
                 out.append(
                     f' <a class="anchor" href="#{slug}" aria-label="{label}">#</a></{token.tag}>\n'
                 )
-            elif token.type == "heading_close":
-                out.append("</h1>\n" + self._under_title())
             elif token.type == "inline":
                 out.append(rules.renderInline(token.children, options, {}))
             elif rule := rules.rules.get(token.type):
@@ -239,18 +285,6 @@ class Document:
             else:
                 out.append(rules.renderToken(tokens, at, options, {}))
         return "".join(out)
-
-    def _under_title(self) -> str:
-        source = f"{SOURCE}/{self.source}"
-        contents = self.contents()
-        return (
-            f'<p class="source"><a href="{source}">View {self.source} on GitHub</a></p>\n'
-            + (
-                f'<details class="contents-inline"><summary>On this page</summary>{contents}</details>\n'
-                if contents
-                else ""
-            )
-        )
 
     def contents(self) -> str:
         items = "".join(
@@ -272,10 +306,25 @@ def _code(token: Token) -> str:
 def _figure(svg: str, source: str, section: str) -> str:
     label = html.escape(f"Diagram: {section}")
     svg = svg.replace("<svg ", f'<svg role="img" aria-label="{label}" ', 1)
+    width = round(float(re.search(r'<svg [^>]*?\bwidth="([\d.]+)"', svg)[1]))
     return (
-        f'<figure><div class="scroll" role="group" tabindex="0" aria-label="{label}">{svg}</div>\n'
-        "<details><summary>Diagram as text</summary>"
+        f'<figure><figcaption>{label}<span class="pan pan-{width + FRAME}">'
+        "Scroll the diagram sideways to see all of it.</span></figcaption>\n"
+        f'<div class="scroll" role="group" tabindex="0" aria-label="{label}">{svg}</div>\n'
+        "<details><summary>Mermaid source</summary>"
         f'<pre tabindex="0"><code>{html.escape(source, quote=False)}</code></pre></details></figure>\n'
+    )
+
+
+def pan_rules(bodies: list[str]) -> str:
+    """Returns the rules that hide the hint of a diagram where its frame fits.
+
+    Only the build knows the width of a drawing, and a page has no inline style.
+    """
+    widths = {int(w) for body in bodies for w in re.findall(r'"pan pan-(\d+)"', body)}
+    return "".join(
+        f"@container figure (min-width: {width}px) {{ .pan-{width} {{ display: none; }} }}\n"
+        for width in sorted(widths)
     )
 
 
@@ -296,17 +345,45 @@ def check_links(documents: list[Document]) -> None:
 
 
 def page(
-    title: str, description: str, body: str, stylesheet: str, route: str, aside: str
+    title: str,
+    description: str,
+    body: str,
+    stylesheet: str,
+    pages: tuple[tuple[str, str, str, str], ...],
+    document: Document | None = None,
 ) -> str:
-    """Returns a whole page. An empty route is the 404 page."""
+    """Returns a whole page. The 404 page has no document."""
+    route = document.route if document else ""
     current = ' aria-current="page"'
     links = "".join(
         f'<li><a href="{to}"{current if to == route else ""}>{html.escape(name)}</a></li>'
-        for to, _, name, _ in PAGES
+        for to, _, name, _ in pages
+    )
+    here = next((name for to, _, name, _ in pages if to == route), "Page not found")
+    contents = document.contents() if document else ""
+    # One `name` lets the browser keep only one of the two panels open.
+    menu = (
+        '<details class="menu docs" name="menu"><summary>Docs</summary>'
+        f'<nav aria-label="Documentation"><ul>{links}</ul></nav></details>'
+    )
+    aside = ""
+    if contents:
+        menu += (
+            '<details class="menu toc" name="menu"><summary>On this page</summary>'
+            f'<nav aria-label="On this page">{contents}</nav></details>'
+        )
+        aside = (
+            '<aside><nav aria-label="On this page"><h2>On this page</h2>'
+            f"{contents}</nav></aside>\n"
+        )
+    source = (
+        f'<a href="{SOURCE}/{document.source}">View {document.source} on GitHub</a>'
+        if document
+        else ""
     )
     canonical = (
         f'<link rel="canonical" href="{ORIGIN}{route}">'
-        if route
+        if document
         else '<meta name="robots" content="noindex">'
     )
     return f"""\
@@ -323,11 +400,16 @@ def page(
 </head>
 <body>
 <a class="skip" href="#content">Skip to content</a>
-<header><a class="site" href="/">ate-ci-runner</a><a href="{REPOSITORY}">GitHub</a></header>
+<header>
+<p class="place"><a class="site" href="/">ate-ci-runner</a><span class="here">{html.escape(here)}</span></p>
+{menu}
+<a class="repository" href="{REPOSITORY}">GitHub</a>
+</header>
 <div class="layout">
 <nav aria-label="Documentation"><ul>{links}</ul></nav>
 <main id="content" tabindex="-1">
-{body}</main>
+{body}<footer>{source}<a href="{REPOSITORY}">ate-ci-runner repository</a></footer>
+</main>
 {aside}</div>
 </body>
 </html>
@@ -342,15 +424,17 @@ def build(
     style: Path,
     fonts: list[Path],
 ) -> None:
+    pages = pages_in(docs)
+    routes = {source: route for route, source, _, _ in pages}
     documents = [
-        Document(route, source, (docs / source).read_text())
-        for route, source, _, _ in PAGES
+        Document(source, (docs / source).read_text(), routes) for source in routes
     ]
     check_links(documents)
+    bodies = [document.body(renderer) for document in documents]
 
     (out / "assets").mkdir(parents=True)
     (out / "licences").mkdir()
-    css = roles.read_text() + style.read_text()
+    css = roles.read_text() + style.read_text() + pan_rules(bodies)
     for font in fonts:
         licence = font.suffix == ".txt"
         shutil.copyfile(font, out / ("licences" if licence else "assets") / font.name)
@@ -363,13 +447,7 @@ def build(
     stylesheet = f"/assets/style.{digest}.css"
     (out / stylesheet[1:]).write_text(css)
 
-    for document, (_, _, name, description) in zip(documents, PAGES):
-        contents = document.contents()
-        aside = (
-            f'<aside><nav aria-label="On this page"><h2>On this page</h2>{contents}</nav></aside>\n'
-            if contents
-            else ""
-        )
+    for document, body, (_, _, name, description) in zip(documents, bodies, pages):
         home = document.route == "/"
         target = out / document.route[1:] / "index.html"
         target.parent.mkdir(exist_ok=True)
@@ -377,10 +455,10 @@ def build(
             page(
                 document.title if home else f"{name} | ate-ci-runner",
                 description,
-                document.body(renderer),
+                body,
                 stylesheet,
-                document.route,
-                aside,
+                pages,
+                document,
             )
         )
     (out / "404.html").write_text(
@@ -389,8 +467,7 @@ def build(
             "This address has no page.",
             '<h1>Page not found</h1>\n<p>This address has no page. Start at the <a href="/">overview</a>.</p>\n',
             stylesheet,
-            "",
-            "",
+            pages,
         )
     )
     (out / "_headers").write_text(HEADERS)
@@ -398,7 +475,7 @@ def build(
         f"User-agent: *\nAllow: /\n\nSitemap: {ORIGIN}/sitemap.xml\n"
     )
     urls = "".join(
-        f"  <url><loc>{ORIGIN}{route}</loc></url>\n" for route, _, _, _ in PAGES
+        f"  <url><loc>{ORIGIN}{route}</loc></url>\n" for route in routes.values()
     )
     (out / "sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
