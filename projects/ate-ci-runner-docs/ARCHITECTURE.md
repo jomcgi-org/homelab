@@ -94,7 +94,7 @@ Workers deploy from this repository into the zone `jomcgi.dev`.
 [onepassword/admission.yaml](../home-cluster/platform/onepassword/admission.yaml)
 assigns only `jomcgi-site-cloudflare` and `ghcr-read-permissions` to namespace
 `ate-ci-runner-docs`; the binding runs with `Warn` and `Audit` actions. The
-network policies and the admission entry are designed until the first sync.
+network policies and the admission entry are live on chart `0.1.1`.
 
 [README.md](README.md#hosting) has the credential and the rollback.
 

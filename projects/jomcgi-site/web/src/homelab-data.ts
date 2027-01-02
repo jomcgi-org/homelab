@@ -335,7 +335,7 @@ export const allProjects: Project[] = [
   {
     name: "ate-ci-runner-docs",
     what: "The documentation site of ate-ci-runner, which forks warm CI sandboxes. The build makes static pages from its Markdown files.",
-    status: "not-deployed",
+    status: "live",
     path: "projects/ate-ci-runner-docs",
   },
   {
