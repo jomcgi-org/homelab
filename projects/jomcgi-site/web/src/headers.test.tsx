@@ -153,23 +153,24 @@ describe("static hosting headers", () => {
     expect(paths.filter((path) => path.includes("latest"))).toEqual([]);
   });
 
-  it("keeps the preview host out of search results without hiding the rule", () => {
-    expect(headers).toMatch(
-      /https:\/\/next\.jomcgi\.dev\/\*\n\s+X-Robots-Tag: noindex/,
-    );
+  const devHosts = ["https://next.jomcgi.dev/*", "https://slop.jomcgi.dev/*"];
+  it.each(devHosts)("keeps %s out of search results", (host) => {
+    expect(rule(host)).toMatch(/^  X-Robots-Tag: noindex$/m);
+  });
+
+  it("lets crawlers see the noindex header", () => {
     // A Disallow would stop crawlers from fetching pages and seeing noindex.
     expect(robots()).toContain("Allow: /\nDisallow: /slop");
     expect(robots()).not.toMatch(/Disallow: \/(?:\s|$)/);
   });
 
-  it("sends noindex only for the preview host, the drafts note and the models dial", () => {
-    const rules = headers.split(/\n(?=\S)/);
-    for (const rule of rules.filter((r) => r.includes("X-Robots-Tag"))) {
-      expect([
-        "https://next.jomcgi.dev/*",
-        "/slop",
-        "/factory/models",
-      ]).toContain(rule.split("\n")[0]);
-    }
+  it("limits X-Robots-Tag to the dev hosts, drafts note and models dial", () => {
+    const paths = headers
+      .split(/\n(?=\S)/)
+      .filter((block) => /^\s+X-Robots-Tag:/im.test(block))
+      .map((block) => block.split("\n")[0]);
+    expect(paths.sort()).toEqual(
+      [...devHosts, "/slop", "/factory/models"].sort(),
+    );
   });
 });

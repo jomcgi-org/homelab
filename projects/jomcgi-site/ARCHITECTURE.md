@@ -1,9 +1,9 @@
 # Site verification
 
 The stage's Argo CD Application verifies each synced release with a `site-check`
-PostSync Job (HOME-181). Its stage argument and primary target host follow the
-chart's `stage` value, and its CiliumNetworkPolicy grants HTTPS egress to three
-hosts: that stage host, `tiles.openfreemap.org` and `factory-data.jomcgi.dev`.
+PostSync Job (HOME-181). The chart's `stage` selects `next.jomcgi.dev` for dev
+and `jomcgi.dev` for prod. After both tiers pass, dev checks the same release
+on the mirror at `slop.jomcgi.dev`.
 PostSync wave 1 waits for prod's edge route update.
 Dev always runs the check. Prod runs it only with `edge.serveRoutes=true`;
 when routes are off, the Worker serves no jomcgi.dev path and there is no
@@ -19,7 +19,9 @@ flowchart LR
   deploy --> check[PostSync: site-check]
   image --> check
   check -->|fetch and browser| host
-  check -->|both tiers pass| verified[Sync succeeds]
+  deploy -->|dev only| mirror[slop.jomcgi.dev]
+  check -->|dev HTTP checks| mirror
+  check -->|all checks pass| verified[Sync succeeds]
   check -->|nonzero exit| failed[Sync fails]
 ```
 
@@ -58,6 +60,10 @@ created by JavaScript. CSP stays enabled during the audit. The deliberate
 defaults to `true`, and `check/browser.test.mjs` rejects
 `/data/factory/manifest.json` 404s.
 
+On the mirror, `/` must return HTTP 200 and `JUNK_PATH` must return HTTP 404
+without a positive cache lifetime. Both responses must match the release HTML
+and send `X-Robots-Tag: noindex`.
+
 `check/browser.test.mjs` calls the full tier-2 entry point on a test page.
 The page first passes all four colour-mode and viewport combinations. The
 test then serves low-contrast text from its external stylesheet and requires
@@ -79,11 +85,10 @@ An unavailable engine or failed browser launch fails the test.
 
 The Job has no retries and exits after 300 seconds (540 seconds for
 `--self-test`). Argo CD keeps a failed hook for diagnosis and replaces it on
-the next sync. Its CiliumNetworkPolicy grants HTTPS egress to three hosts: the
-stage host (`next.jomcgi.dev` or `jomcgi.dev`), `tiles.openfreemap.org` and
-`factory-data.jomcgi.dev`. The factory's existing DNS allowance supports name
-resolution. Node and browser request guards also reject other origins before
-following redirects.
+the next sync. Its CiliumNetworkPolicy allows HTTPS to the stage host,
+`tiles.openfreemap.org` and `factory-data.jomcgi.dev`. Only dev also allows
+`slop.jomcgi.dev`. The policy limits DNS queries to these hosts. Node and
+browser request guards reject other origins before following redirects.
 
 ## Published data
 

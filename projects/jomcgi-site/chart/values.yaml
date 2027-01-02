@@ -4,8 +4,8 @@ image:
   repository: ghcr.io/jomcgi/homelab/projects/jomcgi-site
   digest: "" # CI supplies the content digest when packaging the chart.
 
-# `dev` deploys Worker jomcgi-site-dev on next.jomcgi.dev; `prod` deploys
-# Worker jomcgi-site, whose jomcgi.dev routes are edge/routes.json.
+# `dev` deploys jomcgi-site-dev on next.jomcgi.dev and slop.jomcgi.dev.
+# `prod` deploys jomcgi-site on the jomcgi.dev routes in edge/routes.json.
 stage: dev
 
 workloads:
@@ -81,7 +81,7 @@ workloads:
     backoffLimit: 0
     command:
       - /app/projects/jomcgi-site/check/site-check
-    # The template derives the argument and egress host from stage.
+    # The template derives the argument and egress hosts from stage.
     args: []
     env:
       - name: HOME

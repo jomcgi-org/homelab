@@ -39,8 +39,12 @@ export function parseHeaders(text) {
   return rules;
 }
 
-export function headersFor(rules, path, preview = true) {
-  const origin = preview ? "https://next.jomcgi.dev" : "https://jomcgi.dev";
+export function headersFor(
+  rules,
+  path,
+  preview = true,
+  origin = preview ? "https://next.jomcgi.dev" : "https://jomcgi.dev",
+) {
   const url = new URL(path, origin);
   const applied = {};
   for (const rule of rules) {

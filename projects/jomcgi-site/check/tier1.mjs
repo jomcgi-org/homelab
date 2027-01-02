@@ -6,7 +6,7 @@ import { parse } from "parse5";
 import { Agent, fetch } from "undici";
 import { BUDGET_BYTES, htmlPages, initialScripts } from "../web/budget.mjs";
 import { tripPages } from "../data/trips.mjs";
-import { scopeFor } from "./scope.mjs";
+import { JUNK_PATH, scopeFor } from "./scope.mjs";
 import { headersFor, releaseHeaderRules } from "./headers.mjs";
 import {
   SUMMARY_END,
@@ -92,7 +92,7 @@ export function checkReleasePage(deployed, release, path) {
     `${path}: deployed page differs from this release`,
   );
 }
-export { JUNK_PATH } from "./scope.mjs";
+export { JUNK_PATH };
 
 export function elements(html) {
   const result = [];
@@ -143,11 +143,11 @@ const bundledRules = releaseHeaderRules();
 
 export function checkHeaders(
   headers,
-  { preview, asset = false, path = "/", rules = bundledRules },
+  { preview, asset = false, path = "/", rules = bundledRules, origin },
 ) {
   // The expected headers are the release's _headers rules for this path.
   // Compare directive values, allowing differences in whitespace and order.
-  const want = headersFor(rules, path, preview);
+  const want = headersFor(rules, path, preview, origin);
   const expected = parseCsp(want["content-security-policy"], " in _headers");
   const csp = parseCsp(headers.get("content-security-policy"), "");
   for (const [directive, value] of Object.entries(CSP_FLOOR)) {
@@ -305,6 +305,28 @@ export function checkNotFoundCache(headers, path) {
     assert.equal(Number(seconds), 0, `${path}: 404 ${directive}`);
 }
 
+function checkPage(response, { path, status }, release, options) {
+  assert.equal(response.status, status, `${path}: HTTP status`);
+  assert.match(response.headers.get("content-type") ?? "", /text\/html/i);
+  checkHeaders(response.headers, { ...options, path });
+  if (status === 404) checkNotFoundCache(response.headers, path);
+  checkReleasePage(response.body, release, path);
+}
+
+export async function checkMirror({ origin, dist, get }) {
+  const rules = releaseHeaderRules(dist);
+  for (const page of [
+    { path: "/", status: 200, file: "index.html" },
+    { path: JUNK_PATH, status: 404, file: "404.html" },
+  ]) {
+    checkPage(await get(page.path), page, readFileSync(join(dist, page.file)), {
+      preview: true,
+      rules,
+      origin,
+    });
+  }
+}
+
 export async function checkLinks(get, links) {
   for (const url of new Set(links.map(String))) {
     const response = await get(url);
@@ -423,14 +445,11 @@ export async function tier1({
   const links = [];
   for (const page of pages) {
     const response = await get(page.path);
-    assert.equal(response.status, page.status, `${page.path}: HTTP status`);
-    assert.match(response.headers.get("content-type") ?? "", /text\/html/i);
-    checkHeaders(response.headers, { preview, path: page.path, rules });
-    if (page.status === 404) checkNotFoundCache(response.headers, page.path);
-    checkReleasePage(
-      response.body,
+    checkPage(
+      response,
+      page,
       expectedTrips.get(page.path) ?? readFileSync(join(dist, page.file)),
-      page.path,
+      { preview, rules },
     );
     const html = response.body.toString();
     const { files, inline } = initialScripts(html);

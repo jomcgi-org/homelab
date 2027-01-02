@@ -16,6 +16,7 @@ import { gzipSync } from "node:zlib";
 import {
   checkFreshness,
   checkHeaders,
+  checkMirror,
   client,
   internalLinks,
   JUNK_PATH,
@@ -45,7 +46,11 @@ import {
   serve,
 } from "./fixture.mjs";
 import { RETIRED_PATHS, scopeFor } from "./scope.mjs";
-import { parseHeaders } from "./headers.mjs";
+import {
+  headersFor as rulesFor,
+  parseHeaders,
+  releaseHeaderRules,
+} from "./headers.mjs";
 import { snapshot } from "../data/snapshot.mjs";
 
 test("production audits every path through the catch-all, including its 404s", async (t) => {
@@ -443,6 +448,75 @@ test("preview requires noindex; production can be indexed", () => {
     () => checkHeaders(production, { preview: true }),
     /preview noindex/,
   );
+});
+
+const mirrorOrigin = "https://slop.jomcgi.dev";
+
+test("an explicit origin selects the mirror's noindex rule", () => {
+  const rules = releaseHeaderRules();
+  for (const path of ["/", JUNK_PATH]) {
+    assert.equal(rulesFor(rules, path, false)["x-robots-tag"], undefined);
+    assert.equal(
+      rulesFor(rules, path, false, mirrorOrigin)["x-robots-tag"],
+      "noindex",
+    );
+  }
+});
+
+test("the mirror serves the release homepage and a revalidating 404", async (t) => {
+  const dist = mkdtempSync(join(tmpdir(), "site-check-mirror-"));
+  t.after(() => rmSync(dist, { recursive: true, force: true }));
+  const notFound = html.replace("Readable page", "Missing page");
+  writeFileSync(join(dist, "index.html"), html);
+  writeFileSync(join(dist, "404.html"), notFound);
+  const rules = releaseHeaderRules(dist);
+  const run = (change = () => {}) =>
+    checkMirror({
+      origin: mirrorOrigin,
+      dist,
+      async get(path) {
+        assert.ok(path === "/" || path === JUNK_PATH);
+        const response = {
+          status: path === "/" ? 200 : 404,
+          body: Buffer.from(path === "/" ? html : notFound),
+          headers: new Headers({
+            ...rulesFor(rules, path, true, mirrorOrigin),
+            "content-type": "text/html",
+            "cache-control": "public, max-age=0, must-revalidate",
+          }),
+        };
+        change(response, path);
+        return response;
+      },
+    });
+  await run();
+  for (const path of ["/", JUNK_PATH]) {
+    await t.test(`missing noindex on ${path}`, async () => {
+      await assert.rejects(
+        run((response, requested) => {
+          if (requested === path) response.headers.delete("x-robots-tag");
+        }),
+        /preview noindex/,
+      );
+    });
+    await t.test(`wrong HTML on ${path}`, async () => {
+      await assert.rejects(
+        run((response, requested) => {
+          if (requested === path) response.body = Buffer.from("old release");
+        }),
+        /deployed page differs/,
+      );
+    });
+  }
+  await t.test("cached 404", async () => {
+    await assert.rejects(
+      run((response, path) => {
+        if (path === JUNK_PATH)
+          response.headers.set("cache-control", "public, max-age=60");
+      }),
+      /404 max-age/,
+    );
+  });
 });
 
 test("a stamped hikes summary passes; an unstamped or altered page fails", () => {

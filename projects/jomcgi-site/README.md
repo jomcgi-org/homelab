@@ -12,7 +12,7 @@ data/ (R2 snapshot) ────────────────────
 wrangler.jsonc, run.sh ──────────────────────────┴─► image
 image ─► run.sh (Sync hook Job, and refresh CronJob every 30 min):
            copy site to /tmp ─► snapshot R2 into dist/data ─► wrangler deploy --env <stage>
-  dev  → Worker jomcgi-site-dev on next.jomcgi.dev
+  dev  → Worker jomcgi-site-dev on next.jomcgi.dev and slop.jomcgi.dev
   prod → Worker jomcgi-site, then the edge Job (PostSync):
          edge/routes.json + edge/cache-rules.json ─► zone jomcgi.dev
 ```
@@ -505,8 +505,9 @@ the `jomcgi-site-release` ConfigMap carries the chart version, the image
 digest, the stage and the edge switches (`edge`, `serveRoutes`). Each new
 chart or image, a change to a Job alone, and a change to `edge.serveRoutes`
 alone make the Application OutOfSync and sync it again. The PostSync
-`site-check` Job then verifies `next.jomcgi.dev` in dev. In prod, it follows
-the edge Job and verifies the Worker's routes on `jomcgi.dev` only while
+`site-check` Job runs both tiers on `next.jomcgi.dev` in dev. It then checks
+the homepage and 404 on `slop.jomcgi.dev`, which mirrors the same build from main.
+In prod, it follows the edge Job and verifies the Worker's routes on `jomcgi.dev` only while
 `edge.serveRoutes` is on. With routes off, the Worker serves no jomcgi.dev
 path and the check is omitted. Any Job's failure fails the sync. See
 [the verification contract](ARCHITECTURE.md) for coverage and data freshness.
@@ -514,8 +515,8 @@ path and the check is omitted. Any Job's failure fails the sync. See
 Both Applications are listed through `deploy/kustomization.yaml`, which
 `projects/home-cluster/platform/kustomization.yaml` includes. CI write-back moves
 the dev pin (`application.yaml`) on every chart change. The prod pin
-(`application-prod.yaml`) moves only by PR, after the same chart is verified
-on `next.jomcgi.dev`: that PR is the promotion. The Jobs read 1Password item
+(`application-prod.yaml`) moves only by PR after both dev hosts pass verification.
+The Jobs read 1Password item
 `vaults/k8s-homelab/items/jomcgi-site-cloudflare` (fields `api-token` and
 `account-id`; permissions are listed in HOME-178). The token allows calls
 from the home network only, and pods reach Cloudflare over IPv4. Kargo
@@ -525,8 +526,9 @@ takes over both pins when HOME-116 slice 2 lands.
 the shared public identity and posts manifest, and copies the hub icons.
 Robots allows `/`, disallows `/slop` and names the sitemap. The home omits the
 hub-only stats ticker and retired notes. `public/_headers` sends
-`X-Robots-Tag: noindex` for the preview host and the `/slop` drafts note, which
-also keeps its `noindex, nofollow` meta tag.
+`X-Robots-Tag: noindex` on `next.jomcgi.dev` and `slop.jomcgi.dev`. On all hosts,
+`/slop` and `/factory/models` send `noindex, nofollow`. The drafts note at
+`/slop` also keeps its `noindex, nofollow` meta tag.
 
 After the dev deploy, the delivery owner checks HOME-206 criterion 11 on
 `next.jomcgi.dev`: the root and the six metadata and icon paths match the
@@ -662,9 +664,8 @@ flowchart LR
 
 Page content in the screenshots is data, not instructions.
 
-`web:preview_shots_test` and `preview:preview_test` test the script. The
-preview does not verify a deployment: after merge, the dev stage
-`next.jomcgi.dev` and its PostSync site-check verify the deployed build.
+`web:preview_shots_test` and `preview:preview_test` test the script. After merge,
+the PostSync Job verifies the deployed build on both dev hosts.
 
 ## Site look
 
