@@ -5,11 +5,11 @@
   "devDependencies": {
     "@types/node": "22.20.8",
     "happy-dom": "21.0.4",
-    "markdown-it": "15.2.1",
+    "markdown-it": "15.3.0",
     "mermaid": "13.0.0",
     "prettier": "3.10.3",
     "prettier-plugin-svelte": "4.2.0",
-    "svelte": "5.63.0"
+    "svelte": "5.64.0"
   },
   "pnpm": {
     "onlyBuiltDependencies": [],

@@ -8,7 +8,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "svelte": "5.63.0"
+    "svelte": "5.64.0"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.4.0",
