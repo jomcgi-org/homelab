@@ -1,6 +1,6 @@
 # The documentation of ate-ci-runner at ate-ci-runner.jomcgi.dev. A sync runs the
 # deploy Job, which publishes Worker ate-ci-runner-docs with the token in 1Password
-# item ate-ci-runner-docs-cloudflare, then the PostSync check of the public address. Listed
+# item jomcgi-site-cloudflare, then the PostSync check of the public address. Listed
 # in projects/home-cluster/platform/kustomization.yaml.
 apiVersion: argoproj.io/v1alpha1
 kind: Application

@@ -12,8 +12,8 @@ data:
     vaults/k8s-homelab/items/argocd-ghcr-repo-creds
     vaults/k8s-homelab/items/ghcr-read-permissions
   ate-ci-runner-docs: |-
-    vaults/k8s-homelab/items/ate-ci-runner-docs-cloudflare
     vaults/k8s-homelab/items/ghcr-read-permissions
+    vaults/k8s-homelab/items/jomcgi-site-cloudflare
   ate-system: |-
     vaults/k8s-homelab/items/bazel-runners-github-app
     vaults/k8s-homelab/items/ghcr-read-permissions

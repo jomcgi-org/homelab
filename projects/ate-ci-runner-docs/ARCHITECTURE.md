@@ -89,13 +89,12 @@ the base and the wrangler CLI of [jomcgi-site](../jomcgi-site/ARCHITECTURE.md).
   only the public address. A release passes only when that address serves its
   files.
 
-The deploy Job uses a dedicated 1Password item, `ate-ci-runner-docs-cloudflare`,
-scoped to publishing this Worker and its custom domain in `jomcgi.dev`. It does
-not share `jomcgi-site`'s production route or cache-rule token.
+The deploy Job shares `jomcgi-site-cloudflare` with `jomcgi-site`, because both
+Workers deploy from this repository into the zone `jomcgi.dev`.
 [onepassword/admission.yaml](../home-cluster/platform/onepassword/admission.yaml)
-assigns only `ate-ci-runner-docs-cloudflare` and `ghcr-read-permissions` to
-namespace `ate-ci-runner-docs`; the binding runs with `Warn` and `Audit` actions.
-The network policies and the admission entry are designed until the first sync.
+assigns only `jomcgi-site-cloudflare` and `ghcr-read-permissions` to namespace
+`ate-ci-runner-docs`; the binding runs with `Warn` and `Audit` actions. The
+network policies and the admission entry are designed until the first sync.
 
 [README.md](README.md#hosting) has the credential and the rollback.
 

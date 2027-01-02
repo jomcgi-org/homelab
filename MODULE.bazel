@@ -205,7 +205,7 @@ http_file(
 )
 
 # The Markdown files of https://ate-ci-runner.jomcgi.dev (projects/ate-ci-runner-docs).
-# To publish newer text, change the commit in all three places and the sha256.
+# To publish newer text, change the commit in both places and the sha256.
 http_archive(
     name = "ate_ci_runner_docs_src",
     build_file_content = """
