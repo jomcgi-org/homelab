@@ -16,7 +16,7 @@ spec:
     helm:
       releaseName: home-manager
       valuesObject:
-        replicas: 0
+        replicas: 1
   destination:
     server: https://kubernetes.default.svc
     namespace: home-manager

@@ -665,10 +665,19 @@ func TestModelOnlyHandler(t *testing.T) {
 			t.Errorf("%s %s: got %d %s, want %d %q", tc.method, tc.path, w.Code, w.Body, tc.status, tc.want)
 		}
 	}
+	// Filling Roam's slots does not block the isolated model-only listener.
 	b.slots <- struct{}{}
 	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/messages", strings.NewReader(`{"model":"anthropic/claude-sonnet-5.6"}`)))
+	if w.Code != http.StatusOK {
+		t.Errorf("expected isolated concurrency slots, got %d %s", w.Code, w.Body)
+	}
+	<-b.slots
+
+	b.modelOnlySlots <- struct{}{}
+	w = httptest.NewRecorder()
 	handler.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/messages", nil))
 	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "broker_busy") {
-		t.Errorf("expected shared concurrency limit, got %d %s", w.Code, w.Body)
+		t.Errorf("expected model-only concurrency limit, got %d %s", w.Code, w.Body)
 	}
 }

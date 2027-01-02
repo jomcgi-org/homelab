@@ -35,7 +35,7 @@ def test_staged_application(docs):
     assert "CreateNamespace=true" not in spec["syncPolicy"]["syncOptions"]
     assert spec["destination"]["namespace"] == "home-manager"
     assert spec["source"]["chart"] == "home-manager"
-    assert spec["source"]["helm"]["valuesObject"]["replicas"] == 0
+    assert spec["source"]["helm"]["valuesObject"]["replicas"] == 1
     assert (
         spec["syncPolicy"]["managedNamespaceMetadata"]["labels"][
             "pod-security.kubernetes.io/enforce"

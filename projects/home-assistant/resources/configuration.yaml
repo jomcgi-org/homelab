@@ -36,7 +36,7 @@ lovelace:
 # container). Authentik Admins become admins and household become users;
 # Authentik refuses everyone else. The first sign-in creates the HA user.
 # The owner's password login stays as a break-glass at
-# https://home.jomcgi.dev/?skip_oidc_redirect=true.
+# https://ha.jomcgi.dev/?skip_oidc_redirect=true.
 auth_oidc:
   client_id: factory-home-assistant
   discovery_url: https://factory-auth.jomcgi.dev/application/o/factory-home-assistant/.well-known/openid-configuration

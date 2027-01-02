@@ -8,7 +8,19 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/connector/internal/pgtest"
 )
+
+var usePgtest bool
+
+func TestMain(m *testing.M) {
+	if os.Getenv("HOME_MANAGER_TEST_DATABASE_URL") == "" && os.Getenv("TEST_SRCDIR") != "" {
+		usePgtest = true
+		os.Exit(pgtest.Main(m))
+	}
+	os.Exit(m.Run())
+}
 
 var joe = Actor{Sub: "sub-joe", Name: "Joe"}
 
@@ -93,16 +105,22 @@ func TestStores(t *testing.T) {
 		t.Run("memory/"+name, func(t *testing.T) { run(t, newTestService(newMemStore())) })
 	}
 	dsn := os.Getenv("HOME_MANAGER_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Log("HOME_MANAGER_TEST_DATABASE_URL is not set: PostgreSQL did not run")
+	if dsn == "" && !usePgtest {
+		t.Log("HOME_MANAGER_TEST_DATABASE_URL is not set and @postgres_test is unavailable: PostgreSQL did not run")
 		return
 	}
 	for name, run := range cases {
 		t.Run("postgres/"+name, func(t *testing.T) {
-			store := must[*pgStore](t)(OpenPostgres(t.Context(), dsn))
+			caseDSN := dsn
+			if usePgtest {
+				caseDSN = pgtest.UnmigratedDB(t)
+			}
+			store := must[*pgStore](t)(OpenPostgres(t.Context(), caseDSN))
 			defer store.Close()
-			if _, err := store.pool.Exec(t.Context(), "drop schema if exists home cascade"); err != nil {
-				t.Fatal(err)
+			if !usePgtest {
+				if _, err := store.pool.Exec(t.Context(), "drop schema if exists home cascade"); err != nil {
+					t.Fatal(err)
+				}
 			}
 			for range 2 { // the second run changes nothing
 				if err := store.Migrate(t.Context()); err != nil {

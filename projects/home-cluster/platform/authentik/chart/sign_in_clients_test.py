@@ -89,10 +89,7 @@ CLIENTS = {
         CODE,
         ["openid", "profile"],
         set(),
-        [
-            "https://home.jomcgi.dev/auth/oidc/callback",
-            "https://ha.jomcgi.dev/auth/oidc/callback",
-        ],
+        ["https://ha.jomcgi.dev/auth/oidc/callback"],
     ),
     # kubelogin listens on the person's own machine.
     "factory-kubectl": (

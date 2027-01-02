@@ -27,6 +27,8 @@ spec:
         actorAuth:
           meter:
             enabled: true
+        modelOnly:
+          enabled: true
   destination:
     server: https://kubernetes.default.svc
     namespace: roam-broker
