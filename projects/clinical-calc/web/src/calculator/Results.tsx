@@ -2,25 +2,26 @@ import { useRef, type ReactNode } from "react";
 import { Scroll } from "../parts/Scroll";
 import { Status } from "../parts/Status";
 import type {
+  Calculator,
   DrugVolumes,
   LocalAnaestheticResult,
   StrengthVolume,
 } from "../wasm/types";
 import type { Run } from "./CalculatorView";
+import { DosesBar } from "./DosesBar";
 import {
   ALL_ZERO,
   allRoundToZero,
-  doseCount,
   find,
   isRoundedUp,
   LIMIT_WORDS,
   limitLine,
-  meterText,
   NOT_REACHED,
   roundsToZero,
   usedWords,
   ZERO_ML,
 } from "./limits";
+import { Scope } from "./Scope";
 import type { Formulation } from "./state";
 
 const rowId = ({ drugId, concentration }: Formulation) =>
@@ -28,24 +29,30 @@ const rowId = ({ drugId, concentration }: Formulation) =>
 
 /** The answer of the engine. Every number is the text that the engine wrote. */
 export function Results({
+  calculator,
   result,
   chosen,
   exampleLabel,
-  scope,
   run,
-  addDose,
+  onManage,
 }: {
+  calculator: Calculator;
   result: LocalAnaestheticResult;
   chosen: Formulation | null;
   exampleLabel: string | null;
-  /** What the limits leave out. It comes before the first volume. */
-  scope: ReactNode;
   run: Run;
-  addDose: ReactNode;
+  onManage?: () => void;
 }) {
   /** Where the list was, before one of its rows opened. */
   const scrolled = useRef<number | null>(null);
   const open = find(result.drugs, chosen);
+  const bar = (
+    <DosesBar
+      count={result.prior_doses.length}
+      result={result}
+      onManage={onManage}
+    />
+  );
 
   if (open && chosen)
     return (
@@ -54,8 +61,8 @@ export function Results({
         drug={open.drug}
         volume={open.volume}
         exampleLabel={exampleLabel}
-        scope={scope}
-        addDose={addDose}
+        scope={<Scope calculator={calculator} />}
+        bar={bar}
         onBack={() => {
           run({ type: "select", formulation: null });
           const row = document.getElementById(rowId(chosen));
@@ -75,11 +82,11 @@ export function Results({
       <h2 id="volumes" tabIndex={-1} className="pane-title">
         Remaining volumes
       </h2>
-      {scope}
-      <Share result={result} />
-      <p className="note alternatives">
+      {bar}
+      <Scope calculator={calculator}>
         They share one cumulative allowance; do not add formulations together.
-      </p>
+      </Scope>
+      <Boundary result={result} />
       <div className="comparison">
         {result.drugs.map((drug) => (
           <div
@@ -125,7 +132,6 @@ export function Results({
           </div>
         ))}
       </div>
-      {addDose}
       <Details result={result} />
     </>
   );
@@ -138,21 +144,20 @@ function Focused({
   volume,
   exampleLabel,
   scope,
-  addDose,
+  bar,
   onBack,
 }: {
   result: LocalAnaestheticResult;
   drug: DrugVolumes;
   volume: StrengthVolume;
   exampleLabel: string | null;
+  /** What the limits leave out. It comes before the volume. */
   scope: ReactNode;
-  addDose: ReactNode;
+  bar: ReactNode;
   onBack: () => void;
 }) {
   const name = `${drug.name} ${volume.concentration_percent}%`;
   const rowZero = roundsToZero(result, volume) && !allRoundToZero(result);
-  const explainFirst =
-    result.limit_status !== "below_limit" || allRoundToZero(result) || rowZero;
   const rowZeroNotice = rowZero && (
     <div className="notice">
       <p>
@@ -173,6 +178,7 @@ function Focused({
           {exampleLabel} · Test values, not a patient case
         </p>
       )}
+      {bar}
       <button type="button" className="back" onClick={onBack}>
         <svg viewBox="0 0 16 16" aria-hidden="true">
           <path d="M10 3 5 8l5 5" />
@@ -186,12 +192,8 @@ function Focused({
         <p className="number">{volume.mg_per_ml} mg/ml</p>
       </div>
       {scope}
-      {explainFirst && (
-        <>
-          <Share result={result} showLimit />
-          {rowZeroNotice}
-        </>
-      )}
+      <Boundary result={result} showLimit />
+      {rowZeroNotice}
       <div
         className="focused"
         data-drug={drug.id}
@@ -200,7 +202,6 @@ function Focused({
         <p>Remaining volume</p>
         <p className="remaining">{volume.remaining_ml} ml</p>
       </div>
-      {!explainFirst && <Share result={result} />}
       <p className="note">
         This volume shares one cumulative allowance with every other
         formulation, so do not add it to another volume.
@@ -215,7 +216,6 @@ function Focused({
         </Fact>
         <Fact name="Exact fraction used">{result.used_fraction_exact}</Fact>
       </dl>
-      {addDose}
       <Details result={result} />
     </>
   );
@@ -228,74 +228,49 @@ const Fact = ({ name, children }: { name: string; children: ReactNode }) => (
   </div>
 );
 
-/** The case, and the share of the limit that the previous doses used. */
-function Share({
+/**
+ * What a volume of 0.00 ml or a share of 100.00% means. It comes before the
+ * volumes, and it is absent when no number needs an explanation.
+ */
+function Boundary({
   result,
   showLimit = false,
 }: {
   result: LocalAnaestheticResult;
   showLimit?: boolean;
 }) {
-  const count = result.prior_doses.length;
-  const isBelow = result.limit_status === "below_limit";
   const limit = LIMIT_WORDS[result.limit_status];
-  const who = `${result.weight_kg} kg · ${doseCount(count)}`;
-  if (count === 0) return <p className="share share-empty">{who}</p>;
-  // The bar ends at 100%. The engine says when the doses reach it.
-  const width = isBelow ? result.percent_used : "100";
-  return (
-    <div className={isBelow ? "share" : "share share-reached"}>
-      {!isBelow && (
+  if (limit)
+    return (
+      <p className="share">
+        {showLimit && (
+          <>
+            <Status kind="bad">{limitLine(limit, result)}</Status> ·{" "}
+          </>
+        )}
+        <strong>{ZERO_ML} remaining for all formulations</strong>
+      </p>
+    );
+  if (allRoundToZero(result))
+    return (
+      <div className="share notice">
         <p>
-          {showLimit && limit ? (
-            <>
-              <Status kind="bad">{limitLine(limit, result)}</Status> ·{" "}
-            </>
-          ) : null}
-          <strong>0.00 ml remaining for all formulations</strong>
+          <Status kind="warn">
+            {/* The same words as in the announcement, on one line at "ml". */}
+            {ALL_ZERO.replace(ZERO_ML, "")}
+            <span className="number">{ZERO_ML}</span>
+          </Status>
         </p>
-      )}
-      {allRoundToZero(result) ? (
-        <div className="notice">
-          <p>
-            <Status kind="warn">
-              {/* The same words as in the announcement, on one line at "ml". */}
-              {ALL_ZERO.replace(ZERO_ML, "")}
-              <span className="number">{ZERO_ML}</span>
-            </Status>
-          </p>
-          <p>
-            {NOT_REACHED}: <span className="exact">{usedWords(result)}</span>.
-          </p>
-          <p>{who}</p>
-        </div>
-      ) : (
         <p>
-          {who} · <span className="exact">{usedWords(result)}</span>
-          {isBelow && ` · ${result.percent_remaining}% remaining`}
-          {isRoundedUp(result) && `. ${NOT_REACHED}.`}
+          {NOT_REACHED}: <span className="exact">{usedWords(result)}</span>.
         </p>
-      )}
-      <div
-        role="meter"
-        aria-label="Combined previous doses"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Number(width)}
-        aria-valuetext={meterText(result)}
-      >
-        <svg
-          className="bar"
-          viewBox="0 0 100 1"
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          <rect className="bar-all" width="100" height="1" />
-          <rect className="bar-used" width={width} height="1" />
-        </svg>
       </div>
-    </div>
-  );
+    );
+  return isRoundedUp(result) ? (
+    <p className="share">
+      <span className="exact">{usedWords(result)}</span>. {NOT_REACHED}.
+    </p>
+  ) : null;
 }
 
 /** The masses, the strengths and the exact fractions behind the volumes. */

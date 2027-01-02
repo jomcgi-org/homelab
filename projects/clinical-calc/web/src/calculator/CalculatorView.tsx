@@ -10,10 +10,11 @@ import { Status } from "../parts/Status";
 import { navigate, PATHS, useArrival, type Route } from "../routes";
 import type { ClinicalCalcEngine } from "../wasm/bridge";
 import type { Calculator, LocalAnaestheticResult } from "../wasm/types";
-import { CaseBar } from "./CaseBar";
+import { Colophon } from "./Colophon";
 import { Decision } from "./Decision";
 import { DoseEditor, openEditor } from "./DoseEditor";
-import { focusOn, focusOnForm, isFocusLost } from "./focus";
+import { DosesBar } from "./DosesBar";
+import { focusOn } from "./focus";
 import { announce, doseCount, LIMIT_WORDS, limitLine } from "./limits";
 import { PriorDoses } from "./PriorDoses";
 import { Results } from "./Results";
@@ -24,6 +25,7 @@ import {
   isStarted,
   isUnsaved,
   toRequest,
+  visiblePane,
   type Action,
   type Cases,
   type Gap,
@@ -40,14 +42,14 @@ const ANSWERS = [
   ["unknown", "Unknown"],
 ] as const;
 
-/** The pane and the control that close each gap, and the words for it. */
-const REPAIRS: Record<Gap["kind"], [MobilePane, string[], string]> = {
-  decision: ["entry", ["decision-keep"], "Go to the question"],
-  draft: ["history", ["drug"], "Go to the dose"],
-  weight: ["entry", ["weight"], "Go to weight"],
-  history: ["entry", ["question"], "Go to the 4-hour question"],
-  doses: ["history", ["add-dose", "history"], "Go to previous doses"],
-  refused: ["history", ["history", "question"], "Review previous doses"],
+/** The words for the step that closes each gap, and the control for it. */
+const REPAIRS: Record<Gap["kind"], [words: string, ...focus: string[]]> = {
+  decision: ["Go to the question", "decision-keep"],
+  draft: ["Go to the dose", "drug"],
+  weight: ["Go to weight", "weight"],
+  history: ["Go to the 4-hour question", "question"],
+  doses: ["Add previous dose"],
+  refused: ["Review previous doses", "history", "question"],
 };
 
 /** The local anaesthetic calculator. */
@@ -106,33 +108,26 @@ export function CalculatorView({
     flushSync(() => dispatch(action));
     if (focus.length > 0) focusOn(...focus);
   };
+  const pane = visiblePane(state);
   const hasHistory =
     historyAnswer === "yes" || doses.length > 0 || editor !== null;
-  const open = (pane: MobilePane) => {
-    if (pane === "results") return run({ type: "pane", pane }, "volumes");
-    if (pane === "entry") return run({ type: "pane", pane }, "weight");
-    // Without Yes, a dose, or an open form, the 4-hour question is the history.
-    if (!hasHistory) return run({ type: "pane", pane: "entry" }, "question");
+  const open = (to: MobilePane) =>
     run(
-      { type: "pane", pane },
-      doses.length === 0 && !editor ? "add-dose" : "history",
+      { type: "pane", pane: to },
+      ...(to === "results" ? ["volumes"] : ["history", "question"]),
     );
-  };
   const answer = (value: Exclude<HistoryAnswer, null>) => {
-    const asks = value === "no" && (doses.length > 0 || isUnsaved(editor));
-    const opensFirst = value === "yes" && doses.length === 0;
-    const completes =
-      !weightError &&
-      !asks &&
-      (value === "no" ||
-        (value === "yes" && doses.length > 0 && !isUnsaved(editor)));
-    flushSync(() => {
-      dispatch({ type: "answer", answer: value });
-      if (completes) dispatch({ type: "pane", pane: "results" });
-    });
-    // On a wide screen the arrow keys still need the focus on the answers.
-    if (completes && isFocusLost()) focusOn("volumes");
-    else if (opensFirst && isFocusLost()) focusOnForm();
+    // The keyboard of a phone covers the result. A tap on an answer does not
+    // take the focus from the weight in each browser.
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.id === "weight") active.blur();
+    dispatch({ type: "answer", answer: value });
+  };
+  const repair = (kind: Gap["kind"]) => {
+    if (kind === "doses") return openEditor(run, "add-dose-results");
+    const [, ...focus] = REPAIRS[kind];
+    if (kind === "refused") run({ type: "pane", pane: "history" }, ...focus);
+    else focusOn(...focus);
   };
   const clearCase = () => {
     flushSync(() => {
@@ -146,16 +141,9 @@ export function CalculatorView({
   const limited =
     display.kind === "results" ? display.result : display.recorded;
   const limit = limited && LIMIT_WORDS[limited.limit_status];
-  const addDose = historyAnswer === "yes" && (
-    <button
-      type="button"
-      id="add-dose-results"
-      onClick={() => openEditor(run, "add-dose-results")}
-    >
-      Add previous dose
-    </button>
-  );
-  const scope = <Scope calculator={calculator} />;
+  // One way to the recorded doses: the limit warning has it, or else the bar.
+  const canReview = !editor && !pendingConflict;
+  const onManage = canReview && !limit ? () => open("history") : undefined;
 
   return (
     <div className="calculator" onClickCapture={ignoreSecondClick}>
@@ -192,57 +180,25 @@ export function CalculatorView({
           </div>
         </aside>
       )}
-      {started && (
-        <CaseBar
-          state={state}
-          weightValid={!weightError}
-          isExample={scenario !== null}
-          onOpen={open}
-          onNewCase={() => run({ type: "ask", conflict: { kind: "new-case" } })}
-        />
-      )}
-      {pendingConflict?.kind === "new-case" && (
-        <Decision
-          title="Start a new case?"
-          keep={scenario ? "Keep everything" : "Keep this case"}
-          confirm="Clear and start new case"
-          onKeep={keep("new-case")}
-          onConfirm={clearCase}
-        >
-          {scenario
-            ? "This clears the test scenario and your own case: the weight, the 4-hour answer, every recorded dose and any unsaved dose."
-            : "This clears the weight, the 4-hour answer, every recorded dose, any unsaved dose and any loaded test scenario."}
-        </Decision>
-      )}
-      {limited && limit && (
-        <div className="notice notice-bad limit">
-          <p>
-            <Status kind="bad">
-              {display.kind === "blocked" && "Recorded doses: "}
-              {limitLine(limit, limited)}
-            </Status>
-          </p>
-          {display.kind === "results" && state.mobilePane !== "history" && (
-            <button type="button" onClick={() => open("history")}>
-              Review previous doses
-            </button>
-          )}
-        </div>
-      )}
 
-      <div
-        className="workspace"
-        data-pane={
-          state.mobilePane === "history" && !hasHistory
-            ? "entry"
-            : state.mobilePane
-        }
-      >
+      <div className="workspace" data-pane={pane}>
         <section className="entry" aria-labelledby="patient">
-          <h2 id="patient" tabIndex={-1} className="pane-title">
+          <h2 id="patient" className="pane-title">
             Patient
           </h2>
-          <div className="field">
+          {started && (
+            <button
+              type="button"
+              id="new-case"
+              className="new-case"
+              onClick={() =>
+                run({ type: "ask", conflict: { kind: "new-case" } })
+              }
+            >
+              New case
+            </button>
+          )}
+          <div className="weight">
             <label htmlFor="weight">Weight (kg)</label>
             <input
               id="weight"
@@ -251,7 +207,9 @@ export function CalculatorView({
               enterKeyHint="done"
               value={weight}
               aria-invalid={showWeightError}
-              aria-describedby="weight-note"
+              aria-describedby={
+                showWeightError ? "weight-note" : "weight-range"
+              }
               onChange={(event) =>
                 dispatch({ type: "weight", weight: event.target.value })
               }
@@ -260,20 +218,34 @@ export function CalculatorView({
                   open("results");
               }}
             />
-            <p id="weight-note" className="note">
-              {showWeightError ? (
-                <Status kind="bad">{weightError.message}</Status>
-              ) : (
-                `${data.min_weight_kg}–${data.max_weight_kg} kg`
-              )}
-            </p>
+            <span id="weight-range" className="note">
+              {data.min_weight_kg}–{data.max_weight_kg}
+              <span className="visually-hidden"> kg</span>
+            </span>
           </div>
+          {showWeightError && (
+            <p id="weight-note">
+              <Status kind="bad">{weightError.message}</Status>
+            </p>
+          )}
+          {pendingConflict?.kind === "new-case" && (
+            <Decision
+              title="Start a new case?"
+              keep={scenario ? "Keep everything" : "Keep this case"}
+              confirm="Clear and start new case"
+              onKeep={keep("new-case")}
+              onConfirm={clearCase}
+            >
+              {scenario
+                ? "This clears the test scenario and your own case: the weight, the 4-hour answer, every recorded dose and any unsaved dose."
+                : "This clears the weight, the 4-hour answer, every recorded dose, any unsaved dose and any loaded test scenario."}
+            </Decision>
+          )}
 
           <fieldset id="question" className="field" tabIndex={-1}>
             <legend>
-              Local anaesthetic given by any route in the last{" "}
-              {data.prior_dose_window_hours}
-              {"\u00a0"}hours?
+              Local anaesthetic in last {data.prior_dose_window_hours}
+              {"\u00a0"}hours (any{"\u00a0"}route)?
             </legend>
             <div className="segments">
               {ANSWERS.map(([value, name]) => (
@@ -321,11 +293,7 @@ export function CalculatorView({
                   : "question",
               )}
               onConfirm={() => {
-                flushSync(() => {
-                  dispatch({ type: "confirm" });
-                  if (!weightError) dispatch({ type: "pane", pane: "results" });
-                });
-                focusOn(weightError ? "weight" : "volumes");
+                run({ type: "confirm" }, weightError ? "weight" : "volumes");
               }}
             >
               This case has {historyWork(doses.length, isUnsaved(editor))}.
@@ -333,12 +301,29 @@ export function CalculatorView({
           )}
         </section>
 
+        {limited && limit && (
+          <div className="notice notice-bad limit">
+            <p>
+              <Status kind="bad">
+                {display.kind === "blocked" && "Recorded doses: "}
+                {limitLine(limit, limited)}
+              </Status>
+            </p>
+            {canReview && (
+              <button type="button" onClick={() => open("history")}>
+                Review previous doses
+              </button>
+            )}
+          </div>
+        )}
+
         {hasHistory && (
           <PriorDoses
             calculator={calculator}
             state={state}
             evaluation={evaluation}
             run={run}
+            onBack={() => open("results")}
           >
             {editor && (
               <DoseEditor
@@ -358,12 +343,12 @@ export function CalculatorView({
         <section className="answer" aria-labelledby="volumes">
           {display.kind === "results" ? (
             <Results
+              calculator={calculator}
               result={display.result}
               chosen={state.selectedFormulation}
               exampleLabel={exampleLabel}
-              scope={scope}
               run={run}
-              addDose={addDose}
+              onManage={onManage}
             />
           ) : (
             <>
@@ -372,49 +357,50 @@ export function CalculatorView({
                   {exampleLabel} · Test values, not a patient case
                 </p>
               )}
-              <h2 id="volumes" tabIndex={-1}>
+              <h2 id="volumes" tabIndex={-1} className="pane-title">
                 Remaining volumes
               </h2>
+              {onManage && (
+                <DosesBar
+                  count={doses.length}
+                  result={null}
+                  onManage={onManage}
+                />
+              )}
               {started ? (
                 <div className="notice">
                   <p>
                     <Status kind="warn">No volumes shown</Status>
                   </p>
                   <ul className="gaps">
-                    {display.gaps.map(({ kind, text }) => {
-                      const [pane, focus, words] = REPAIRS[kind];
-                      return (
-                        <li key={kind}>
-                          <p>{text}</p>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (kind === "decision")
-                                return openDecision(run, pendingConflict?.kind);
-                              run({ type: "pane", pane }, ...focus);
-                            }}
-                          >
-                            {words}
-                          </button>
-                        </li>
-                      );
-                    })}
+                    {display.gaps.map(({ kind, text }) => (
+                      <li key={kind}>
+                        <p>{text}</p>
+                        <button
+                          type="button"
+                          id={kind === "doses" ? "add-dose-results" : undefined}
+                          className={
+                            kind === "doses" ? "narrow-only" : undefined
+                          }
+                          onClick={() => repair(kind)}
+                        >
+                          {REPAIRS[kind][0]}
+                        </button>
+                      </li>
+                    ))}
                   </ul>
                 </div>
               ) : (
                 <p>Enter the weight and answer the 4-hour question.</p>
               )}
-              {scope}
+              <Scope calculator={calculator} />
             </>
           )}
         </section>
       </div>
 
       <footer className="colophon">
-        <p>
-          Rules v{calculator.version} · Calculated locally ·{" "}
-          <a href={`mailto:${calculator.feedback_email}`}>Feedback</a>
-        </p>
+        <Colophon calculator={calculator} />
       </footer>
     </div>
   );
@@ -425,17 +411,6 @@ const historyWork = (count: number, unsaved: boolean) =>
   `${count === 0 ? "no recorded dose" : doseCount(count)} and ${
     unsaved ? "an unsaved dose in the form" : "no unsaved dose"
   }`;
-
-/** Goes to the open question, which is beside the step that asked it. */
-const openDecision = (run: Run, kind: string | undefined) =>
-  run(
-    {
-      type: "pane",
-      pane:
-        kind === "remove-dose" || kind === "clear-doses" ? "history" : "entry",
-    },
-    "decision-keep",
-  );
 
 /**
  * Stops the second click of a double click on a button. The first one can put

@@ -113,9 +113,12 @@ replaces an old address, such as `#/verification/how`, with the new one.
 - **A change of a dose is one step.** The form edits a copy, and the engine checks
   it. Save replaces one dose. Cancel restores the result. Each step that removes
   work asks first, and the focus starts on the answer that keeps the work.
-- **A phone shows one pane.** The page has one set of controls, and CSS selects
-  the entry, the history or the results below 1000 px. The case summary opens
-  each one with one tap.
+- **A phone shows the case on one screen.** Below 1000 px, the weight and the
+  4-hour question are always at the top. On a phone 390 px wide, all nine volumes
+  fit below them in 650 px. With one dose they fit in 720 px. The recorded doses
+  or an open form take the place of the volumes, so the number of doses changes
+  no result view. The page has one set of controls at each width, and CSS selects
+  the part.
 - **A screen reader hears each change once.** The calculator has one live region.
 - **The limits are weight-based only.** The page says above the volumes that no
   fixed adult product limit is applied. Such a limit needs a clinical decision
@@ -139,7 +142,7 @@ with `'wasm-unsafe-eval'`, and it allows no inline script or style.
 | Test in `//projects/clinical-calc/web` | Proves |
 | --- | --- |
 | `test` | The bridge and each user flow, on the real WebAssembly file and bundle |
-| `browser_test` | The built site in Chromium with the policy: the calculator on eight screen sizes and with 200% text, each address, the links between them and the 404 page, in light and dark, with axe and the page check of the design system |
+| `browser_test` | The built site in Chromium with the policy: the calculator on eight screen sizes and with 200% text, the height of the phone views, each address, the links between them and the 404 page, in light and dark, with axe and the page check of the design system |
 
 ## Hosting
 

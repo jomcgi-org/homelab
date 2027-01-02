@@ -15,8 +15,8 @@ import type {
  */
 export type HistoryAnswer = "no" | "yes" | "unknown" | null;
 
-/** The part of the case that a narrow screen shows. A wide one shows all. */
-export type MobilePane = "entry" | "history" | "results";
+/** What a narrow screen shows below the patient. A wide one shows both. */
+export type MobilePane = "history" | "results";
 
 /** The case on the page: the clinician's own, or a test scenario. */
 export type Mode = "working" | "example";
@@ -90,7 +90,7 @@ export const EMPTY_CASE: CaseState = {
   editor: null,
   pendingConflict: null,
   selectedFormulation: null,
-  mobilePane: "entry",
+  mobilePane: "results",
 };
 
 export const NO_CASES: Cases = {
@@ -137,6 +137,26 @@ export type Action =
   | { type: "load"; scenario: Scenario }
   | { type: "mode"; mode: Mode };
 
+/**
+ * The pane of a narrow screen. An open form, or a question about the recorded
+ * doses, is always on the screen. Without a history there is only the result.
+ */
+export function visiblePane({
+  historyAnswer,
+  doses,
+  editor,
+  pendingConflict,
+  mobilePane,
+}: CaseState): MobilePane {
+  if (
+    editor ||
+    pendingConflict?.kind === "remove-dose" ||
+    pendingConflict?.kind === "clear-doses"
+  )
+    return "history";
+  return historyAnswer === "yes" || doses.length > 0 ? mobilePane : "results";
+}
+
 const newDose = (
   initial: PriorDose,
   opener: Draft["opener"],
@@ -165,9 +185,15 @@ function reduceCase(state: CaseState, action: CaseAction): CaseState {
         historyAnswer: answer,
         pendingConflict: null,
         selectedFormulation: null,
-        mobilePane: openFirst ? "history" : mobilePane,
+        // An answer of No or Yes leads to the result, unless a dose is open.
+        mobilePane:
+          openFirst || kept
+            ? "history"
+            : answer === "unknown"
+              ? mobilePane
+              : "results",
         editor: openFirst
-          ? (kept ?? newDose(NO_DOSE, { pane: "entry", id: "question" }))
+          ? (kept ?? newDose(NO_DOSE, { pane: "results", id: "question" }))
           : kept,
       };
     }
@@ -226,14 +252,7 @@ function reduceCase(state: CaseState, action: CaseAction): CaseState {
     case "ask":
       return { ...state, pendingConflict: action.conflict };
     case "keep":
-      return {
-        ...state,
-        pendingConflict: null,
-        mobilePane:
-          state.pendingConflict?.kind === "switch-to-no" && editor !== null
-            ? "history"
-            : mobilePane,
-      };
+      return { ...state, pendingConflict: null };
     case "confirm":
       switch (state.pendingConflict?.kind) {
         case "switch-to-no":
@@ -244,6 +263,7 @@ function reduceCase(state: CaseState, action: CaseAction): CaseState {
             editor: null,
             pendingConflict: null,
             selectedFormulation: null,
+            mobilePane: "results",
           };
         case "remove-dose": {
           const removed = state.pendingConflict.index;
@@ -251,6 +271,7 @@ function reduceCase(state: CaseState, action: CaseAction): CaseState {
             ...state,
             doses: doses.filter((_, index) => index !== removed),
             pendingConflict: null,
+            mobilePane: "history",
           };
         }
         case "clear-doses":
