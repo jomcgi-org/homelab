@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { bundle, isVerified } from "../bundle";
 import { Contents } from "../parts/Contents";
 import { Disclosure } from "../parts/Disclosure";
@@ -12,6 +13,7 @@ import { HowItWorks } from "./HowItWorks";
 const PARTS = [
   [`${PATHS.verification}#bdd-specs`, "Scenarios"],
   [`${PATHS.verification}#how-it-works`, "Formulary & calculation"],
+  [`${PATHS.verification}#formal-proofs`, "Formal proofs"],
   [`${PATHS.verification}#safety`, "Safety checks"],
   [PATHS.api, "Rust API"],
 ] as const;
@@ -29,9 +31,10 @@ export default function VerificationView({
   onTry: (feature: Feature, scenario: Scenario) => void;
 }) {
   const heading = useArrival(route);
-  const { summary, invariants } = bundle;
+  const { summary, invariants, formal_proofs: proofs } = bundle;
   const verified = isVerified(engine.catalog);
   const [calculator] = engine.catalog.calculators;
+  const prover = `${proofs.prover} ${proofs.prover_version}`;
   const scenarios = `${count.format(summary.scenarios)} scenarios`;
 
   return (
@@ -63,6 +66,7 @@ export default function VerificationView({
             scenarios
           )}{" "}
           · {count.format(summary.steps)} steps ·{" "}
+          {count.format(summary.formal_theorems)} proofs of the Lean model ·{" "}
           {count.format(summary.invariants)} safety checks ·{" "}
           {count.format(summary.invariant_cases_checked)} cases
         </p>
@@ -72,6 +76,41 @@ export default function VerificationView({
       <Explorer section={route.section} onTry={onTry} />
 
       {calculator && <HowItWorks calculator={calculator} />}
+
+      <Disclosure
+        id="formal-proofs"
+        title="Formal proofs"
+        open={proofs.theorems.some(({ passed }) => !passed)}
+      >
+        <p className="note prose">
+          Checked by {prover}.{" "}
+          {proofs.sorry_free && (
+            <>
+              No proof has a gap (<code>sorry</code>).{" "}
+            </>
+          )}
+          Allowed axioms: <Axioms names={proofs.allowed_axioms} />.
+        </p>
+        <p className="note prose">{proofs.trust_boundary}</p>
+        <ul className="rows">
+          {proofs.theorems.map((theorem) => (
+            <li key={theorem.id} data-theorem={theorem.id}>
+              <div className="section-head">
+                <h3>{theorem.name}</h3>
+                <Passed passed={theorem.passed} />
+              </div>
+              <p className="prose">{theorem.plain_english_claim}</p>
+              <p className="formula">
+                <code>{theorem.mathematical_statement}</code>
+              </p>
+              <p className="note">
+                Lean theorem <code>{theorem.symbol}</code> · Axioms used:{" "}
+                <Axioms names={theorem.axioms} />
+              </p>
+            </li>
+          ))}
+        </ul>
+      </Disclosure>
 
       <Disclosure
         id="safety"
@@ -125,4 +164,14 @@ export default function VerificationView({
       </footer>
     </VerifiedBuild>
   );
+}
+
+function Axioms({ names }: { names: string[] }) {
+  if (names.length === 0) return "none";
+  return names.map((name, index) => (
+    <Fragment key={name}>
+      {index > 0 && ", "}
+      <code>{name}</code>
+    </Fragment>
+  ));
 }

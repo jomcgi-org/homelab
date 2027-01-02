@@ -1,0 +1,65 @@
+[
+  {
+    "id": "conservative_floor_safety",
+    "name": "Rounding stays within the limit",
+    "symbol": "ClinicalCalc.LocalAnaesthetic.conservative_floor_safety",
+    "plain_english_claim": "If the model's used share is at most 100%, adding the rounded remaining volume keeps it at or below 100%. At or above 100%, the displayed volume is zero. The displayed volume is less than 0.01 ml below or equal to the exact volume.",
+    "mathematical_statement": "v = remaining_ml, f = floor(100v)/100. 0 ≤ v − f < 1/100 ∧ (used(D) ≤ 1 ⇒ used(D ++ [(d,c,f)]) ≤ 1) ∧ (used(D) ≥ 1 ⇒ f = 0)"
+  },
+  {
+    "id": "exact_conservation",
+    "name": "Every strength keeps the same share",
+    "symbol": "ClinicalCalc.LocalAnaesthetic.exact_conservation",
+    "plain_english_claim": "Below the limit, each strength has the same fraction left. Its maximum volume contains the weight-based maximum mass.",
+    "mathematical_statement": "used < 1 ⇒ remaining_ml / max_ml = 1 − used ∧ max_ml × 10c = w × max_mg_per_kg"
+  },
+  {
+    "id": "commutativity",
+    "name": "Dose order does not affect the totals",
+    "symbol": "ClinicalCalc.LocalAnaesthetic.commutativity",
+    "plain_english_claim": "Any order of the same doses gives the same fractions, limit status and remaining volumes.",
+    "mathematical_statement": "D₁ ~ D₂ ⇒ (used, remaining, status, remaining_ml)(D₁) = (used, remaining, status, remaining_ml)(D₂)"
+  },
+  {
+    "id": "monotonicity",
+    "name": "Weight and dose changes",
+    "symbol": "ClinicalCalc.LocalAnaesthetic.monotonicity",
+    "plain_english_claim": "A higher weight increases the maximum volume. A positive dose increases the used share and reduces every remaining volume until zero.",
+    "mathematical_statement": "w₁ < w₂ ⇒ max_ml(w₁) < max_ml(w₂). For D′ = D ++ [x], x.ml > 0 ⇒ used(D′) > used(D) ∧ remaining_ml(D′) ≤ remaining_ml(D), strictly if used(D) < 1"
+  },
+  {
+    "id": "non_negativity",
+    "name": "Zero at and above the maximum",
+    "symbol": "ClinicalCalc.LocalAnaesthetic.non_negativity",
+    "plain_english_claim": "Volumes cannot be negative. The exact share distinguishes a dose at the limit from one above it. Both leave zero volume.",
+    "mathematical_statement": "v ≥ 0 ∧ status = compare(used,1) ∧ (reached ⇔ used ≥ 1) ∧ (exceeded ⇔ used > 1) ∧ (reached ⇒ v = floor₀.₀₁(v) = 0)"
+  },
+  {
+    "id": "dose_removal",
+    "name": "Removing an inserted dose restores the result",
+    "symbol": "ClinicalCalc.LocalAnaesthetic.dose_removal",
+    "plain_english_claim": "Removing a dose at its insertion index restores the original history and calculation. Its exact share accounts for the entire change.",
+    "mathematical_statement": "i ≤ |D|, E = insert(D,i,x) ⇒ erase(E,i) = D ∧ calculate(w,erase(E,i)) = calculate(w,D) ∧ used(E) − fraction(x) = used(D)"
+  },
+  {
+    "id": "weight_domain",
+    "name": "Weight limits include both endpoints",
+    "symbol": "ClinicalCalc.LocalAnaesthetic.weight_domain",
+    "plain_english_claim": "For up to 100 valid prior doses the calculator accepts exactly the weights from 5 to 120 kg.",
+    "mathematical_statement": "valid(D) ∧ |D| ≤ 100 ⇒ (calculate(w,D).isOk ⇔ 5 ≤ w ≤ 120)"
+  },
+  {
+    "id": "zero_float_exactness",
+    "name": "Exact arithmetic in millionths",
+    "symbol": "ClinicalCalc.LocalAnaesthetic.zero_float_exactness",
+    "plain_english_claim": "Equal fractions add to a whole without rounding. Converting any count of millionths to a fraction and back preserves the count.",
+    "mathematical_statement": "∀ n > 0, n × (1/n) = 1. 1/10 + 2/10 = 3/10. ∀ k ∈ ℕ, floor((k/10⁶) × 10⁶) = k"
+  },
+  {
+    "id": "i128_overflow_freedom",
+    "name": "The integer operations fit in 128 bits",
+    "symbol": "ClinicalCalc.LocalAnaesthetic.i128_overflow_freedom",
+    "plain_english_claim": "For accepted weights and up to 100 doses at the decimal input limits, all checked arithmetic in the calculation and display scaling fits in 128 bits. The bounded loops in parse_decimal and to_exact_decimal are outside this theorem.",
+    "mathematical_statement": "5×10⁶ ≤ W ≤ 120×10⁶, 1 ≤ Vᵢ < 10¹⁵, |D| ≤ 100 ⇒ ∀ prefixes P, den(used(P)) ∣ 168W and every checked intermediate z satisfies |z| ≤ 2¹²⁷ − 1"
+  }
+]

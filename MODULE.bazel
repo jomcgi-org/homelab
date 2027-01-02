@@ -845,6 +845,10 @@ multiarch_http_file(
 
 bazel_dep(name = "rules_pkg", version = "1.1.0")
 
+# Lean proof checks run on linux-amd64 workers without network access.
+lean = use_extension("//bazel/lean:repositories.bzl", "lean")
+use_repo(lean, "lean4_linux_amd64")
+
 # Prebuilt TLC model checker (bazel/tla): the jar plus a vendored Temurin 21 JRE
 # run natively on the amd64 executor. The connector specs in
 # projects/factory/connector/specs use it (HOME-1357).

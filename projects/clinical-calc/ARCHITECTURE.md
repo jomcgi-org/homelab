@@ -15,6 +15,7 @@ flowchart LR
   specs["specs/*.feature"] -- "run by" --> generator[generate_verification_bundle]
   engine[Rust engine] -- "native build" --> generator
   engine -- "wasm32 build" --> wasm
+  lean["Lean 4 model and proofs"] -- "proof-certificate.json" --> generator
   generator -- "writes if all pass" --> bundle[verification-bundle.json]
   bundle -- "shown on" --> page
   argo[Argo CD] -- "runs on each release" --> job["deploy Job (API token)"]
@@ -26,6 +27,7 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | Engine (`rust`) | Reads, checks, calculates and rounds | `rust/` | Text from the page | none |
 | Specifications | The clinical rules as scenarios | `specs/` | none | none |
+| Formal verification (`lean`) | Proves nine theorems about a model of the engine, and checks the model against WebAssembly and the Rust source | `lean/` | none | none |
 | Web page (`web`) | Shows the form, the answers and the evidence | `web/` | Text from the clinician | none |
 | Deploy Job | Publishes the built site to Cloudflare | `run.sh`, `chart/`, `deploy/` | none | Cloudflare API token |
 | Check Job | Compares the public address with the release | `check.mjs`, `chart/` | Answers of the public address | none |
@@ -40,6 +42,31 @@ exact fraction. It gives a complete answer or a refusal with a message.
 the engine rounds only for the screen: a volume goes down and the used share
 goes up.
 
+## Formal verification
+
+`lean/` has a second description of the calculator, written in Lean 4. The
+kernel of Lean proves nine theorems about this model. They cover rounding, the
+order and removal of doses, the limits, and 128-bit overflow. Each theorem holds
+for every input that meets its conditions.
+
+The proofs do not cover the Rust source or the WebAssembly file. Tests check
+that link:
+
+| Target in `//projects/clinical-calc/lean` | Checks |
+| --- | --- |
+| `proof_certificate` | The proofs, replayed by `leanchecker` with theorem types locked in `types.json`. Writes the JSON file that `generate_verification_bundle` reads |
+| `proofs_test` | The same proofs, kernel replay and type lock, as a test |
+| `lean_wasm_differential_test` | The model and `clinical_calc.wasm` agree on volumes, masses, shares, percentages, limit status and refusal codes across each scenario and a fixed set of boundary inputs |
+| `spec_drift_test` | Non-test tokens and anchored items of `rational.rs` and `local_anaesthetic.rs` match `spec-lock.json` |
+
+The generator checks the certificate again. It requires prover `Lean 4`, the
+exact three standard axioms, all nine expected theorems in order, `sorry_free`,
+and non-empty kernel-elaborated types. The eight invariants in
+`rust/src/invariants.rs` check the Rust engine itself, on a fixed set of cases.
+
+**Why.** A proof covers the inputs that no test runs. A test covers the code that
+runs, which no proof reads. The page shows the two apart.
+
 ## Web page
 
 The page has three views. The build writes one HTML file for each, so a static
@@ -50,7 +77,7 @@ and the engine stay.
 | View | Address | Content |
 | --- | --- | --- |
 | Calculator | `/` | The form and the remaining volumes |
-| Scenarios & formulas | `/docs/` | The scenarios, the formulary, the equations, the safety checks and the sources |
+| Scenarios & formulas | `/docs/` | The scenarios, the formulary, the equations, the formal proofs, the safety checks and the sources |
 | Rust API | `/docs/api/` | The interfaces, the architecture, the schemas and a worked example. `/docs/` links to it |
 
 The part after `#` names a part of a view, such as `/docs/#bdd-specs`. A link to
@@ -76,8 +103,8 @@ replaces an old address, such as `#/verification/how`, with the new one.
 - **A failure removes the volumes.** When the engine stops, an error takes the
   place of the view.
 - **The evidence is the build output.** `verification-bundle.json` exists only
-  when each scenario and each safety rule passed. "Try in calculator" sends the
-  input of a scenario to the WebAssembly file.
+  when each scenario, each safety rule and the proof certificate passed. "Try in
+  calculator" sends the input of a scenario to the WebAssembly file.
 - **The evidence belongs to the engine.** Vite puts a content hash in the name of
   the WebAssembly file, so a cache cannot pair an old engine with a new page. The
   verification view compares the catalogue of the running engine with the bundle.

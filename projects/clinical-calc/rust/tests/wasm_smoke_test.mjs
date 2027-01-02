@@ -156,6 +156,19 @@ for (const invariant of bundle.invariants) {
   cases += invariant.cases_checked;
 }
 assert.equal(bundle.summary.invariant_cases_checked, cases);
+const ALLOWED_AXIOMS = ["Classical.choice", "Quot.sound", "propext"];
+const proofs = bundle.formal_proofs;
+assert.equal(proofs.prover, "Lean 4");
+assert.equal(proofs.sorry_free, true);
+assert.deepEqual([...proofs.allowed_axioms].sort(), ALLOWED_AXIOMS);
+assert.equal(proofs.theorems.length, 9);
+assert.equal(bundle.summary.formal_theorems, 9);
+for (const theorem of proofs.theorems) {
+  assert.equal(theorem.passed, true, theorem.id);
+  assert.ok(theorem.lean_type.trim().length > 0, theorem.id);
+  for (const axiom of theorem.axioms)
+    assert.ok(ALLOWED_AXIOMS.includes(axiom), theorem.id);
+}
 for (const part of ["modules", "traits", "types", "functions", "pipeline"])
   assert.ok(reference[part].length > 0, part);
 assert.match(reference.add_calculator.example_code, /impl ClinicalCalculator/);

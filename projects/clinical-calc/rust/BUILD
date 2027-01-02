@@ -7,6 +7,8 @@ load(":wasm.bzl", "wasm_module")
 
 SPECS = "//projects/clinical-calc/specs"
 
+PROOF_CERTIFICATE = "//projects/clinical-calc/lean:proof_certificate"
+
 SRCS = glob(
     ["src/*.rs"],
     allow_empty = False,
@@ -122,12 +124,18 @@ rust_binary(
     deps = [":clinical_calc"],
 )
 
-# A failed scenario or invariant fails this build, so no page can show it as passed.
+# A failed scenario, invariant or proof fails this build, so no page can show it as passed.
 genrule(
     name = "verification_bundle",
-    srcs = [SPECS],
+    srcs = [
+        PROOF_CERTIFICATE,
+        SPECS,
+    ],
     outs = ["verification-bundle.json"],
-    cmd = "$(execpath :generate_verification_bundle) $@ $(execpaths %s)" % SPECS,
+    cmd = "$(execpath :generate_verification_bundle) --proof-certificate $(execpath %s) $@ $(execpaths %s)" % (
+        PROOF_CERTIFICATE,
+        SPECS,
+    ),
     tools = [":generate_verification_bundle"],
     visibility = ["//projects/clinical-calc:__subpackages__"],
 )
@@ -146,4 +154,13 @@ js_test(
         ":verification-bundle.json",
     ],
     entry_point = "tests/wasm_smoke_test.mjs",
+)
+
+# Anchored by //projects/clinical-calc/lean:spec_drift_test.
+exports_files(
+    [
+        "src/local_anaesthetic.rs",
+        "src/rational.rs",
+    ],
+    visibility = ["//projects/clinical-calc/lean:__pkg__"],
 )

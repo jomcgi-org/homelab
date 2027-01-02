@@ -1,0 +1,3 @@
+{
+  "identityProof": "∀ (n : Nat), @Eq.{1} Nat n n"
+}
