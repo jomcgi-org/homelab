@@ -159,15 +159,16 @@ function reduceCase(state: CaseState, action: CaseAction): CaseState {
       if (answer === "no" && (doses.length > 0 || isUnsaved(editor)))
         return { ...state, pendingConflict: { kind: "switch-to-no" } };
       const kept = isUnsaved(editor) ? editor : null;
+      const openFirst = answer === "yes" && doses.length === 0;
       return {
         ...state,
         historyAnswer: answer,
         pendingConflict: null,
         selectedFormulation: null,
-        editor:
-          answer === "yes" && doses.length === 0
-            ? (kept ?? newDose(NO_DOSE, { pane: mobilePane, id: "add-dose" }))
-            : kept,
+        mobilePane: openFirst ? "history" : mobilePane,
+        editor: openFirst
+          ? (kept ?? newDose(NO_DOSE, { pane: "entry", id: "question" }))
+          : kept,
       };
     }
     case "open-editor": {
@@ -177,9 +178,7 @@ function reduceCase(state: CaseState, action: CaseAction): CaseState {
       return {
         ...state,
         pendingConflict: null,
-        // The form for the first dose is below the 4-hour question.
-        mobilePane:
-          doses.length === 0 && mobilePane === "entry" ? "entry" : "history",
+        mobilePane: "history",
         editor:
           index !== undefined && dose
             ? { ...newDose(dose, opener), mode: "edit", index }

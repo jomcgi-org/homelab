@@ -72,23 +72,22 @@ export function Results({
           {exampleLabel} · Test values, not a patient case
         </p>
       )}
-      <h2 id="volumes" tabIndex={-1}>
+      <h2 id="volumes" tabIndex={-1} className="pane-title">
         Remaining volumes
       </h2>
       {scope}
       <Share result={result} />
-      <p className="note">
-        The volumes are alternatives. They share one cumulative allowance, so do
-        not add them together.
+      <p className="note alternatives">
+        They share one cumulative allowance; do not add formulations together.
       </p>
       <div className="comparison">
-        <p className="columns" aria-hidden="true">
-          <span>Drug and strength (% w/v)</span>
-          <span>Remaining</span>
-        </p>
         {result.drugs.map((drug) => (
-          <div key={drug.id} role="group" aria-labelledby={`drug-${drug.id}`}>
-            <h3 id={`drug-${drug.id}`}>{drug.name}</h3>
+          <div
+            key={drug.id}
+            className="drug-group"
+            role="group"
+            aria-label={drug.name}
+          >
             <ul>
               {drug.concentrations.map((volume) => {
                 const formulation = {
@@ -108,8 +107,9 @@ export function Results({
                         run({ type: "select", formulation }, "volumes");
                       }}
                     >
-                      <span>
-                        {drug.name} {volume.concentration_percent}%
+                      <span className="formulation-name">
+                        <strong>{drug.name}</strong>{" "}
+                        {volume.concentration_percent}%
                       </span>{" "}
                       <span className="remaining">
                         {volume.remaining_ml} ml
@@ -179,7 +179,7 @@ function Focused({
         </svg>
         Back to all formulations
       </button>
-      <div>
+      <div className="focused-head">
         <h2 id="volumes" tabIndex={-1}>
           {name} w/v
         </h2>
@@ -240,7 +240,7 @@ function Share({
   const isBelow = result.limit_status === "below_limit";
   const limit = LIMIT_WORDS[result.limit_status];
   const who = `${result.weight_kg} kg · ${doseCount(count)}`;
-  if (count === 0) return <p className="share">{who}</p>;
+  if (count === 0) return <p className="share share-empty">{who}</p>;
   // The bar ends at 100%. The engine says when the doses reach it.
   const width = isBelow ? result.percent_used : "100";
   return (

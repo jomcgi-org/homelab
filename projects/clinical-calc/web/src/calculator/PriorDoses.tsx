@@ -35,7 +35,13 @@ export function PriorDoses({
 
   return (
     <section className="history" aria-labelledby="history">
-      <div className="section-head">
+      <div
+        className={
+          doses.length === 0 && editor
+            ? "section-head pane-title"
+            : "section-head"
+        }
+      >
         <h2 id="history" tabIndex={-1}>
           Previous doses
         </h2>

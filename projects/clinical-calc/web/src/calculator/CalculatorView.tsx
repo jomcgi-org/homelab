@@ -13,7 +13,7 @@ import type { Calculator, LocalAnaestheticResult } from "../wasm/types";
 import { CaseBar } from "./CaseBar";
 import { Decision } from "./Decision";
 import { DoseEditor, openEditor } from "./DoseEditor";
-import { focusOn, isFocusLost } from "./focus";
+import { focusOn, focusOnForm, isFocusLost } from "./focus";
 import { announce, doseCount, LIMIT_WORDS, limitLine } from "./limits";
 import { PriorDoses } from "./PriorDoses";
 import { Results } from "./Results";
@@ -116,6 +116,7 @@ export function CalculatorView({
   };
   const answer = (value: Exclude<HistoryAnswer, null>) => {
     const asks = value === "no" && (doses.length > 0 || isUnsaved(editor));
+    const opensFirst = value === "yes" && doses.length === 0;
     const completes =
       !weightError &&
       !asks &&
@@ -127,6 +128,7 @@ export function CalculatorView({
     });
     // On a wide screen the arrow keys still need the focus on the answers.
     if (completes && isFocusLost()) focusOn("volumes");
+    else if (opensFirst && isFocusLost()) focusOnForm();
   };
   const clearCase = () => {
     flushSync(() => {
@@ -233,10 +235,9 @@ export function CalculatorView({
             ? "entry"
             : state.mobilePane
         }
-        data-recorded={doses.length > 0 ? "" : undefined}
       >
         <section className="entry" aria-labelledby="patient">
-          <h2 id="patient" tabIndex={-1}>
+          <h2 id="patient" tabIndex={-1} className="pane-title">
             Patient
           </h2>
           <div className="field">

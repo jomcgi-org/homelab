@@ -474,6 +474,14 @@ describe("A4: a dose in the form", () => {
     expect(pane()).toBe("results");
   });
 
+  it("opens the first-dose editor on the history pane and returns to entry on Cancel", () => {
+    start("70", "Yes");
+    expect(pane()).toBe("history");
+    press("Cancel");
+    expect(pane()).toBe("entry");
+    expect(focusId()).toBe("question");
+  });
+
   it("records a dose before the weight is known", () => {
     open();
     choose("Yes");
