@@ -12,21 +12,15 @@ import {
 } from "./PerfLoopFigures";
 
 const trials: RatchetTrial[] = [
-  { explorer: "e1", value: 600, label: "a cache", detail: "a cache" },
-  { explorer: "e2", detail: "conflict", stop: ["conflict"] },
-  {
-    explorer: "e2",
-    value: 500,
-    detail: "slow",
-    stop: ["wall-time", "guard"],
-    callout: ["−16.7% cycles", "rejected by guard"],
-  },
-  { explorer: "e1", value: 400, label: "a borrow", detail: "a borrow" },
+  { value: 600, label: "a cache", detail: "a cache" },
+  { detail: "conflict", stop: "conflict" },
+  { value: 500, detail: "slow", stop: "wall-time guard" },
+  { value: 400, label: "a borrow", detail: "a borrow" },
 ];
 
 const ratchet = (
   <RatchetChart
-    metric="est_cycles"
+    metric="cycles per request"
     max={1000}
     ticks={[0, 500, 1000]}
     baseline={1000}
@@ -109,31 +103,47 @@ describe("the path of the ratchet", () => {
     // Trial 3 measured 500: lower than the step of 600 at 184.
     expect(hollow.getAttribute("cx")).toBe("747.2");
     expect(hollow.getAttribute("cy")).toBe("220");
-    expect(svg.textContent).toContain("500 −16.7% cycles");
-    expect(svg.textContent).toContain("T3 rejected by guard");
-    // Each dropped patch has its reason under its name on the axis.
-    expect(svg.textContent).toContain("T2 · e2× conflict");
-    expect(svg.textContent).toContain("T3 · e2× wall-timeguard");
-    expect(svg.textContent).toContain("T1 · e1kept");
+    expect(svg.textContent).toContain("0.5k · wall-time guard");
+    // The axis has a number for each trial, and a mark for what it did: a
+    // dot for the two kept patches and a cross for the two dropped ones.
+    const ticks = [...svg.querySelectorAll('.opt-t[data-kind="tick"]')].map(
+      (tick) => tick.textContent,
+    );
+    expect(ticks).toEqual(["0", "0.5k", "1k", "base", "1", "2", "3", "4"]);
+    const marks = (selector: string) =>
+      [...svg.querySelectorAll(selector)].filter(
+        (mark) => mark.getAttribute("cy") === "400",
+      );
+    expect(marks('.opt-dot[data-role="key"]')).toHaveLength(2);
+    expect(
+      [...svg.querySelectorAll(".opt-cross")].filter((cross) =>
+        cross.getAttribute("d")!.includes(" 396.5l"),
+      ),
+    ).toHaveLength(2);
+    // A dropped patch has no words under the axis.
+    expect(svg.textContent).not.toContain("conflict");
   });
 
-  it("labels each kept step with its value and its cause", () => {
+  it("labels the ends of the path, and each kept step with its cause", () => {
     const { container } = render(ratchet);
     const svg = drawings(container)[0]!.svg;
-    expect(svg.textContent).toContain("1,000 baseline");
-    expect(svg.textContent).toContain("600T1 a cache");
-    expect(svg.textContent).toContain("400T4 a borrow");
-    expect(svg.textContent).toContain("−60.0%");
+    const labels = [...svg.querySelectorAll("text")].map(
+      (text) => text.textContent,
+    );
+    for (const words of ["1,000", "400", "a cache", "a borrow", "−60.0%"])
+      expect(labels, words).toContain(words);
+    // A step between the ends has no number.
+    expect(labels).not.toContain("600");
   });
 
   it("gives the narrow drawing a key with one line for each trial", () => {
     const { container } = render(ratchet);
     const items = within(container).getAllByRole("listitem");
     expect(items.map((item) => item.textContent)).toEqual([
-      "T1600 a cache",
-      "T2conflict",
-      "T3500 slow",
-      "T4400 a borrow",
+      "1600 a cache",
+      "2conflict",
+      "3500 slow",
+      "4400 a borrow",
     ]);
     expect(items.map((item) => item.getAttribute("data-state"))).toEqual([
       "kept",
@@ -143,50 +153,33 @@ describe("the path of the ratchet", () => {
     ]);
     // The narrow drawing names only the first and the last value.
     const narrow = drawings(container)[1]!.svg;
-    expect(narrow.textContent).toContain("1,000 baseline");
+    expect(narrow.textContent).toContain("1,000");
     expect(narrow.textContent).not.toContain("a cache");
+    expect(narrow.textContent).not.toContain("wall-time guard");
   });
 });
 
 describe("the metrics of the result", () => {
-  it("draws each metric on the scale of its own baseline", () => {
+  it("writes each metric as one line of words, with no bar", () => {
     const { container } = render(
       <MetricStrip
         metrics={[
-          {
-            name: "cycles",
-            role: "primary",
-            before: "10",
-            after: "4",
-            delta: "−60.0%",
-            share: 40,
-            key: true,
-          },
-          {
-            name: "ns",
-            role: "guard",
-            before: "2",
-            after: "1 µs",
-            delta: "−50.0%",
-            share: 50,
-          },
+          { name: "cycles", before: "10", after: "4", delta: "−60.0%" },
+          { name: "wall time", before: "2", after: "1 µs", delta: "−50.0%" },
         ]}
         note="A note"
       />,
     );
-    const bars = [...container.querySelectorAll(".opt-bar-now")];
-    expect(bars.map((bar) => bar.getAttribute("width"))).toEqual([
-      "40%",
-      "50%",
-    ]);
-    // One metric has the hue.
-    expect(bars.map((bar) => bar.getAttribute("data-role"))).toEqual([
-      "focal",
-      "context",
-    ]);
-    expect(container.querySelector(".opt-metric-values")!.textContent).toBe(
-      "10 to 4",
+    expect(
+      [...container.querySelectorAll(".opt-metric")].map(
+        (metric) => metric.textContent,
+      ),
+    ).toEqual(["cycles 10 to 4 (−60.0%)", "wall time 2 to 1 µs (−50.0%)"]);
+    // The arrow is a drawing, and a reader of the screen hears "to".
+    expect(container.querySelectorAll("svg.opt-to[aria-hidden]")).toHaveLength(
+      2,
     );
+    expect(container.querySelectorAll("rect")).toHaveLength(0);
     expect(container.querySelector(".opt-note")!.textContent).toBe("A note");
   });
 });
@@ -203,32 +196,38 @@ describe("the loop", () => {
       // Two explorers, two gates, the ratchet and the pull request.
       expect(svg.querySelectorAll(".opt-box")).toHaveLength(6);
       expect(svg.querySelectorAll(".opt-wall")).toHaveLength(1);
-      for (const words of [
-        "Untrusted explorers",
-        "zero credentials · editable_paths only",
-        "ate-mesh",
-        "share dead ends",
-        "trust boundary",
-        "patch bundle in · score & profile out",
-        "tests, TLA+ specs & evaluator locked",
-        "Gate 1",
-        "Gate 2",
-        "wall-time + alloc guards",
-        "Pareto archive",
-        "best_sha",
-        "next base + hotspot profile",
-        "1 stacked PR",
-        "merge queue",
-      ])
-        expect(svg.textContent, words).toContain(words);
-      // Each edge has its verb, and each gate stops to a cross.
+      // No box has more than two lines, and no line is long.
       const labels = [...svg.querySelectorAll("text")].map(
-        (text) => text.textContent,
+        (text) => text.textContent!,
       );
-      for (const verb of ["patch bundle", "pass", "gain", "stack", "fail"])
-        expect(labels, verb).toContain(verb);
-      expect(labels.filter((label) => label === "discard")).toHaveLength(1);
-      expect(labels.filter((label) => label === "no advance")).toHaveLength(1);
+      for (const words of [
+        "Explorers",
+        "e1",
+        "e2",
+        "ate-mesh",
+        "editable files only",
+        "trust boundary",
+        "patch",
+        "Gate 1",
+        "tests & TLA+",
+        "Gate 2",
+        "Cachegrind + guards",
+        "Ratchet",
+        "best_sha",
+        "1 PR",
+        "discard",
+        "no advance",
+      ])
+        expect(
+          labels.filter((label) => label === words),
+          words,
+        ).toHaveLength(1);
+      expect(labels.join(" ")).toMatch(/next base \+ profile/);
+      expect(labels.length).toBeLessThanOrEqual(18);
+      for (const label of labels) expect(label.length).toBeLessThan(20);
+      // The flow says what an edge does: only the patch has a word.
+      for (const verb of ["pass", "gain", "stack", "fail"])
+        expect(labels, verb).not.toContain(verb);
       expect(svg.querySelectorAll(".opt-cross")).toHaveLength(2);
       // One path has the hue: from the explorers to the pull request.
       expect(svg.querySelectorAll('.opt-flow[data-role="focal"]')).toHaveLength(
@@ -246,8 +245,7 @@ describe("signal against noise", () => {
       noisy={{
         name: "Noisy",
         baseline: { name: "Baseline, 3 runs", runs: [-7.2, 0, 7.1] },
-        first: { name: "First run", at: -18.6 },
-        paired: { name: "Paired runs", runs: [-7.6, 9, 12.8], median: 9 },
+        flip: { name: "A patch", from: -18.6, to: 9 },
       }}
       exact={{
         name: "Exact",
@@ -273,7 +271,7 @@ describe("signal against noise", () => {
       ),
     ).toEqual(["M475.8", "M186.4"]);
     const svg = both[0]!.svg;
-    // The zero line runs from the first row to the axis, through both.
+    // The zero line runs from the band to the axis, through both.
     const rows = [...svg.querySelectorAll('.opt-dot[data-role="ink"]')].map(
       (dot) => Number(dot.getAttribute("cy")),
     );
@@ -284,6 +282,7 @@ describe("signal against noise", () => {
       .map(Number);
     expect(top).toBeLessThan(rows[0]!);
     expect(bottom).toBeGreaterThan(rows.at(-1)!);
+    expect(top).toBe(Number(svg.querySelector(".opt-band")!.getAttribute("y")));
   });
 
   it("shades the spread of the baseline and draws the swing across it", () => {
@@ -293,16 +292,26 @@ describe("signal against noise", () => {
     // −7.2 is at 390.1 and +7.1 at 560.3.
     expect(band.getAttribute("x")).toBe("390.1");
     expect(band.getAttribute("width")).toBe("170.2");
-    expect(svg.textContent).toContain("baseline jitter, 14.3 pp");
-    // The swing starts at −18.6 (254.5) and ends over +9.0 (582.9).
-    const swing = svg
-      .querySelector('.opt-flow[data-role="focal"]')!
-      .getAttribute("d")!;
-    expect(swing).toMatch(/^M254\.5 [\d.]+H582\.9V[\d.]+$/);
-    expect(svg.textContent).toContain("27.6 pp reversal");
-    expect(svg.textContent).toContain("median +9.0%");
-    expect(svg.textContent).toContain("−7.6%");
-    expect(svg.textContent).toContain("+12.8%");
+    expect(svg.textContent).toContain("baseline jitter · 14.3 pp");
+    // The one arrow starts at −18.6 (254.5) and its head ends at +9.0 (582.9).
+    const arrows = svg.querySelectorAll('.opt-flow[data-role="bold"]');
+    expect(arrows).toHaveLength(1);
+    expect(arrows[0]!.getAttribute("d")).toMatch(/^M254\.5 [\d.]+H572\.9$/);
+    expect(
+      svg.querySelector('.opt-head[data-role="focal"]')!.getAttribute("points"),
+    ).toMatch(/ 582\.9 /);
+    expect(svg.textContent).toContain("27.6 pp flip");
+    const labels = [...svg.querySelectorAll("text")].map(
+      (text) => text.textContent,
+    );
+    expect(labels).toContain("−18.6%");
+    expect(labels).toContain("+9.0%");
+    // A run of the baseline has a mark and no number.
+    expect(svg.querySelectorAll('.opt-dot[data-role="hollow"]')).toHaveLength(
+      3,
+    );
+    expect(labels).not.toContain("−7.2%");
+    expect(labels).not.toContain("+7.1%");
   });
 
   it("draws a change of the exact benchmark as a stem from zero", () => {
