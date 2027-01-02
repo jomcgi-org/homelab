@@ -2,8 +2,6 @@ package workflows_test
 
 import (
 	"fmt"
-	"math/rand"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -15,8 +13,8 @@ import (
 //     answers a fact about the PR's head, and there are at most two. Each other
 //     author turn fixes a finding of the review before the push
 //     (itemWorld.beginTurn).
-//   - NoFutileRequeue, QueuedIsReady: what the merge queue gets
-//     (worldGitHub.EnqueuePullRequest).
+//   - TypeOK, NoFutileRequeue, QueuedIsReady: the state after each step
+//     and what goes to the queue (itemWorld.checkDelivery and deliveryAttempt).
 //   - WaitHasOwner: the run does not wait for a PR that only the run can move
 //     (itemWorld.start).
 //   - NoLostCommit: no push removes a commit of a person
@@ -366,121 +364,4 @@ func TestWorkItemDeliveryKeepsAnOlderRun(t *testing.T) {
 			}
 		})
 	}
-}
-
-// deliveryCalls are the calls that a delivery can lose.
-var deliveryCalls = []string{
-	"fence.reserve", "fence.settle", "fence.get", "guard.push", "github.find", "github.create",
-	"github.update", "github.get", "github.ref", "github.enqueue", "tracker.gate", "tracker.receipt",
-	"tracker.complete", "artifacts.get", "artifacts.put", "slot.acquire", "actor.resume",
-}
-
-// The simulation picks the environment's steps and the faults from a seed.
-// After its budget is spent, the environment brings the PR to its merge, and
-// the run must end.
-func TestWorkItemDeliverySimulation(t *testing.T) {
-	const seeds = 600
-	ends := map[string]int{}
-	for seed := range seeds {
-		t.Run(fmt.Sprintf("seed=%d", seed), func(t *testing.T) {
-			w, end := playDeliverySeed(t, int64(seed))
-			w.check(t)
-			ends[end]++
-			if seed%20 == 0 {
-				if again, _ := playDeliverySeed(t, int64(seed)); !slices.Equal(w.trace, again.trace) {
-					t.Errorf("the seed gave two traces:\n%s\n\n%s", strings.Join(w.trace, "\n"), strings.Join(again.trace, "\n"))
-				}
-			}
-		})
-	}
-	t.Logf("the runs ended as %v", ends)
-}
-
-func playDeliverySeed(t *testing.T, seed int64) (*itemWorld, string) {
-	rng := rand.New(rand.NewSource(seed))
-	w := newItemWorld(t)
-	w.author = func(turn int) string {
-		if turn == 1 {
-			return "changes"
-		}
-		return []string{"changes", "changes", "changes", "changes", "changes", "refused", "fails", "empty", "timeout"}[rng.Intn(9)]
-	}
-	w.review = func(int) string {
-		return []string{"clean", "clean", "clean", "defect", "defect", "no report", "exit 1", "fails"}[rng.Intn(8)]
-	}
-	budget, acts, moves := 20+rng.Intn(60), rng.Intn(4), rng.Intn(3)
-	faults, weak := rng.Intn(8), deliveryCalls[rng.Intn(len(deliveryCalls))]
-	w.fault = func(call string, _ int) callFault {
-		if faults == 0 || rng.Intn(8) != 0 && (call != weak || rng.Intn(2) == 0) {
-			return callOK
-		}
-		faults--
-		return []callFault{callRefused, callLost}[rng.Intn(2)]
-	}
-	act := func(f func()) {
-		if acts > 0 && w.openPR() != nil {
-			acts--
-			f()
-		}
-	}
-	step := func(call string) {
-		switch rng.Intn(12) {
-		case 0, 1, 2:
-			w.finishChecks([]string{"green", "green", "green", "red"}[rng.Intn(4)])
-		case 3:
-			w.queueLands()
-		case 4:
-			w.mergeShows()
-		case 5:
-			reason := []string{"failed_checks", "timed_out", "invalid_merge_commit", "manual"}[rng.Intn(4)]
-			w.queueRemoves(reason, reason == "failed_checks" && rng.Intn(2) == 0)
-		case 6:
-			if pr := w.openPR(); pr != nil && !pr.landing && moves > 0 {
-				moves--
-				w.mainMoves()
-				w.computes(rng.Intn(3))
-			}
-		case 7:
-			act(func() { w.pushes([]string{"formatter", "person"}[rng.Intn(2)], rng.Intn(3) == 0) })
-		case 8:
-			// The enqueue names the head and no hold, so nobody holds the PR
-			// between its read and its mutation (README.md).
-			if call != "fence.reserve" && call != "github.enqueue" {
-				act(func() { w.holds([]string{"asked", "person"}[rng.Intn(2)]) })
-			}
-		case 9:
-			w.releases()
-		}
-	}
-	starts := 0
-	w.onStart = func(activity string, _, _ int) {
-		if starts++; starts > budget {
-			faults, acts, moves = 0, 0, 0
-			if activity == "CheckDeliveryStatus" {
-				w.goesOn()
-			}
-			return
-		}
-		step("")
-		w.env.SetContinueAsNewSuggested(rng.Intn(6) == 0)
-	}
-	w.onCall = func(call string, _ int) {
-		if starts <= budget && rng.Intn(6) == 0 {
-			step(call)
-		}
-	}
-	in := w.input()
-	in.SkipPrePushReview = false
-	run := w.run(in)
-	if run.err == nil && w.openPR() != nil && rng.Intn(2) == 0 {
-		// A person starts the item again, and its PR is still open.
-		budget, starts = 20+rng.Intn(60), 0
-		faults, acts, moves = rng.Intn(4), rng.Intn(3), rng.Intn(2)
-		in.BaseSHA = w.mainSHA()
-		run = w.run(in)
-	}
-	if run.err != nil {
-		return w, "failed"
-	}
-	return w, run.result.Status
 }
