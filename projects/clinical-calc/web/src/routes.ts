@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { Mode } from "./calculator/state";
 
 export type View = "calculator" | "verification" | "api";
 
@@ -26,11 +27,26 @@ const OLD_SECTIONS: Record<string, string> = {
 
 export interface Route {
   view: View;
+  /** The case of this step of the history. */
+  mode: Mode;
   /** The id of a part of the view, from `/docs/#<id>`. */
   section: string | null;
   /** The number of moves since the page opened. */
   moves: number;
 }
+
+/**
+ * The mark of a step of the browser history that showed a test scenario. It is
+ * the only thing that this site keeps there: no value of a case is in it.
+ */
+const markOf = (mode: Mode) => (mode === "example" ? { mode } : null);
+const modeNow = (): Mode =>
+  (window.history.state as { mode?: unknown } | null)?.mode === "example"
+    ? "example"
+    : "working";
+
+/** Removes the mark of a test scenario that is gone, for example by a reload. */
+export const unmark = () => window.history.replaceState(null, "");
 
 function viewAt(pathname: string): View | undefined {
   const path = pathname.endsWith("/") ? pathname : `${pathname}/`;
@@ -48,24 +64,28 @@ function read(): Omit<Route, "moves"> {
       ? OLD_SECTIONS[part]
       : part;
     window.history.replaceState(
-      null,
+      window.history.state,
       "",
       PATHS[view] + (section ? `#${section}` : ""),
     );
   }
   return {
     view: viewAt(window.location.pathname) ?? "calculator",
+    mode: modeNow(),
     section: window.location.hash.slice(1) || null,
   };
 }
 
-/** Opens an address of this site without a load, so the form keeps its values. */
-export function navigate(href: string) {
+/**
+ * Opens an address of this site without a load, so the form keeps its values.
+ * A link keeps the case that is open.
+ */
+export function navigate(href: string, mode: Mode = modeNow()) {
   const { history, location } = window;
   // As a browser does: a second click on a link adds no step to the history.
-  if (new URL(href, location.href).href === location.href)
-    history.replaceState(null, "", href);
-  else history.pushState(null, "", href);
+  if (new URL(href, location.href).href === location.href && mode === modeNow())
+    history.replaceState(markOf(mode), "", href);
+  else history.pushState(markOf(mode), "", href);
   // The browser sends this event for Back and Forward, but not for pushState.
   window.dispatchEvent(new PopStateEvent("popstate"));
 }

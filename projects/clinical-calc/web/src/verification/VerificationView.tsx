@@ -2,6 +2,7 @@ import { bundle, isVerified } from "../bundle";
 import { Contents } from "../parts/Contents";
 import { Disclosure } from "../parts/Disclosure";
 import { Passed, VerifiedBuild } from "../parts/Passed";
+import { Sources } from "../parts/Sources";
 import { Status } from "../parts/Status";
 import { PATHS, useArrival, type Route } from "../routes";
 import type { ClinicalCalcEngine } from "../wasm/bridge";
@@ -106,16 +107,7 @@ export default function VerificationView({
         {calculator && (
           <>
             <h2>Sources</h2>
-            <ul>
-              {calculator.references.map(({ url, title, publisher }) => (
-                <li key={url}>
-                  <a href={url} rel="noreferrer">
-                    {title}
-                  </a>
-                  , {publisher}
-                </li>
-              ))}
-            </ul>
+            <Sources calculator={calculator} />
           </>
         )}
         <p>

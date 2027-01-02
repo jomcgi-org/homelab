@@ -59,7 +59,22 @@ const titleOf = (path) =>
     .replaceAll("&amp;", "&");
 const DESKTOP = { width: 1280, height: 800 };
 const PHONE = { width: 375, height: 812 };
-const SMALL = { width: 360, height: 740 };
+const SMALL = { width: 320, height: 568 };
+const LANDSCAPE = { width: 667, height: 375 };
+const SCREENS = [
+  SMALL,
+  PHONE,
+  { width: 390, height: 844 },
+  { width: 430, height: 932 },
+  LANDSCAPE,
+  { width: 768, height: 1024 },
+  { width: 1024, height: 768 },
+  DESKTOP,
+];
+const optionsFor = (viewport) => ({
+  viewport,
+  hasTouch: viewport.width < 1100,
+});
 
 const scratch = mkdtempSync(join(tmpdir(), "clinical-calc-browser-"));
 // As in projects/jomcgi-site/web/home-browser.mjs: Chromium, its libraries and
@@ -121,11 +136,20 @@ async function close(page) {
 }
 /** The part of the address after the origin. */
 const address = (page) => page.url().slice(origin.length);
+/** The links from the calculator are in its rules. */
+const FROM_RULES = { "/docs/": "Scenarios & verification" };
 async function go(page, [path, name, place, title]) {
-  await page
-    .getByRole("navigation", { name: place })
-    .getByRole("link", { name, exact: true })
-    .click();
+  if (new URL(page.url()).pathname === "/") {
+    await page.getByRole("button", { name: "Rules" }).click();
+    await page
+      .locator("#rules")
+      .getByRole("link", { name: FROM_RULES[path] ?? name, exact: true })
+      .click();
+  } else
+    await page
+      .getByRole("navigation", { name: place })
+      .getByRole("link", { name, exact: true })
+      .click();
   await page.getByRole("heading", { level: 1, name: title }).waitFor();
   assert.equal(address(page), path);
   assert.equal(await page.title(), titleOf(path));
@@ -133,6 +157,23 @@ async function go(page, [path, name, place, title]) {
 const focused = (page, id) =>
   page.waitForFunction((id) => document.activeElement?.id === id, id);
 
+/** No sideways scroll. The fault names the elements that are too wide. */
+async function fits(page, label) {
+  const wide = await page.evaluate(() => {
+    const { scrollWidth } = document.documentElement;
+    if (scrollWidth <= innerWidth) return [];
+    const items = [...document.querySelectorAll("#root *")].filter(
+      (item) =>
+        item.getBoundingClientRect().right > innerWidth &&
+        !item.closest(".scroll, pre"),
+    );
+    return [
+      `${scrollWidth} px in ${innerWidth} px`,
+      ...items.slice(-4).map((item) => item.outerHTML.slice(0, 120)),
+    ];
+  });
+  assert.deepEqual(wide, [], label);
+}
 /** Axe with the real colours, no inline style, and no sideways scroll. */
 async function sound(page, label) {
   await page.evaluate(() => document.fonts.ready);
@@ -153,11 +194,7 @@ async function sound(page, label) {
   assert.deepEqual(violations, [], label);
   assert.ok(contrast, `${label}: axe measured the contrast`);
   assert.equal(await page.locator("#root [style], style").count(), 0, label);
-  const [scroll, width] = await page.evaluate(() => [
-    document.documentElement.scrollWidth,
-    innerWidth,
-  ]);
-  assert.ok(scroll <= width, `${label}: ${scroll} px in ${width} px`);
+  await fits(page, label);
 }
 /** The same checks in light and in dark, with the button of the page. */
 async function soundInBoth(page, label) {
@@ -172,44 +209,179 @@ async function soundInBoth(page, label) {
   assert.deepEqual([...seen], ["rgb(13, 20, 32)", "rgb(252, 252, 250)"]);
 }
 
-/** The remaining volume of one strength, as the page shows it. */
+/** The remaining volume of one strength, as its row shows it. */
 const volume = (page, drug, strength) =>
   page
-    .locator(`[data-drug="${drug}"] [data-strength="${strength}"] .remaining`)
+    .locator(`[data-drug="${drug}"][data-strength="${strength}"] .remaining`)
     .innerText();
 const volumes = (page) => page.locator(".remaining").allInnerTexts();
-const answer = (page, name) => page.getByRole("radio", { name }).check();
+const button = (page, name) => page.getByRole("button", { name, exact: true });
+const answer = (page, name) =>
+  page.getByRole("radio", { name, exact: true }).click();
 const weight = (page) => page.getByLabel("Weight (kg)");
-async function addDose(page, drug, strength, ml) {
+const spoken = (page) => page.locator('.calculator [role="status"]');
+const warning = (page) => page.locator(".limit .status");
+/** Opens a part of the case with the summary: one tap at each width. */
+const show = (page, pane) => page.locator(`.casebar .to-${pane}`).click();
+async function setWeight(page, kg) {
+  if (!(await weight(page).isVisible())) await show(page, "entry");
+  await weight(page).fill(kg);
+}
+async function fillDose(page, drug, strength, ml) {
   await page.getByLabel("Drug", { exact: true }).selectOption({ label: drug });
   await page.getByLabel("Strength (% w/v)").selectOption(strength);
   await page.getByLabel("Volume (ml)").fill(ml);
-  await page.getByRole("button", { name: "Add dose" }).click();
+}
+async function addDose(page, drug, strength, ml) {
+  const add = button(page, "Add previous dose").filter({ visible: true });
+  if (await add.count()) await add.first().click();
+  await fillDose(page, drug, strength, ml);
+  await button(page, "Save previous dose").click();
+}
+/** 69 kg, and doses that are exactly the limit at 70 kg. */
+async function exceeded(page) {
+  await weight(page).fill("70");
+  await answer(page, "Yes");
+  await addDose(page, "Lidocaine", "1", "10");
+  await addDose(page, "Ropivacaine", "0.2", "55");
+  await warning(page).getByText("Limit reached").waitFor();
+  await setWeight(page, "69");
+  await show(page, "results");
+  await warning(page).getByText("Limit exceeded").waitFor();
+}
+const ZEROS = Array(9).fill("0.00 ml");
+
+/** No volume, for the eye or for a screen reader. */
+async function noVolume(page, label) {
+  assert.deepEqual(await volumes(page), [], label);
+  assert.equal(await page.getByRole("meter").count(), 0, label);
+  const tree = await page.locator("main").ariaSnapshot();
+  assert.doesNotMatch(tree, /\d ml remaining|% remaining|rounds? down/, label);
+}
+/** The control is on the screen, and nothing covers it after a focus. */
+async function reachable(page, locator, label) {
+  await locator.focus();
+  const { covered, box } = await locator.evaluate((element) => {
+    const { left, top, width, height } = element.getBoundingClientRect();
+    const [x, y] = [left + width / 2, top + height / 2];
+    return {
+      covered: !element.contains(document.elementFromPoint(x, y)),
+      box: { left, top, right: left + width, bottom: top + height },
+    };
+  });
+  assert.ok(!covered, `${label} is under another element`);
+  const { width, height } = page.viewportSize();
+  assert.ok(
+    box.left >= 0 &&
+      box.right <= width &&
+      box.top >= -1 &&
+      box.bottom <= height + 1,
+    `${label} is on the screen: ${JSON.stringify(box)}`,
+  );
 }
 
+/** A1 to A3, A5 and A6: a case from its start to each boundary. */
 async function calculator(options, label) {
   const page = await open(options);
   await sound(page, `${label}, empty`);
+  assert.equal(await page.locator(".casebar").count(), 0);
+  const header = await page.locator(".masthead").boundingBox();
+  assert.ok(header.height <= 64, `${label}: one row in the top bar`);
 
+  // A1: no volume for a case that is not complete.
   await weight(page).fill("70");
+  await noVolume(page, `${label}, unanswered`);
+  await answer(page, "Unknown");
+  await page.getByText("Unknown does not count as No.").waitFor();
+  await noVolume(page, `${label}, unknown`);
+  await soundInBoth(page, `${label}, unknown`);
   await answer(page, "No");
-  assert.equal(await volume(page, "lidocaine", "1"), "21.00");
-  assert.equal(await volume(page, "levobupivacaine", "0.25"), "56.00");
-  assert.equal(await volume(page, "ropivacaine", "0.2"), "105.00");
+  await page.locator(".formulation").first().waitFor();
+  for (const invalid of ["120.01", "4.99", "seventy", "-70"]) {
+    await setWeight(page, invalid);
+    await page
+      .locator("#weight-note")
+      .getByText("Please enter a weight between 5 and 120 kg")
+      .waitFor();
+    await noVolume(page, `${label}, ${invalid}`);
+  }
+  await soundInBoth(page, `${label}, refused weight`);
+  await setWeight(page, "70");
+  await show(page, "results");
+
+  // A2: compare, open one result, and come back to its row.
+  assert.equal(await volume(page, "lidocaine", "1"), "21.00 ml");
+  assert.equal(await volume(page, "lidocaine", "2"), "10.50 ml");
+  assert.equal(
+    await volume(page, "lidocaine_with_adrenaline", "1"),
+    "49.00 ml",
+  );
+  assert.equal(
+    await volume(page, "lidocaine_with_adrenaline", "2"),
+    "24.50 ml",
+  );
+  assert.equal(await volume(page, "levobupivacaine", "0.25"), "56.00 ml");
+  assert.equal(await volume(page, "ropivacaine", "0.2"), "105.00 ml");
+  for (const row of await page.locator(".formulation").all())
+    assert.ok((await row.boundingBox()).height >= 47.9, "a row for a finger");
   await soundInBoth(page, `${label}, no earlier dose`);
+  const row = page.getByRole("button", { name: /^Ropivacaine 0.2%/ });
+  await row.scrollIntoViewIfNeeded();
+  const before = await page.evaluate(() => scrollY);
+  await row.click();
+  await focused(page, "volumes");
+  assert.equal(
+    await page.locator("#volumes").innerText(),
+    "Ropivacaine 0.2% w/v",
+  );
+  assert.deepEqual(await volumes(page), ["105.00 ml"]);
+  assert.ok(await button(page, "Back to all formulations").isVisible());
+  await reachable(
+    page,
+    button(page, "Back to all formulations"),
+    `${label}, Back`,
+  );
+  await soundInBoth(page, `${label}, one result`);
+  await button(page, "Back to all formulations").click();
+  await focused(page, "row-ropivacaine-0.2");
+  assert.ok(
+    Math.abs((await page.evaluate(() => scrollY)) - before) <= 1,
+    `${label}: Back restores the scroll`,
+  );
 
+  // Yes needs a dose.
+  await show(page, "history");
   await answer(page, "Yes");
-  await page
-    .getByText("Please enter each local anaesthetic dose given")
-    .waitFor();
-  assert.deepEqual(await volumes(page), []);
-
-  await addDose(page, "Lidocaine", "1", "7");
-  await page.getByText("33.34% used", { exact: false }).first().waitFor();
-  assert.equal(await volume(page, "lidocaine", "1"), "14.00");
-  assert.equal(await volume(page, "lidocaine_with_adrenaline", "1"), "32.66");
-  assert.equal(await volume(page, "levobupivacaine", "0.25"), "37.33");
-  assert.equal(await volume(page, "ropivacaine", "0.2"), "70.00");
+  await noVolume(page, `${label}, yes`);
+  for (const name of ["Save previous dose", "Save & add another", "Cancel"])
+    await reachable(page, button(page, name), `${label}, ${name}`);
+  await addDose(page, "Lidocaine", "1", "ten");
+  await focused(page, "volume");
+  await page.getByText("Please enter a volume greater than 0 ml.").waitFor();
+  await noVolume(page, `${label}, refused dose`);
+  await soundInBoth(page, `${label}, refused dose`);
+  await page.getByLabel("Volume (ml)").fill("7");
+  await page.getByLabel("Volume (ml)").press("Enter");
+  await focused(page, "volumes");
+  await page.getByText("33.34% used").first().waitFor();
+  // Exactly one Add previous dose button is visible at every breakpoint.
+  const visibleAddButtons = await page
+    .getByRole("button", { name: "Add previous dose" })
+    .evaluateAll(
+      (items) =>
+        items.filter((item) => getComputedStyle(item).display !== "none")
+          .length,
+    );
+  assert.equal(
+    visibleAddButtons,
+    1,
+    `${label}: single Add previous dose button`,
+  );
+  assert.equal(await volume(page, "lidocaine", "1"), "14.00 ml");
+  assert.equal(
+    await volume(page, "lidocaine_with_adrenaline", "1"),
+    "32.66 ml",
+  );
   const [bar, used] = await page.evaluate(() =>
     [".bar-all", ".bar-used"].map(
       (part) => document.querySelector(part).getBoundingClientRect().width,
@@ -219,58 +391,466 @@ async function calculator(options, label) {
   await page.getByText("Calculation details").click();
   assert.ok(await page.getByText("98/3").first().isVisible());
   await soundInBoth(page, `${label}, calculation details`);
-  await page.getByText("Calculation details").click();
 
-  // A second dose that is typed or refused, and not added, hides the volumes.
-  const committed = await volumes(page);
-  assert.equal(committed.length, 9);
-  const paused = page.getByText("Results paused — unadded dose");
-  const discard = async () => {
-    await paused.waitFor();
-    assert.deepEqual(await volumes(page), []);
-    await soundInBoth(page, `${label}, paused`);
-    await page.getByRole("button", { name: "Discard draft" }).click();
-    await page.locator(".remaining").first().waitFor();
-    assert.equal(await paused.count(), 0);
-    assert.deepEqual(await volumes(page), committed);
-    assert.equal(await page.getByLabel("Volume (ml)").inputValue(), "");
-  };
-  await page.getByLabel("Volume (ml)").fill("10");
-  await discard();
-  await addDose(page, "Levobupivacaine", "0.5", "ten");
-  await page.getByText("Dose 2: please enter a volume").waitFor();
-  await discard();
-
-  // Exactly the maximum: 7 ml and 14 ml of 1% Lidocaine for 70 kg.
-  await addDose(page, "Lidocaine", "1", "14");
-  await page.getByRole("alert").getByText("Limit reached").waitFor();
-  assert.equal(await page.getByText("Limit exceeded").count(), 0);
-  await soundInBoth(page, `${label}, maximum reached`);
-  await page.getByRole("button", { name: /^Remove dose 2/ }).click();
-
-  await addDose(page, "Levobupivacaine", "0.5", "30");
-  await page.getByRole("alert").getByText("Limit exceeded").waitFor();
-  const zero = await volumes(page);
-  assert.equal(zero.length, 9);
-  for (const text of zero) assert.match(text, /^Limit exceeded\s+0\.00$/);
-  assert.doesNotMatch(
-    await page.locator("main").innerText(),
-    /[-−]\d+(\.\d+)? ml/,
-  );
-  await soundInBoth(page, `${label}, exceeded`);
-
-  await page.getByRole("button", { name: /^Remove dose 2/ }).click();
-  assert.equal(await page.getByRole("alert").count(), 0);
-  assert.equal(await volume(page, "lidocaine", "1"), "14.00");
-
-  await weight(page).fill("121");
+  // A6: one question, and both answers.
+  await addDose(page, "Levobupivacaine", "0.25", "");
+  await page.getByLabel("Volume (ml)").fill("3");
+  await show(page, "entry");
+  await answer(page, "No");
   await page
-    .locator("#weight-note")
-    .getByText("Please enter a weight between 5 and 120 kg")
+    .getByText("1 dose recorded and an unsaved dose in the form.")
     .waitFor();
-  assert.deepEqual(await volumes(page), []);
-  await soundInBoth(page, `${label}, refused weight`);
+  await focused(page, "decision-keep");
+  await noVolume(page, `${label}, question`);
+  await soundInBoth(page, `${label}, question`);
+  await button(page, "Keep history").click();
+  await focused(page, "volume");
+  assert.ok(
+    await page.getByLabel("Volume (ml)").isVisible(),
+    `${label}: Keep history restores the visible draft editor`,
+  );
+  assert.equal(await page.getByLabel("Volume (ml)").inputValue(), "3");
+  await button(page, "Cancel").click();
+  await show(page, "history");
+  await page.getByRole("button", { name: /^Remove dose 1/ }).click();
+  await focused(page, "decision-keep");
+  await page.getByText("Remove Lidocaine 1%, 7 ml?").waitFor();
+  await soundInBoth(page, `${label}, remove`);
+  await button(page, "Remove dose").click();
+  await noVolume(page, `${label}, no dose left`);
+  assert.ok(await button(page, "Add previous dose").first().isVisible());
+
+  // A5: every volume rounds down to zero, below the limit.
+  await addDose(page, "Lidocaine", "1", "20.999");
+  assert.deepEqual(await volumes(page), ZEROS);
+  assert.equal(
+    await page.getByRole("meter").getAttribute("aria-valuetext"),
+    "Below limit, 100.00% used, rounded up from 20999/21000, 0.00% remaining",
+  );
+  for (const place of [page.locator(".share"), spoken(page)])
+    assert.match(
+      (await place.textContent()).replace(/\s+/g, " "),
+      /All remaining volumes round down to 0\.00 ml.*The exact limit has not been reached: 100\.00% used, rounded up from 20999\/21000\./,
+    );
+  assert.equal(await warning(page).count(), 0);
+  await soundInBoth(page, `${label}, rounded to zero`);
+  // Opening a focused formulation in A5 explains rounding before 0.00 ml.
+  await page.getByRole("button", { name: /^Lidocaine 1%/ }).click();
+  assert.ok(
+    await page.evaluate(() => {
+      const share = document
+        .querySelector(".answer .share")
+        .getBoundingClientRect();
+      const rem = document
+        .querySelector(".focused .remaining")
+        .getBoundingClientRect();
+      return share.top < rem.top;
+    }),
+    `${label}: A5 focused explanation precedes 0.00 ml`,
+  );
+  assert.match(
+    await spoken(page).textContent(),
+    /^All remaining volumes round down to 0\.00 ml\..*Lidocaine 1%: 0\.00 ml remaining\./,
+  );
+  await button(page, "Back to all formulations").click();
+  await show(page, "entry");
+  await answer(page, "No");
+  await button(page, "Clear history and select No").click();
+  await focused(page, "volumes");
+  assert.equal(await volume(page, "lidocaine", "1"), "21.00 ml");
+
+  // A new case leaves nothing.
+  await button(page, "New case").click();
+  await button(page, "Clear and start new case").click();
+  await focused(page, "weight");
+  assert.equal(await weight(page).inputValue(), "");
+  await noVolume(page, `${label}, new case`);
+
+  // A3: the limit, and above it.
+  await exceeded(page);
+  assert.deepEqual(await volumes(page), ZEROS);
+  assert.equal(
+    await page.getByRole("meter").getAttribute("aria-valuetext"),
+    "Limit exceeded, 101.45% used, 0.00% remaining",
+  );
+  assert.match(
+    await spoken(page).textContent(),
+    /^Limit exceeded\. 101\.45% used\. 0\.00 ml remaining for all/,
+  );
+  assert.equal(await page.getByRole("alert").count(), 0, "one announcement");
+  await soundInBoth(page, `${label}, exceeded`);
+  // Opening a lower row in exceeded state keeps the exceeded status visible before 0.00 ml.
+  const lower = page.getByRole("button", { name: /^Ropivacaine 0\.2%/ });
+  await lower.scrollIntoViewIfNeeded();
+  await lower.click();
+  await focused(page, "volumes");
+  assert.ok(
+    await page.evaluate(() => {
+      const share = document.querySelector(".answer .share");
+      const rem = document.querySelector(".focused .remaining");
+      const limitBox = document.querySelector(".limit").getBoundingClientRect();
+      const sBox = share.getBoundingClientRect();
+      const rBox = rem.getBoundingClientRect();
+      const limitInView = limitBox.top >= 0 && limitBox.bottom <= innerHeight;
+      const shareInView = sBox.top >= 0 && sBox.top < innerHeight;
+      return (
+        share.textContent.includes("Limit exceeded · 101.45% used") &&
+        sBox.top < rBox.top &&
+        (limitInView || shareInView)
+      );
+    }),
+    `${label}: focused exceeded explanation stays visible above 0.00 ml`,
+  );
+  assert.ok(
+    await warning(page).evaluate((item) => {
+      const { top, bottom } = item.getBoundingClientRect();
+      const bar = document.querySelector(".casebar");
+      const floor =
+        getComputedStyle(bar).position === "sticky"
+          ? bar.getBoundingClientRect().bottom - 1
+          : 0;
+      return top >= floor && bottom <= innerHeight;
+    }),
+    `${label}: global exceeded warning stays in viewport on open`,
+  );
+  await button(page, "Back to all formulations").click();
+  await button(page, "Review previous doses").click();
+  await focused(page, "history");
   await close(page);
+}
+
+/** A4: no volume above 0.00 ml at any moment before the correction is saved. */
+async function corrections(options, label) {
+  const page = await open(options);
+  await exceeded(page);
+  await page.evaluate(() => {
+    const seen = new Set();
+    const hear = (words) => {
+      for (const [, ml] of (words ?? "").matchAll(/([\d.]+ ml) remaining/g))
+        seen.add(ml);
+    };
+    const look = (root) => {
+      for (const item of root.querySelectorAll?.(".remaining") ?? [])
+        seen.add(item.textContent.trim());
+      hear(document.querySelector('.calculator [role="status"]')?.textContent);
+    };
+    // A node that came and went in one step is still in the records.
+    new MutationObserver((records) => {
+      look(document);
+      for (const { addedNodes, removedNodes, target, oldValue } of records) {
+        for (const node of [...addedNodes, ...removedNodes]) look(node);
+        if (target.parentElement?.closest(".remaining")) seen.add(oldValue);
+        if (target.parentElement?.closest('[role="status"]')) hear(oldValue);
+      }
+    }).observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      characterDataOldValue: true,
+    });
+    window.volumesSeen = () => {
+      const all = [...seen];
+      seen.clear();
+      return all;
+    };
+  });
+  const original = await page.locator(".doses").textContent();
+  const paused = async (step) => {
+    assert.equal(
+      (await warning(page).innerText()).trim(),
+      "Recorded doses: Limit exceeded · 101.45% used",
+      step,
+    );
+    assert.ok(await warning(page).isVisible(), step);
+    await noVolume(page, step);
+  };
+  const back = async (step) => {
+    assert.deepEqual(await volumes(page), ZEROS, step);
+    assert.equal(
+      (await warning(page).innerText()).trim(),
+      "Limit exceeded · 101.45% used",
+    );
+    assert.equal(
+      (await page.locator(".doses").textContent()).replaceAll("EditRemove", ""),
+      original.replaceAll("EditRemove", ""),
+    );
+  };
+  const edit = page.getByRole("button", { name: /^Edit dose 2, Ropivacaine/ });
+
+  await button(page, "Add previous dose")
+    .filter({ visible: true })
+    .first()
+    .click();
+  await paused("add");
+  await fillDose(page, "Lidocaine", "1", "5");
+  await paused("add, filled");
+  await soundInBoth(page, `${label}, draft above the limit`);
+  await button(page, "Cancel").click();
+  await back("add, cancelled");
+  await show(page, "history");
+  await edit.click();
+  await focused(page, "drug");
+  await paused("edit");
+  if (options.viewport.height > 540)
+    assert.ok(
+      await warning(page).evaluate((item) => {
+        const { top, bottom } = item.getBoundingClientRect();
+        const bar = document.querySelector(".casebar").getBoundingClientRect();
+        return top >= bar.bottom - 1 && bottom <= innerHeight;
+      }),
+      `${label}: the warning is in view above the form`,
+    );
+  const box = page.getByLabel("Volume (ml)");
+  await box.fill("");
+  await paused("edit, empty");
+  await box.pressSequentially("5.5");
+  await paused("edit, typed");
+  await button(page, "Cancel").click();
+  await focused(page, "edit-1");
+  await back("edit, cancelled");
+  await edit.click();
+  await box.fill("20");
+  await paused("edit, corrected");
+  assert.deepEqual(
+    await page.evaluate(() => window.volumesSeen()),
+    ["0.00 ml"],
+    `${label}: no higher volume before the save`,
+  );
+  await button(page, "Save changes").click();
+  await focused(page, "volumes");
+  const final = await volumes(page);
+  assert.equal(final[0], "6.70 ml");
+  const after = await page.evaluate(() => window.volumesSeen());
+  assert.deepEqual(
+    after.filter((ml) => !final.includes(ml)),
+    [],
+    `${label}: one step to the new volumes`,
+  );
+  assert.equal(await page.locator(".doses > li").count(), 2);
+  await close(page);
+}
+
+/** A7: the rules and a test scenario leave the working case as it is. */
+async function isolation(options, label) {
+  const page = await open(options);
+  await weight(page).fill("64");
+  await answer(page, "Yes");
+  await addDose(page, "Lidocaine", "1", "7");
+  await show(page, "history");
+  await addDose(page, "Ropivacaine", "0.2", "");
+  await page.getByLabel("Volume (ml)").fill("9");
+  const mine = async (step) => {
+    assert.equal(await page.locator(".banner").count(), 0, step);
+    assert.equal(await weight(page).inputValue(), "64", step);
+    assert.equal(await page.locator("#volume").inputValue(), "9", step);
+    assert.equal(await page.locator(".doses > li").count(), 1, step);
+    await noVolume(page, step);
+  };
+  await button(page, "Rules").click();
+  await page.getByRole("heading", { level: 1, name: "Rules" }).waitFor();
+  await soundInBoth(page, `${label}, rules`);
+  await button(page, "Back to calculator").click();
+  assert.equal(
+    await page.evaluate(() => document.activeElement.textContent),
+    "Rules",
+  );
+  await mine("after the rules");
+
+  await go(page, VIEWS[1]);
+  await page.getByLabel("Search scenarios").fill("negative 142.86%");
+  await button(page, "Try in calculator").click();
+  const banner = page.locator(".banner");
+  const example = async (step, kg, words) => {
+    await banner.getByText(words, { exact: true }).waitFor();
+    assert.ok(await banner.isVisible(), step);
+    assert.equal(
+      await page.locator(".answer .example-tag").innerText(),
+      `${words} · Test values, not a patient case`,
+      `${step}: result context carries example tag`,
+    );
+    assert.match(
+      await spoken(page).textContent(),
+      new RegExp(`^${words}\\.`),
+      `${step}: announcement identifies example`,
+    );
+    assert.equal(await weight(page).inputValue(), kg, step);
+    assert.deepEqual(
+      await page.evaluate(() => history.state),
+      { mode: "example" },
+      "the history has the mode only",
+    );
+    assert.equal(address(page), "/");
+  };
+  await example("loaded", "70", "Test scenario");
+  await soundInBoth(page, `${label}, test scenario`);
+  // Opening a lower formulation keeps the example marker visible in the focused result.
+  const lowerExample = page.getByRole("button", { name: /^Ropivacaine 0\.2%/ });
+  await lowerExample.scrollIntoViewIfNeeded();
+  await lowerExample.click();
+  assert.ok(
+    await page.locator(".answer .example-tag").isVisible(),
+    `${label}: example marker stays visible in focused result`,
+  );
+  assert.match(await spoken(page).textContent(), /^Test scenario\./);
+  await button(page, "Back to all formulations").click();
+  await setWeight(page, "80");
+  await example("changed", "80", "Modified test scenario");
+  await button(page, "Return to my case").click();
+  await mine("returned");
+  await page.goBack();
+  await example("Back", "80", "Modified test scenario");
+  await page.goForward();
+  await banner.waitFor({ state: "detached" });
+  await mine("Forward");
+
+  // A reload removes both cases, and no step brings the example back.
+  await page.goBack();
+  await example("Back again", "80", "Modified test scenario");
+  const blank = async (step) => {
+    assert.equal(await banner.count(), 0, step);
+    assert.equal(await weight(page).inputValue(), "", step);
+    assert.equal(await page.locator(".casebar").count(), 0, step);
+    await noVolume(page, step);
+  };
+  await page.reload();
+  await page.locator("h1").waitFor();
+  await blank("reload");
+  assert.deepEqual(
+    await page.evaluate(() => [
+      Object.keys(localStorage).filter((key) => key !== "clinical-calc-theme"),
+      Object.keys(sessionStorage),
+      history.state,
+    ]),
+    [[], [], null],
+  );
+
+  // A new case in the example clears both.
+  await weight(page).fill("64");
+  await go(page, VIEWS[1]);
+  await button(page, "Try in calculator").first().click();
+  await banner.waitFor();
+  await button(page, "New case").click();
+  await page.getByText("your own case").waitFor();
+  await button(page, "Clear and start new case").click();
+  await focused(page, "weight");
+  await blank("new case");
+  await page.goBack();
+  await blank("Back after a new case");
+  await close(page);
+}
+
+/** A8: one dose for a double click, and one case at each width. */
+async function oneStep() {
+  const page = await open(optionsFor(PHONE));
+  await weight(page).fill("70");
+  await answer(page, "Yes");
+  await fillDose(page, "Lidocaine", "1", "7");
+  await button(page, "Save previous dose").dblclick();
+  await page.locator(".remaining").first().waitFor();
+  assert.equal(await page.locator(".doses > li").count(), 1);
+  assert.equal((await volumes(page)).length, 9, "no row opened");
+  await addDose(page, "Ropivacaine", "0.2", "");
+  await page.getByLabel("Volume (ml)").fill("9");
+  for (const viewport of [DESKTOP, LANDSCAPE, SMALL, DESKTOP, PHONE]) {
+    await page.setViewportSize(viewport);
+    assert.equal(await page.locator("#volume").count(), 1, "one form");
+    assert.equal(await page.getByLabel("Volume (ml)").inputValue(), "9");
+    await noVolume(page, "after a resize");
+    assert.equal(
+      await weight(page).isVisible(),
+      viewport === DESKTOP,
+      "one pane on a narrow screen, and all on a wide one",
+    );
+  }
+  await close(page);
+}
+
+/** The text size of the browser at 200%, as its settings change it. */
+async function largeText(viewport) {
+  const label = `200% text, ${viewport.width} px`;
+  const page = await open(optionsFor(viewport));
+  const session = await page.context().newCDPSession(page);
+  await session.send("Page.setFontSizes", {
+    fontSizes: { standard: 32, fixed: 26 },
+  });
+  await page.waitForFunction(
+    () => getComputedStyle(document.documentElement).fontSize === "32px",
+  );
+  const check = async (state, ...names) => {
+    await fits(page, `${label}, ${state}`);
+    for (const name of names)
+      await reachable(
+        page,
+        button(page, name).filter({ visible: true }).first(),
+        `${label}, ${state}, ${name}`,
+      );
+  };
+  await check("empty");
+  await weight(page).fill("70");
+  await answer(page, "Yes");
+  await check("form", "Save previous dose", "Save & add another", "Cancel");
+  await addDose(page, "Lidocaine with Adrenaline", "1", "10");
+  await check("comparison", "New case", "Results");
+  if (viewport.height < 1088)
+    assert.equal(
+      await page
+        .locator(".casebar")
+        .evaluate((bar) => getComputedStyle(bar).position),
+      "static",
+      label,
+    );
+  for (const row of await page.locator(".formulation").all())
+    await reachable(page, row, `${label}, row`);
+  await page.getByRole("button", { name: /^Levobupivacaine 0.125%/ }).click();
+  await check("one result", "Back to all formulations");
+  await show(page, "history");
+  await page.getByRole("button", { name: /^Remove dose 1/ }).click();
+  await check("remove", "Keep", "Remove dose");
+  await button(page, "Keep").click();
+  await button(page, "Rules").click();
+  await check("rules", "Back to calculator");
+  await close(page);
+}
+
+/** The summary stays on a tall screen, and scrolls away on a short one. */
+async function summary() {
+  for (const [viewport, position] of [
+    [PHONE, "sticky"],
+    [SMALL, "sticky"],
+    [LANDSCAPE, "static"],
+  ]) {
+    const page = await open(optionsFor(viewport));
+    await weight(page).fill("70");
+    await answer(page, "Yes");
+    const bar = page.locator(".casebar");
+    assert.equal(
+      await bar.evaluate((item) => getComputedStyle(item).position),
+      position,
+    );
+    // The way to the results does not depend on the number of doses.
+    for (let count = 0; count < 12; count++) {
+      await fillDose(page, "Levobupivacaine", "0.1", "1");
+      await button(page, "Save & add another").click();
+    }
+    await button(page, "Cancel").click();
+    await show(page, "history");
+    await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+    if (position === "sticky")
+      assert.ok(
+        Math.abs((await bar.boundingBox()).y) < 1,
+        "the summary is at the top",
+      );
+    for (const name of [/^Edit dose 12/, /^Remove dose 1,/])
+      await reachable(
+        page,
+        page.getByRole("button", { name }),
+        `${viewport.width} px, ${name}`,
+      );
+    await show(page, "results");
+    await focused(page, "volumes");
+    assert.equal((await volumes(page)).length, 9);
+    await close(page);
+  }
 }
 
 async function verification(options, label) {
@@ -299,10 +879,10 @@ async function verification(options, label) {
   assert.equal(await scenarios.count(), 1);
   const id = await scenarios.getAttribute("data-scenario");
   await scenarios.getByRole("button", { name: "Try in calculator" }).click();
-  await page.getByText("Test scenario").waitFor();
+  await page.getByText("Test scenario", { exact: true }).waitFor();
   assert.equal(address(page), "/");
   assert.equal(await weight(page).inputValue(), "70");
-  await page.getByRole("alert").getByText("142.86%").waitFor();
+  await warning(page).getByText("142.86%").waitFor();
   assert.equal((await volumes(page)).length, 9);
   await soundInBoth(page, `${label}, loaded scenario`);
 
@@ -311,7 +891,7 @@ async function verification(options, label) {
   assert.equal(address(page), `/docs/#${id}`);
   assert.ok(await page.locator(`#${id} details`).evaluate((item) => item.open));
   await page.goBack();
-  await page.getByText("Test scenario").waitFor();
+  await page.getByText("Test scenario", { exact: true }).waitFor();
   await close(page);
 }
 
@@ -454,7 +1034,38 @@ async function keyboardAndSystemTheme() {
   await page.keyboard.press("Tab");
   await page.keyboard.press("Space");
   await page.locator(".remaining").first().waitFor();
-  assert.equal(await volume(page, "lidocaine", "1"), "6.00");
+  assert.equal(await volume(page, "lidocaine", "1"), "6.00 ml");
+  // The arrow keys go through the three answers, and the focus stays on them.
+  await page.keyboard.press("ArrowRight");
+  assert.ok(await page.getByRole("radio", { name: "Yes" }).isChecked());
+  await page.keyboard.press("ArrowRight");
+  const unknown = page.getByRole("radio", { name: "Unknown" });
+  assert.ok(await unknown.isChecked());
+  assert.ok(await unknown.evaluate((item) => item === document.activeElement));
+  await page.keyboard.press("ArrowLeft");
+  // A dose, a result and the way back, all without a pointer.
+  await page.keyboard.press("Tab");
+  await focused(page, "drug");
+  await page.keyboard.type("Lidocaine");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("1");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("2");
+  await page.keyboard.press("Enter");
+  await focused(page, "volumes");
+  assert.equal(await volume(page, "lidocaine", "1"), "4.00 ml");
+  await page.keyboard.press("Tab");
+  await focused(page, "row-lidocaine-1");
+  await page.keyboard.press("Enter");
+  await focused(page, "volumes");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  await focused(page, "row-lidocaine-1");
+  await button(page, "Clear doses").focus();
+  await page.keyboard.press("Enter");
+  await focused(page, "decision-keep");
+  await page.keyboard.press("Escape");
+  await focused(page, "clear-doses");
   await close(page);
 }
 
@@ -469,13 +1080,53 @@ async function house() {
     ]),
     ["404", undefined, "/404.html"],
     [
-      "paused results",
+      "comparison",
+      async (page) => {
+        await weight(page).fill("70");
+        await answer(page, "No");
+        await page.locator(".formulation").first().waitFor();
+      },
+    ],
+    [
+      "one result",
       async (page) => {
         await weight(page).fill("70");
         await answer(page, "Yes");
         await addDose(page, "Lidocaine", "1", "7");
-        await page.getByLabel("Volume (ml)").fill("10");
-        await page.getByRole("button", { name: "Discard draft" }).waitFor();
+        await page.getByRole("button", { name: /with Adrenaline 1%/ }).click();
+        await page.locator(".focused").waitFor();
+      },
+    ],
+    [
+      "unknown history",
+      async (page) => {
+        await weight(page).fill("70");
+        await answer(page, "Unknown");
+      },
+    ],
+    [
+      "draft above the limit",
+      async (page) => {
+        await exceeded(page);
+        await show(page, "history");
+        await page.getByRole("button", { name: /^Edit dose 2/ }).click();
+      },
+    ],
+    [
+      "results behind a draft",
+      async (page) => {
+        await exceeded(page);
+        await show(page, "history");
+        await page.getByRole("button", { name: /^Edit dose 2/ }).click();
+        await show(page, "results");
+      },
+    ],
+    [
+      "question",
+      async (page) => {
+        await exceeded(page);
+        await show(page, "history");
+        await page.getByRole("button", { name: /^Remove dose 2/ }).click();
       },
     ],
     [
@@ -484,7 +1135,23 @@ async function house() {
         await weight(page).fill("120");
         await answer(page, "Yes");
         await addDose(page, "Levobupivacaine", "0.125", "500.5");
-        await page.getByRole("alert").waitFor();
+        await warning(page).waitFor();
+      },
+    ],
+    [
+      "rounded to zero",
+      async (page) => {
+        await weight(page).fill("70");
+        await answer(page, "Yes");
+        await addDose(page, "Lidocaine", "1", "20.999");
+        await page.getByText("Calculation details").click();
+      },
+    ],
+    [
+      "rules",
+      async (page) => {
+        await button(page, "Rules").click();
+        await page.locator("#rules").waitFor();
       },
     ],
   ];
@@ -505,13 +1172,26 @@ try {
     headless: true,
     args: ["--disable-dev-shm-usage"],
   });
+  for (const viewport of SCREENS) {
+    const label = `${viewport.width} by ${viewport.height}`;
+    await calculator(optionsFor(viewport), `calculator, ${label}`);
+    await corrections(optionsFor(viewport), `corrections, ${label}`);
+  }
+  for (const viewport of [PHONE, LANDSCAPE, DESKTOP])
+    await isolation(
+      optionsFor(viewport),
+      `isolation, ${viewport.width} by ${viewport.height}`,
+    );
+  await oneStep();
+  await summary();
+  for (const viewport of [SMALL, PHONE, LANDSCAPE, DESKTOP])
+    await largeText(viewport);
   for (const [viewport, label] of [
     [DESKTOP, "desktop"],
     [PHONE, "phone"],
     [SMALL, "small phone"],
   ]) {
-    const options = { viewport, hasTouch: viewport !== DESKTOP };
-    await calculator(options, `calculator, ${label}`);
+    const options = optionsFor(viewport);
     await verification(options, `verification, ${label}`);
     await reference(options, `reference, ${label}`);
     await direct(options, `direct, ${label}`);

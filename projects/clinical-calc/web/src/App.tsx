@@ -2,13 +2,17 @@ import {
   Component,
   lazy,
   Suspense,
+  useLayoutEffect,
   useReducer,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import { CalculatorView } from "./calculator/CalculatorView";
-import { EMPTY, reduce } from "./calculator/state";
-import { navigate, PATHS, useRoute, type View } from "./routes";
+import { RulesPanel } from "./calculator/RulesPanel";
+import { NO_CASES, reduce } from "./calculator/state";
+import { navigate, PATHS, unmark, useRoute, type View } from "./routes";
 import { useTheme } from "./theme";
 import type { ClinicalCalcEngine } from "./wasm/bridge";
 import type { Feature, Scenario } from "./wasm/types";
@@ -22,7 +26,7 @@ const FORMS: Record<string, typeof CalculatorView> = {
   local_anaesthetic: CalculatorView,
 };
 
-/** The views of the top bar. The Rust API belongs to the second one. */
+/** The views in the top bar of the docs. The Rust API belongs to the second. */
 const VIEWS: readonly [view: View, name: string][] = [
   ["calculator", "Calculator"],
   ["verification", "Scenarios & formulas"],
@@ -31,17 +35,40 @@ const VIEWS: readonly [view: View, name: string][] = [
 export function App({ engine }: { engine: ClinicalCalcEngine }) {
   const route = useRoute();
   const [theme, changeTheme] = useTheme();
-  const [entry, dispatch] = useReducer(reduce, EMPTY);
+  const [cases, dispatch] = useReducer(reduce, NO_CASES);
+  const [isRulesOpen, setRulesOpen] = useState(false);
+  const rulesButton = useRef<HTMLButtonElement>(null);
+  /** Where the calculator was, before the rules took its place. */
+  const scrolled = useRef(0);
   const { calculators } = engine.catalog;
   const [chosen, setChosen] = useState(calculators[0]?.id);
   const calculator = calculators.find(({ id }) => id === chosen);
   const Form = calculator && FORMS[calculator.id];
 
+  // Back and Forward change the case with the step of the history. After a
+  // reload, a step can name a test scenario that no longer exists.
+  useLayoutEffect(() => {
+    dispatch({ type: "mode", mode: route.mode });
+    if (route.mode === "example" && !cases.exampleCase) unmark();
+    setRulesOpen(false);
+    // Only a move changes the case. A change of the case is no move.
+  }, [route]);
+
   const tryScenario = (feature: Feature, scenario: Scenario) => {
     setChosen(feature.calculator_id);
     dispatch({ type: "load", scenario });
-    navigate(PATHS.calculator);
+    navigate(PATHS.calculator, "example");
   };
+  const openRules = () => {
+    scrolled.current = window.scrollY;
+    setRulesOpen(true);
+  };
+  const closeRules = () => {
+    flushSync(() => setRulesOpen(false));
+    window.scrollTo(0, scrolled.current);
+    rulesButton.current?.focus({ preventScroll: true });
+  };
+  const isCalculator = route.view === "calculator";
 
   return (
     <>
@@ -56,30 +83,43 @@ export function App({ engine }: { engine: ClinicalCalcEngine }) {
       >
         Skip to the content
       </a>
-      <header className="masthead">
+      <header className={isCalculator ? "masthead compact" : "masthead"}>
         <p className="brand">
           {calculators.length > 1 ? "Clinical calculators" : calculator?.name}
         </p>
-        <nav aria-label="Views">
-          <ul>
-            {VIEWS.map(([view, name]) => (
-              <li key={view}>
-                <a
-                  href={PATHS[view]}
-                  aria-current={
-                    route.view === view
-                      ? "page"
-                      : route.view === "api" && view === "verification"
-                        ? "true"
-                        : undefined
-                  }
-                >
-                  {name}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </nav>
+        {isCalculator ? (
+          calculator && (
+            <button
+              ref={rulesButton}
+              type="button"
+              aria-expanded={isRulesOpen}
+              onClick={isRulesOpen ? closeRules : openRules}
+            >
+              Rules
+            </button>
+          )
+        ) : (
+          <nav aria-label="Views">
+            <ul>
+              {VIEWS.map(([view, name]) => (
+                <li key={view}>
+                  <a
+                    href={PATHS[view]}
+                    aria-current={
+                      route.view === view
+                        ? "page"
+                        : route.view === "api" && view === "verification"
+                          ? "true"
+                          : undefined
+                    }
+                  >
+                    {name}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
         <button
           type="button"
           aria-label={theme === "dark" ? "Light theme" : "Dark theme"}
@@ -101,34 +141,40 @@ export function App({ engine }: { engine: ClinicalCalcEngine }) {
               <ReferenceView engine={engine} route={route} />
             ) : (
               <>
-                {calculators.length > 1 && (
-                  <nav aria-label="Calculators" className="selector">
-                    <ul>
-                      {calculators.map(({ id, short_name }) => (
-                        <li key={id}>
-                          <button
-                            type="button"
-                            aria-current={id === chosen ? "true" : undefined}
-                            onClick={() => setChosen(id)}
-                          >
-                            {short_name}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </nav>
+                {isRulesOpen && calculator && (
+                  <RulesPanel calculator={calculator} onClose={closeRules} />
                 )}
-                {Form ? (
-                  <Form
-                    engine={engine}
-                    calculator={calculator}
-                    entry={entry}
-                    dispatch={dispatch}
-                    route={route}
-                  />
-                ) : (
-                  <p>This calculator has no form on this page yet.</p>
-                )}
+                {/* Under the rules the calculator stays as it is. */}
+                <div hidden={isRulesOpen}>
+                  {calculators.length > 1 && (
+                    <nav aria-label="Calculators" className="selector">
+                      <ul>
+                        {calculators.map(({ id, short_name }) => (
+                          <li key={id}>
+                            <button
+                              type="button"
+                              aria-current={id === chosen ? "true" : undefined}
+                              onClick={() => setChosen(id)}
+                            >
+                              {short_name}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </nav>
+                  )}
+                  {Form ? (
+                    <Form
+                      engine={engine}
+                      calculator={calculator}
+                      cases={cases}
+                      dispatch={dispatch}
+                      route={route}
+                    />
+                  ) : (
+                    <p>This calculator has no form on this page yet.</p>
+                  )}
+                </div>
               </>
             )}
           </Suspense>

@@ -1,5 +1,6 @@
 /* The Survey language (docs/visuals.md). The colours are the tokens of
- * projects/shared/design-system. The interface is ink; only a state has colour. */
+ * projects/shared/design-system. The interface is ink; only a state has colour.
+ * A text size is in rem, so the text size of the browser changes it. */
 @import "./generated/roles.css";
 
 /* The Survey fonts, Latin. SIL Open Font License 1.1: see /licences. */
@@ -36,7 +37,7 @@ body {
   background: var(--ground);
   color: var(--ink);
   font:
-    17px/1.5 "Source Sans 3",
+    1.0625rem/1.5 "Source Sans 3",
     system-ui,
     sans-serif;
   overflow-wrap: break-word;
@@ -44,7 +45,9 @@ body {
 #root {
   max-width: 1200px;
   margin: 0 auto;
-  padding: 0 16px 64px;
+  padding: 0 max(16px, env(safe-area-inset-right))
+    calc(64px + env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
 }
 h1,
 h2,
@@ -59,6 +62,9 @@ figure,
 fieldset {
   margin: 0;
   padding: 0;
+}
+[hidden] {
+  display: none !important;
 }
 ul {
   list-style: none;
@@ -75,17 +81,17 @@ h2 {
   text-wrap: balance;
 }
 h1 {
-  font-size: clamp(28px, 5vw, 40px);
+  font-size: clamp(1.75rem, 5vw, 2.5rem);
 }
 h2 {
-  font-size: 26px;
+  font-size: 1.625rem;
 }
 h3 {
-  font-size: 19px;
+  font-size: 1.1875rem;
   line-height: 1.3;
 }
 h4 {
-  font-size: 17px;
+  font-size: 1.0625rem;
 }
 code,
 pre,
@@ -126,7 +132,7 @@ select {
   background: var(--surface);
   color: var(--ink);
   font: inherit;
-  font-size: 17px;
+  font-size: 1.0625rem;
 }
 button,
 .button {
@@ -137,14 +143,23 @@ button,
   text-decoration: none;
   cursor: pointer;
 }
-button:hover,
-.button:hover {
+@media (hover: hover) {
+  button:hover,
+  .button:hover {
+    background: var(--band);
+  }
+}
+button:active,
+.button:active {
   background: var(--band);
 }
 button.primary {
   border-color: var(--action);
   background: var(--action);
   color: var(--on-action);
+}
+button.primary:active {
+  background: var(--ink2);
 }
 input:not([type="radio"]),
 select {
@@ -244,8 +259,22 @@ legend {
 }
 .brand {
   font-family: "Source Serif 4", Georgia, serif;
-  font-size: 19px;
+  font-size: 1.1875rem;
   font-weight: 600;
+}
+/* One row at each width. A long name takes a second line. */
+.compact {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+.compact .brand {
+  flex: 1;
+  min-width: 0;
+  font:
+    700 1.0625rem/1.2 "Source Sans 3",
+    system-ui,
+    sans-serif;
+  text-wrap: balance;
 }
 .masthead ul,
 .selector ul {
@@ -278,7 +307,7 @@ legend {
 }
 .contents {
   color: var(--ink2);
-  font-size: 16px;
+  font-size: 1rem;
 }
 .contents ul {
   display: inline;
@@ -300,11 +329,11 @@ legend {
   padding-top: 8px;
   border-top: 1px solid var(--edge);
   color: var(--ink2);
-  font-size: 16px;
+  font-size: 1rem;
 }
 .colophon h2 {
   margin-top: 8px;
-  font-size: 19px;
+  font-size: 1.1875rem;
 }
 .colophon li a {
   display: inline;
@@ -357,7 +386,7 @@ legend {
 }
 .note {
   color: var(--ink2);
-  font-size: 16px;
+  font-size: 1rem;
 }
 .prose {
   max-width: 76ch;
@@ -406,7 +435,7 @@ main > section > section > ul.rows {
   display: inline;
 }
 .part h2 {
-  font-size: 22px;
+  font-size: 1.375rem;
 }
 .section-head {
   display: flex;
@@ -442,19 +471,89 @@ main > section > section > ul.rows {
   justify-items: start;
 }
 
-/* Calculator */
+/* Calculator: one sans-serif family, with digits of one width. */
+.calculator {
+  font-variant-numeric: tabular-nums;
+}
+.calculator :is(h1, h2, code, .number, .exact) {
+  font-family: inherit;
+}
+.calculator :is(code, .number, .exact) {
+  font-size: inherit;
+}
+.calculator h2 {
+  font-size: 1.3125rem;
+}
+.calculator h3 {
+  font-size: 1.0625rem;
+}
+.calculator .note {
+  font-size: 1rem;
+}
+.calculator .actions {
+  width: 100%;
+}
+.calculator :is(button, .button) {
+  min-height: 48px;
+  padding: 6px 14px;
+  text-align: left;
+}
 .banner {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 4px 16px;
-  margin-top: 16px;
+  margin-top: 12px;
   padding: 8px 12px;
   border: 1px solid var(--line);
   border-left-width: 4px;
   background: var(--band);
 }
+.calculator .banner .actions {
+  width: auto;
+}
+
+/* The case in one row. */
+.casebar {
+  z-index: 1;
+  margin-top: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--edge);
+  background: var(--ground);
+}
+.casebar-mode {
+  padding-bottom: 4px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+.casebar-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.calculator .casebar button {
+  justify-content: center;
+  padding: 4px 5px;
+  font-size: 0.9375rem;
+  line-height: 1.2;
+  text-align: center;
+}
+.casebar .to-entry {
+  flex: 1 1 4rem;
+}
+.casebar .to-history {
+  flex: 2 1 5.5rem;
+}
+.casebar .to-results {
+  flex: 1 0 auto;
+}
+.casebar .new-case {
+  flex: 0 1 3.25rem;
+  margin-left: 12px;
+  border-style: dashed;
+}
+
 .workspace {
   display: grid;
   gap: 24px;
@@ -462,17 +561,20 @@ main > section > section > ul.rows {
   margin-top: 16px;
 }
 .entry,
+.history,
 .answer {
   display: grid;
   gap: 14px;
   align-content: start;
   grid-template-columns: minmax(0, 1fr);
-  padding-top: 12px;
-  border-top: 2px solid var(--ink);
+}
+.field:focus {
+  outline: none;
 }
 #weight {
-  font-size: 24px;
   min-height: 56px;
+  font-size: 1.5rem;
+  font-weight: 600;
 }
 #weight + .note {
   margin-top: 6px;
@@ -481,44 +583,78 @@ main > section > section > ul.rows {
 .entry .segments label {
   flex: 1;
 }
-.add-dose {
+.calculator .segments span {
+  min-height: 48px;
+}
+.question-note {
+  margin-top: 8px;
+}
+.dose-editor {
   display: grid;
   gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.dose-editor :is(input, select) {
+  min-height: 48px;
 }
 .pair {
   display: grid;
   gap: 12px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
   align-items: end;
-}
-.add-dose .primary {
-  justify-content: center;
-}
-.add-dose .note:empty {
-  display: none;
 }
 .doses {
   list-style: none;
 }
 .doses li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 10px 0;
   border-top: 1px solid var(--hairline);
 }
-.refusal {
+.dose {
+  flex: 1 1 11rem;
+}
+.calculator .doses .actions {
+  width: auto;
+}
+.calculator .quiet {
+  justify-self: start;
+}
+.decision {
   display: grid;
-  gap: 4px;
-  font-size: 19px;
+  gap: 8px;
+  width: 100%;
+  padding: 12px;
+  border: 2px solid var(--ink);
+  background: var(--surface);
+}
+.casebar + .decision {
+  margin-top: 12px;
+}
+.decision-title {
+  font-size: 1.1875rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.calculator .decision .actions {
+  width: 100%;
+}
+.calculator .destructive {
+  border-color: var(--bad);
+  color: var(--bad);
 }
 .notice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  padding: 12px;
+  display: grid;
+  gap: 4px 16px;
+  justify-items: start;
+  padding: 10px 12px;
   border: 1px solid var(--warn);
   border-left-width: 4px;
   background: var(--surface);
@@ -526,32 +662,42 @@ main > section > section > ul.rows {
 .notice-bad {
   border-color: var(--bad);
 }
-.stop {
-  color: var(--bad);
-  font:
-    700 14px/1.2 "Source Sans 3",
-    system-ui,
-    sans-serif;
+.limit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-top: 12px;
+  border-width: 2px 2px 2px 6px;
+}
+.limit .status {
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.gaps {
+  display: grid;
+  gap: 10px;
+  margin-top: 4px;
+}
+.gaps p {
+  margin-bottom: 4px;
 }
 .scope {
-  font-weight: 600;
+  padding: 8px 0 8px 12px;
+  border-left: 4px solid var(--line);
+  font-size: 1rem;
+  line-height: 1.4;
 }
-.combined {
+.share {
   display: grid;
   gap: 6px;
 }
-.combined-words {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0 16px;
+.share .notice p {
+  overflow-wrap: anywhere;
 }
-.combined-reached .combined-words {
-  color: var(--bad);
-  font-size: 19px;
-  font-weight: 600;
-}
-.combined-reached .bar-used {
+.share-reached .bar-used {
   fill: var(--bad);
 }
 .bar {
@@ -566,9 +712,163 @@ main > section > section > ul.rows {
 .bar-used {
   fill: var(--ink);
 }
-.remaining {
-  font-size: 18px;
+.columns {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 16px;
+  color: var(--ink2);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+.calculator .comparison h3 {
+  padding: 10px 0 4px;
+  border-bottom: 1px solid var(--edge);
+}
+.calculator .formulation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 20px 8px 0;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  position: relative;
+  background: none;
+  font-weight: 400;
+  line-height: 1.3;
+}
+@media (hover: hover) {
+  .calculator .formulation:hover {
+    background: var(--band);
+  }
+}
+.calculator .formulation:active {
+  background: var(--band);
+}
+.formulation .remaining {
+  margin-left: auto;
+  font-size: 1.1875rem;
   font-weight: 700;
+  white-space: nowrap;
+}
+.formulation svg,
+.back svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+.formulation svg {
+  position: absolute;
+  top: calc(50% - 8px);
+  right: 0;
+}
+.calculator .back {
+  gap: 6px;
+  justify-self: start;
+  padding-left: 8px;
+}
+.focused {
+  padding: 8px 0;
+  border-top: 2px solid var(--ink);
+  border-bottom: 1px solid var(--edge);
+}
+.focused .remaining {
+  font-size: 2.125rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 16px;
+  padding: 6px 0;
+  border-top: 1px solid var(--hairline);
+}
+.facts dt {
+  color: var(--ink2);
+}
+.facts dd {
+  margin-left: auto;
+  font-weight: 600;
+  text-align: right;
+}
+.answer > button {
+  justify-self: start;
+}
+.example-tag {
+  padding: 4px 8px;
+  border-left: 3px solid var(--warn);
+  background: var(--band);
+  color: var(--ink);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+/* The rules, in the place of the calculator. */
+.rules {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  padding-top: 8px;
+}
+.calculator.rules h1 {
+  font-size: 1.375rem;
+}
+.rules h2 {
+  margin-top: 12px;
+}
+.rules-head {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--edge);
+  background: var(--ground);
+}
+.sources li {
+  margin-bottom: 6px;
+}
+
+/* A control that gets the focus is not under the case summary. */
+.calculator
+  :is(section, .limit, h2, h3, button, input, select, summary, fieldset) {
+  scroll-margin-top: 12px;
+}
+/* On a tall screen the summary stays. With a large text size, 34rem is more
+   than the height of a phone, so that the summary never covers the form. */
+@media (min-height: 34rem) {
+  .calculator
+    :is(section, .limit, h2, h3, button, input, select, summary, fieldset) {
+    scroll-margin-top: 88px;
+  }
+  .casebar {
+    position: sticky;
+    top: 0;
+  }
+}
+/* A narrow screen shows one pane. The form for the first dose is the
+   exception: it continues the 4-hour question. */
+@media (max-width: 999px) {
+  .workspace[data-pane="entry"] > .answer,
+  .workspace[data-pane="entry"][data-recorded] > .history,
+  .workspace[data-pane="history"] > :not(.history),
+  .workspace[data-pane="results"] > :not(.answer) {
+    display: none;
+  }
+  .casebar [aria-current] {
+    border-color: var(--select);
+    box-shadow: inset 0 -3px 0 var(--select);
+  }
 }
 
 /* Tables */
@@ -590,25 +890,18 @@ td:last-child {
 thead th {
   border-top: 0;
   color: var(--ink2);
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 600;
 }
-.volumes :is(th, td) {
-  padding: 5px 8px 5px 0;
-  vertical-align: baseline;
-}
-.volumes :is(th, td):last-child {
-  padding-right: 0;
-}
-:is(.volumes, .calculation) :is(td, th:not(:first-child)) {
+.calculation :is(td, th:not(:first-child)) {
   text-align: right;
 }
-:is(.volumes, .calculation) th[scope="rowgroup"] {
+.calculation th[scope="rowgroup"] {
   padding-top: 10px;
   border-top-color: var(--edge);
   text-align: left;
 }
-:is(.volumes, .calculation) th.number {
+.calculation th.number {
   font-weight: 400;
 }
 /* An exact fraction can have many digits, so it may break. */
@@ -660,7 +953,7 @@ thead th {
   position: absolute;
   left: 0;
   font:
-    600 22px/1.2 "Source Serif 4",
+    600 1.375rem/1.2 "Source Serif 4",
     Georgia,
     serif;
 }
@@ -675,7 +968,7 @@ thead th {
 .scenario .example {
   display: block;
   color: var(--ink2);
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 400;
 }
 .scenario:focus {
@@ -723,14 +1016,14 @@ details p + p {
   flex-wrap: wrap;
   gap: 0 20px;
   color: var(--ink2);
-  font-size: 16px;
+  font-size: 1rem;
   overflow-wrap: anywhere;
 }
 .gherkin .number {
   white-space: normal;
 }
 .formula code {
-  font-size: 15px;
+  font-size: 0.9375rem;
 }
 
 /* Reference */
@@ -744,11 +1037,11 @@ pre {
   padding: 16px;
   border: 1px solid var(--hairline);
   background: var(--band);
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.5;
 }
 pre code {
-  font-size: 14px;
+  font-size: 0.875rem;
   overflow-wrap: normal;
 }
 .figure {
@@ -761,11 +1054,12 @@ pre code {
 .figure figcaption {
   margin-bottom: 12px;
   font:
-    600 20px/1.3 "Source Serif 4",
+    600 1.25rem/1.3 "Source Serif 4",
     Georgia,
     serif;
 }
 .scroll {
+  width: 100%;
   overflow-x: auto;
 }
 .figure svg {
@@ -815,8 +1109,28 @@ pre code {
 }
 @media (min-width: 1000px) {
   .workspace {
-    grid-template-columns: 360px minmax(0, 1fr);
-    gap: 32px;
+    grid-template-columns: 380px minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    gap: 24px 32px;
+  }
+  .workspace > .answer {
+    grid-row: 1 / span 2;
+    grid-column: 2;
+  }
+  .casebar .to-entry,
+  .casebar .to-history,
+  .casebar .to-results {
+    flex: 0 0 auto;
+  }
+  .calculator .casebar button {
+    flex-basis: auto;
+    padding-inline: 14px;
+  }
+  .casebar .new-case {
+    margin-left: auto;
+  }
+  #add-dose-results {
+    display: none;
   }
 }
 /* On a phone, the columns of a text table are one below the other. */
@@ -843,7 +1157,15 @@ pre code {
     padding: 2px 0;
     border: 0;
   }
-  /* The name and the theme are the first row, and the views the second. */
+  .gherkin {
+    padding-left: 8px;
+  }
+  .gherkin :is(th, td) {
+    padding-right: 8px;
+    font-size: 0.9375rem;
+  }
+  /* In the docs, the name and the theme are the first row, and the views the
+     second. */
   .masthead {
     justify-content: space-between;
   }
@@ -856,7 +1178,8 @@ pre code {
   .masthead,
   .selector,
   .contents,
-  .add-dose {
+  .casebar,
+  .dose-editor {
     display: none;
   }
 }

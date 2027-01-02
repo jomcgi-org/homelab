@@ -44,8 +44,9 @@ goes up.
 
 The page has three views. The build writes one HTML file for each, so a static
 host needs no rewrite rule. All three load the same script. A click on a link to
-a view changes the address with the History API and loads no page, so the form
-and the engine stay.
+a view changes the address with the History API and loads no page, so the case
+and the engine stay. The calculator has a **Rules** button. It opens a short
+reference in the place of the calculator, with the links to the two other views.
 
 | View | Address | Content |
 | --- | --- | --- |
@@ -64,12 +65,31 @@ replaces an old address, such as `#/verification/how`, with the new one.
 - **The page gives results, not guidance.** It shows the inputs, the results and
   the limits of the model. Anna owns the clinical guidance, so the page has no
   treatment instruction.
-- **Test values keep their name.** A strip names a scenario that "Try in
-  calculator" loaded, and says when a value changed. Only "Reset" removes it.
-- **The page shows each doubt.** It shows no volume before the 4-hour question
-  has an answer. While a dose is still in the form, or an add failed, a notice
-  takes the place of the volumes until the clinician adds or discards the dose.
-  When recorded doses disagree with the answer "No", the engine refuses.
+- **A test scenario never touches the working case.** "Try in calculator" fills a
+  second case. A banner names the scenario and says when a value changed, and
+  "Return to my case" shows the working case again. A step of the browser history
+  has only the mark `{ mode: "example" }`, and no value of a case. A reload, or a
+  confirmed "New case", removes both cases.
+- **One function lets a volume on the page.** `deriveDisplayState` in
+  `web/src/calculator/state.ts` needs a weight, the answer No or Yes, no open
+  form, no open question and an accepted request. "Unknown" is never sent as No.
+
+  ```mermaid
+  flowchart LR
+    saved[saved weight, answer, doses] -- "toRequest" --> engine[engine.evaluate]
+    engine -- "accepted or refused" --> gate{deriveDisplayState}
+    open["dose in the form, open question"] --> gate
+    gate -- "complete" --> volumes[volumes]
+    gate -- "blocked" --> gaps["what is missing, and the limit warning of the saved doses"]
+  ```
+
+- **A change of a dose is one step.** The form edits a copy, and the engine checks
+  it. Save replaces one dose. Cancel restores the result. Each step that removes
+  work asks first, and the focus starts on the answer that keeps the work.
+- **A phone shows one pane.** The page has one set of controls, and CSS selects
+  the entry, the history or the results below 1000 px. The case summary opens
+  each one with one tap.
+- **A screen reader hears each change once.** The calculator has one live region.
 - **The limits are weight-based only.** The page says above the volumes that no
   fixed adult product limit is applied. Such a limit needs a clinical decision
   first.
@@ -92,7 +112,7 @@ with `'wasm-unsafe-eval'`, and it allows no inline script or style.
 | Test in `//projects/clinical-calc/web` | Proves |
 | --- | --- |
 | `test` | The bridge and each user flow, on the real WebAssembly file and bundle |
-| `browser_test` | The built site in Chromium with the policy: each address, the links between them and the 404 page, on a desktop and on two phones, in light and dark, with axe and the page check of the design system |
+| `browser_test` | The built site in Chromium with the policy: the calculator on eight screen sizes and with 200% text, each address, the links between them and the 404 page, in light and dark, with axe and the page check of the design system |
 
 ## Hosting
 
