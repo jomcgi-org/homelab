@@ -130,11 +130,14 @@ js_test(
     entry_point = "tools/drift.mjs",
 )
 
-# The token block that the kit joins into its stylesheet.
+# The token block that the kit and home-manager join into their stylesheets.
 js_library(
     name = "roles_css",
     srcs = ["tokens/survey/roles.css"],
-    visibility = ["//projects/shared/design-system/kit:__pkg__"],
+    visibility = [
+        "//projects/home-manager/web:__pkg__",
+        "//projects/shared/design-system/kit:__pkg__",
+    ],
 )
 
 # The bridge that the kit joins into a chat frame, and the values that its test

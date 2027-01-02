@@ -51,6 +51,7 @@ RESOURCES = {
     "../../hindsight",
     "../../hindsight-discord",
     "../../home-assistant",
+    "../../home-manager/data",
     "../../session-mesh/deploy",
 }
 # Charts published by this repository. Render the source before CI packages it.
@@ -65,6 +66,7 @@ APPS = {
     "grimoire/campaign",
     "grimoire/corpus",
     "hikes",
+    "home-manager",
     "inference",
     "jomcgi-site",
     "live-app",

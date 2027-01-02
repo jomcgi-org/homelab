@@ -67,6 +67,7 @@ spec:
       namespace: cfgate-system
   hostnames:
     - grimoire.jomcgi.dev
+    - ha.jomcgi.dev
     - roam.jomcgi.dev
     - mesh-auth.jomcgi.dev
     - jomcgi.app

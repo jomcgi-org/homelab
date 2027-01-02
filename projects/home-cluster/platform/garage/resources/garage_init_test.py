@@ -400,6 +400,7 @@ def test_no_limit_refuses_a_backup_or_a_snapshot(monkeypatch):
 
     owners = json.loads(Path(__file__).with_name("bucket-owners.json").read_text())
     assert set(INIT.BUCKETS) <= set(owners)
+    assert owners["home-manager-backups"] == {"home-manager": "readwrite"}
     free = {name for name in owners if name.endswith("-backups")} | {"ate-snapshots"}
     assert free == {name for name, limit in INIT.LIMITS.items() if limit is None}
     for name in free:

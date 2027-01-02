@@ -19,6 +19,7 @@ groups:
           absent(namespace_cluster:cnpg_primaries:count{namespace="authentik",cluster="authentik-pg"})
           or absent(namespace_cluster:cnpg_primaries:count{namespace="factory-db",cluster="factory-db"})
           or absent(namespace_cluster:cnpg_primaries:count{namespace="grimoire",cluster="grimoire"})
+          or absent(namespace_cluster:cnpg_primaries:count{namespace="home-manager",cluster="home-manager"})
           or absent(namespace_cluster:cnpg_primaries:count{namespace="temporal-db",cluster="temporal-db"})
         for: 15m
         labels:
@@ -53,7 +54,7 @@ groups:
           max by (namespace, cluster) (cnpg_collector_last_failed_backup_timestamp{job="cnpg"})
       - alert: CNPGBackupRetentionExceeded
         expr: |
-          (time() - namespace_cluster:cnpg_first_recoverability_point{cluster=~"factory-db|temporal-db|authentik-pg|grimoire"}) / 86400 > 5
+          (time() - namespace_cluster:cnpg_first_recoverability_point{cluster=~"factory-db|temporal-db|authentik-pg|grimoire|home-manager"}) / 86400 > 5
         for: 1h
         labels:
           severity: warning

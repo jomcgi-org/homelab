@@ -33,6 +33,7 @@ py_test(
         "//projects/grimoire/data/resources:database.yaml",
         "//projects/home-cluster/platform/authentik/chart:templates/cnpg-cluster.yaml",
         "//projects/home-cluster/platform/cloudnative-pg/resources/upstream:operator.yaml",
+        "//projects/home-manager/data/resources:database.yaml",
     ],
     deps = ["@pip//pytest"],
 )

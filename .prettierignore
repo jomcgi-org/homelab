@@ -52,6 +52,10 @@ projects/grimoire/web/friends/src/theme/sheet.*
 # byte (//projects/shared/design-system:drift_test).
 projects/shared/design-system/tokens/**
 
+# Checked copy of projects/shared/design-system/tokens/survey/roles.css
+# (//projects/home-manager/web:palette_test compares bytes).
+projects/home-manager/web/src/roles.generated.css
+
 # A frozen version of the house files. The stored copy of the style sheet and
 # the script never changes, so a formatter must not change these.
 projects/factory/discord/libs/house/house-3.*

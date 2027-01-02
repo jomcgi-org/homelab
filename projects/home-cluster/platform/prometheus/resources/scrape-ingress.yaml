@@ -253,7 +253,7 @@ spec:
             - port: "8888"
               protocol: TCP
 ---
-# Every CloudNativePG instance: temporal-db, factory-db, authentik-pg and grimoire.
+# Allow Prometheus to scrape the instances in the cnpg job.
 apiVersion: cilium.io/v2
 kind: CiliumClusterwideNetworkPolicy
 metadata:
@@ -265,7 +265,7 @@ spec:
     matchExpressions:
       - key: k8s:io.kubernetes.pod.namespace
         operator: In
-        values: [temporal-db, factory-db, authentik, grimoire]
+        values: [temporal-db, factory-db, authentik, grimoire, home-manager]
   ingress:
     - fromEndpoints:
         - matchLabels:

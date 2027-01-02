@@ -70,6 +70,8 @@ data:
     vaults/k8s-homelab/items/factory-hindsight
   hindsight-discord: |-
     vaults/k8s-homelab/items/factory-discord-llm
+  home-manager: |-
+    vaults/k8s-homelab/items/ghcr-read-permissions
   inference: |-
     vaults/k8s-homelab/items/ghcr-read-permissions
   jomcgi-site-dev: |-

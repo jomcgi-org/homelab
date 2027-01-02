@@ -793,6 +793,8 @@ def test_edge_hostnames_are_owned_and_published():
     for host in (
         "factory-kube.jomcgi.dev",
         "github-hooks.jomcgi.dev",
+        "home.jomcgi.dev",
+        "ha.jomcgi.dev",
         "grimoire.jomcgi.dev",
         "hindsight.jomcgi.dev",
         "gallery.jomcgi.dev",
@@ -837,6 +839,8 @@ def test_edge_hostnames_are_owned_and_published():
     assert {
         "factory-kube.jomcgi.dev",
         "github-hooks.jomcgi.dev",
+        "home.jomcgi.dev",
+        "ha.jomcgi.dev",
         "grimoire.jomcgi.dev",
         "hindsight.jomcgi.dev",
         "gallery.jomcgi.dev",
@@ -1667,3 +1671,135 @@ def test_roam_enabled_enforces_admins_headers_and_strict_widget_csp(docs):
         ],
         "toPorts": [{"ports": [{"port": "8799", "protocol": "TCP"}]}],
     } in egress
+
+
+def test_home_manager_requires_a_separate_host_and_a_narrow_calendar_prefix():
+    with pytest.raises(subprocess.CalledProcessError):
+        render_edge("--set", "homeManager.enabled=true")
+    with pytest.raises(subprocess.CalledProcessError):
+        render_edge(
+            "--set",
+            "homeManager.enabled=true,homeAssistant.hostname=ha.jomcgi.dev,homeManager.calPath=/",
+        )
+
+
+def test_home_manager_cutover_keeps_the_calendar_separate(docs):
+    assert not any(name.startswith("home-manager") for _, name in docs)
+    proxy = ("CiliumNetworkPolicy", "proxy")
+    assert "home-manager" not in str(docs[proxy]["spec"])
+    enabled = render_edge(
+        "--set", "homeManager.enabled=true,homeAssistant.hostname=ha.jomcgi.dev"
+    )
+    assistant = enabled["HTTPRoute", "home-assistant"]["spec"]
+    assert assistant == {
+        **docs["HTTPRoute", "home-assistant"]["spec"],
+        "hostnames": ["ha.jomcgi.dev"],
+    }
+    assert (
+        enabled["SecurityPolicy", "home-assistant-authentik-oidc"]
+        == docs["SecurityPolicy", "home-assistant-authentik-oidc"]
+    )
+    backend = [
+        {
+            "group": "",
+            "kind": "Service",
+            "namespace": "home-manager",
+            "name": "home-manager",
+            "port": 8080,
+            "weight": 1,
+        }
+    ]
+    for name in ["home-manager", "home-manager-cal"]:
+        route = enabled["HTTPRoute", name]["spec"]
+        assert route["hostnames"] == ["home.jomcgi.dev"]
+        assert route["parentRefs"] == assistant["parentRefs"]
+        (rule,) = route["rules"]
+        assert rule["backendRefs"] == backend
+
+    (app,) = enabled["HTTPRoute", "home-manager"]["spec"]["rules"]
+    assert app["matches"] == [{"path": {"type": "PathPrefix", "value": "/"}}]
+    assert app["filters"] == [
+        {
+            "type": "RequestHeaderModifier",
+            "requestHeaderModifier": {"remove": ["Cookie", "Authorization"]},
+        }
+    ]
+    auth = enabled["SecurityPolicy", "home-manager-authentik-oidc"]["spec"]
+    assert auth["targetRefs"] == [
+        {
+            "group": "gateway.networking.k8s.io",
+            "kind": "HTTPRoute",
+            "name": "home-manager",
+        }
+    ]
+    household = docs["SecurityPolicy", "home-assistant-authentik-oidc"]["spec"]
+    assert auth["oidc"] == household["oidc"]
+    assert auth["authorization"] == household["authorization"]
+    (provider,) = auth["jwt"]["providers"]
+    assert provider["extractFrom"] == {"cookies": ["factory-edge-id-token"]}
+    claims = {
+        "X-Home-User": "sub",
+        "X-Home-Name": "name",
+        "X-Home-Email": "email",
+        "X-Home-Groups": "edge_groups",
+    }
+    assert {item["header"]: item["claim"] for item in provider["claimToHeaders"]} == {
+        "X-Runbook-User": "sub",
+        **claims,
+    }
+
+    (cal,) = enabled["HTTPRoute", "home-manager-cal"]["spec"]["rules"]
+    assert cal["matches"] == [
+        {"method": method, "path": {"type": "PathPrefix", "value": "/cal/"}}
+        for method in ["GET", "HEAD"]
+    ]
+    request, response = cal["filters"]
+    assert request["type"] == "RequestHeaderModifier"
+    assert set(request["requestHeaderModifier"]["remove"]) == {
+        "Cookie",
+        "Authorization",
+        *claims,
+    }
+    assert response["type"] == "ResponseHeaderModifier"
+    assert {
+        item["name"]: item["value"]
+        for item in response["responseHeaderModifier"]["set"]
+    } == {
+        "Cache-Control": "private, no-store",
+        "X-Robots-Tag": "noindex, nofollow",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+    }
+    targets = [
+        {
+            "group": "gateway.networking.k8s.io",
+            "kind": "HTTPRoute",
+            "name": "home-manager-cal",
+        }
+    ]
+    assert enabled["SecurityPolicy", "home-manager-cal-no-gateway-oidc"]["spec"] == {
+        "targetRefs": targets,
+        "authorization": {"defaultAction": "Allow"},
+    }
+    assert enabled["BackendTrafficPolicy", "home-manager-cal"]["spec"] == {
+        "targetRefs": targets,
+        "rateLimit": {
+            "type": "Local",
+            "local": {"rules": [{"limit": {"requests": 60, "unit": "Minute"}}]},
+        },
+    }
+    egress = enabled[proxy]["spec"]["egress"].copy()
+    egress.remove(
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "home-manager",
+                        "app.kubernetes.io/name": "home-manager",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+        }
+    )
+    assert egress == docs[proxy]["spec"]["egress"]

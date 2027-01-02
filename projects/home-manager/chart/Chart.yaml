@@ -1,0 +1,6 @@
+apiVersion: v2
+name: home-manager
+description: Household renovation plans, calendar and chat
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

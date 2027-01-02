@@ -27,6 +27,7 @@ API_POLICIES = {
     "factory/db/resources/network-policy.yaml",
     "factory/temporal-db/resources/network-policy.yaml",
     "grimoire/data/resources/policy.yaml",
+    "home-manager/data/resources/policy.yaml",
     "hindsight-discord/resources/network-policy.yaml",
     "hindsight/resources/network-policy.yaml",
     "home-cluster/platform/authentik/resources/network-policy.yaml",

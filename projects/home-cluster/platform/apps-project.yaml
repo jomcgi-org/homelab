@@ -13,4 +13,6 @@ spec:
   destinations:
     - server: https://kubernetes.default.svc
       namespace: factory-landing
+    - server: https://kubernetes.default.svc
+      namespace: home-manager
   clusterResourceWhitelist: []

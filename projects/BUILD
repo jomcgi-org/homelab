@@ -128,6 +128,8 @@ py_test(
         "//projects/home-cluster/platform/substrate/egress-scan/deploy:factory_render_inputs",
         "//projects/home-cluster/platform/substrate/scaleset-bridge/deploy:factory_render_inputs",
         "//projects/home-cluster/platform/t3-ate/deploy:factory_render_inputs",
+        "//projects/home-manager/data:factory_render_inputs",
+        "//projects/home-manager/deploy:factory_render_inputs",
         "//projects/inference/deploy:factory_render_inputs",
         "//projects/jomcgi-site/deploy:factory_render_inputs",
         "//projects/live-app/deploy:factory_render_inputs",

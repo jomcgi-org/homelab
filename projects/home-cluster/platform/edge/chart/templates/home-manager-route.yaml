@@ -1,0 +1,137 @@
+{{- if .Values.homeManager.enabled }}
+{{- $home := .Values.homeManager }}
+{{- if eq $home.hostname .Values.homeAssistant.hostname }}
+{{- fail "Move Home Assistant to a separate hostname before enabling Home Manager" }}
+{{- end }}
+{{- if ne $home.calPath "/cal/" }}
+{{- fail "The public calendar route is confined to /cal/" }}
+{{- end }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: home-manager
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+      sectionName: http
+  hostnames: [{{ $home.hostname | quote }}]
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      # A chat turn can make several model calls within a five-minute deadline.
+      timeouts:
+        request: 310s
+        backendRequest: 310s
+      filters:
+        # The JWT filter replaces client-supplied claim headers. A route
+        # modifier runs later, so removing X-Home-* here would erase them.
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove: [Cookie, Authorization]
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: {{ $home.service }}
+          namespace: {{ $home.namespace }}
+          port: {{ $home.port }}
+          weight: 1
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: home-manager-authentik-oidc
+  namespace: {{ .Release.Namespace }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: home-manager
+  {{- $claims := list (dict "claim" "sub" "header" "X-Home-User") (dict "claim" "name" "header" "X-Home-Name") (dict "claim" "email" "header" "X-Home-Email") (dict "claim" "edge_groups" "header" "X-Home-Groups") }}
+  {{- include "edge.operatorAuthorization" (dict "Values" .Values "adminOnly" true "extraGroups" (list "household") "extraClaimToHeaders" $claims) | nindent 2 }}
+  oidc:
+    {{- include "edge.oidc" . | nindent 4 }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: home-manager-cal
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+      sectionName: http
+  hostnames: [{{ $home.hostname | quote }}]
+  rules:
+    - matches:
+        {{- range $method := list "GET" "HEAD" }}
+        - method: {{ $method }}
+          path:
+            type: PathPrefix
+            value: {{ $home.calPath | quote }}
+        {{- end }}
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove: [Cookie, Authorization, X-Home-User, X-Home-Name, X-Home-Email, X-Home-Groups]
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Cache-Control
+                value: private, no-store
+              - name: X-Robots-Tag
+                value: noindex, nofollow
+              - name: Referrer-Policy
+                value: no-referrer
+              - name: X-Content-Type-Options
+                value: nosniff
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: {{ $home.service }}
+          namespace: {{ $home.namespace }}
+          port: {{ $home.port }}
+          weight: 1
+---
+# Calendar clients present a capability in the URL. The app checks it.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: home-manager-cal-no-gateway-oidc
+  namespace: {{ .Release.Namespace }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: home-manager-cal
+  authorization:
+    defaultAction: Allow
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: home-manager-cal
+  namespace: {{ .Release.Namespace }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: home-manager-cal
+  rateLimit:
+    type: Local
+    local:
+      rules:
+        - limit:
+            requests: 60
+            unit: Minute
+{{- end }}

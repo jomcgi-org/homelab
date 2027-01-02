@@ -146,6 +146,16 @@ spec:
         - ports:
             - port: "8123"
               protocol: TCP
+    {{- if .Values.homeManager.enabled }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.homeManager.namespace }}
+            app.kubernetes.io/name: home-manager
+      toPorts:
+        - ports:
+            - port: {{ .Values.homeManager.port | quote }}
+              protocol: TCP
+    {{- end }}
     # Garage's website endpoint, for artifact.jomcgi.dev, and its S3 API,
     # for signed share links on artifact.jomcgi.dev/s/.
     - toEndpoints:

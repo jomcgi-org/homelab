@@ -149,10 +149,11 @@ LIMITS = {
     "factory-bundles": (80 * 2**30, 1_000_000),
     # A limit saves no disk here: PostgreSQL keeps each refused WAL segment,
     # uncompressed, on a volume of the same nodes. And recovery ends at the
-    # last archived segment. These archives keep 3 days.
+    # last archived segment. Each cluster sets its retention period.
     "authentik-pg-backups": None,
     "factory-db-backups": None,
     "grimoire-backups": None,
+    "home-manager-backups": None,
     "temporal-db-backups": None,
     # A refused archive is a night without a backup. Its Jobs keep 30 days.
     "home-assistant-backups": None,

@@ -425,6 +425,12 @@ export const allProjects: Project[] = [
     path: "projects/home-assistant",
   },
   {
+    name: "home-manager",
+    what: "A shared plan and calendar for home renovations.",
+    status: "not-deployed",
+    path: "projects/home-manager",
+  },
+  {
     name: "inference",
     what: "CPU embedding service for Grimoire using voyage-4-nano.",
     status: "live",

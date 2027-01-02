@@ -243,3 +243,56 @@ def test_application_yaml_enforces_restricted_pod_security():
     labels = app["spec"]["syncPolicy"]["managedNamespaceMetadata"]["labels"]
     assert labels["pod-security.kubernetes.io/enforce"] == "restricted"
     assert app["spec"]["destination"]["namespace"] == "roam-broker"
+
+
+def test_model_only_listener_is_opt_in_and_isolated():
+    default = _render()
+    assert "MODEL_ONLY_LISTEN_ADDR" not in _env(default)
+    docs = _render("--set", "modelOnly.enabled=true")
+    assert _env(docs) == {**_env(default), "MODEL_ONLY_LISTEN_ADDR": ":8082"}
+    (container,) = docs["Deployment", "roam-broker"]["spec"]["template"]["spec"][
+        "containers"
+    ]
+    assert {
+        "name": "model-only",
+        "containerPort": 8082,
+        "protocol": "TCP",
+    } in container["ports"]
+    assert docs["Service", "roam-broker"]["spec"]["ports"] == [
+        *default["Service", "roam-broker"]["spec"]["ports"],
+        {
+            "name": "model-only",
+            "port": 8082,
+            "targetPort": "model-only",
+            "protocol": "TCP",
+        },
+    ]
+    policy = ("CiliumNetworkPolicy", "roam-broker")
+    assert docs[policy]["spec"]["ingress"] == [
+        *default[policy]["spec"]["ingress"],
+        {
+            "fromEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "home-manager",
+                        "app.kubernetes.io/name": "home-manager",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8082", "protocol": "TCP"}]}],
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        "modelOnly.port=8080",
+        "modelOnly.port=8081",
+        "modelOnly.allowedPeers=null",
+        "networkPolicy.cilium=false",
+    ],
+)
+def test_model_only_needs_an_isolated_port_and_peers(setting):
+    with pytest.raises(subprocess.CalledProcessError):
+        _render("--set", "modelOnly.enabled=true", "--set", setting)

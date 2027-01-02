@@ -1,0 +1,56 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: home-manager-backup-s3
+  namespace: home-manager
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+type: Opaque
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: garage-init
+  namespace: home-manager
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames:
+      - home-manager-backup-s3
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: garage-init
+  namespace: home-manager
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: garage-init
+subjects:
+  - kind: ServiceAccount
+    name: garage-init
+    namespace: garage
+---
+# Claim names are garage-claim- and the SHA-256 of NAMESPACE/SECRET.
+# The Cluster writes WAL archives and base backups.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: garage-claim-b9f799d6802d32dcb6f43c8170f1b05e835bae57b92562724dcbab7ab9800c9b
+  namespace: garage
+  labels:
+    factory.jomcgi.dev/garage-claim: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+data:
+  namespace: home-manager
+  secretName: home-manager-backup-s3
+  bucket: home-manager-backups
+  access: readwrite

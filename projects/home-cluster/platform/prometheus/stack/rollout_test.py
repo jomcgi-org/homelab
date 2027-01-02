@@ -475,13 +475,37 @@ def test_rules_read_series_that_the_scrape_keeps():
         assert not scraped(jobs["kubelet-cadvisor"], labels)
 
 
-def test_every_database_has_a_primary_alert():
+def test_every_database_has_a_scrape_path_and_primary_alert():
     config = yaml.safe_load((RULES.parent / "prometheus.yml").read_text())
     (job,) = [job for job in config["scrape_configs"] if job["job_name"] == "cnpg"]
     (discovery,) = job["kubernetes_sd_configs"]
     (rule,) = [rule for rule in alert_rules() if rule["alert"] == "CNPGPrimaryMissing"]
     named = re.findall(r'namespace="([^"]+)",cluster="[^"]+"', rule["expr"])
-    assert sorted(named) == sorted(discovery["namespaces"]["names"])
+    namespaces = discovery["namespaces"]["names"]
+    assert sorted(named) == sorted(namespaces)
+
+    namespace = "k8s:io.kubernetes.pod.namespace"
+    instance = {"cnpg.io/podRole": "instance"}
+    port = [{"ports": [{"port": "9187", "protocol": "TCP"}]}]
+    source = policy("network-policy.yaml", "prometheus")
+    assert {
+        "toEndpoints": [
+            {"matchLabels": {namespace: ns, **instance}} for ns in namespaces
+        ],
+        "toPorts": port,
+    } in source["spec"]["egress"]
+    target = policy("scrape-ingress.yaml", "prometheus-scrape-cnpg")
+    assert target["kind"] == "CiliumClusterwideNetworkPolicy"
+    assert target["spec"]["endpointSelector"] == {
+        "matchLabels": instance,
+        "matchExpressions": [
+            {"key": namespace, "operator": "In", "values": namespaces}
+        ],
+    }
+    prometheus = {namespace: "prometheus", "app.kubernetes.io/name": "prometheus"}
+    assert target["spec"]["ingress"] == [
+        {"fromEndpoints": [{"matchLabels": prometheus}], "toPorts": port}
+    ]
 
 
 def test_alert_runbook_coverage():
@@ -567,6 +591,11 @@ def test_cron_jobs_left_out_have_their_own_alert():
         assert any(re.fullmatch(pattern, name) for pattern in covered), name
 
 
+def policy(file, name):
+    policies = yaml.safe_load_all((RULES.parent / file).read_text())
+    return next(p for p in policies if p["metadata"]["name"] == name)
+
+
 def test_collector_scrape_path():
     base = Path(__file__).resolve().parent.parent / "resources"
     jobs = yaml.safe_load((base / "prometheus.yml").read_text())["scrape_configs"]
@@ -589,10 +618,6 @@ def test_collector_scrape_path():
     namespace_label = "k8s:io.kubernetes.pod.namespace"
     collectors = {namespace_label: "otel-collector", **collector}
     port = [{"ports": [{"port": "8888", "protocol": "TCP"}]}]
-
-    def policy(file, name):
-        policies = yaml.safe_load_all((base / file).read_text())
-        return next(p for p in policies if p["metadata"]["name"] == name)
 
     source = policy("network-policy.yaml", "prometheus")
     assert source["metadata"]["namespace"] == "prometheus"

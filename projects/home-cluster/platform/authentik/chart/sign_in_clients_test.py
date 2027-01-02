@@ -41,6 +41,7 @@ CLIENTS = {
             "https://factory-runbooks.jomcgi.dev/oauth2/callback",
             "https://t3.jomcgi.dev/oauth2/callback",
             "https://home.jomcgi.dev/oauth2/callback",
+            "https://ha.jomcgi.dev/oauth2/callback",
             "https://artifact.jomcgi.dev/oauth2/callback",
             "https://hindsight.jomcgi.dev/oauth2/callback",
             "https://gallery.jomcgi.dev/oauth2/callback",
@@ -88,7 +89,10 @@ CLIENTS = {
         CODE,
         ["openid", "profile"],
         set(),
-        ["https://home.jomcgi.dev/auth/oidc/callback"],
+        [
+            "https://home.jomcgi.dev/auth/oidc/callback",
+            "https://ha.jomcgi.dev/auth/oidc/callback",
+        ],
     ),
     # kubelogin listens on the person's own machine.
     "factory-kubectl": (

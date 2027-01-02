@@ -1,0 +1,1005 @@
+/* The Survey language (docs/visuals.md) in the Jasper colourway. The interface
+ * is ink. A hue stands only on data, and a state has a shape and a word. */
+@import "./roles.generated.css";
+
+/* The Survey fonts, Latin. SIL Open Font License 1.1: see src/fonts. */
+@font-face {
+  font-family: "Source Sans 3";
+  src: url("./fonts/source-sans-3-5.3.2-latin-wght-normal.woff2")
+    format("woff2");
+  font-weight: 200 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("./fonts/source-serif-4-5.3.2-latin-opsz-normal.woff2")
+    format("woff2");
+  font-weight: 200 900;
+  font-display: swap;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font:
+    16px/1.45 "Source Sans 3",
+    system-ui,
+    sans-serif;
+  overflow-wrap: break-word;
+}
+h1,
+h2,
+h3,
+h4,
+p,
+ul,
+ol,
+dl,
+dd,
+figure {
+  margin: 0;
+  padding: 0;
+}
+ul {
+  list-style: none;
+}
+h1,
+h2 {
+  font-family: "Source Serif 4", Georgia, serif;
+  font-weight: 600;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+h1 {
+  font-size: clamp(26px, 4vw, 34px);
+}
+h2 {
+  font-size: 21px;
+}
+a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+main:focus {
+  outline: none;
+}
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.skip {
+  position: absolute;
+  top: -100px;
+  left: 16px;
+  z-index: 3;
+  padding: 10px;
+  background: var(--surface);
+}
+.skip:focus {
+  top: 8px;
+}
+.note,
+.source {
+  color: var(--ink2);
+  font-size: 14px;
+  font-weight: 400;
+}
+.source {
+  max-width: 80ch;
+}
+.empty {
+  padding: 12px 0;
+  color: var(--ink2);
+}
+.state {
+  color: var(--ink2);
+  font-weight: 600;
+}
+.state.bad {
+  color: var(--bad);
+}
+.state.warn {
+  color: var(--warn);
+}
+
+/* Controls */
+button,
+.button,
+input,
+select,
+textarea {
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+button,
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 14px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 120ms;
+}
+button:hover:not(:disabled),
+.button:hover {
+  background: var(--band);
+}
+button.primary {
+  border-color: var(--action);
+  background: var(--action);
+  color: var(--on-action);
+}
+button.primary:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--action) 88%, var(--ground));
+}
+button:disabled {
+  border-color: var(--edge);
+  color: var(--ink2);
+  cursor: default;
+}
+button.primary:disabled {
+  background: var(--band);
+}
+button.quiet {
+  border-color: transparent;
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+button[aria-pressed="true"] {
+  border-color: var(--select);
+  background: var(--select);
+  color: var(--on-action);
+}
+button[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--select);
+}
+input,
+select,
+textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+}
+select {
+  padding-right: 4px;
+}
+textarea {
+  display: block;
+  resize: vertical;
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.last {
+  margin-left: auto;
+}
+.segmented-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.segmented > div {
+  display: flex;
+}
+.segmented button {
+  flex: 1 1 auto;
+  padding: 0 11px;
+  white-space: nowrap;
+}
+.segmented button + button {
+  margin-left: -1px;
+}
+.segmented button:not(:first-child) {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+.segmented button:not(:last-child) {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.segmented button:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+
+/* Frame */
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px 24px;
+  padding: 8px max(16px, calc((100vw - 1200px) / 2));
+  border-bottom: 1px solid var(--edge);
+  background: var(--ground);
+}
+.top > button {
+  margin-left: auto;
+}
+.brand {
+  font-family: "Source Serif 4", Georgia, serif;
+  font-size: 18px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.top nav {
+  display: flex;
+  gap: 4px;
+}
+.top nav a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 8px;
+  text-decoration: none;
+}
+.top nav a[aria-current] {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 6px;
+}
+.top nav a[aria-current] {
+  font-weight: 600;
+}
+@media (hover: hover) {
+  .top nav a:hover {
+    text-decoration: underline;
+    text-underline-offset: 6px;
+  }
+}
+main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  max-width: 1232px;
+  margin: 0 auto;
+  padding: 24px 16px 96px;
+}
+.lead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+.away {
+  display: grid;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--surface);
+  text-decoration: none;
+}
+.away:hover {
+  background: var(--band);
+}
+.away span {
+  color: var(--ink2);
+  font-size: 14px;
+}
+.problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px max(16px, calc((100vw - 1200px) / 2));
+  border-bottom: 1px solid var(--edge);
+  background: var(--surface);
+}
+.toast-place {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  left: 16px;
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 640px;
+  padding: 6px 6px 6px 16px;
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  background: var(--surface);
+  pointer-events: auto;
+}
+
+/* Home */
+.capture,
+.add-area,
+.made-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 8px;
+}
+.capture label,
+.add-area label,
+.made-link label {
+  grid-column: 1 / -1;
+  font-weight: 600;
+}
+.figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-block: 1px solid var(--edge);
+}
+.figures > div {
+  padding: 10px 16px;
+  border-left: 1px solid var(--hairline);
+}
+.figures > div:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+.figures dt {
+  font-size: 14px;
+  font-weight: 600;
+}
+.figures dd:not(.note) {
+  font-size: 28px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+.columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px 40px;
+}
+section > h2 {
+  margin-bottom: 8px;
+}
+main section > p:not(.note, .empty, .state, .author),
+.tasks + p {
+  margin: 10px 0;
+}
+.activity li,
+.areas li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 8px;
+  min-height: 52px;
+  padding: 4px 0;
+  border-top: 1px solid var(--hairline);
+}
+.activity li {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.activity p {
+  grid-column: 1;
+}
+.activity button {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+}
+.activity .undone {
+  color: var(--ink2);
+  text-decoration: line-through;
+}
+
+/* Task rows */
+.tasks {
+  border-bottom: 1px solid var(--hairline);
+}
+.task {
+  display: grid;
+  grid-template-areas: "tick text text" ". numbers actions";
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  gap: 2px 6px;
+  align-items: center;
+  padding: 6px 0;
+  border-top: 1px solid var(--hairline);
+}
+.tick {
+  grid-area: tick;
+  align-self: start;
+  width: 44px;
+  margin-left: -11px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.tick svg {
+  fill: var(--surface);
+  stroke: var(--line);
+  stroke-width: 1.5;
+}
+.tick path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2.25;
+}
+.tick .tick-hint {
+  opacity: 0;
+}
+.tick:hover .tick-hint,
+.tick:focus-visible .tick-hint {
+  opacity: 0.55;
+}
+.task-text {
+  grid-area: text;
+}
+button.task-title {
+  justify-content: start;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+}
+button.task-title:hover:not(:disabled) {
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.task-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  color: var(--ink2);
+  font-size: 14px;
+}
+.task-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  grid-area: numbers;
+  gap: 0 14px;
+  color: var(--ink2);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.task-numbers > div {
+  display: flex;
+  gap: 4px;
+}
+.task-numbers dd {
+  color: var(--ink);
+}
+.task-actions {
+  grid-area: actions;
+}
+.snooze {
+  display: flex;
+  gap: 4px;
+}
+.snooze button {
+  min-width: 44px;
+  padding: 0 8px;
+  font-size: 14px;
+}
+.urgency {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.urgency .on {
+  fill: var(--ink2);
+}
+.urgency .urgent .on {
+  fill: var(--focal);
+}
+.urgency .off {
+  fill: none;
+  stroke: var(--context);
+}
+.glyph-only {
+  overflow: hidden;
+  width: 18px;
+}
+.task-controls {
+  display: flex;
+  grid-area: controls;
+  gap: 8px;
+}
+.task-controls select {
+  width: 124px;
+}
+.urgency-pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.task.with-controls {
+  grid-template-areas: "tick text controls numbers";
+  grid-template-columns: 44px minmax(0, 1fr) auto 300px;
+  column-gap: 12px;
+}
+.with-controls .task-numbers {
+  display: grid;
+  grid-template-columns: 86px 1fr 52px;
+}
+.with-controls .task-numbers > div {
+  display: block;
+}
+
+/* Filters */
+.filters {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr 1fr auto;
+  gap: 12px;
+  align-items: end;
+}
+.filters label > span {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chips button {
+  font-weight: 400;
+}
+
+/* Charts. Data stands on the ground or the raised surface. */
+.figure {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 16px;
+  border: 3px double var(--edge);
+}
+.plot-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+.plot {
+  min-width: 0;
+  overflow: hidden;
+}
+.plot svg {
+  display: block;
+}
+.plot text {
+  fill: var(--ink);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.plot .tick-text {
+  fill: var(--ink2);
+  font-size: 12px;
+}
+.plot .corner,
+.plot .axis-name {
+  fill: var(--ink2);
+}
+.plot .corner {
+  font-weight: 600;
+}
+.grid {
+  stroke: var(--hairline);
+}
+.axis {
+  stroke: var(--edge);
+}
+.quadrant {
+  stroke: var(--edge);
+  stroke-dasharray: 2 4;
+}
+.mark.urgent {
+  fill: var(--focal);
+}
+.mark.quick {
+  fill: var(--third);
+}
+.mark.other {
+  fill: var(--surface);
+  stroke: var(--context);
+  stroke-width: 2;
+}
+.point {
+  cursor: pointer;
+}
+.point:focus {
+  outline: none;
+}
+.point:focus-visible .hit {
+  stroke: var(--focus);
+  stroke-width: 2;
+}
+.hit {
+  fill: transparent;
+}
+.ring {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+.ring.thin {
+  stroke-width: 1;
+}
+.faded {
+  opacity: 0.35;
+}
+.readout {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  justify-content: center;
+  gap: 4px;
+  min-height: 52px;
+}
+.readout button {
+  min-height: 44px;
+  text-align: start;
+}
+.key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  font-size: 14px;
+}
+.key li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.estimate {
+  fill: var(--comparison);
+}
+.actual {
+  fill: var(--focal);
+}
+.plot .bar-name {
+  font-weight: 600;
+}
+summary {
+  display: list-item;
+  min-height: 44px;
+  padding: 10px 0;
+  cursor: pointer;
+}
+.scroll {
+  overflow-x: auto;
+}
+table {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.budget {
+  width: 100%;
+  min-width: 560px;
+}
+.budget th,
+.budget td {
+  padding: 8px 12px;
+  border-top: 1px solid var(--hairline);
+  text-align: end;
+  white-space: nowrap;
+}
+.budget thead th {
+  border-top: 0;
+  border-bottom: 1px solid var(--edge);
+  font-size: 14px;
+}
+.budget th:first-child {
+  padding-left: 0;
+  text-align: start;
+}
+.areas form {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+}
+.areas,
+.add-area,
+.made-link,
+.calendar > p {
+  max-width: 720px;
+}
+.add-area {
+  margin-top: 12px;
+}
+.calendar .add-area {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.made-link {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+}
+
+/* Sheets */
+.sheet {
+  width: min(560px, 100vw);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--ink);
+  background: var(--ground);
+  color: var(--ink);
+}
+.sheet::backdrop {
+  background: color-mix(in srgb, var(--ground) 70%, transparent);
+}
+.sheet-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding: 0 20px;
+}
+.sheet-body > header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--edge);
+  background: var(--ground);
+}
+.editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  padding-top: 16px;
+}
+.field > label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.pair,
+.triple {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 12px;
+}
+.triple {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.presets input {
+  width: 84px;
+}
+.presets button {
+  padding: 0 9px;
+  font-weight: 400;
+}
+.score table {
+  font-size: 14px;
+}
+.score th {
+  padding: 2px 24px 2px 0;
+  font-weight: 400;
+  text-align: start;
+}
+.score td {
+  text-align: end;
+}
+.editor-foot {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--edge);
+  background: var(--ground);
+}
+
+/* Chat */
+.chat-page {
+  display: grid;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+}
+.chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+.messages {
+  flex: 1;
+  padding: 16px 0;
+}
+/* The composer stands over the end of the list. */
+.messages-end {
+  scroll-margin-bottom: 200px;
+}
+.starters {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.message {
+  padding: 12px 0;
+  border-top: 1px solid var(--hairline);
+}
+.message:first-child {
+  border-top: 0;
+}
+.author {
+  margin-bottom: 2px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.message time {
+  color: var(--ink2);
+  font-weight: 400;
+}
+.from-person > p:not(.author),
+.rich p {
+  white-space: pre-wrap;
+}
+.rich {
+  display: grid;
+  gap: 8px;
+}
+.rich ul,
+.rich ol,
+.changes ul {
+  padding-left: 20px;
+  list-style: revert;
+}
+.rich ul {
+  list-style: disc;
+}
+.changes {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 2px;
+}
+.changes ul {
+  margin-bottom: 8px;
+  list-style: disc;
+}
+.thinking {
+  padding: 12px 0;
+  color: var(--ink2);
+}
+.composer {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--edge);
+  background: var(--ground);
+}
+
+@media (max-width: 1000px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .task.with-controls {
+    grid-template-areas: "tick text" ". controls" ". numbers";
+    grid-template-columns: 44px minmax(0, 1fr);
+    column-gap: 6px;
+  }
+  .with-controls .task-numbers {
+    display: flex;
+  }
+  .with-controls .task-numbers > div {
+    display: flex;
+  }
+}
+
+/* On a phone the pages stand at the thumb. */
+@media (max-width: 760px) {
+  .top {
+    padding: 6px 16px;
+  }
+  .top nav {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 2;
+    justify-content: space-between;
+    gap: 0;
+    padding: 0 6px env(safe-area-inset-bottom);
+    border-top: 1px solid var(--edge);
+    background: var(--ground);
+  }
+  .top nav a {
+    min-height: 52px;
+    padding: 0 6px;
+    font-size: 15px;
+  }
+  main {
+    padding: 16px 16px 120px;
+  }
+  .toast-place {
+    bottom: calc(64px + env(safe-area-inset-bottom));
+  }
+  .chat-page .composer {
+    bottom: calc(53px + env(safe-area-inset-bottom));
+  }
+  .capture,
+  .calendar .add-area {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .figures > div:nth-child(odd) {
+    padding-left: 0;
+    border-left: 0;
+  }
+  .figures > div:nth-child(n + 3) {
+    border-top: 1px solid var(--hairline);
+  }
+  .task {
+    grid-template-areas: "tick text" ". numbers" ". actions";
+    grid-template-columns: 44px minmax(0, 1fr);
+  }
+  .figure {
+    margin: 0 -8px;
+    padding: 12px 8px;
+  }
+  .segmented,
+  .segmented > div {
+    width: 100%;
+  }
+  .segmented button {
+    padding: 0 6px;
+  }
+  .triple {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sheet {
+    border-left: 0;
+  }
+  .sheet-body {
+    padding: 0 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}

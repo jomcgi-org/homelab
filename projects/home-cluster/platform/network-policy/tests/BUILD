@@ -33,6 +33,7 @@ py_test(
         "//projects/home-cluster/platform/prometheus-adapter:resources/network-policy.yaml",
         "//projects/home-cluster/platform/prometheus/resources:network-policy.yaml",
         "//projects/home-cluster/platform/substrate/resources:network-policy.yaml",
+        "//projects/home-manager/data/resources:policy.yaml",
         "@multitool//tools/helm",
     ],
     env = {"HELM_BIN": "$(rootpath @multitool//tools/helm)"},
