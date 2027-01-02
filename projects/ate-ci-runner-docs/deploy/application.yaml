@@ -16,7 +16,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: ate-ci-runner-docs
-    targetRevision: 0.1.1
+    targetRevision: 0.6.1
     helm:
       releaseName: ate-ci-runner-docs
   destination:
