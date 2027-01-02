@@ -283,6 +283,7 @@ legend {
 .masthead nav a,
 .contents :is(a, span),
 .colophon a,
+.provenance a,
 .links a {
   display: inline-flex;
   align-items: center;
@@ -510,46 +511,6 @@ main > section > section > ul.rows {
   width: auto;
 }
 
-/* The case in one row. */
-.casebar {
-  z-index: 1;
-  margin-top: 8px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--edge);
-  background: var(--ground);
-}
-.casebar-mode {
-  padding-bottom: 4px;
-  font-size: 0.9375rem;
-  font-weight: 600;
-}
-.casebar-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.calculator .casebar button {
-  justify-content: center;
-  padding: 4px 5px;
-  font-size: 0.9375rem;
-  line-height: 1.2;
-  text-align: center;
-}
-.casebar .to-entry {
-  flex: 1 1 4rem;
-}
-.casebar .to-history {
-  flex: 2 1 5.5rem;
-}
-.casebar .to-results {
-  flex: 1 0 auto;
-}
-.casebar .new-case {
-  flex: 0 1 3.25rem;
-  margin-left: 12px;
-  border-style: dashed;
-}
-
 .workspace {
   display: grid;
   gap: 24px;
@@ -567,17 +528,45 @@ main > section > section > ul.rows {
 .field:focus {
   outline: none;
 }
-#weight {
-  min-height: 56px;
-  font-size: 1.5rem;
+/* The patient in two rows: the weight with the way to a new case, and the
+   question. The title of a wide screen has the new case beside it. */
+.entry {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.entry > * {
+  grid-column: 1 / -1;
+}
+.entry > .pane-title {
+  grid-column: 1;
+  align-self: center;
+}
+.entry > .new-case {
+  grid-column: 2;
+  border-style: dashed;
+}
+.weight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.weight label {
+  margin: 0;
+}
+.weight input {
+  width: 6.25rem;
+  max-width: 100%;
+  min-height: 48px;
+  font-size: 1.3125rem;
   font-weight: 600;
 }
-#weight + .note {
-  margin-top: 6px;
-  min-height: 24px;
-}
+/* Three equal answers in one row. A large text size takes two rows. */
 .entry .segments label {
-  flex: 1;
+  flex: 1 1 4.25rem;
+}
+.entry .segments span {
+  min-width: 0;
+  padding: 0 4px;
 }
 .calculator .segments span {
   min-height: 48px;
@@ -631,9 +620,6 @@ main > section > section > ul.rows {
   border: 2px solid var(--ink);
   background: var(--surface);
 }
-.casebar + .decision {
-  margin-top: 12px;
-}
 .decision-title {
   font-size: 1.1875rem;
   font-weight: 700;
@@ -664,7 +650,6 @@ main > section > section > ul.rows {
   align-items: center;
   justify-content: space-between;
   gap: 8px 16px;
-  margin-top: 12px;
   border-width: 2px 2px 2px 6px;
 }
 .limit .status {
@@ -692,18 +677,20 @@ main > section > section > ul.rows {
 .scope p + p::before {
   content: " ";
 }
-.calculator .alternatives {
-  font-size: 0.9375rem;
-  line-height: 1.35;
-}
 .share {
-  display: grid;
-  gap: 6px;
-}
-.share .notice p {
   overflow-wrap: anywhere;
 }
-.share-reached .bar-used {
+/* The words and the button in one row, and the share below them. */
+.doses-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+}
+.doses-bar [role="meter"] {
+  grid-column: 1 / -1;
+}
+.doses-bar-reached .bar-used {
   fill: var(--bad);
 }
 .bar {
@@ -717,9 +704,6 @@ main > section > section > ul.rows {
 }
 .bar-used {
   fill: var(--ink);
-}
-.drug-group + .drug-group {
-  border-top: 2px solid var(--edge);
 }
 .calculator .formulation {
   display: flex;
@@ -736,6 +720,10 @@ main > section > section > ul.rows {
   background: none;
   font-weight: 400;
   line-height: 1.3;
+}
+/* The line between two drugs is a part of the row, so nine rows stay short. */
+.calculator .drug-group:not(:last-child) li:last-child .formulation {
+  border-bottom: 2px solid var(--edge);
 }
 .formulation-name strong {
   font-weight: 600;
@@ -809,9 +797,6 @@ main > section > section > ul.rows {
   font-weight: 600;
   text-align: right;
 }
-.answer > button {
-  justify-self: start;
-}
 .example-tag {
   padding: 4px 8px;
   border-left: 3px solid var(--warn);
@@ -850,28 +835,28 @@ main > section > section > ul.rows {
   margin-bottom: 6px;
 }
 
-/* A control that gets the focus is not under the case summary. */
+/* A control that gets the focus is not at the edge of the screen. */
 .calculator
   :is(section, .limit, h2, h3, button, input, select, summary, fieldset) {
   scroll-margin-top: 12px;
 }
-/* On a tall screen the summary stays. With a large text size, 34rem is more
-   than the height of a phone, so that the summary never covers the form. */
-@media (min-height: 34rem) {
-  .calculator
-    :is(section, .limit, h2, h3, button, input, select, summary, fieldset) {
-    scroll-margin-top: 88px;
-  }
-  .casebar {
-    position: sticky;
-    top: 0;
+
+/* One set of controls. A narrow screen has buttons between its two panes, and a
+   wide screen and paper show both parts. */
+@media print, (min-width: 1000px) {
+  .calculator .narrow-only {
+    display: none;
   }
 }
-/* A narrow screen shows one pane, compact enough to avoid scrolling. */
+/* A narrow screen shows the patient, and below it the doses or the results. The
+   whole comparison fits on one phone screen, so each part here is compact. */
 @media screen and (max-width: 999px) {
-  .workspace[data-pane="entry"] > :not(.entry),
-  .workspace[data-pane="history"] > :not(.history),
-  .workspace[data-pane="results"] > :not(.answer) {
+  .workspace[data-pane="history"] > .answer,
+  .workspace[data-pane="results"] > .history,
+  .workspace[data-pane="history"] > .limit button,
+  .comparison ~ .calculation,
+  .calculator > .colophon,
+  .calculator .wide-only {
     display: none;
   }
   .pane-title {
@@ -882,42 +867,112 @@ main > section > section > ul.rows {
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  .share-empty {
-    display: none;
+  /* Nothing comes after the calculator, so it has no room for a next part. */
+  #root:has(.calculator) {
+    padding-bottom: calc(8px + env(safe-area-inset-bottom));
   }
-  .masthead {
-    padding: 2px 0;
+  .masthead.compact {
+    gap: 6px;
+    padding: 2px 0 0;
   }
-  .casebar {
-    margin-top: 4px;
-    padding: 4px 0;
+  .masthead.compact .brand {
+    font-size: 1rem;
+  }
+  .masthead.compact button {
+    padding: 0 10px;
+    font-size: 0.9375rem;
   }
   .calculator :is(button, .button) {
     min-height: 44px;
+    padding: 4px 10px;
+    font-size: 0.9375rem;
   }
-  .calculator .casebar button {
-    min-height: 44px;
-  }
-  .workspace {
-    margin-top: 8px;
-    gap: 12px;
-  }
-  .entry,
-  .history,
-  .answer {
-    gap: 8px;
-  }
-  .scope,
-  .calculator .alternatives {
-    font-size: 0.875rem;
+  .banner {
+    margin-top: 6px;
+    padding: 6px 10px;
+    font-size: 0.9375rem;
     line-height: 1.3;
   }
+  .workspace {
+    gap: 6px;
+    margin-top: 4px;
+  }
+  .entry {
+    gap: 4px 8px;
+  }
+  .entry > :is(.weight, .new-case) {
+    grid-row: 1;
+  }
+  .entry > .weight {
+    grid-column: 1;
+  }
+  .entry legend {
+    margin-bottom: 2px;
+    font-size: 0.875rem;
+    line-height: 1.25;
+  }
+  .weight input {
+    min-height: 44px;
+    font-size: 1.125rem;
+  }
+  .weight label {
+    font-size: 0.9375rem;
+  }
+  .calculator .segments span {
+    min-height: 44px;
+  }
+  .history,
+  .answer {
+    gap: 4px;
+  }
+  .question-note,
+  #weight-note {
+    font-size: 0.9375rem;
+    line-height: 1.3;
+  }
+  .question-note {
+    margin-top: 4px;
+  }
+  .scope,
+  .share {
+    font-size: 0.875rem;
+    line-height: 1.25;
+  }
   .scope {
-    padding: 4px 0 4px 10px;
+    padding: 0 0 0 7px;
+  }
+  .doses-bar {
+    font-size: 0.9375rem;
+    line-height: 1.3;
+  }
+  .doses-bar .bar {
+    height: 6px;
+  }
+  .limit {
+    gap: 2px 12px;
+    padding: 4px 10px;
+    border-width: 2px 2px 2px 4px;
+  }
+  .limit .status {
+    font-size: 1.0625rem;
+  }
+  .notice {
+    padding: 6px 10px;
+  }
+  .gaps {
+    gap: 4px;
+  }
+  .gaps li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 12px;
   }
   .calculator .formulation {
     min-height: 44px;
-    padding: 4px 20px 4px 0;
+    padding: 2px 20px 2px 0;
+    font-size: 1rem;
   }
   .dose-editor {
     gap: 8px;
@@ -926,9 +981,22 @@ main > section > section > ul.rows {
   .dose-editor :is(input, select) {
     min-height: 44px;
   }
-  .casebar [aria-current] {
-    border-color: var(--select);
-    box-shadow: inset 0 -3px 0 var(--select);
+}
+/* The smallest phones, and a phone with a large text size. */
+@media screen and (max-width: 22rem) {
+  .weight .note {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+@media screen and (max-width: 19rem) {
+  .entry > .new-case {
+    grid-row: auto;
+    grid-column: 1 / -1;
   }
 }
 
@@ -1171,27 +1239,24 @@ pre code {
 @media (min-width: 1000px) {
   .workspace {
     grid-template-columns: 380px minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
-    gap: 24px 32px;
+    grid-template-rows: auto auto 1fr;
+    gap: 0 32px;
+  }
+  .workspace > .limit {
+    grid-row: 1;
+    grid-column: 1 / -1;
+    margin-bottom: 20px;
+  }
+  .workspace > .entry {
+    grid-row: 2;
+  }
+  .workspace > .history {
+    grid-row: 3;
+    margin-top: 24px;
   }
   .workspace > .answer {
-    grid-row: 1 / span 2;
+    grid-row: 2 / span 2;
     grid-column: 2;
-  }
-  .casebar .to-entry,
-  .casebar .to-history,
-  .casebar .to-results {
-    flex: 0 0 auto;
-  }
-  .calculator .casebar button {
-    flex-basis: auto;
-    padding-inline: 14px;
-  }
-  .casebar .new-case {
-    margin-left: auto;
-  }
-  #add-dose-results {
-    display: none;
   }
 }
 /* On a phone, the columns of a text table are one below the other. */
@@ -1239,7 +1304,7 @@ pre code {
   .masthead,
   .selector,
   .contents,
-  .casebar,
+  .new-case,
   .dose-editor {
     display: none;
   }

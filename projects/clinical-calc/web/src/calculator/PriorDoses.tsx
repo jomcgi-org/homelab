@@ -11,12 +11,16 @@ import { openEditor } from "./DoseEditor";
 import { doseCount } from "./limits";
 import { faultOf, isUnsaved, type CaseState } from "./state";
 
-/** The saved doses, the form for one of them, and the steps that change them. */
+/**
+ * The saved doses, the form for one of them, and the steps that change them. On
+ * a phone it takes the place of the results, and has the way back to them.
+ */
 export function PriorDoses({
   calculator,
   state,
   evaluation,
   run,
+  onBack,
   children,
 }: {
   calculator: Calculator;
@@ -24,6 +28,7 @@ export function PriorDoses({
   /** The answer of the engine for the saved doses. */
   evaluation: Evaluation<LocalAnaestheticResult>;
   run: Run;
+  onBack: () => void;
   /** The open form. */
   children: ReactNode;
 }) {
@@ -35,6 +40,14 @@ export function PriorDoses({
 
   return (
     <section className="history" aria-labelledby="history">
+      {!editor && !pendingConflict && (
+        <button type="button" className="back narrow-only" onClick={onBack}>
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M10 3 5 8l5 5" />
+          </svg>
+          Back to results
+        </button>
+      )}
       <div
         className={
           doses.length === 0 && editor

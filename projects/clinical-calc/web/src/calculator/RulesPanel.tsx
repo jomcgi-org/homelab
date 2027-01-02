@@ -3,6 +3,7 @@ import { Sources } from "../parts/Sources";
 import { PATHS } from "../routes";
 import { Equations, Formulary } from "../verification/HowItWorks";
 import type { Calculator } from "../wasm/types";
+import { Colophon } from "./Colophon";
 import { Scope } from "./Scope";
 
 /** The rules of the calculator, to read during a case. It changes nothing. */
@@ -40,7 +41,7 @@ export function RulesPanel({
         <a href={PATHS.verification}>Scenarios &amp; verification</a>
         <a href={PATHS.api}>Rust API</a>
       </p>
-      <p className="note">Rules v{calculator.version}</p>
+      <Colophon calculator={calculator} />
     </div>
   );
 }

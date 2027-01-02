@@ -58,8 +58,10 @@ const fillDose = (drug: string, strength: string, volume: string) => {
 };
 /** Saves one dose, in the form that is open or in a new one. */
 const addDose = (drug: string, strength: string, volume: string) => {
-  const add = screen.queryAllByRole("button", { name: "Add previous dose" });
-  if (add[0]) fireEvent.click(add[0]);
+  if (!document.querySelector(".dose-editor"))
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "Add previous dose" })[0]!,
+    );
   fillDose(drug, strength, volume);
   press("Save previous dose");
 };
@@ -115,9 +117,7 @@ const ZEROS = Array(9).fill("0.00 ml");
 describe("A1: no volume before a complete case", () => {
   it("shows nothing for a blank case, and no error", () => {
     open();
-    expect(screen.queryByRole("navigation", { name: "Case summary" })).toBe(
-      null,
-    );
+    expect(screen.queryByRole("button", { name: "New case" })).toBeNull();
     expect(screen.getByLabelText(/^Weight/).getAttribute("aria-invalid")).toBe(
       "false",
     );
@@ -133,11 +133,9 @@ describe("A1: no volume before a complete case", () => {
     type(/^Weight/, "70");
     expectNoVolume("unanswered");
     expect(text()).toContain("Answer the 4-hour question");
-    expect(text()).toContain("History unanswered");
     choose("Unknown");
     expectNoVolume("unknown");
     expect(text()).toContain("Unknown does not count as No.");
-    expect(text()).toContain("History unknown");
     for (const [, request] of evaluate.mock.calls)
       expect(request).not.toHaveProperty("local_anaesthetic_in_last_4_hours");
     choose("No");
@@ -163,7 +161,9 @@ describe("A1: no volume before a complete case", () => {
           "Please enter a weight between 5 and 120 kg",
         );
       }
-      expect(text()).toContain(weight ? "Invalid weight" : "Weight needed");
+      expect(document.querySelector(".gaps")?.textContent).toContain(
+        weight ? "Please enter a weight" : "Enter the weight",
+      );
       expectNoVolume(weight);
     }
     type(/^Weight/, "70");
@@ -221,18 +221,19 @@ describe("A2: compare and inspect", () => {
     const factors = "No adjustment for patient factors or injection site.";
     expect(calculator?.warnings).toContain(factors);
     start("70", "No");
-    const isAbove = () => {
+    const isAbove = (shared = "") => {
       const scope = document.querySelector(".answer .scope")!;
       expect(scope.textContent).toBe(
-        `${calculator?.reference_data.fixed_limit_warning}${factors}`,
+        `${calculator?.reference_data.fixed_limit_warning}${factors}${shared}`,
       );
       const first = document.querySelector(".remaining")!;
       expect(
         scope.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
     };
-    isAbove();
-    expect(text()).toContain("They share one cumulative allowance");
+    isAbove(
+      "They share one cumulative allowance; do not add formulations together.",
+    );
     fireEvent.click(row(/^Ropivacaine/));
     isAbove();
     expect(text()).toContain("shares one cumulative allowance");
@@ -291,7 +292,7 @@ describe("A3: at the limit and above it", () => {
     expect(spoken()).toMatch(/^Limit exceeded\. 101\.45% used\./);
     expect(text()).not.toContain("Limit reached");
     // One warning on the page, and not one in each row.
-    expect(document.querySelector(".workspace")?.textContent).not.toContain(
+    expect(document.querySelector(".answer")?.textContent).not.toContain(
       "Limit exceeded",
     );
     // Opening a row explains the exceeded limit before the 0.00 ml figure.
@@ -310,6 +311,31 @@ describe("A3: at the limit and above it", () => {
     press("Review previous doses");
     expect(pane()).toBe("history");
     expect(focusId()).toBe("history");
+    press("Back to results");
+    expect(pane()).toBe("results");
+    expect(focusId()).toBe("volumes");
+  });
+
+  it("has one way to the recorded doses, also without a result", () => {
+    const ways = () =>
+      screen
+        .getAllByRole("button")
+        .map((item) => item.textContent)
+        .filter((name) => /^(Manage|Review previous) doses$/.test(name ?? ""));
+    atLimit();
+    expect(ways()).toEqual(["Review previous doses"]);
+    choose("Unknown");
+    expectNoVolume();
+    expect(limit()).toBe("Recorded doses: Limit reached · 100.00% used");
+    expect(ways()).toEqual(["Review previous doses"]);
+    press(/^Edit dose 2/);
+    expect(ways()).toEqual([]);
+    press("Cancel");
+    type(/^Weight/, "700");
+    expectNoVolume();
+    expect(limit()).toBeNull();
+    press("Manage doses");
+    expect([pane(), focusId()]).toEqual(["history", "history"]);
   });
 });
 
@@ -355,9 +381,7 @@ describe("A4: a dose in the form", () => {
       expect(doses()).toEqual(original);
     };
 
-    fireEvent.click(
-      screen.getAllByRole("button", { name: "Add previous dose" }).at(-1)!,
-    );
+    press("Add previous dose");
     paused();
     fillDose("lidocaine", "1", "5");
     paused();
@@ -365,7 +389,7 @@ describe("A4: a dose in the form", () => {
     flush();
     expect(limit()).toBe("Limit exceeded · 101.45% used");
     expect(Object.values(volumes()).flat()).toEqual(ZEROS);
-    expect(focusId()).toBe("add-dose-results");
+    expect(focusId()).toBe("add-dose");
 
     openEdit();
     paused();
@@ -474,19 +498,20 @@ describe("A4: a dose in the form", () => {
     expect(pane()).toBe("results");
   });
 
-  it("opens the first-dose editor on the history pane and returns to entry on Cancel", () => {
+  it("opens the first-dose editor in the place of the results", () => {
     start("70", "Yes");
     expect(pane()).toBe("history");
     press("Cancel");
-    expect(pane()).toBe("entry");
+    expect(pane()).toBe("results");
     expect(focusId()).toBe("question");
-    // The case bar can reach Add previous dose again even with 0 doses recorded.
-    press("4-hour history: 0 doses recorded");
+    // The result asks for the dose, and has the way back to the form.
+    const again = within(document.querySelector<HTMLElement>(".answer")!);
+    expect(text()).toContain("Record each previous dose");
+    fireEvent.click(again.getByRole("button", { name: "Add previous dose" }));
     expect(pane()).toBe("history");
-    expect(focusId()).toBe("add-dose");
-    press("Add previous dose");
-    expect(screen.getByLabelText("Drug")).toBeTruthy();
+    expect(focusId()).toBe("drug");
     press("Cancel");
+    expect(focusId()).toBe("add-dose-results");
     // Tapping Yes again while already selected also reopens the first-dose editor.
     choose("Yes");
     expect(pane()).toBe("history");
@@ -768,13 +793,14 @@ describe("A7: the rules and the test scenarios", () => {
       "Maximum dose (mg) = weight (kg) × limit (mg/kg)",
       "round down to 2 decimal places; used percentages round up",
       "British National Formulary",
-      `Rules v${calculator!.version}`,
+      `Rules v${calculator!.version} · Calculated locally · Feedback`,
     ])
       expect(rules.textContent).toContain(words);
     const link = (name: string) =>
       within(rules).getByRole("link", { name }).getAttribute("href");
     expect(link("Scenarios & verification")).toBe("/docs/");
     expect(link("Rust API")).toBe("/docs/api/");
+    expect(link("Feedback")).toBe(`mailto:${calculator!.feedback_email}`);
     // The calculator is out of reach under the rules.
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
 
@@ -919,20 +945,32 @@ describe("A8: one step for one action", () => {
     expect(screen.getByLabelText(/^Weight/)).toHaveProperty("value", "");
   });
 
-  it("opens each part of the case from the summary", () => {
+  it("goes to the recorded doses and back from the bar", () => {
     start("70", "Yes");
     addDose("lidocaine", "1", "7");
-    const bar = within(
-      screen.getByRole("navigation", { name: "Case summary" }),
+    const bar = document.querySelector(".doses-bar")!;
+    expect(bar.querySelector("p")?.textContent).toBe(
+      "70 kg · 1 dose recorded · 33.34% used · 66.66% remaining",
     );
-    fireEvent.click(bar.getByRole("button", { name: /70 kg/ }));
-    expect([pane(), focusId()]).toEqual(["entry", "weight"]);
-    fireEvent.click(bar.getByRole("button", { name: /1 dose recorded/ }));
+    press("Manage doses");
     expect([pane(), focusId()]).toEqual(["history", "history"]);
-    fireEvent.click(bar.getByRole("button", { name: "Results" }));
+    press("Back to results");
     expect([pane(), focusId()]).toEqual(["results", "volumes"]);
+    press("Manage doses");
+    // An open form or question has its own two answers, and no way around them.
     press(/^Edit dose 1/);
-    expect(bar.getByRole("button", { name: /editing/ })).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Back to results" }),
+    ).toBeNull();
+    press("Cancel");
+    expect([pane(), focusId()]).toEqual(["history", "edit-0"]);
+    press(/^Remove dose 1/);
+    expect(
+      screen.queryByRole("button", { name: "Back to results" }),
+    ).toBeNull();
+    press("Keep");
+    press("Back to results");
+    expect(volumes().lidocaine).toEqual(["14.00 ml", "7.00 ml"]);
   });
 });
 

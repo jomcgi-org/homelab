@@ -221,20 +221,32 @@ const answer = (page, name) =>
 const weight = (page) => page.getByLabel("Weight (kg)");
 const spoken = (page) => page.locator('.calculator [role="status"]');
 const warning = (page) => page.locator(".limit .status");
-/** Opens a part of the case with the summary: one tap at each width. */
-const show = (page, pane) => page.locator(`.casebar .to-${pane}`).click();
-async function setWeight(page, kg) {
-  if (!(await weight(page).isVisible())) await show(page, "entry");
-  await weight(page).fill(kg);
+const isNarrow = (page) => page.viewportSize().width < 1000;
+/** Goes to the doses or the results: one tap on a phone, and none if open. */
+async function show(page, pane) {
+  const way = page
+    .getByRole("button", {
+      name:
+        pane === "history"
+          ? /^(Manage doses|Review previous doses)$/
+          : "Back to results",
+    })
+    .filter({ visible: true });
+  assert.ok((await way.count()) <= 1, `one way to the ${pane}`);
+  if (await way.count()) await way.click();
 }
 async function fillDose(page, drug, strength, ml) {
   await page.getByLabel("Drug", { exact: true }).selectOption({ label: drug });
   await page.getByLabel("Strength (% w/v)").selectOption(strength);
   await page.getByLabel("Volume (ml)").fill(ml);
 }
+/** Opens the form for a new dose, with one way to it at each width. */
+async function startDose(page) {
+  await show(page, "history");
+  await button(page, "Add previous dose").filter({ visible: true }).click();
+}
 async function addDose(page, drug, strength, ml) {
-  const add = button(page, "Add previous dose").filter({ visible: true });
-  if (await add.count()) await add.first().click();
+  if (!(await page.locator(".dose-editor").count())) await startDose(page);
   await fillDose(page, drug, strength, ml);
   await button(page, "Save previous dose").click();
 }
@@ -245,8 +257,7 @@ async function exceeded(page) {
   await addDose(page, "Lidocaine", "1", "10");
   await addDose(page, "Ropivacaine", "0.2", "55");
   await warning(page).getByText("Limit reached").waitFor();
-  await setWeight(page, "69");
-  await show(page, "results");
+  await weight(page).fill("69");
   await warning(page).getByText("Limit exceeded").waitFor();
 }
 const ZEROS = Array(9).fill("0.00 ml");
@@ -284,9 +295,12 @@ async function reachable(page, locator, label) {
 async function calculator(options, label) {
   const page = await open(options);
   await sound(page, `${label}, empty`);
-  assert.equal(await page.locator(".casebar").count(), 0);
+  assert.equal(await button(page, "New case").count(), 0);
   const header = await page.locator(".masthead").boundingBox();
-  assert.ok(header.height <= 64, `${label}: one row in the top bar`);
+  assert.ok(
+    header.height <= (isNarrow(page) ? 52 : 64),
+    `${label}: one row in the top bar`,
+  );
 
   // A1: no volume for a case that is not complete.
   await weight(page).fill("70");
@@ -298,7 +312,7 @@ async function calculator(options, label) {
   await answer(page, "No");
   await page.locator(".formulation").first().waitFor();
   for (const invalid of ["120.01", "4.99", "seventy", "-70"]) {
-    await setWeight(page, invalid);
+    await weight(page).fill(invalid);
     await page
       .locator("#weight-note")
       .getByText("Please enter a weight between 5 and 120 kg")
@@ -306,8 +320,7 @@ async function calculator(options, label) {
     await noVolume(page, `${label}, ${invalid}`);
   }
   await soundInBoth(page, `${label}, refused weight`);
-  await setWeight(page, "70");
-  await show(page, "results");
+  await weight(page).fill("70");
 
   // A2: compare, open one result, and come back to its row.
   assert.equal(await volume(page, "lidocaine", "1"), "21.00 ml");
@@ -325,17 +338,6 @@ async function calculator(options, label) {
   const minRow = options.viewport.width < 1000 ? 43.9 : 47.9;
   for (const row of await page.locator(".formulation").all())
     assert.ok((await row.boundingBox()).height >= minRow, "a row for a finger");
-  if (
-    options.viewport.width >= 390 &&
-    options.viewport.width < 1000 &&
-    options.viewport.height >= 800
-  ) {
-    const lastRow = await page.locator("#row-ropivacaine-0\\.2").boundingBox();
-    assert.ok(
-      lastRow.y + lastRow.height <= 650,
-      `${label}: all 9 formulations fit without scroll (${Math.ceil(lastRow.y + lastRow.height)} px)`,
-    );
-  }
   await soundInBoth(page, `${label}, no earlier dose`);
   const row = page.getByRole("button", { name: /^Ropivacaine 0.2%/ });
   await row.scrollIntoViewIfNeeded();
@@ -361,11 +363,12 @@ async function calculator(options, label) {
     `${label}: Back restores the scroll`,
   );
 
-  // Yes needs a dose.
-  await show(page, "history");
+  // Yes needs a dose. On a phone its form takes the place of the results.
   await answer(page, "Yes");
-  if (options.viewport.width < 1000) {
-    await focused(page, "drug");
+  await page.locator(".dose-editor").waitFor();
+  assert.ok(await weight(page).isVisible(), `${label}: weight above the form`);
+  assert.equal(await page.locator(".answer").isVisible(), !isNarrow(page));
+  if (isNarrow(page)) {
     const form = await page.locator(".dose-editor").boundingBox();
     assert.ok(
       form.y + form.height <= 500,
@@ -384,19 +387,16 @@ async function calculator(options, label) {
   await page.getByLabel("Volume (ml)").press("Enter");
   await focused(page, "volumes");
   await page.getByText("33.34% used").first().waitFor();
-  // Exactly one Add previous dose button is visible at every breakpoint.
-  const visibleAddButtons = await page
-    .getByRole("button", { name: "Add previous dose" })
-    .evaluateAll(
-      (items) =>
-        items.filter((item) => getComputedStyle(item).display !== "none")
-          .length,
+  // One way to the recorded doses: their list, or on a phone the bar.
+  for (const [name, count] of [
+    ["Add previous dose", isNarrow(page) ? 0 : 1],
+    ["Manage doses", isNarrow(page) ? 1 : 0],
+  ])
+    assert.equal(
+      await button(page, name).filter({ visible: true }).count(),
+      count,
+      `${label}: ${name}`,
     );
-  assert.equal(
-    visibleAddButtons,
-    1,
-    `${label}: single Add previous dose button`,
-  );
   assert.equal(await volume(page, "lidocaine", "1"), "14.00 ml");
   assert.equal(
     await volume(page, "lidocaine_with_adrenaline", "1"),
@@ -408,14 +408,21 @@ async function calculator(options, label) {
     ),
   );
   assert.ok(Math.abs(used / bar - 0.3334) < 0.005, "the bar shows the share");
-  await page.getByText("Calculation details").click();
-  assert.ok(await page.getByText("98/3").first().isVisible());
+  // On a phone the details are in the view of one result.
+  const details = page.locator(".calculation > summary");
+  assert.equal(await details.isVisible(), !isNarrow(page));
+  if (isNarrow(page))
+    await page.getByRole("button", { name: /^Lidocaine 1%/ }).click();
+  await details.click();
+  assert.ok(
+    await page.locator(".calculation").getByText("98/3").first().isVisible(),
+  );
   await soundInBoth(page, `${label}, calculation details`);
+  if (isNarrow(page)) await button(page, "Back to all formulations").click();
 
   // A6: one question, and both answers.
   await addDose(page, "Levobupivacaine", "0.25", "");
   await page.getByLabel("Volume (ml)").fill("3");
-  await show(page, "entry");
   await answer(page, "No");
   await page
     .getByText("1 dose recorded and an unsaved dose in the form.")
@@ -473,7 +480,6 @@ async function calculator(options, label) {
     /^All remaining volumes round down to 0\.00 ml\..*Lidocaine 1%: 0\.00 ml remaining\./,
   );
   await button(page, "Back to all formulations").click();
-  await show(page, "entry");
   await answer(page, "No");
   await button(page, "Clear history and select No").click();
   await focused(page, "volumes");
@@ -524,12 +530,7 @@ async function calculator(options, label) {
   assert.ok(
     await warning(page).evaluate((item) => {
       const { top, bottom } = item.getBoundingClientRect();
-      const bar = document.querySelector(".casebar");
-      const floor =
-        getComputedStyle(bar).position === "sticky"
-          ? bar.getBoundingClientRect().bottom - 1
-          : 0;
-      return top >= floor && bottom <= innerHeight;
+      return top >= 0 && bottom <= innerHeight;
     }),
     `${label}: global exceeded warning stays in viewport on open`,
   );
@@ -597,10 +598,7 @@ async function corrections(options, label) {
   };
   const edit = page.getByRole("button", { name: /^Edit dose 2, Ropivacaine/ });
 
-  await button(page, "Add previous dose")
-    .filter({ visible: true })
-    .first()
-    .click();
+  await startDose(page);
   await paused("add");
   await fillDose(page, "Lidocaine", "1", "5");
   await paused("add, filled");
@@ -615,8 +613,7 @@ async function corrections(options, label) {
     assert.ok(
       await warning(page).evaluate((item) => {
         const { top, bottom } = item.getBoundingClientRect();
-        const bar = document.querySelector(".casebar").getBoundingClientRect();
-        return top >= bar.bottom - 1 && bottom <= innerHeight;
+        return top >= 0 && bottom <= innerHeight;
       }),
       `${label}: the warning is in view above the form`,
     );
@@ -656,7 +653,6 @@ async function isolation(options, label) {
   await weight(page).fill("64");
   await answer(page, "Yes");
   await addDose(page, "Lidocaine", "1", "7");
-  await show(page, "history");
   await addDose(page, "Ropivacaine", "0.2", "");
   await page.getByLabel("Volume (ml)").fill("9");
   const mine = async (step) => {
@@ -713,7 +709,7 @@ async function isolation(options, label) {
   );
   assert.match(await spoken(page).textContent(), /^Test scenario\./);
   await button(page, "Back to all formulations").click();
-  await setWeight(page, "80");
+  await weight(page).fill("80");
   await example("changed", "80", "Modified test scenario");
   await button(page, "Return to my case").click();
   await mine("returned");
@@ -729,7 +725,7 @@ async function isolation(options, label) {
   const blank = async (step) => {
     assert.equal(await banner.count(), 0, step);
     assert.equal(await weight(page).inputValue(), "", step);
-    assert.equal(await page.locator(".casebar").count(), 0, step);
+    assert.equal(await button(page, "New case").count(), 0, step);
     await noVolume(page, step);
   };
   await page.reload();
@@ -776,10 +772,12 @@ async function oneStep() {
     assert.equal(await page.locator("#volume").count(), 1, "one form");
     assert.equal(await page.getByLabel("Volume (ml)").inputValue(), "9");
     await noVolume(page, "after a resize");
+    assert.ok(await weight(page).isVisible(), "the patient at each width");
+    assert.ok(await page.locator(".dose-editor").isVisible());
     assert.equal(
-      await weight(page).isVisible(),
+      await page.locator(".answer").isVisible(),
       viewport === DESKTOP,
-      "one pane on a narrow screen, and all on a wide one",
+      "the form or the results on a narrow screen, and both on a wide one",
     );
   }
   await close(page);
@@ -810,15 +808,11 @@ async function largeText(viewport) {
   await answer(page, "Yes");
   await check("form", "Save previous dose", "Save & add another", "Cancel");
   await addDose(page, "Lidocaine with Adrenaline", "1", "10");
-  await check("comparison", "New case", "Results");
-  if (viewport.height < 1088)
-    assert.equal(
-      await page
-        .locator(".casebar")
-        .evaluate((bar) => getComputedStyle(bar).position),
-      "static",
-      label,
-    );
+  await check(
+    "comparison",
+    "New case",
+    isNarrow(page) ? "Manage doses" : "Add previous dose",
+  );
   for (const row of await page.locator(".formulation").all())
     await reachable(page, row, `${label}, row`);
   await page.getByRole("button", { name: /^Levobupivacaine 0.125%/ }).click();
@@ -832,43 +826,101 @@ async function largeText(viewport) {
   await close(page);
 }
 
-/** The summary stays on a tall screen, and scrolls away on a short one. */
-async function summary() {
-  for (const [viewport, position] of [
-    [PHONE, "sticky"],
-    [SMALL, "sticky"],
-    [LANDSCAPE, "static"],
-  ]) {
+/** A long history does not make the results longer, and stays one tap away. */
+async function longHistory() {
+  for (const viewport of [PHONE, SMALL, LANDSCAPE]) {
+    const label = `long history, ${viewport.width} px`;
     const page = await open(optionsFor(viewport));
     await weight(page).fill("70");
     await answer(page, "Yes");
-    const bar = page.locator(".casebar");
-    assert.equal(
-      await bar.evaluate((item) => getComputedStyle(item).position),
-      position,
-    );
-    // The way to the results does not depend on the number of doses.
-    for (let count = 0; count < 12; count++) {
+    await addDose(page, "Levobupivacaine", "0.1", "1");
+    const short = await contentHeight(page);
+    await startDose(page);
+    for (let count = 0; count < 11; count++) {
       await fillDose(page, "Levobupivacaine", "0.1", "1");
       await button(page, "Save & add another").click();
     }
     await button(page, "Cancel").click();
+    await page.getByText("12 doses recorded").first().waitFor();
+    assert.equal(await contentHeight(page), short, label);
     await show(page, "history");
-    await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
-    if (position === "sticky")
-      assert.ok(
-        Math.abs((await bar.boundingBox()).y) < 1,
-        "the summary is at the top",
-      );
+    await focused(page, "history");
+    assert.ok(!(await page.locator(".answer").isVisible()), label);
     for (const name of [/^Edit dose 12/, /^Remove dose 1,/])
       await reachable(
         page,
         page.getByRole("button", { name }),
-        `${viewport.width} px, ${name}`,
+        `${label}, ${name}`,
       );
     await show(page, "results");
     await focused(page, "volumes");
+    assert.ok(!(await page.locator(".history").isVisible()), label);
     assert.equal((await volumes(page)).length, 9);
+    await close(page);
+  }
+}
+
+/** The height of the page without the empty space below it. */
+const contentHeight = (page) =>
+  page.evaluate(() =>
+    Math.ceil(document.body.getBoundingClientRect().bottom + scrollY),
+  );
+
+/**
+ * The patient, the scope and all nine volumes are on one phone screen. The
+ * scrollHeight of a page is never less than its window, so each limit is the
+ * height of a window in which the page does not scroll.
+ */
+async function onePhoneScreen() {
+  const phone = { width: 390, height: 844 };
+  for (const colorScheme of ["light", "dark"]) {
+    const page = await open({ ...optionsFor(phone), colorScheme });
+    await page.evaluate(() => document.fonts.ready);
+    const within = async (limit, state, ...visible) => {
+      const label = `${state}, ${phone.width} px, ${colorScheme}`;
+      const height = await contentHeight(page);
+      console.log(`${label}: ${height} px of ${limit} px`);
+      assert.ok(height <= limit, `${label}: ${height} px, not ${limit} px`);
+      await page.setViewportSize({ width: phone.width, height: limit });
+      const seen = await page.evaluate(
+        (selectors) => ({
+          scrollHeight: document.documentElement.scrollHeight,
+          cut: selectors.filter((selector) => {
+            const items = [...document.querySelectorAll(selector)];
+            return (
+              items.length === 0 ||
+              items.some((item) => {
+                const { top, bottom, height } = item.getBoundingClientRect();
+                return height === 0 || top < 0 || bottom > innerHeight;
+              })
+            );
+          }),
+        }),
+        visible,
+      );
+      assert.deepEqual(seen, { scrollHeight: limit, cut: [] }, label);
+      await page.setViewportSize(phone);
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollHeight),
+        phone.height,
+        label,
+      );
+    };
+    const PATIENT = ["#weight", "#question .segments span"];
+    const RESULT = [".scope", ".formulation", "#row-ropivacaine-0\\.2"];
+    const header = await page.locator(".masthead").boundingBox();
+    console.log(`top bar, ${colorScheme}: ${header.height} px of 52 px`);
+    assert.ok(header.height <= 52, "one row in the top bar");
+    await within(340, "blank", ...PATIENT);
+    await weight(page).fill("70");
+    await answer(page, "No");
+    await page.locator(".formulation").first().waitFor();
+    await within(650, "no earlier dose", ...PATIENT, "#new-case", ...RESULT);
+    await answer(page, "Yes");
+    await page.locator(".dose-editor").waitFor();
+    await within(560, "first dose", ...PATIENT, ".dose-editor");
+    await addDose(page, "Lidocaine", "1", "7");
+    await within(720, "one dose", ...PATIENT, ".doses-bar", ...RESULT);
     await close(page);
   }
 }
@@ -1099,6 +1151,9 @@ async function keyboardAndSystemTheme() {
       await page.locator(part).isVisible(),
       `print keeps ${part} visible`,
     );
+  // The buttons between the two parts of a phone are not on paper.
+  for (const control of ["Manage doses", "Back to results"])
+    assert.ok(!(await button(page, control).isVisible()), control);
   await page.emulateMedia({ media: "screen" });
   await close(page);
 }
@@ -1155,14 +1210,15 @@ async function house() {
       },
     ],
     [
-      "results behind a draft",
+      "recorded doses",
       async (page) => {
-        await exceeded(page);
+        await weight(page).fill("70");
+        await answer(page, "Yes");
+        await addDose(page, "Lidocaine", "1", "7");
         await show(page, "history");
-        await page.getByRole("button", { name: /^Edit dose 2/ }).click();
-        await show(page, "results");
       },
     ],
+    ["above the limit", exceeded],
     [
       "question",
       async (page) => {
@@ -1186,6 +1242,7 @@ async function house() {
         await weight(page).fill("70");
         await answer(page, "Yes");
         await addDose(page, "Lidocaine", "1", "20.999");
+        await page.getByRole("button", { name: /^Lidocaine 1%/ }).click();
         await page.getByText("Calculation details").click();
       },
     ],
@@ -1225,7 +1282,8 @@ try {
       `isolation, ${viewport.width} by ${viewport.height}`,
     );
   await oneStep();
-  await summary();
+  await longHistory();
+  await onePhoneScreen();
   for (const viewport of [SMALL, PHONE, LANDSCAPE, DESKTOP])
     await largeText(viewport);
   for (const [viewport, label] of [
