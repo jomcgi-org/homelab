@@ -1129,7 +1129,7 @@ describe("verification", () => {
     open();
     await go("/docs/", "Scenarios & formulas");
     expect(document.querySelector(".summary")?.textContent?.trim()).toBe(
-      "65 scenarios passed · 318 steps · 8 safety checks · 231,245 cases",
+      "65 scenarios passed · 318 steps · 9 proofs of the Lean model · 8 safety checks · 231,245 cases",
     );
     expect(document.getElementById("safety")).toHaveProperty("open", false);
     expect(
@@ -1137,6 +1137,7 @@ describe("verification", () => {
     ).toEqual([
       "Scenarios",
       "Formulary & calculation",
+      "Formal proofs",
       "Safety checks",
       "Sources",
     ]);
@@ -1148,6 +1149,38 @@ describe("verification", () => {
       expect(row?.textContent).toContain(invariant.mathematical_statement);
       expect(row?.textContent).toContain(
         invariant.cases_checked.toLocaleString("en-GB"),
+      );
+    }
+  });
+
+  it("lists every formal proof with its axioms and the limits of the proofs", async () => {
+    open();
+    await go("/docs/", "Scenarios & formulas");
+    const part = document.getElementById("formal-proofs")!;
+    expect(part).toHaveProperty("open", false);
+    await go("/docs/#formal-proofs", "Scenarios & formulas");
+    await waitFor(() => expect(document.activeElement).toBe(part));
+    expect(part).toHaveProperty("open", true);
+
+    const proofs = bundle.formal_proofs;
+    expect(part.textContent).toContain(
+      `Checked by ${proofs.prover} ${proofs.prover_version}. No proof has a gap (sorry). ` +
+        `Allowed axioms: ${proofs.allowed_axioms.join(", ")}.`,
+    );
+    expect(part.textContent).toContain(proofs.trust_boundary);
+    const rows = [...part.querySelectorAll<HTMLElement>("[data-theorem]")];
+    expect(rows).toHaveLength(9);
+    expect(bundle.summary.formal_theorems).toBe(9);
+    for (const [index, theorem] of proofs.theorems.entries()) {
+      const row = rows[index]!;
+      expect(row.dataset.theorem).toBe(theorem.id);
+      expect(within(row).getByRole("heading").textContent).toBe(theorem.name);
+      expect(row.querySelector(".status-good")?.textContent).toBe("Passed");
+      expect(row.textContent).toContain(theorem.plain_english_claim);
+      expect(row.textContent).toContain(theorem.mathematical_statement);
+      expect(theorem.lean_type.trim().length).toBeGreaterThan(0);
+      expect(row.querySelector(".note")?.textContent).toBe(
+        `Lean theorem ${theorem.symbol} · Axioms used: ${theorem.axioms.join(", ") || "none"}`,
       );
     }
   });

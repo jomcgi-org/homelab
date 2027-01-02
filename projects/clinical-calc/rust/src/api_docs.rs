@@ -298,7 +298,7 @@ fn item_json(module: Option<&str>, item: &Item) -> Value {
 }
 
 /// The stages from the clinical rule to the page: name, what happens, and where.
-const PIPELINE: [(&str, &str, &str); 6] = [
+const PIPELINE: [(&str, &str, &str); 7] = [
     (
         "Specification",
         "A clinician reads and changes the rules as plain-English scenarios.",
@@ -311,8 +311,15 @@ const PIPELINE: [(&str, &str, &str); 6] = [
         "projects/clinical-calc/rust/src",
     ),
     (
+        "Formal proofs",
+        "Lean 4 proves the safety theorems for every valid input of a model of the engine. Tests \
+         compare the model with the WebAssembly file and lock the Rust source that it describes.",
+        "//projects/clinical-calc/lean:proof_certificate",
+    ),
+    (
         "Verification",
-        "The build runs every scenario and every invariant. One failure stops the build.",
+        "The build runs every scenario and every invariant, and checks the proof certificate. One \
+         failure stops the build.",
         "//projects/clinical-calc/rust:verification_bundle",
     ),
     (

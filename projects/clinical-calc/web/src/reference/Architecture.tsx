@@ -28,6 +28,12 @@ const NODES: Node[] = [
     name: "Verification bundle",
     detail: ["JSON, only if", "all passed"],
   },
+  {
+    x: 262,
+    y: -100,
+    name: "Lean 4 proofs",
+    detail: ["of a model", "of the engine"],
+  },
   { x: 750, y: 108, name: "Vite static site", detail: ["web/dist"] },
   { x: 994, y: 108, name: "Chromium tests", detail: ["browser_test"] },
 ];
@@ -38,6 +44,7 @@ const EDGES: [path: string, verb: string, x: number, y: number][] = [
   ["M168 246H258", "compiled to", 213, 268],
   ["M428 62H502", "write", 465, 52],
   ["M672 62 770 104", "shown on", 742, 66],
+  ["M428 -58 540 16", "recorded in", 532, -28],
   ["M428 238 770 196", "calculates in", 610, 240],
   ["M916 150H990", "run in", 953, 140],
 ];
@@ -58,15 +65,17 @@ export function Architecture() {
         tabIndex={0}
       >
         <svg
-          viewBox="0 0 1162 300"
+          viewBox="0 -112 1162 412"
           role="img"
           aria-labelledby="architecture-claim architecture-text"
         >
           <desc id="architecture-text">
             The Gherkin specs and the Rust core go into the Bazel native tests,
-            which write the verification bundle. The same Rust core is compiled
-            to clinical_calc.wasm. The Vite static site shows the bundle and
-            calculates with the WebAssembly file. Chromium tests open the site.
+            which write the verification bundle. The bundle also records the
+            Lean 4 proofs of a model of the engine. The same Rust core is
+            compiled to clinical_calc.wasm. The Vite static site shows the
+            bundle and calculates with the WebAssembly file. Chromium tests open
+            the site.
           </desc>
           <defs>
             <marker

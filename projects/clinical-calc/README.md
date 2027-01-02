@@ -9,7 +9,7 @@ to Cloudflare: see [Hosting](#hosting). Design and reasons:
 | Address | Page |
 | --- | --- |
 | `https://lacalc.jomcgi.app/` | The calculator |
-| `https://lacalc.jomcgi.app/docs/` | The scenarios, the formulary, the equations and the safety checks |
+| `https://lacalc.jomcgi.app/docs/` | The scenarios, the formulary, the equations, the formal proofs and the safety checks |
 | `https://lacalc.jomcgi.app/docs/api/` | The Rust API and the architecture |
 
 ```mermaid
@@ -17,6 +17,11 @@ flowchart LR
   specs["specs/*.feature"] -->|every scenario| gen[generate_verification_bundle]
   src["rust/src, exact fractions"] -->|native build| gen
   src -->|wasm32 build| wasm[clinical_calc.wasm]
+  src -->|source lock| drift[spec_drift_test]
+  lean["lean/, a model of the engine"] -->|nine theorems| proof[proof-certificate.json]
+  proof -->|checked by| gen
+  lean --> diff[lean_wasm_differential_test]
+  wasm -->|same answers?| diff
   gen -->|all passed| bundle[verification-bundle.json]
   wasm --> smoke[wasm_smoke_test]
   bundle -->|same answers?| smoke
@@ -31,6 +36,7 @@ flowchart LR
 | [rust/src/local_anaesthetic.schema.json](rust/src/local_anaesthetic.schema.json) | JSON Schema of the request and the result |
 | [rust/src/engine.rs](rust/src/engine.rs) | The `ClinicalCalculator` trait and the registry |
 | [rust/src/invariants.rs](rust/src/invariants.rs) | Eight safety rules, each checked over a fixed set of cases |
+| [lean](lean/) | The Lean 4 model of the calculator, its nine theorems and the lock on the Rust source |
 | [rust/src/wasm_abi.rs](rust/src/wasm_abi.rs) | The WebAssembly functions |
 | [rust/tests/new_calculator_example.rs](rust/tests/new_calculator_example.rs) | A small calculator to copy as a start |
 | [wrangler.jsonc](wrangler.jsonc) | The Cloudflare Worker that serves `web/dist` |
@@ -61,18 +67,37 @@ flowchart LR
   refused. A misspelt `prior_doses` cannot look like a patient with no dose.
 - The crate has no external dependency.
 
-The invariants are systematic tests over a finite set of cases. They are not a
-mathematical proof for every input.
+## What the evidence covers
+
+| Evidence | Subject | Inputs |
+| --- | --- | --- |
+| Lean 4 proofs | The Lean model of the calculator (`leanchecker` kernel replay and locked theorem types) | Every input that meets the conditions of the theorem |
+| Scenarios | The Rust engine and `clinical_calc.wasm` | The examples in `specs/` |
+| Invariants | The Rust engine | A fixed set of cases, which the bundle counts |
+| `lean_wasm_differential_test` | The Lean model against `clinical_calc.wasm` (volumes, masses, shares, percentages, limit status and refusal codes) | Each scenario, and a fixed set of boundary inputs |
+| `spec_drift_test` | Non-test tokens and anchored items of `rational.rs` and `local_anaesthetic.rs` | No input: it compares the two files with a lock |
+
+No proof covers the Rust source or the WebAssembly file. The differential test
+checks that they agree with the model on its inputs. `spec_drift_test` fails on
+any non-test edit to `rational.rs` or `local_anaesthetic.rs`, until someone
+reviews the model and updates the lock.
 
 ## Targets
 
 | Target in `//projects/clinical-calc/rust` | Result |
 | --- | --- |
 | `clinical_calc_wasm` | `clinical_calc.wasm`, with no imports |
-| `verification_bundle` | `verification-bundle.json`. The build fails if a scenario or an invariant fails |
+| `verification_bundle` | `verification-bundle.json`. The build fails if a scenario, an invariant or the proof certificate fails |
 | `unit_test`, `bdd_test`, `invariants_test`, `new_calculator_example_test` | Native tests |
 | `fuzz_test` | Seeded pseudo-random JSON, fractions and requests, checking round-trips, limits and panic-freedom |
 | `wasm_build_test`, `wasm_smoke_test` | The WebAssembly build, and its answers against the bundle |
+
+| Target in `//projects/clinical-calc/lean` | Result |
+| --- | --- |
+| `proof_certificate` | `proof-certificate.json`: the theorems, the axioms of each one and the hashes of the Lean files |
+| `proofs_test` | The same proofs as a test. It fails on `sorry` or an axiom that is not allowed |
+| `lean_wasm_differential_test` | The answers of the Lean model against those of `clinical_calc.wasm` |
+| `spec_drift_test`, `spec_drift_unit_test` | The lock on the Rust source, and the tests of its reader |
 
 | Target in `//projects/clinical-calc/web` | Result |
 | --- | --- |
@@ -103,9 +128,9 @@ pnpm run inputs            # copies from bazel-bin
 pnpm run dev
 ```
 
-Copy the inputs again after a change in `rust/` or `specs/`. `pnpm run test`
-runs the Vitest tests on the copies. For the browser test, run `pnpm run build`
-and then `pnpm run test:browser`.
+Copy the inputs again after a change in `rust/`, `lean/` or `specs/`.
+`pnpm run test` runs the Vitest tests on the copies. For the browser test, run
+`pnpm run build` and then `pnpm run test:browser`.
 
 ## Hosting
 
@@ -173,3 +198,7 @@ complete client in JavaScript.
 3. Change `EXPECTED_LIMITS` in `invariants.rs`. It repeats the limits so that a
    change in one place fails.
 4. Raise `version` in the calculator metadata.
+5. Make the same change in `lean/ClinicalCalc/LocalAnaesthetic.lean`. Correct
+   each proof that fails.
+6. Compare the Rust change with the model. Then run
+   `python3 projects/clinical-calc/lean/spec_drift.py lock`.

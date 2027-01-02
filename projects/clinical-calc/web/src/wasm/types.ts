@@ -170,6 +170,35 @@ export interface Invariant {
   counterexample: string | null;
 }
 
+export interface FormalProofModule {
+  path: string;
+  sha256: string;
+}
+
+export interface FormalProofTheorem {
+  id: string;
+  name: string;
+  /** The full name of the theorem in Lean. */
+  symbol: string;
+  plain_english_claim: string;
+  mathematical_statement: string;
+  /** The kernel-elaborated Lean type checked against the type lock. */
+  lean_type: string;
+  axioms: string[];
+  passed: boolean;
+}
+
+/** The certificate of the Lean proofs, which the bundle generator checked. */
+export interface FormalProofs {
+  prover: string;
+  prover_version: string;
+  sorry_free: boolean;
+  allowed_axioms: string[];
+  trust_boundary: string;
+  modules: FormalProofModule[];
+  theorems: FormalProofTheorem[];
+}
+
 export interface RustMember {
   kind: string;
   name: string;
@@ -220,11 +249,13 @@ export interface VerificationBundle {
     steps: number;
     invariants: number;
     invariant_cases_checked: number;
+    formal_theorems: number;
     all_passed: boolean;
   };
   catalog: Catalog;
   features: Feature[];
   invariant_method: string;
   invariants: Invariant[];
+  formal_proofs: FormalProofs;
   api_reference: ApiReference;
 }

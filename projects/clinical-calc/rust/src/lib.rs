@@ -3,7 +3,8 @@
 //! The same source gives two products. The WebAssembly module serves the web
 //! page through [`wasm_abi`]. The generator of the verification bundle runs every
 //! Gherkin scenario ([`gherkin`]) and every invariant ([`invariants`]) against
-//! that same source, and stops the build when one of them fails.
+//! that same source. It also checks the certificate of the Lean 4 proofs
+//! ([`verification`]). The build stops when one of them fails.
 
 #![deny(missing_docs)]
 #![deny(unsafe_code)]

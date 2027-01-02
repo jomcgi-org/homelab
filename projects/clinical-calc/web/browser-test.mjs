@@ -860,15 +860,19 @@ async function verification(options, label) {
   assert.equal(await scenarios.count(), 65);
   for (const row of await scenarios.all()) assert.ok(await row.isVisible());
   assert.equal(await page.locator("[data-invariant]").count(), 8);
+  assert.equal(await page.locator("[data-theorem]").count(), 9);
   assert.equal(
     (await page.locator(".summary").innerText()).replace(/\s+/g, " ").trim(),
-    "65 scenarios passed · 318 steps · 8 safety checks · 231,245 cases",
+    "65 scenarios passed · 318 steps · 9 proofs of the Lean model · 8 safety checks · 231,245 cases",
   );
   assert.equal(await page.getByRole("alert").count(), 0, "the engine matches");
   await soundInBoth(page, label);
   await page.getByRole("button", { name: "Expand all" }).click();
-  await page.locator("#safety > summary").click();
-  for (const row of await page.locator("[data-invariant]").all())
+  for (const id of ["formal-proofs", "safety"])
+    await page.locator(`#${id} > summary`).click();
+  for (const row of await page
+    .locator("[data-theorem], [data-invariant]")
+    .all())
     assert.ok(await row.isVisible());
   assert.ok(await page.getByText("Expected").first().isVisible());
   await soundInBoth(page, `${label}, open`);
@@ -935,6 +939,7 @@ async function direct(options, label) {
   for (const [from, to] of [
     ["/docs/#how-it-works", "/docs/#how-it-works"],
     ["/docs/#bdd-specs", "/docs/#bdd-specs"],
+    ["/docs/#formal-proofs", "/docs/#formal-proofs"],
     ["/docs/#safety", "/docs/#safety"],
     ["/docs/api/#wasm-abi", "/docs/api/#wasm-abi"],
     ["/#/verification", "/docs/"],
@@ -1087,6 +1092,14 @@ async function house() {
       (page) => page.getByRole("heading", { level: 1, name: title }).waitFor(),
       path,
     ]),
+    [
+      "formal proofs",
+      async (page) => {
+        await page.locator("#formal-proofs > summary").click();
+        await page.locator("[data-theorem]").last().waitFor();
+      },
+      "/docs/",
+    ],
     ["404", undefined, "/404.html"],
     [
       "comparison",
