@@ -28,12 +28,12 @@ workloads:
       - name: CLOUDFLARE_API_TOKEN
         valueFrom:
           secretKeyRef:
-            name: ate-ci-runner-docs-cloudflare
+            name: jomcgi-site-cloudflare
             key: api-token
       - name: CLOUDFLARE_ACCOUNT_ID
         valueFrom:
           secretKeyRef:
-            name: ate-ci-runner-docs-cloudflare
+            name: jomcgi-site-cloudflare
             key: account-id
     resources:
       requests:
@@ -91,12 +91,11 @@ secrets:
       vault: k8s-homelab
       item: ghcr-read-permissions
       type: kubernetes.io/dockerconfigjson
-  # Joe creates this item: fields api-token and account-id. ../README.md
-  # "Hosting" lists the minimal Cloudflare permissions.
-  ate-ci-runner-docs-cloudflare:
+  # Shared with jomcgi-site because both publish into zone jomcgi.dev.
+  jomcgi-site-cloudflare:
     workload: ate-ci-runner-docs-deploy
     onePassword:
       vault: k8s-homelab
-      item: ate-ci-runner-docs-cloudflare
+      item: jomcgi-site-cloudflare
 
 exceptions: []

@@ -59,8 +59,8 @@ def test_the_chart_runs_no_pod_between_syncs():
         "Job/ate-ci-runner-docs-check",
         "Job/ate-ci-runner-docs-deploy",
         "LimitRange/ate-ci-runner-docs",
-        "OnePasswordItem/ate-ci-runner-docs-cloudflare",
         "OnePasswordItem/ghcr-imagepull-secret",
+        "OnePasswordItem/jomcgi-site-cloudflare",
         "ResourceQuota/ate-ci-runner-docs",
     ]
 
@@ -80,7 +80,7 @@ def test_deploy_job():
                 "name": name,
                 "valueFrom": {
                     "secretKeyRef": {
-                        "name": "ate-ci-runner-docs-cloudflare",
+                        "name": "jomcgi-site-cloudflare",
                         "key": key,
                     }
                 },
@@ -183,9 +183,9 @@ def test_secrets_come_from_1password():
             "kubernetes.io/dockerconfigjson",
             ["vaults", "k8s-homelab", "items", "ghcr-read-permissions"],
         ),
-        "OnePasswordItem/ate-ci-runner-docs-cloudflare": (
+        "OnePasswordItem/jomcgi-site-cloudflare": (
             "Opaque",
-            ["vaults", "k8s-homelab", "items", "ate-ci-runner-docs-cloudflare"],
+            ["vaults", "k8s-homelab", "items", "jomcgi-site-cloudflare"],
         ),
     }
 

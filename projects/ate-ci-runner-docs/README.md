@@ -93,16 +93,11 @@ image, so an old release fails. It repeats for 5 minutes, because a deploy takes
 time to reach each Cloudflare location. A failure of either Job fails the sync,
 and Argo CD tries again.
 
-**Credential.** The deploy Job reads the 1Password item
-`ate-ci-runner-docs-cloudflare` in the vault `k8s-homelab`:
-
-| Field | Value |
-| --- | --- |
-| `api-token` | A Cloudflare API token scoped to `Account: Workers Scripts: Edit` and `Zone: Workers Routes: Edit` for zone `jomcgi.dev` only (no cache-rule or edge-config permissions) |
-| `account-id` | The ID of the Cloudflare account that has the zone |
-
-The item must exist before the first sync. Without it, the deploy Job cannot
-start and the address does not change.
+**Credential.** The deploy Job reads the 1Password item `jomcgi-site-cloudflare`
+in the vault `k8s-homelab`. It is the item of
+[jomcgi-site](../jomcgi-site/README.md#deploy), with the fields `api-token` and
+`account-id`. Its token covers the zone `jomcgi.dev`. A rotation of the token
+changes both sites.
 
 **Rollback.** Lower `targetRevision` to an earlier chart version in a pull
 request. The next sync deploys the site of that version.
