@@ -1776,6 +1776,19 @@ def test_home_manager_cutover_keeps_the_calendar_separate(docs):
             "local": {"rules": [{"limit": {"requests": 60, "unit": "Minute"}}]},
         },
     }
+    for key in [
+        ("HTTPRoute", "home-manager"),
+        ("HTTPRoute", "home-manager-cal"),
+        ("SecurityPolicy", "home-manager-authentik-oidc"),
+        ("SecurityPolicy", "home-manager-cal-no-gateway-oidc"),
+        ("BackendTrafficPolicy", "home-manager-cal"),
+    ]:
+        assert (
+            docs[key]["metadata"]
+            .get("annotations", {})
+            .get("argocd.argoproj.io/sync-wave")
+            == "1"
+        ), key
     assert {
         "toEndpoints": [
             {
