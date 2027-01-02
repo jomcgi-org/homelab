@@ -44,6 +44,7 @@ filegroup(
         "src/figure.rs",
         "src/html.rs",
         "src/main.rs",
+        "//projects/factory/discord/render/evaluator:unit_sources",
     ] + glob(["goldens/*.json"]) + HOUSE_THEME,
     visibility = ["//projects/factory/discord/render/evaluator:__pkg__"],
 )
@@ -79,6 +80,7 @@ rust_binary(
         "src/figure.rs",
         "src/html.rs",
         "src/main.rs",
+        "//projects/factory/discord/render/evaluator:unit_sources",
     ],
     compile_data = HOUSE_THEME,
     crate_name = "factory_discord_render",

@@ -94,7 +94,13 @@ mutation_audit_test(
 ```
 
 The macro also accepts `accepted` (a file label), `format`, `max_mutants`
-and `time_limit`. The [Rust fixture](BUILD) uses a layer with rustc. The
+and `time_limit`. Set `shard_count` to split the ordered edits across Bazel
+shards in turn. Each shard runs the baseline and reports only its own edits.
+Sum the counts across shards. The mutant limit applies to the whole list.
+Each shard gets its own time limit. Outside Bazel, use `--shard-count N`
+and `--shard-index I` for each index from 0 through N minus one.
+
+The [Rust fixture](BUILD) uses a layer with rustc. The
 [Go fixture](go_fixture_test.sh) first leaves out the equal-input case,
 then adds it to kill the surviving comparison.
 

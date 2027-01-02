@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -148,6 +149,59 @@ func TestAcceptedAndStale(t *testing.T) {
 	for _, bad := range []string{entry + entry, fmt.Sprintf("- id: %q\n  reason: '   '\n", id), entry + "---\n[]\n"} {
 		put(t, f.root, "accepted.yaml", bad)
 		f.invoke(t, 2, opts...)
+	}
+}
+
+func TestShardsPartitionEditsAndExceptions(t *testing.T) {
+	f := newFixture(t, `[ "$rs" = 'x < y' ]`)
+	put(t, filepath.Dir(f.mutator), "mutator", `#!/bin/sh
+echo '[{"start":2,"end":3,"kind":"comparison","replacement":"<="},
+       {"start":2,"end":3,"kind":"comparison","replacement":">"}]'
+`)
+	full := parse(t, f.invoke(t, 1, "--format=json"))
+	id := full.Files[1].Mutants[0].ID
+	entry := fmt.Sprintf("- id: %q\n  reason: equal inputs are outside the domain\n", id)
+	put(t, f.root, "accepted.yaml", entry)
+	opts := []string{"--format=json", "--accepted=accepted.yaml"}
+	full = parse(t, f.invoke(t, 1, opts...))
+	for i, want := range []int{1, 0, 0} {
+		args := append(opts, "--shard-count=3", fmt.Sprintf("--shard-index=%d", i))
+		part := parse(t, f.invoke(t, want, args...))
+		if len(part.Unmatched) != 0 {
+			t.Fatal(part.Unmatched)
+		}
+		for j, file := range part.Files {
+			var expected []mutant
+			for k, m := range full.Files[j].Mutants {
+				if (2*j+k)%3 == i {
+					expected = append(expected, m)
+				}
+			}
+			if !slices.Equal(file.Mutants, expected) {
+				t.Fatalf("shard %d: got %+v, want %+v", i, file.Mutants, expected)
+			}
+		}
+	}
+
+	for _, tc := range []struct {
+		stale string
+		shard int
+		limit int
+	}{
+		{id, 2, 2}, // The global limit excludes the third edit.
+		{"no-such-edit", 1, -1},
+		{full.Files[0].Mutants[0].ID, 0, -1}, // Killed on its own shard.
+	} {
+		put(t, f.root, "accepted.yaml", strings.Replace(entry, id, tc.stale, 1))
+		args := append(opts, "--shard-count=3", fmt.Sprintf("--shard-index=%d", tc.shard),
+			fmt.Sprintf("--max-mutants=%d", tc.limit))
+		r := parse(t, f.invoke(t, 1, args...))
+		if len(r.Unmatched) != 1 || r.Unmatched[0].ID != tc.stale {
+			t.Fatalf("missing stale exception %s: %+v", tc.stale, r)
+		}
+	}
+	for _, arg := range []string{"--shard-count=0", "--shard-index=-1", "--shard-index=1"} {
+		f.invoke(t, 2, arg)
 	}
 }
 

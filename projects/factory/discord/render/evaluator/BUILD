@@ -1,12 +1,22 @@
 # gazelle:ignore
 
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//projects/factory/v2/mutation-audit:audit.bzl", "mutation_audit_test")
 load("//projects/factory/v2/seeds/evaluator:oracle.bzl", "locked_package", "oracle_layer")
 
 LINUX_AMD64 = [
     "@platforms//os:linux",
     "@platforms//cpu:x86_64",
 ]
+
+filegroup(
+    name = "unit_sources",
+    srcs = [
+        "chart_test.rs",
+        "table_test.rs",
+    ],
+    visibility = ["//projects/factory/discord/render:__pkg__"],
+)
 
 genrule(
     name = "input_test_list",
@@ -74,4 +84,48 @@ sh_test(
         "//projects/factory/discord/render:editable",
     ],
     target_compatible_with = LINUX_AMD64,
+)
+
+# The inventory pins edit counts and source positions. Experiment PRs can
+# change both, but cannot update the inventory. Build it only for the audit.
+genrule(
+    name = "accepted",
+    testonly = True,
+    srcs = [
+        "mutation-audit.json",
+        "//projects/factory/discord/render:editable",
+    ],
+    outs = ["accepted.json"],
+    cmd = """python3 - $(execpath //projects/factory/v2/mutation-audit:mutator) $(execpath mutation-audit.json) $(execpaths //projects/factory/discord/render:editable) >$@ <<'PY'
+import json, subprocess, sys
+_, mutator, inventory, *paths = sys.argv
+with open(inventory) as source:
+    files = json.load(source)["files"]
+assert sorted(f["path"] for f in files) == sorted(paths)
+accepted = []
+for f in files:
+    with open(f["path"], "rb") as source:
+        edits = json.loads(subprocess.check_output([mutator, "rs"], stdin=source))
+    counts = {"mutants": len(edits), "accepted": len(f["accepted"])}
+    assert counts == f["counts"], (f["path"], counts)
+    assert all(m["id"].startswith(f["path"] + ":") for m in f["accepted"])
+    accepted.extend(f["accepted"])
+json.dump(accepted, sys.stdout)
+PY""",
+    tags = ["manual"],
+    target_compatible_with = LINUX_AMD64,
+    tools = ["//projects/factory/v2/mutation-audit:mutator"],
+)
+
+mutation_audit_test(
+    name = "mutation_audit_test",
+    size = "enormous",
+    srcs = ORACLE_INPUTS + ["//projects/factory/discord/render:editable"],
+    accepted = ":accepted",
+    contract = "//projects/factory/discord/render:experiment.yaml",
+    format = "json",
+    layer = ":layer",
+    # Each edit rebuilds the test binary. A hung mutant uses up to 900 s.
+    shard_count = 48,
+    tags = ["manual"],
 )

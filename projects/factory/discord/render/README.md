@@ -357,6 +357,32 @@ Known mmdr limit: a chained edge after a labelled edge
 (`B -- no --> D[Render] --> C`) prints `D[Render]` as text. Write one edge
 per line.
 
+## Gate 1 mutation audit
+
+Run the full [audit](../../v2/mutation-audit/README.md) on the revision under
+review. Use BuildBuddy because NativeLink and ATE filter out manual tests.
+
+```sh
+CI_TEST_BACKEND=bb ci test -- //projects/factory/discord/render/evaluator:mutation_audit_test
+```
+
+PR checks run `gate_test`, including the synthetic regression. The full audit
+runs separately because an experiment can change edit counts and line numbers
+but cannot update the immutable inventory.
+
+Each of the 48 shards runs the unchanged renderer first. It then runs
+`gate unit` and, if that passes, `gate verify` for each assigned edit to
+`chart.rs`, `table.rs` or `theme.rs`. Sum the JSON counts across the shard
+logs. A complete pass has zero `surviving`, `not_run` and unmatched entries.
+
+[The inventory](evaluator/mutation-audit.json) gives the edit count for each
+file and explains each accepted edit. The build checks the totals against the
+mutator. The audit fails if an accepted ID disappears or a check kills it.
+Keep new checks in the immutable evaluator tests or `src/main.rs`.
+`gate_test` raises the table limit to 13 columns and checks which test fails.
+The new cases run only in `gate unit`. Verification and both benchmark modes
+share the 18 requests in [microbench.rs](evaluator/microbench.rs).
+
 ## Fidelity suite
 
 `fidelity_test` unpacks the image and starts its server on a free loopback
