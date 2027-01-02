@@ -78,9 +78,92 @@ def oom_expert_routing() -> Figure:
     return f
 
 
+def clinical_calc_verification() -> Figure:
+    f = Figure(
+        720, 520, "Nine proofs cover the Lean model, and two tests tie it to the code"
+    )
+
+    # Above the boundary: the model, the gate its proofs pass and the record.
+    f.box(64, 44, 200, 80)
+    f.text(76, 64, "LEAN 4 MODEL", weight="bold")
+    f.hline(64, 264, 74)
+    f.lines(76, 94, ["9 theorems", "no Mathlib"], step=18)
+    f.keyed(164, 16, "1", 164, 44)
+
+    f.arrow(264, 84, 336, 84)
+    f.text(300, 78, "replay", anchor="middle")
+    f.box(336, 44, 110, 80)
+    f.text(348, 64, "PROOF GATE", weight="bold")
+    f.hline(336, 446, 74)
+    f.lines(348, 89, ["leanchecker", "Audit.lean", "types.json"], step=14)
+    f.keyed(391, 16, "2", 391, 44)
+
+    f.arrow(446, 84, 510, 84)
+    f.text(478, 78, "writes", anchor="middle")
+    f.box(510, 64, 186, 40)
+    f.text(603, 88, "proof-certificate.json", anchor="middle")
+    f.keyed(603, 16, "3", 603, 64)
+
+    # The trust boundary, and the two tests that cross it.
+    f.line(0, 190, 720, 190, dashed=True)
+    f.text(390, 180, "PROVED: the model")
+    f.text(390, 208, "TESTED: the code")
+    f.path_arrow([(64, 84), (24, 84), (24, 476), (64, 476)], dashed=True)
+    f.head(64, 84, 0)
+    f.text(34, 164, "lean_wasm_differential_test")
+    f.keyed(52, 220, "4", 24, 220)
+    f.arrow(238, 124, 238, 250, dashed=True, both=True)
+    f.text(248, 164, "spec_drift_test")
+    f.keyed(266, 220, "5", 238, 220)
+
+    # Below it: the engine, built twice, and the evidence for the page.
+    f.box(64, 250, 200, 80)
+    f.text(76, 270, "RUST ENGINE", weight="bold")
+    f.hline(64, 264, 280)
+    f.lines(76, 299, ["rational.rs", "local_anaesthetic.rs"], step=18)
+    f.keyed(164, 222, "6", 164, 250)
+    f.arrow(264, 314, 510, 314)
+    f.text(387, 330, "native build", anchor="middle")
+
+    f.box(308, 250, 128, 40)
+    f.text(372, 274, "specs/*.feature", anchor="middle")
+    f.keyed(372, 226, "7", 372, 250)
+    f.arrow(436, 270, 510, 270)
+    f.text(473, 264, "runs", anchor="middle")
+
+    f.arrow(603, 104, 603, 250)
+    f.text(611, 236, "re-checked")
+    f.box(510, 250, 186, 80)
+    f.text(603, 286, "generate_", anchor="middle")
+    f.text(603, 302, "verification_bundle", anchor="middle")
+    f.keyed(540, 222, "8", 540, 250)
+
+    f.arrow(603, 330, 603, 376)
+    f.text(611, 358, "all passed")
+    f.box(510, 376, 186, 36)
+    f.text(603, 398, "verification-bundle.json", anchor="middle")
+    f.keyed(478, 394, "9", 510, 394)
+
+    f.arrow(164, 330, 164, 456)
+    f.text(172, 398, "wasm32 build")
+    f.box(64, 456, 200, 40)
+    f.text(164, 480, "clinical_calc.wasm", anchor="middle")
+    f.keyed(232, 428, "10", 232, 456)
+
+    f.arrow(603, 412, 603, 456)
+    f.text(611, 438, "shown on")
+    f.arrow(264, 476, 510, 476)
+    f.text(387, 470, "calculates in", anchor="middle")
+    f.box(510, 456, 186, 40)
+    f.text(603, 480, "lacalc.jomcgi.app", anchor="middle")
+    f.keyed(478, 448, "11", 510, 464)
+    return f
+
+
 def main() -> None:
     for name, build in {
         "oom-expert-routing": oom_expert_routing,
+        "clinical-calc-verification": clinical_calc_verification,
     }.items():
         (HERE / f"{name}.svg").write_text(build().svg(), encoding="utf-8")
 

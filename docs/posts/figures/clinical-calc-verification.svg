@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 520" role="img" aria-label="Nine proofs cover the Lean model, and two tests tie it to the code">
+  <rect x="64" y="44" width="200" height="80" fill="none" stroke="currentColor" stroke-width="1.25"/>
+  <text x="76" y="64" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start" font-weight="bold">LEAN 4 MODEL</text>
+  <line x1="64" y1="74" x2="264" y2="74" stroke="currentColor" stroke-width="1.25"/>
+  <text x="76" y="94" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start">9 theorems</text>
+  <text x="76" y="112" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start">no Mathlib</text>
+  <circle cx="164" cy="16" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="1"/>
+  <text x="164" y="20" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">1</text>
+  <line x1="164.0" y1="25.0" x2="164" y2="44" stroke="currentColor" stroke-width="1"/>
+  <circle cx="164" cy="44" r="2" fill="currentColor"/>
+  <line x1="264" y1="84" x2="336" y2="84" stroke="currentColor" stroke-width="1"/>
+  <line x1="336" y1="84" x2="331.95491502812524" y2="86.93892626146237" stroke="currentColor" stroke-width="1"/>
+  <line x1="336" y1="84" x2="331.95491502812524" y2="81.06107373853763" stroke="currentColor" stroke-width="1"/>
+  <text x="300" y="78" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">replay</text>
+  <rect x="336" y="44" width="110" height="80" fill="none" stroke="currentColor" stroke-width="1.25"/>
+  <text x="348" y="64" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start" font-weight="bold">PROOF GATE</text>
+  <line x1="336" y1="74" x2="446" y2="74" stroke="currentColor" stroke-width="1.25"/>
+  <text x="348" y="89" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start">leanchecker</text>
+  <text x="348" y="103" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start">Audit.lean</text>
+  <text x="348" y="117" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start">types.json</text>
+  <circle cx="391" cy="16" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="2"/>
+  <text x="391" y="20" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">2</text>
+  <line x1="391.0" y1="25.0" x2="391" y2="44" stroke="currentColor" stroke-width="1"/>
+  <circle cx="391" cy="44" r="2" fill="currentColor"/>
+  <line x1="446" y1="84" x2="510" y2="84" stroke="currentColor" stroke-width="1"/>
+  <line x1="510" y1="84" x2="505.95491502812524" y2="86.93892626146237" stroke="currentColor" stroke-width="1"/>
+  <line x1="510" y1="84" x2="505.95491502812524" y2="81.06107373853763" stroke="currentColor" stroke-width="1"/>
+  <text x="478" y="78" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">writes</text>
+  <rect x="510" y="64" width="186" height="40" fill="none" stroke="currentColor" stroke-width="1.25"/>
+  <text x="603" y="88" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">proof-certificate.json</text>
+  <circle cx="603" cy="16" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="3"/>
+  <text x="603" y="20" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">3</text>
+  <line x1="603.0" y1="25.0" x2="603" y2="64" stroke="currentColor" stroke-width="1"/>
+  <circle cx="603" cy="64" r="2" fill="currentColor"/>
+  <line x1="0" y1="190" x2="720" y2="190" stroke="currentColor" stroke-width="1" stroke-dasharray="4 3"/>
+  <text x="390" y="180" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start">PROVED: the model</text>
+  <text x="390" y="208" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start">TESTED: the code</text>
+  <polyline points="64,84 24,84 24,476 64,476" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="4 3"/>
+  <line x1="64" y1="476" x2="59.954915028125264" y2="478.93892626146237" stroke="currentColor" stroke-width="1"/>
+  <line x1="64" y1="476" x2="59.954915028125264" y2="473.06107373853763" stroke="currentColor" stroke-width="1"/>
+  <line x1="64" y1="84" x2="59.954915028125264" y2="86.93892626146237" stroke="currentColor" stroke-width="1"/>
+  <line x1="64" y1="84" x2="59.954915028125264" y2="81.06107373853763" stroke="currentColor" stroke-width="1"/>
+  <text x="34" y="164" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start">lean_wasm_differential_test</text>
+  <circle cx="52" cy="220" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="4"/>
+  <text x="52" y="224" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">4</text>
+  <line x1="43.0" y1="220.0" x2="24" y2="220" stroke="currentColor" stroke-width="1"/>
+  <circle cx="24" cy="220" r="2" fill="currentColor"/>
+  <line x1="238" y1="124" x2="238" y2="250" stroke="currentColor" stroke-width="1" stroke-dasharray="4 3"/>
+  <line x1="238" y1="250" x2="235.06107373853763" y2="245.95491502812527" stroke="currentColor" stroke-width="1"/>
+  <line x1="238" y1="250" x2="240.93892626146237" y2="245.95491502812527" stroke="currentColor" stroke-width="1"/>
+  <line x1="238" y1="124" x2="240.93892626146237" y2="128.04508497187473" stroke="currentColor" stroke-width="1"/>
+  <line x1="238" y1="124" x2="235.06107373853763" y2="128.04508497187473" stroke="currentColor" stroke-width="1"/>
+  <text x="248" y="164" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start">spec_drift_test</text>
+  <circle cx="266" cy="220" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="5"/>
+  <text x="266" y="224" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">5</text>
+  <line x1="257.0" y1="220.0" x2="238" y2="220" stroke="currentColor" stroke-width="1"/>
+  <circle cx="238" cy="220" r="2" fill="currentColor"/>
+  <rect x="64" y="250" width="200" height="80" fill="none" stroke="currentColor" stroke-width="1.25"/>
+  <text x="76" y="270" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start" font-weight="bold">RUST ENGINE</text>
+  <line x1="64" y1="280" x2="264" y2="280" stroke="currentColor" stroke-width="1.25"/>
+  <text x="76" y="299" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start">rational.rs</text>
+  <text x="76" y="317" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start">local_anaesthetic.rs</text>
+  <circle cx="164" cy="222" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="6"/>
+  <text x="164" y="226" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">6</text>
+  <line x1="164.0" y1="231.0" x2="164" y2="250" stroke="currentColor" stroke-width="1"/>
+  <circle cx="164" cy="250" r="2" fill="currentColor"/>
+  <line x1="264" y1="314" x2="510" y2="314" stroke="currentColor" stroke-width="1"/>
+  <line x1="510" y1="314" x2="505.95491502812524" y2="316.93892626146237" stroke="currentColor" stroke-width="1"/>
+  <line x1="510" y1="314" x2="505.95491502812524" y2="311.06107373853763" stroke="currentColor" stroke-width="1"/>
+  <text x="387" y="330" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">native build</text>
+  <rect x="308" y="250" width="128" height="40" fill="none" stroke="currentColor" stroke-width="1.25"/>
+  <text x="372" y="274" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">specs/*.feature</text>
+  <circle cx="372" cy="226" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="7"/>
+  <text x="372" y="230" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">7</text>
+  <line x1="372.0" y1="235.0" x2="372" y2="250" stroke="currentColor" stroke-width="1"/>
+  <circle cx="372" cy="250" r="2" fill="currentColor"/>
+  <line x1="436" y1="270" x2="510" y2="270" stroke="currentColor" stroke-width="1"/>
+  <line x1="510" y1="270" x2="505.95491502812524" y2="272.93892626146237" stroke="currentColor" stroke-width="1"/>
+  <line x1="510" y1="270" x2="505.95491502812524" y2="267.06107373853763" stroke="currentColor" stroke-width="1"/>
+  <text x="473" y="264" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">runs</text>
+  <line x1="603" y1="104" x2="603" y2="250" stroke="currentColor" stroke-width="1"/>
+  <line x1="603" y1="250" x2="600.0610737385376" y2="245.95491502812527" stroke="currentColor" stroke-width="1"/>
+  <line x1="603" y1="250" x2="605.9389262614624" y2="245.95491502812527" stroke="currentColor" stroke-width="1"/>
+  <text x="611" y="236" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start">re-checked</text>
+  <rect x="510" y="250" width="186" height="80" fill="none" stroke="currentColor" stroke-width="1.25"/>
+  <text x="603" y="286" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">generate_</text>
+  <text x="603" y="302" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">verification_bundle</text>
+  <circle cx="540" cy="222" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="8"/>
+  <text x="540" y="226" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">8</text>
+  <line x1="540.0" y1="231.0" x2="540" y2="250" stroke="currentColor" stroke-width="1"/>
+  <circle cx="540" cy="250" r="2" fill="currentColor"/>
+  <line x1="603" y1="330" x2="603" y2="376" stroke="currentColor" stroke-width="1"/>
+  <line x1="603" y1="376" x2="600.0610737385376" y2="371.95491502812524" stroke="currentColor" stroke-width="1"/>
+  <line x1="603" y1="376" x2="605.9389262614624" y2="371.95491502812524" stroke="currentColor" stroke-width="1"/>
+  <text x="611" y="358" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start">all passed</text>
+  <rect x="510" y="376" width="186" height="36" fill="none" stroke="currentColor" stroke-width="1.25"/>
+  <text x="603" y="398" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">verification-bundle.json</text>
+  <circle cx="478" cy="394" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="9"/>
+  <text x="478" y="398" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">9</text>
+  <line x1="487.0" y1="394.0" x2="510" y2="394" stroke="currentColor" stroke-width="1"/>
+  <circle cx="510" cy="394" r="2" fill="currentColor"/>
+  <line x1="164" y1="330" x2="164" y2="456" stroke="currentColor" stroke-width="1"/>
+  <line x1="164" y1="456" x2="161.06107373853763" y2="451.95491502812524" stroke="currentColor" stroke-width="1"/>
+  <line x1="164" y1="456" x2="166.93892626146237" y2="451.95491502812524" stroke="currentColor" stroke-width="1"/>
+  <text x="172" y="398" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start">wasm32 build</text>
+  <rect x="64" y="456" width="200" height="40" fill="none" stroke="currentColor" stroke-width="1.25"/>
+  <text x="164" y="480" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">clinical_calc.wasm</text>
+  <circle cx="232" cy="428" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="10"/>
+  <text x="232" y="432" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">10</text>
+  <line x1="232.0" y1="437.0" x2="232" y2="456" stroke="currentColor" stroke-width="1"/>
+  <circle cx="232" cy="456" r="2" fill="currentColor"/>
+  <line x1="603" y1="412" x2="603" y2="456" stroke="currentColor" stroke-width="1"/>
+  <line x1="603" y1="456" x2="600.0610737385376" y2="451.95491502812524" stroke="currentColor" stroke-width="1"/>
+  <line x1="603" y1="456" x2="605.9389262614624" y2="451.95491502812524" stroke="currentColor" stroke-width="1"/>
+  <text x="611" y="438" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start">shown on</text>
+  <line x1="264" y1="476" x2="510" y2="476" stroke="currentColor" stroke-width="1"/>
+  <line x1="510" y1="476" x2="505.95491502812524" y2="478.93892626146237" stroke="currentColor" stroke-width="1"/>
+  <line x1="510" y1="476" x2="505.95491502812524" y2="473.06107373853763" stroke="currentColor" stroke-width="1"/>
+  <text x="387" y="470" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">calculates in</text>
+  <rect x="510" y="456" width="186" height="40" fill="none" stroke="currentColor" stroke-width="1.25"/>
+  <text x="603" y="480" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">lacalc.jomcgi.app</text>
+  <circle cx="478" cy="448" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="11"/>
+  <text x="478" y="452" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">11</text>
+  <line x1="486.0498447189992" y1="452.0249223594996" x2="510" y2="464" stroke="currentColor" stroke-width="1"/>
+  <circle cx="510" cy="464" r="2" fill="currentColor"/>
+</svg>

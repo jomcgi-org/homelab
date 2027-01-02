@@ -195,6 +195,7 @@ test("routed pages are served with and without a query string", () => {
     "/cv/",
     "/blog",
     "/blog/",
+    "/blog/clinical-calc-verification",
     "/blog/perf-loop",
     "/blog/homelab-walkthrough",
     "/blog/ember-conformance",
