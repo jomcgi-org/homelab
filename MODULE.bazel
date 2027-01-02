@@ -59,7 +59,12 @@ render_crates.from_cargo(
     cargo_lockfile = "//projects/factory/discord/render:gif/Cargo.lock",
     manifests = ["//projects/factory/discord/render:gif/Cargo.toml"],
 )
-use_repo(render_crates, "discord_gif_crates", "discord_render_crates")
+render_crates.from_cargo(
+    name = "temporal_policy_crates",
+    cargo_lockfile = "//projects/temporal-policy:Cargo.lock",
+    manifests = ["//projects/temporal-policy:Cargo.toml"],
+)
+use_repo(render_crates, "discord_gif_crates", "discord_render_crates", "temporal_policy_crates")
 
 # The mutator parses source without the target project's build system.
 audit_crates = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate", isolate = True)

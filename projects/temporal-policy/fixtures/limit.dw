@@ -1,0 +1,6 @@
+@id("returned_url_limit")
+permit (principal, action == Policy::Action::"Fetch", resource)
+when temporal {
+  formerly within 1m Policy::Action::"SearchResult"::history{ input.url: context.input.url }
+  && count_within(1m, Policy::Action::"Fetch"::request{}) <= 2
+};
