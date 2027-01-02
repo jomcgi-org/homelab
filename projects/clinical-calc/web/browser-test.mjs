@@ -322,8 +322,20 @@ async function calculator(options, label) {
   );
   assert.equal(await volume(page, "levobupivacaine", "0.25"), "56.00 ml");
   assert.equal(await volume(page, "ropivacaine", "0.2"), "105.00 ml");
+  const minRow = options.viewport.width < 1000 ? 43.9 : 47.9;
   for (const row of await page.locator(".formulation").all())
-    assert.ok((await row.boundingBox()).height >= 47.9, "a row for a finger");
+    assert.ok((await row.boundingBox()).height >= minRow, "a row for a finger");
+  if (
+    options.viewport.width >= 390 &&
+    options.viewport.width < 1000 &&
+    options.viewport.height >= 800
+  ) {
+    const lastRow = await page.locator("#row-ropivacaine-0\\.2").boundingBox();
+    assert.ok(
+      lastRow.y + lastRow.height <= 650,
+      `${label}: all 9 formulations fit without scroll (${Math.ceil(lastRow.y + lastRow.height)} px)`,
+    );
+  }
   await soundInBoth(page, `${label}, no earlier dose`);
   const row = page.getByRole("button", { name: /^Ropivacaine 0.2%/ });
   await row.scrollIntoViewIfNeeded();
@@ -352,6 +364,14 @@ async function calculator(options, label) {
   // Yes needs a dose.
   await show(page, "history");
   await answer(page, "Yes");
+  if (options.viewport.width < 1000) {
+    await focused(page, "drug");
+    const form = await page.locator(".dose-editor").boundingBox();
+    assert.ok(
+      form.y + form.height <= 500,
+      `${label}: first-dose editor fits above keyboard (${Math.ceil(form.y + form.height)} px)`,
+    );
+  }
   await noVolume(page, `${label}, yes`);
   for (const name of ["Save previous dose", "Save & add another", "Cancel"])
     await reachable(page, button(page, name), `${label}, ${name}`);

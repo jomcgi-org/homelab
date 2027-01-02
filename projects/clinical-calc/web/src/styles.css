@@ -681,10 +681,20 @@ main > section > section > ul.rows {
   margin-bottom: 4px;
 }
 .scope {
-  padding: 8px 0 8px 12px;
-  border-left: 4px solid var(--line);
-  font-size: 1rem;
-  line-height: 1.4;
+  padding: 6px 0 6px 10px;
+  border-left: 3px solid var(--line);
+  font-size: 0.9375rem;
+  line-height: 1.35;
+}
+.scope p {
+  display: inline;
+}
+.scope p + p::before {
+  content: " ";
+}
+.calculator .alternatives {
+  font-size: 0.9375rem;
+  line-height: 1.35;
 }
 .share {
   display: grid;
@@ -708,22 +718,13 @@ main > section > section > ul.rows {
 .bar-used {
   fill: var(--ink);
 }
-.columns {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0 16px;
-  color: var(--ink2);
-  font-size: 0.9375rem;
-  font-weight: 600;
-}
-.calculator .comparison h3 {
-  padding: 10px 0 4px;
-  border-bottom: 1px solid var(--edge);
+.drug-group + .drug-group {
+  border-top: 2px solid var(--edge);
 }
 .calculator .formulation {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 2px 8px;
   width: 100%;
   min-height: 48px;
@@ -735,6 +736,9 @@ main > section > section > ul.rows {
   background: none;
   font-weight: 400;
   line-height: 1.3;
+}
+.formulation-name strong {
+  font-weight: 600;
 }
 @media (hover: hover) {
   .calculator .formulation:hover {
@@ -767,6 +771,17 @@ main > section > section > ul.rows {
   gap: 6px;
   justify-self: start;
   padding-left: 8px;
+}
+.focused-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+.focused-head > * {
+  min-width: 0;
+  max-width: 100%;
 }
 .focused {
   padding: 8px 0;
@@ -852,14 +867,64 @@ main > section > section > ul.rows {
     top: 0;
   }
 }
-/* A narrow screen shows one pane. The form for the first dose is the
-   exception: it continues the 4-hour question. */
+/* A narrow screen shows one pane, compact enough to avoid scrolling. */
 @media screen and (max-width: 999px) {
-  .workspace[data-pane="entry"] > .answer,
-  .workspace[data-pane="entry"][data-recorded] > .history,
+  .workspace[data-pane="entry"] > :not(.entry),
   .workspace[data-pane="history"] > :not(.history),
   .workspace[data-pane="results"] > :not(.answer) {
     display: none;
+  }
+  .pane-title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .share-empty {
+    display: none;
+  }
+  .masthead {
+    padding: 2px 0;
+  }
+  .casebar {
+    margin-top: 4px;
+    padding: 4px 0;
+  }
+  .calculator :is(button, .button) {
+    min-height: 44px;
+  }
+  .calculator .casebar button {
+    min-height: 44px;
+  }
+  .workspace {
+    margin-top: 8px;
+    gap: 12px;
+  }
+  .entry,
+  .history,
+  .answer {
+    gap: 8px;
+  }
+  .scope,
+  .calculator .alternatives {
+    font-size: 0.875rem;
+    line-height: 1.3;
+  }
+  .scope {
+    padding: 4px 0 4px 10px;
+  }
+  .calculator .formulation {
+    min-height: 44px;
+    padding: 4px 20px 4px 0;
+  }
+  .dose-editor {
+    gap: 8px;
+    padding: 10px;
+  }
+  .dose-editor :is(input, select) {
+    min-height: 44px;
   }
   .casebar [aria-current] {
     border-color: var(--select);
