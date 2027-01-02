@@ -1,6 +1,8 @@
 # gazelle:ignore
+load("@aspect_rules_py//py:defs.bzl", "py_library")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bazel/lean:defs.bzl", "lean_proof_certificate", "lean_proof_test", "lean_run_test")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 filegroup(
     name = "anchors",
@@ -22,15 +24,17 @@ sh_test(
     ],
 )
 
-sh_test(
+py_library(
+    name = "spec_drift_lib",
+    srcs = ["spec_drift.py"],
+    imports = ["."],
+)
+
+py_test(
     name = "spec_drift_unit_test",
     size = "small",
-    srcs = ["//bazel/lean:lean_check.sh"],
-    args = ["$(rootpath spec_drift_unit_test.py)"],
-    data = [
-        "spec_drift.py",
-        "spec_drift_unit_test.py",
-    ],
+    srcs = ["spec_drift_unit_test.py"],
+    deps = [":spec_drift_lib"],
 )
 
 MODEL = [
