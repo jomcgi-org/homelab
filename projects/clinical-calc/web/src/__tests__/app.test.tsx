@@ -480,6 +480,17 @@ describe("A4: a dose in the form", () => {
     press("Cancel");
     expect(pane()).toBe("entry");
     expect(focusId()).toBe("question");
+    // The case bar can reach Add previous dose again even with 0 doses recorded.
+    press("4-hour history: 0 doses recorded");
+    expect(pane()).toBe("history");
+    expect(focusId()).toBe("add-dose");
+    press("Add previous dose");
+    expect(screen.getByLabelText("Drug")).toBeTruthy();
+    press("Cancel");
+    // Tapping Yes again while already selected also reopens the first-dose editor.
+    choose("Yes");
+    expect(pane()).toBe("history");
+    expect(screen.getByLabelText("Drug")).toBeTruthy();
   });
 
   it("records a dose before the weight is known", () => {

@@ -106,13 +106,17 @@ export function CalculatorView({
     flushSync(() => dispatch(action));
     if (focus.length > 0) focusOn(...focus);
   };
+  const hasHistory =
+    historyAnswer === "yes" || doses.length > 0 || editor !== null;
   const open = (pane: MobilePane) => {
     if (pane === "results") return run({ type: "pane", pane }, "volumes");
     if (pane === "entry") return run({ type: "pane", pane }, "weight");
-    // Without a dose, the 4-hour question is the history.
-    if (doses.length === 0 && !editor)
-      return run({ type: "pane", pane: "entry" }, "question");
-    run({ type: "pane", pane }, "history");
+    // Without Yes, a dose, or an open form, the 4-hour question is the history.
+    if (!hasHistory) return run({ type: "pane", pane: "entry" }, "question");
+    run(
+      { type: "pane", pane },
+      doses.length === 0 && !editor ? "add-dose" : "history",
+    );
   };
   const answer = (value: Exclude<HistoryAnswer, null>) => {
     const asks = value === "no" && (doses.length > 0 || isUnsaved(editor));
@@ -142,8 +146,6 @@ export function CalculatorView({
   const limited =
     display.kind === "results" ? display.result : display.recorded;
   const limit = limited && LIMIT_WORDS[limited.limit_status];
-  const hasHistory =
-    historyAnswer === "yes" || doses.length > 0 || editor !== null;
   const addDose = historyAnswer === "yes" && (
     <button
       type="button"
@@ -281,6 +283,15 @@ export function CalculatorView({
                     name="prior"
                     checked={historyAnswer === value}
                     onChange={() => answer(value)}
+                    onClick={() => {
+                      if (
+                        value === "yes" &&
+                        historyAnswer === "yes" &&
+                        doses.length === 0 &&
+                        !editor
+                      )
+                        openEditor(run, "question");
+                    }}
                   />
                   <span>{name}</span>
                 </label>
