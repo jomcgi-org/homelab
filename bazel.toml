@@ -112,6 +112,7 @@ allow_manual_build_files = [
     "projects/factory/tests/itsaplan/BUILD",
     "projects/factory/tests/itsaplan/decisionprobe/BUILD",
     "projects/factory/tests/itsaplan/migrationlist/BUILD",
+    "projects/factory/tests/mcp-proxy/BUILD",
     "projects/factory/toolchain/BUILD",
     "projects/factory/v2/artifacts/migrations/BUILD",
     "projects/factory/v2/evaluation/BUILD",

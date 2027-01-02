@@ -6,6 +6,14 @@ under factoryRun.callers so gloves-off isolation (HOME-938) never auto-inherits.
 
 {{- define "factory.factoryRunName" -}}factory-run{{- end }}
 
+{{- define "factory.runObserveService" -}}
+{{- ternary "factory-mcp-proxy" "factory-observe" .Values.mcpProxy.routeFactoryRun -}}
+{{- end }}
+
+{{- define "factory.runObserveHost" -}}
+{{- printf "%s.%s.svc.%s" (include "factory.runObserveService" .) .Values.observe.namespace .Values.clusterDomain -}}
+{{- end }}
+
 {{- define "factory.factoryRunImage" -}}
 {{- $i := .Values.factoryRun.image -}}
 {{- if $i.digest -}}{{ $i.repository }}@{{ $i.digest }}{{- else -}}{{ $i.repository }}:{{ $i.tag }}{{- end -}}
@@ -34,7 +42,7 @@ every rule covers flavour endpoints too.
 {{- $fr := .Values.factoryRun -}}
 {{- $c := $fr.callers | default dict -}}
 {{- $o := .Values.observe | default dict -}}
-{{- $bosunNs := .Values.networkPolicy.bosunBridge.namespace -}}
+{{- $observeHost := printf "factory-observe.%s.svc.%s" $o.namespace .Values.clusterDomain -}}
 {{- $callers := dict -}}
 {{- $zeroMCPAtespaces := list -}}
 {{- $reviewerAtespaces := dict -}}
@@ -80,7 +88,7 @@ every rule covers flavour endpoints too.
 {{- if and $reads $repoReads -}}
 {{- $endpoints = append $endpoints (dict
   "name" "observe"
-  "url" (printf "http://factory-observe.%s.svc.%s:8080/repository/mcp" $o.namespace $.Values.clusterDomain)
+  "url" (printf "http://%s:8080/repository/mcp" $observeHost)
   "tools_allowlist" $reads
   "auth" "forward_bearer"
   "tools" (include "factory.factoryRunStaticTools" $reads | fromJsonArray)
@@ -88,7 +96,7 @@ every rule covers flavour endpoints too.
 {{- else if $reads -}}
 {{- $endpoints = append $endpoints (dict
   "name" "observe"
-  "url" (printf "http://factory-observe.%s.svc.%s:8080/mcp" $o.namespace $.Values.clusterDomain)
+  "url" (printf "http://%s:8080/mcp" $observeHost)
   "tools_allowlist" $reads
   "auth" "forward_bearer"
   "tools" (include "factory.factoryRunStaticTools" $reads | fromJsonArray)
@@ -97,7 +105,7 @@ every rule covers flavour endpoints too.
 {{- if and (not $repoReads) (include "factory.factorySQLOn" $) -}}
 {{- $endpoints = append $endpoints (dict
   "name" "factory-db"
-  "url" (printf "http://factory-observe.%s.svc.%s:8080/mcp" $o.namespace $.Values.clusterDomain)
+  "url" (printf "http://%s:8080/mcp" $observeHost)
   "tools_allowlist" (list "factory_schema" "factory_sql")
   "auth" "forward_bearer"
   "tools" (include "factory.factoryRunStaticTools" (list "factory_schema" "factory_sql") | fromJsonArray)
@@ -115,7 +123,7 @@ every rule covers flavour endpoints too.
 {{- $revReads := list "metrics" "alerts" "rollout_status" "k8s_get" "logs" -}}
 {{- $endpoints = append $endpoints (dict
   "name" "observe"
-  "url" (printf "http://factory-observe.%s.svc.%s:8080/repository/mcp" $o.namespace $.Values.clusterDomain)
+  "url" (printf "http://%s:8080/repository/mcp" $observeHost)
   "tools_allowlist" $revReads
   "auth" "forward_bearer"
   "tools" (include "factory.factoryRunStaticTools" $revReads | fromJsonArray)
@@ -123,7 +131,7 @@ every rule covers flavour endpoints too.
 {{- else if include "factory.factorySQLOn" $ -}}
 {{- $endpoints = append $endpoints (dict
   "name" "factory-db"
-  "url" (printf "http://factory-observe.%s.svc.%s:8080/mcp" $o.namespace $.Values.clusterDomain)
+  "url" (printf "http://%s:8080/mcp" $observeHost)
   "tools_allowlist" (list "factory_schema" "factory_sql")
   "auth" "forward_bearer"
   "tools" (include "factory.factoryRunStaticTools" (list "factory_schema" "factory_sql") | fromJsonArray)
@@ -140,7 +148,7 @@ every rule covers flavour endpoints too.
 {{- if include "factory.factorySQLOn" . -}}
 {{- $endpoints = append $endpoints (dict
   "name" "factory-db"
-  "url" (printf "http://factory-observe.%s.svc.%s:8080/mcp" $o.namespace .Values.clusterDomain)
+  "url" (printf "http://%s:8080/mcp" $observeHost)
   "tools_allowlist" (list "factory_schema" "factory_sql")
   "auth" "forward_bearer"
   "tools" (include "factory.factoryRunStaticTools" (list "factory_schema" "factory_sql") | fromJsonArray)
@@ -200,6 +208,20 @@ every rule covers flavour endpoints too.
 {{- end -}}
 {{- end -}}
 {{- $_ := set $callers $ns (merge (dict "workers_ai" $workersAI "endpoints" $endpoints) $caller) -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* Apply the cutover after resolving catalog overrides and flavours too.
+Match the whole origin, so an observe URL in another endpoint's path stays intact. */ -}}
+{{- if .Values.mcpProxy.routeFactoryRun -}}
+{{- $direct := printf "http://%s:8080/" $observeHost -}}
+{{- $proxy := printf "http://%s:8080/" (include "factory.runObserveHost" .) -}}
+{{- range $caller := $callers -}}
+{{- range $ep := $caller.endpoints | default list -}}
+{{- if hasPrefix $direct ($ep.url | default "") -}}
+{{- $_ := set $ep "url" (printf "%s%s" $proxy (trimPrefix $direct $ep.url)) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 

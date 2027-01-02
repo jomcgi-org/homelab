@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -376,6 +377,195 @@ def test_observe_rejects_sensitive_sql_databases() -> None:
         assert res.returncode != 0
 
 
+_PROXY = "factory-mcp-proxy"
+_PROXY_ON = "mcpProxy.enabled=true"
+_CUTOVER = "mcpProxy.routeFactoryRun=true"
+_APP = "app.kubernetes.io/name"
+_NS = "k8s:io.kubernetes.pod.namespace"
+
+
+def _wave(resource: dict[str, Any]) -> int:
+    annotations = resource["metadata"].get("annotations", {})
+    return int(annotations.get("argocd.argoproj.io/sync-wave", 0))
+
+
+def _port(number: int) -> list[dict[str, Any]]:
+    return [{"ports": [{"port": str(number), "protocol": "TCP"}]}]
+
+
+def test_mcp_proxy_requires_observe_and_cutover_requires_proxy() -> None:
+    docs = _render()
+    assert docs == _render("mcpProxy.enabled=false", "mcpProxy.routeFactoryRun=false")
+    assert _PROXY not in json.dumps(docs)
+    for override, reason in (
+        (_CUTOVER, "mcpProxy.routeFactoryRun requires mcpProxy.enabled"),
+        (_PROXY_ON, "mcpProxy.enabled requires observe.enabled"),
+        (
+            "mcpProxy.enabled=true,observe.enabled=true,substrate.actorJwtIssuer=http://idp",
+            "requires an HTTPS substrate.actorJwtIssuer",
+        ),
+        ("mcpProxy.unknown=true", "unknown"),
+        ("mcpProxy.enabled=1", "boolean"),
+    ):
+        result = _render_raw("--set", override)
+        assert result.returncode != 0
+        assert reason in result.stderr, result.stderr
+
+
+def test_mcp_proxy_stages_before_the_catalog_and_workers() -> None:
+    docs = _render(_PROXY_ON)
+    assert _factory_run_callers(docs) == _factory_run_callers(_render())
+    assert _v2_worker_configs(docs) == _v2_worker_configs(_render())
+    ns = "factory-discord"
+    sa = _one(docs, "ServiceAccount", _PROXY, ns)
+    service = _one(docs, "Service", _PROXY, ns)
+    config = _one(docs, "ConfigMap", _PROXY, ns)
+    deploy = _one(docs, "Deployment", _PROXY, ns)
+    policy = _one(docs, "CiliumNetworkPolicy", _PROXY, ns)
+    assert sa["automountServiceAccountToken"] is False
+    assert service["spec"]["ports"] == [
+        {"name": "http", "port": 8080, "targetPort": "http"}
+    ]
+    selector = {_APP: _PROXY}
+    assert service["spec"]["selector"] == selector
+    template = deploy["spec"]["template"]
+    assert template["metadata"]["labels"] == selector
+    pod = template["spec"]
+    (container,) = pod["containers"]
+    assert pod["automountServiceAccountToken"] is False
+    assert pod["serviceAccountName"] == _PROXY
+    observe = _one(docs, "Deployment", "factory-observe", ns)["spec"]["template"]["spec"]
+    assert pod["securityContext"] == observe["securityContext"]
+    assert container["securityContext"] == observe["containers"][0]["securityContext"]
+    assert container["readinessProbe"]["httpGet"] == {
+        "path": "/healthz/ready",
+        "port": 15021,
+    }
+    raw = config["data"]["config.yaml"]
+    assert template["metadata"]["annotations"]["checksum/config"] == hashlib.sha256(
+        raw.encode()
+    ).hexdigest()
+    for resource in (sa, config, service, policy):
+        assert _wave(resource) < _wave(deploy)
+    for name in (
+        "factory-run-catalog",
+        "author-runner-config",
+        "reviewer-runner-config",
+    ):
+        assert _wave(deploy) < _wave(_one(docs, "ConfigMap", name, "factory"))
+
+    gateway = {"matchLabels": {_NS: "ate-system", "app": "atenet-egress"}}
+    runner = {"matchLabels": {_NS: "factory", _APP: "factory-run"}}
+    assert policy["spec"] == {
+        "endpointSelector": {"matchLabels": selector},
+        "ingress": [{"fromEndpoints": [gateway, runner], "toPorts": _port(8080)}],
+        "egress": [
+            {
+                "toEndpoints": [{"matchLabels": {_NS: ns, _APP: "factory-observe"}}],
+                "toPorts": _port(8080),
+            },
+            {
+                "toEndpoints": [
+                    {"matchLabels": {_NS: "ate-system", "app": "ate-idp-server"}}
+                ],
+                "toPorts": _port(8443),
+            },
+        ],
+    }
+    observe_policy = _one(docs, "CiliumNetworkPolicy", "factory-observe", ns)
+    assert _wave(observe_policy) < _wave(deploy)
+    (ingress,) = observe_policy["spec"]["ingress"]
+    assert ingress["fromEndpoints"] == [
+        gateway,
+        {"matchLabels": {_NS: ns, _APP: _PROXY}},
+        runner,
+    ]
+
+
+def test_mcp_proxy_uses_observe_grants_and_enabled_tools() -> None:
+    docs = _render(
+        _PROXY_ON,
+        "v2.factoryRun.enabled=false",
+        "observe.repositoryReads.homelab=false",
+        "observe.traces.enabled=true",
+    )
+    ns = "factory-discord"
+    pod = _one(docs, "Deployment", "factory-observe", ns)["spec"]["template"]["spec"]
+    env = {e["name"]: e.get("value") for e in pod["containers"][0]["env"]}
+    config = _one(docs, "ConfigMap", _PROXY, ns)["data"]["config.yaml"]
+    (bind,) = yaml.safe_load(config)["binds"]
+    (listener,) = bind["listeners"]
+    repo, general = listener["routes"]
+    for route, path, audience in (
+        (repo, "/repository/mcp", "factory-observe-repository"),
+        (general, "/mcp", "factory-observe"),
+    ):
+        assert route["matches"] == [{"path": {"exact": path}}]
+        jwt = route["policies"]["jwtAuth"]
+        assert jwt["mode"] == "strict"
+        assert jwt["issuer"] == env["ACTOR_JWT_ISSUER"]
+        assert jwt["audiences"] == [audience]
+        (backend,) = route["backends"]
+        assert backend["mcp"]["statefulMode"] == "stateless"
+        (target,) = backend["mcp"]["targets"]
+        assert target["mcp"]["path"] == path
+    assert "OBSERVE_READ_ATESPACES" not in env
+    assert "factory-r-homelab" not in json.dumps(repo)
+    discord, factory, ci = general["policies"]["mcpAuthorization"]["rules"]
+    for rule, name in (
+        (discord, "ACTOR_JWT_ATESPACES"),
+        (factory, "FACTORY_AGENT_ATESPACES"),
+        (ci, "CI_LOG_ATESPACES"),
+    ):
+        assert set(rule) == {"allow"}
+        assert json.dumps(env[name].split(","), separators=(",", ":")) in rule["allow"]
+    for tool in ("traces", "trace", "k8s_audit"):
+        assert f'"{tool}"' in discord["allow"]
+    assert ci["allow"].endswith('mcp.tool.name in ["ci_log"]')
+
+
+@pytest.mark.parametrize("repository_reads", [True, False])
+def test_mcp_proxy_cutover_changes_only_observe_hosts(repository_reads: bool) -> None:
+    settings = ["clusterDomain=homelab.local"]
+    if not repository_reads:
+        settings += [
+            "observe.repositoryReads.homelab=false",
+            "v2.factoryRun.enabled=false",
+        ]
+    before = _render(*settings)
+    after = _render(*settings, _PROXY_ON, _CUTOVER)
+    ns = "factory-discord"
+    old = f"factory-observe.{ns}.svc.homelab.local"
+    new = f"{_PROXY}.{ns}.svc.homelab.local"
+    callers = _factory_run_callers(before)
+    paths = set()
+    for caller in callers.values():
+        for endpoint in caller["endpoints"]:
+            if endpoint["url"].startswith(f"http://{old}:8080/"):
+                paths.add(endpoint["url"].split(":8080", 1)[1])
+                endpoint["url"] = endpoint["url"].replace(old, new, 1)
+    assert paths == ({"/repository/mcp", "/mcp"} if repository_reads else {"/mcp"})
+    assert _factory_run_callers(after) == callers
+    configs = _v2_worker_configs(before)
+    if repository_reads:
+        for role in ("author-runner", "reviewer-runner"):
+            assert configs[role]["factoryObserveActorHost"] == old
+            configs[role]["factoryObserveActorHost"] = new
+    assert _v2_worker_configs(after) == configs
+    policy = _one(after, "CiliumNetworkPolicy", "factory-run", "factory")
+    assert {
+        "toEndpoints": [{"matchLabels": {_NS: ns, _APP: _PROXY}}],
+        "toPorts": _port(8080),
+    } in policy["spec"]["egress"]
+    assert "factory-observe" not in json.dumps(policy)
+    observe = _one(after, "CiliumNetworkPolicy", "factory-observe", ns)
+    (ingress,) = observe["spec"]["ingress"]
+    assert ingress["fromEndpoints"] == [
+        {"matchLabels": {_NS: "ate-system", "app": "atenet-egress"}},
+        {"matchLabels": {_NS: ns, _APP: _PROXY}},
+    ]
+
+
 def test_factory_run_isolation_and_security() -> None:
     docs = _render()
     deploy = _one(docs, "Deployment", "factory-run", "factory")
@@ -739,7 +929,11 @@ def test_a_v2_caller_with_an_unreachable_endpoint_fails_the_render(
 
 @pytest.mark.parametrize(
     ("namespace", "name"),
-    [("factory", "factory-run"), ("factory-discord", "factory-observe")],
+    [
+        ("factory", "factory-run"),
+        ("factory-discord", "factory-observe"),
+        ("factory-discord", _PROXY),
+    ],
 )
 def test_the_egress_gateway_reaches_the_code_mode_servers(
     namespace: str, name: str

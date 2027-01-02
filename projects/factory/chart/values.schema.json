@@ -219,6 +219,14 @@
       }
     },
     "itsaplan": { "type": "object" },
+    "mcpProxy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "routeFactoryRun": { "type": "boolean" }
+      }
+    },
     "observe": { "type": "object" },
     "githubReceiver": {
       "type": "object",

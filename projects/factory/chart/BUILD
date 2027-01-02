@@ -80,6 +80,26 @@ helm_chart(
     ],
 )
 
+# Feed the integration test the actual ConfigMap and container settings.
+genrule(
+    name = "mcp_proxy_manifest",
+    testonly = True,
+    srcs = [
+        ":chart",
+        "//projects/factory/deploy:deploy_values",
+    ],
+    outs = ["mcp-proxy-rendered.yaml"],
+    cmd = """
+        $(location @multitool//tools/helm) template factory projects/factory/chart -n factory \
+            -f $(location //projects/factory/deploy:deploy_values) \
+            --set clusterDomain=example.test --set substrate.actorJwtIssuer=https://issuer.example.test \
+            --set mcpProxy.enabled=true --set mcpProxy.routeFactoryRun=true \
+            --show-only templates/mcp-proxy.yaml > $@
+    """,
+    tools = ["@multitool//tools/helm"],
+    visibility = ["//projects/factory/tests/mcp-proxy:__pkg__"],
+)
+
 # The collector's worker log boundary test renders the package. The chart
 # sources would add this directory's tests to that pytest run.
 alias(

@@ -1,0 +1,258 @@
+{{/*
+Keep the route check separate from tool filtering. In particular, initialize
+must reject a caller with no grant even though it does not name a tool.
+*/}}
+{{- define "factory.mcpProxyConfig" -}}
+{{- $o := .Values.observe }}
+{{- $actors := include "factory.observeAtespaces" . | fromJson }}
+{{- $reads := list "metrics" "alerts" "rollout_status" "k8s_get" "logs" }}
+{{- $sql := list "factory_schema" "factory_sql" }}
+{{- $discord := concat $reads $sql (list "triage") }}
+{{- if ($o.buildbuddy | default dict).enabled }}
+{{- $discord = append $discord "ci_log" }}
+{{- end }}
+{{- if $o.traces.enabled }}
+{{- $discord = concat $discord (list "traces" "trace" "k8s_audit") }}
+{{- end }}
+{{- $repository := list
+    (dict "actors" $actors.readers "tools" $reads)
+    (dict "actors" $actors.repoCI "tools" (list "ci_log")) }}
+{{- $general := list
+    (dict "actors" $actors.discord "tools" $discord)
+    (dict "actors" $actors.factory "tools" $sql)
+    (dict "actors" $actors.ciLog "tools" (list "ci_log")) }}
+{{- $routes := list
+    (dict "path" "/repository/mcp" "audience" "factory-observe-repository" "grants" $repository)
+    (dict "path" "/mcp" "audience" "factory-observe" "grants" $general) }}
+{{- $issuer := .Values.substrate.actorJwtIssuer -}}
+binds:
+  - port: 8080
+    listeners:
+      - protocol: HTTP
+        routes:
+          {{- range $route := $routes }}
+          {{- $allowed := list }}
+          {{- range $grant := $route.grants }}
+          {{- $allowed = concat $allowed $grant.actors }}
+          {{- end }}
+          - name: {{ $route.audience }}
+            matches:
+              - path:
+                  exact: {{ $route.path }}
+            policies:
+              jwtAuth:
+                mode: strict
+                issuer: {{ $issuer | quote }}
+                audiences: [{{ $route.audience | quote }}]
+                jwks:
+                  url: {{ printf "%s/openid/v1/jwks" (trimSuffix "/" $issuer) | quote }}
+              authorization:
+                rules:
+                  - allow: >-
+                      'exp' in jwt && !('worker-for-actor.ate.dev' in jwt) &&
+                      jwt['actor.ate.dev'].atespace != '' &&
+                      jwt['actor.ate.dev'].actorName != '' &&
+                      jwt.sub == 'actor/' + jwt['actor.ate.dev'].atespace + '/' + jwt['actor.ate.dev'].actorName &&
+                      jwt['actor.ate.dev'].atespace in {{ $allowed | uniq | toJson }}
+              mcpAuthorization:
+                rules:
+                  {{- range $grant := $route.grants }}
+                  - allow: >-
+                      jwt['actor.ate.dev'].atespace in {{ $grant.actors | toJson }} &&
+                      mcp.tool.name in {{ $grant.tools | toJson }}
+                  {{- end }}
+            backends:
+              - mcp:
+                  statefulMode: stateless
+                  targets:
+                    - name: observe
+                      mcp:
+                        host: factory-observe.{{ $o.namespace }}.svc.{{ $.Values.clusterDomain }}:8080
+                        path: {{ $route.path }}
+                        policies:
+                          backendAuth:
+                            passthrough: {}
+          {{- end }}
+{{- end }}
+
+{{- if and .Values.mcpProxy.routeFactoryRun (not .Values.mcpProxy.enabled) }}
+{{- fail "mcpProxy.routeFactoryRun requires mcpProxy.enabled" }}
+{{- end }}
+{{- if .Values.mcpProxy.enabled }}
+{{- if not .Values.observe.enabled }}
+{{- fail "mcpProxy.enabled requires observe.enabled" }}
+{{- end }}
+{{- if not (hasPrefix "https://" .Values.substrate.actorJwtIssuer) }}
+{{- fail "mcpProxy.enabled requires an HTTPS substrate.actorJwtIssuer" }}
+{{- end }}
+{{- $name := "factory-mcp-proxy" }}
+{{- $ns := .Values.observe.namespace }}
+{{- $config := include "factory.mcpProxyConfig" . }}
+{{- $labels := printf "%s\napp.kubernetes.io/name: %s" (include "factory.labels" .) $name }}
+{{- /* Policy and config at -3, ready Deployment at -2, worker config at -1 and catalog at 0. */}}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- $labels | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- $labels | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+data:
+  config.yaml: |-
+    {{- $config | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- $labels | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- $labels | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+      annotations:
+        checksum/config: {{ $config | sha256sum }}
+    spec:
+      priorityClassName: factory-control
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agentgateway
+          image: cr.agentgateway.dev/agentgateway:v1.7.0@sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b
+          args: ["-f", /etc/agentgateway/config.yaml]
+          env:
+            - name: SSL_CERT_FILE
+              value: /run/substrate-servicedns/trust-bundle.pem
+            - name: RUST_LOG
+              value: warn
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz/ready
+              port: 15021
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/agentgateway
+              readOnly: true
+            - name: substrate-servicedns
+              mountPath: /run/substrate-servicedns
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}
+        - name: substrate-servicedns
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: trust-bundle.pem
+{{- if .Values.networkPolicy.cilium }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- $labels | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
+            app: atenet-egress
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.broker.namespace }}
+            app.kubernetes.io/name: {{ include "factory.factoryRunName" . }}
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app.kubernetes.io/name: factory-observe
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
+            app: ate-idp-server
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+{{- end }}
+{{- end }}

@@ -1688,6 +1688,7 @@ def test_code_runner_template_digest_and_ateapi_fork_flags() -> None:
     hosts = set(mcp_arg.split("=", 1)[1].split(","))
     assert hosts == {
         "factory-observe.factory-discord.svc:8080",
+        "factory-mcp-proxy.factory-discord.svc:8080",
         "bosun-artifacts.factory-discord.svc:8080",
         "bosun-history.factory-discord.svc:8080",
         "bosun-requests.factory-discord.svc:8080",
@@ -1720,6 +1721,19 @@ def test_code_runner_template_digest_and_ateapi_fork_flags() -> None:
         ],
         "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
     } in egress
+    # Bosun keeps the direct route when factory-run switches to the proxy.
+    for service in ("factory-observe", "factory-mcp-proxy"):
+        assert {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "factory-discord",
+                        "app.kubernetes.io/name": service,
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+        } in egress
     # atenet-egress reaches nativelink on :50051 (read-only AC) only, never the
     # writable AC (:50052) or the WorkerApi (:50062).
     nativelink = {
