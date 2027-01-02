@@ -473,7 +473,7 @@ test("the perf-loop sheet is static and fits a phone and a wide page", async (t)
     }
     // The wide ratchet has its labels on the marks. The narrow one has a key.
     assert.equal(
-      await body.getByText("T1 bearer SipHash cache").isVisible(),
+      await body.getByText("bearer cache", { exact: true }).isVisible(),
       size === WIDE,
     );
     assert.equal(await body.locator(".opt-key").isVisible(), size !== WIDE);
@@ -502,7 +502,7 @@ test("the perf-loop sheet is static and fits a phone and a wide page", async (t)
         wide: [...body.querySelectorAll(":scope > figure")].map(
           (figure) => box(figure).width / box(body).width,
         ),
-        // The three metrics of the result.
+        // The three metrics of the result, as lines of words.
         metrics: [...body.querySelectorAll(".opt-metric")].map(
           (metric) => box(metric).top,
         ),

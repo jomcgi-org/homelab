@@ -61,70 +61,23 @@ const rfc = <a href={RFC}>RFC 4</a>;
 
 const BASELINE = 71474.9;
 const trials: RatchetTrial[] = [
+  { value: 42913.1, label: "bearer cache", detail: "bearer token cache" },
+  { detail: "rebase conflict", stop: "conflict" },
+  { value: 40188.5, label: "cookie cache", detail: "session cookie cache" },
+  { value: 37344.2, detail: "wall-time guard", stop: "wall-time guard" },
+  { value: 35292.8, label: "borrow", detail: "borrow the principal" },
+  { detail: "rebase conflict", stop: "conflict" },
   {
-    explorer: "e1",
-    value: 42913.1,
-    label: "bearer SipHash cache",
-    detail: "bearer token SipHash cache",
-  },
-  {
-    explorer: "e2",
-    detail: "rebase conflict: trial 1 landed first",
-    stop: ["conflict"],
-  },
-  {
-    explorer: "e1",
-    value: 40188.5,
-    label: "cookie cache",
-    detail: "session cookie cache",
-  },
-  {
-    explorer: "e2",
-    value: 37344.2,
-    detail: "−7.1% cycles, rejected by wall-time guard",
-    stop: ["wall-time", "guard"],
-    callout: ["−7.1% cycles", "rejected by wall-time guard"],
-  },
-  {
-    explorer: "e1",
-    value: 35292.8,
-    label: "borrow principal",
-    detail: (
-      <>
-        borrow cached principal; write traceparent without <code>format!</code>
-      </>
-    ),
-  },
-  {
-    explorer: "e2",
-    detail: "rebase conflict: trial 5 landed before grading",
-    stop: ["conflict"],
-  },
-  {
-    explorer: "e2",
     value: 32501.9,
     label: <Code>{"Arc<Identity>"}</Code>,
     detail: (
       <>
-        rebuilt on trial 5: share one <code>{"Arc<Identity>"}</code>
+        share one <code>{"Arc<Identity>"}</code>
       </>
     ),
   },
-  {
-    explorer: "e1",
-    value: 30443.3,
-    label: "zero-alloc JSON + poly hash",
-    detail: (
-      <>
-        zero-alloc JSON <code>iss</code> visitor + keyed polynomial hash
-      </>
-    ),
-  },
-  {
-    explorer: "e1",
-    detail: "Gate 1: conformance check failed (custom map hash)",
-    stop: ["Gate 1:", "conformance"],
-  },
+  { value: 30443.3, label: "JSON + hash", detail: "zero-alloc JSON + hash" },
+  { detail: "failed Gate 1", stop: "Gate 1" },
 ];
 
 function Ratchet() {
@@ -146,7 +99,7 @@ function Ratchet() {
       }
     >
       <RatchetChart
-        metric="fast_path_est_cycles"
+        metric="est. cycles per request"
         max={75000}
         ticks={[0, 25000, 50000, 75000]}
         baseline={BASELINE}
@@ -167,30 +120,18 @@ function Ratchet() {
       <MetricStrip
         metrics={[
           {
-            name: "fast_path_est_cycles",
-            role: "primary",
+            name: "cycles",
             before: "71,475",
             after: "30,443",
             delta: "−57.4%",
-            share: 42.6,
-            key: true,
           },
           {
-            name: "fast_path_ns",
-            role: "guard, 5% limit",
+            name: "wall time",
             before: "3.58",
             after: "2.62 µs",
             delta: "−26.9%",
-            share: 73.1,
           },
-          {
-            name: "fast_path_allocs",
-            role: "guard, 0% limit",
-            before: "49.8",
-            after: "27.2",
-            delta: "−45.5%",
-            share: 54.5,
-          },
+          { name: "allocs", before: "49.8", after: "27.2", delta: "−45.5%" },
         ]}
         note="Cachegrind has no SHA extensions, so hashing weighs more than on hardware."
       />
@@ -310,24 +251,19 @@ function Noise() {
         domain={[-22, 18]}
         ticks={[-20, -10, 0, 10]}
         noisy={{
-          name: "Loopback p99, whole proxy request",
-          baseline: { name: "Baseline, 3 runs", runs: [-7.2, 0, 7.1] },
-          first: { name: "Pilot trial 4, first run", at: -18.6 },
-          paired: {
-            name: "Pilot trial 4, 3 paired runs",
-            runs: [-7.6, 9, 12.8],
-            median: 9,
-          },
+          name: "Loopback p99",
+          baseline: { name: "baseline ×3", runs: [-7.2, 0, 7.1] },
+          flip: { name: "trial 4", from: -18.6, to: 9 },
         }}
         exact={{
-          name: "Cachegrind estimated cycles, Rust fast path",
+          name: "Cachegrind",
           rows: [
-            { name: "Baseline, 6 runs", at: 0, says: "152,189.1 ×6 identical" },
-            { name: "Unused function added", at: 0.09 },
+            { name: "baseline", at: 0, says: "×6 identical" },
+            { name: "unused fn", at: 0.09 },
             {
               name: (
                 <>
-                  Batch <Code>getrandom</Code>
+                  batch <Code>getrandom</Code>
                 </>
               ),
               at: -6.3,
