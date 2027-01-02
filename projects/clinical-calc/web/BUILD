@@ -119,6 +119,8 @@ typescript_bin.tsc_test(
 js_test(
     name = "browser_test",
     size = "medium",
+    # Eight screen sizes take about 3 minutes on a free executor.
+    timeout = "long",
     args = ["$(rootpath :build)"],
     data = [
         ":build",
