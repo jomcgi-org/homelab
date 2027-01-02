@@ -16,7 +16,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: clinical-calc
-    targetRevision: 0.133.2
+    targetRevision: 0.136.0
     helm:
       releaseName: clinical-calc
   destination:
