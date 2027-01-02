@@ -12,10 +12,13 @@
     "html_handling": "auto-trailing-slash",
   },
   "env": {
-    // Preview host for the Kargo dev stage. The site-check Job verifies it
-    // before Freight promotes to prod.
+    // jomcgi-site-dev serves the preview at next.jomcgi.dev and the noindex
+    // mirror at slop.jomcgi.dev. Both deploy automatically from main.
     "dev": {
-      "routes": [{ "pattern": "next.jomcgi.dev", "custom_domain": true }],
+      "routes": [
+        { "pattern": "next.jomcgi.dev", "custom_domain": true },
+        { "pattern": "slop.jomcgi.dev", "custom_domain": true },
+      ],
     },
     // jomcgi.dev itself. wrangler publishes routes only when this lists some,
     // and with our zone-scoped token it never deletes one. So prod lists none:

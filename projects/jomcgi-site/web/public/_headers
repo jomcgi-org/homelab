@@ -47,9 +47,11 @@
 /data/:section/v/*
   Cache-Control: public, max-age=31536000, immutable
 
-# The preview host stays out of search results. Crawlers may fetch it (robots.txt
-# allows them), so they see this header; a robots.txt Disallow would hide it.
+# Crawlers must fetch the preview and mirror pages to see noindex.
 https://next.jomcgi.dev/*
+  X-Robots-Tag: noindex
+
+https://slop.jomcgi.dev/*
   X-Robots-Tag: noindex
 
 # The drafts note stays unindexed on every host.

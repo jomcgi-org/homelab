@@ -1,4 +1,4 @@
-import { client, checkLinks, tier1 } from "./tier1.mjs";
+import { client, checkLinks, checkMirror, tier1 } from "./tier1.mjs";
 import { tier2 } from "./browser.mjs";
 import { scopeFor } from "./scope.mjs";
 
@@ -30,6 +30,16 @@ try {
     });
     await checkLinks(http.get, await tier2(pages));
     console.log(`site-check verified ${origin}: both tiers passed`);
+    if (stage === "dev") {
+      const mirrorOrigin = "https://slop.jomcgi.dev";
+      const mirror = client(mirrorOrigin);
+      try {
+        await checkMirror({ origin: mirrorOrigin, dist, get: mirror.get });
+        console.log(`site-check verified ${mirrorOrigin}: mirror passed`);
+      } finally {
+        await mirror.close();
+      }
+    }
   }
 } catch (error) {
   console.error(error);

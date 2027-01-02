@@ -54,6 +54,9 @@ new data does not fit the build (HOME-2714). The refresh CronJob copies this. */
 {{- end }}
 {{- $_ := set $check "args" (list .Values.stage) }}
 {{- $_ := set $check.network "egress" (list (dict "peer" "stage-site" "fqdn" $host "port" 443) (dict "peer" "map-tiles" "fqdn" "tiles.openfreemap.org" "port" 443) (dict "peer" "trip-photos" "fqdn" "factory-data.jomcgi.dev" "port" 443)) }}
+{{- if eq .Values.stage "dev" }}
+{{- $_ := set $check.network "egress" (append $check.network.egress (dict "peer" "slop-mirror" "fqdn" "slop.jomcgi.dev" "port" 443)) }}
+{{- end }}
 {{- if .Values.edge.enabled }}
 {{- if ne .Values.stage "prod" }}
 {{- fail "edge.enabled is for the prod stage only: zone config is not per stage" }}

@@ -298,16 +298,25 @@ def test_site_check_is_a_restricted_postsync_hook_with_no_deploy_credentials():
     }
     assert policy["enableDefaultDeny"] == {"ingress": True, "egress": True}
     assert policy.get("ingress", []) == []
+    assert_site_check_egress(
+        rendered,
+        [
+            "next.jomcgi.dev",
+            "tiles.openfreemap.org",
+            "factory-data.jomcgi.dev",
+            "slop.jomcgi.dev",
+        ],
+    )
+
+
+def assert_site_check_egress(rendered, hosts):
+    policy = rendered["CiliumNetworkPolicy/site-check"]["spec"]
     assert assert_declared_dns(policy["egress"]) == [
         {
             "toFQDNs": [{"matchName": host}],
             "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
         }
-        for host in [
-            "next.jomcgi.dev",
-            "tiles.openfreemap.org",
-            "factory-data.jomcgi.dev",
-        ]
+        for host in hosts
     ]
 
 
@@ -316,9 +325,14 @@ def test_prod_checks_its_own_host():
     assert rendered["Job/site-check"]["spec"]["template"]["spec"]["containers"][0][
         "args"
     ] == ["prod"]
-    assert rendered["CiliumNetworkPolicy/site-check"]["spec"]["egress"][0][
-        "toFQDNs"
-    ] == [{"matchName": "jomcgi.dev"}]
+    assert_site_check_egress(
+        rendered,
+        [
+            "jomcgi.dev",
+            "tiles.openfreemap.org",
+            "factory-data.jomcgi.dev",
+        ],
+    )
     edge = rendered["Job/jomcgi-site-edge"]["metadata"]["annotations"]
     check = rendered["Job/site-check"]["metadata"]["annotations"]
     assert edge["argocd.argoproj.io/hook"] == check["argocd.argoproj.io/hook"]
