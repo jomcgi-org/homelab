@@ -12,6 +12,7 @@ import ships from "virtual:blog/ships";
 import stargazer from "virtual:blog/stargazer";
 import trips from "virtual:blog/trips";
 import inference from "virtual:blog/125b-on-a-4090";
+import clinicalCalc from "virtual:blog/clinical-calc-verification";
 import conformance from "virtual:blog/ember-conformance";
 import perfLoop from "virtual:blog/perf-loop";
 import walkthrough from "virtual:blog/homelab-walkthrough";
@@ -292,6 +293,7 @@ describe("tag filter", () => {
 
 describe("a post", () => {
   const built = [
+    clinicalCalc,
     inference,
     conformance,
     agentPlatform,
@@ -314,6 +316,10 @@ describe("a post", () => {
   // A post is never updated (docs/posts/README.md), so its words have one
   // digest. The tags of the HTML, and so its class names, are not in it.
   it.each([
+    [
+      clinicalCalc,
+      "27e07874065afb114630d377574b5ce32427e71e2509a4c43b2dc2863d3f1203",
+    ],
     [
       perfLoop,
       "314ea843b3fd34c111ebf1f7bafcadb1dac04603fbac7b9c0f5863c73f936279",

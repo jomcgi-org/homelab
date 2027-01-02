@@ -122,6 +122,10 @@ async function posts() {
         '<div class="table-scroll" tabindex="0" role="group" aria-label="Data table">',
       )
       .replace(
+        /<pre class="doc-code"/g,
+        '<pre tabindex="0" role="group" aria-label="Code example" class="doc-code"',
+      )
+      .replace(
         /<figcaption>([^<]*)<\/figcaption><div class="fig-art">/g,
         '<figcaption>$1</figcaption><div class="fig-art" tabindex="0" role="group" aria-label="$1">',
       );
