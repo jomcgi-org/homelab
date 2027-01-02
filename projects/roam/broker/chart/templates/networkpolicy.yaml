@@ -31,6 +31,18 @@ spec:
             - port: {{ .Values.actorAuth.port | quote }}
               protocol: TCP
     {{- end }}
+    {{- if .Values.modelOnly.enabled }}
+    - fromEndpoints:
+        {{- range .Values.modelOnly.allowedPeers }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ required "modelOnly peer namespace required" .namespace | quote }}
+            app.kubernetes.io/name: {{ required "modelOnly peer appName required" .appName | quote }}
+        {{- end }}
+      toPorts:
+        - ports:
+            - port: {{ .Values.modelOnly.port | quote }}
+              protocol: TCP
+    {{- end }}
   egress:
     - toEndpoints:
         - matchLabels:

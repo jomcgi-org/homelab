@@ -548,7 +548,7 @@ scrape_configs:
     kubernetes_sd_configs:
       - role: pod
         namespaces:
-          names: [temporal-db, factory-db, authentik, grimoire]
+          names: [temporal-db, factory-db, authentik, grimoire, home-manager]
         selectors:
           - role: pod
             label: cnpg.io/podRole=instance

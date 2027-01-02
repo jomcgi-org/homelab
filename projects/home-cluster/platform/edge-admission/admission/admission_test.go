@@ -137,6 +137,7 @@ var refused = slices.Concat([]row{
 	{"Only the edge namespace may route *.jomcgi.app.", route("elsewhere", "example.org, '*.jomcgi.app'", "")},
 	{"The roam namespace may not create routes.", route("roam", "", "")},
 	{"The roam-broker namespace may not create routes.", route("roam-broker", "", "")},
+	{"The home-manager namespace may not create routes.", route("home-manager", "", "")},
 	{t3Backend, route("edge", "factory.jomcgi.dev", t3Relay)},
 	{t3Backend, route("edge, name: t3", "factory.jomcgi.dev", t3Relay)},
 	{t3Backend, route("edge, name: t3", "t3.jomcgi.dev", t3Parent+", "+strings.Replace(t3Relay, "8080", "80", 1))},
@@ -160,7 +161,7 @@ var refused = slices.Concat([]row{
 // hostnames breaks the rules that give each hostname and each namespace to the
 // other. A route with no hostnames would take every hostname of the listener.
 func hostnames() (rows []row) {
-	for _, host := range []string{"factory-auth", "factory-kube", "scotland-mcp", "github-hooks", "artifact", "hindsight", "gallery", "grimoire", "roam", "mesh-auth"} {
+	for _, host := range []string{"factory-auth", "factory-kube", "home", "ha", "scotland-mcp", "github-hooks", "artifact", "hindsight", "gallery", "grimoire", "roam", "mesh-auth"} {
 		rows = append(rows, row{"Only the edge namespace may route " + host + ".jomcgi.dev.", route("elsewhere", "example.org, "+host+".jomcgi.dev", "")})
 	}
 	for _, rule := range []struct{ namespace, host, message string }{
@@ -214,7 +215,7 @@ func publicRoutes() (rows []row) {
 	} {
 		rows = append(rows, row{publicRule, security("edge", targets, allowAll)})
 	}
-	for _, name := range []string{"any", "artifact", "codex-admin", "gallery", "grimoire-campaign", "grimoire-corpus", "hindsight", "home-assistant", "kube-api", "oidc-sentinel", "roam", "session-mesh", "t3"} {
+	for _, name := range []string{"any", "artifact", "codex-admin", "gallery", "grimoire-campaign", "grimoire-corpus", "hindsight", "home-assistant", "home-manager", "kube-api", "oidc-sentinel", "roam", "session-mesh", "t3"} {
 		rows = append(rows, row{publicRule, security("edge", httpRoutes(name), allowAll)})
 	}
 	// PLAT-2 delegates authentication only on the whole session-mesh route (373e007d50).
@@ -593,7 +594,7 @@ func denied(err error, message string) bool {
 func TestEdgeAdmission(t *testing.T) {
 	policies := build(t, "EDGE_ADMISSION")
 	s := &server{t: t, config: startAPIServer(t), clients: map[string]client.Client{}}
-	for _, name := range []string{"elsewhere", "cfgate-system", "argocd", "factory", "factory-landing", "grafana", "grimoire", "roam", "roam-broker", "session-mesh", "t3", "t3-ate"} {
+	for _, name := range []string{"elsewhere", "cfgate-system", "argocd", "factory", "factory-landing", "grafana", "grimoire", "roam", "roam-broker", "home-manager", "session-mesh", "t3", "t3-ate"} {
 		if err := s.send(inline(t, "{kind: Namespace, metadata: {name: "+name+"}}", 0), false, false); err != nil {
 			t.Fatal(err)
 		}
@@ -604,6 +605,13 @@ func TestEdgeAdmission(t *testing.T) {
 		allowed = append(allowed, inline(t, text, number))
 	}
 	deployed := parse(t, run(t, "HELM_BIN", "template", "edge", filepath.Dir(input(t, "EDGE_CHART")), "--namespace", "edge"))
+	// Exercise the staged routes against the released CRDs and the admission guards.
+	cutover := parse(t, run(t, "HELM_BIN", "template", "edge", filepath.Dir(input(t, "EDGE_CHART")), "--namespace", "edge", "--set", "homeManager.enabled=true,homeAssistant.hostname=ha.jomcgi.dev"))
+	for _, object := range cutover {
+		if strings.HasPrefix(object.GetName(), "home-manager") || object.GetName() == "home-assistant" {
+			deployed = append(deployed, object)
+		}
+	}
 	deployed = append(append(deployed, build(t, "EDGE_TUNNEL")...), build(t, "FACTORY_EDGE")...)
 	for _, object := range deployed {
 		if group := object.GroupVersionKind().Group; strings.HasPrefix(group, "gateway.") || group == "cfgate.io" {

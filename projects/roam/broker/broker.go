@@ -223,17 +223,29 @@ func (b *Broker) Drain(ctx context.Context) error {
 
 // DataHandler serves the cluster-internal OpenRouter proxy endpoints.
 func (b *Broker) DataHandler() http.Handler {
+	return b.dataHandler(true)
+}
+
+// ModelOnlyHandler shares Roam's inference policy and slots. It never serves
+// account metadata or proxies requests with the session-mesh credential.
+func (b *Broker) ModelOnlyHandler() http.Handler {
+	return b.dataHandler(false)
+}
+
+func (b *Broker) dataHandler(roam bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		// Reject browser-originated requests outright (defense-in-depth).
-		if r.Header.Get("Origin") != "" {
-			writeJSONError(w, http.StatusForbidden, "origin_forbidden")
-			b.logCall(r, "", http.StatusForbidden, start)
-			return
+		for _, origin := range r.Header.Values("Origin") {
+			if origin != "" {
+				writeJSONError(w, http.StatusForbidden, "origin_forbidden")
+				b.logCall(r, "", http.StatusForbidden, start)
+				return
+			}
 		}
 
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/models/user":
+		case roam && r.Method == http.MethodGet && r.URL.Path == "/api/v1/models/user":
 			status := b.handleModelsUser(w, r)
 			b.logCall(r, "", status, start)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/chat/completions":
@@ -242,7 +254,7 @@ func (b *Broker) DataHandler() http.Handler {
 		case r.Method == http.MethodPost && (r.URL.Path == "/api/v1/v1/messages" || r.URL.Path == "/api/v1/messages"):
 			model, status := b.handleInference(w, r, "/v1/messages", true, b.slots, nil)
 			b.logCall(r, model, status, start)
-		case b.mcpUpstreamURL != "" && r.URL.Path == "/mcp" && (r.Method == http.MethodPost || r.Method == http.MethodGet || r.Method == http.MethodDelete):
+		case roam && b.mcpUpstreamURL != "" && r.URL.Path == "/mcp" && (r.Method == http.MethodPost || r.Method == http.MethodGet || r.Method == http.MethodDelete):
 			status := b.handleMCP(w, r)
 			b.logCall(r, "session-mesh", status, start)
 		default:
@@ -422,7 +434,7 @@ func (b *Broker) handleInference(w http.ResponseWriter, r *http.Request, upstrea
 		return "", http.StatusUnsupportedMediaType
 	}
 
-	// Claim a listener-scoped concurrency slot before allocating/parsing the
+	// Claim a concurrency slot before allocating/parsing the
 	// request body so concurrent uploads cannot exhaust pod memory. Actor
 	// calls use their own isolated slot pool and a smaller body bound.
 	select {

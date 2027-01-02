@@ -1,0 +1,58 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: home-manager
+  namespace: home-manager
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  instances: 1
+  priorityClassName: factory-platform
+  # One instance: the operator's primary PodDisruptionBudget would block
+  # every node drain, so it is off. A drain stops the database until the
+  # node returns.
+  enablePDB: false
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.4-system-trixie@sha256:42708a75345b7a48fdd9257b071830783a97fd228529196b6313187a7198e185
+  primaryUpdateStrategy: unsupervised
+  smartShutdownTimeout: 15
+  enableSuperuserAccess: false
+  storage:
+    size: 4Gi
+    storageClass: local-path
+  resources:
+    requests:
+      cpu: 50m
+      memory: 192Mi
+    limits:
+      memory: 512Mi
+  bootstrap:
+    initdb:
+      database: home_manager
+      owner: home_manager
+  plugins:
+    # CNPG's mutating webhook defaults enabled to true on plugins list entries;
+    # declare it so Argo CD stays Synced.
+    - name: barman-cloud.cloudnative-pg.io
+      enabled: true
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: home-manager-backups
+        serverName: home-manager-v1
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: home-manager-daily
+  namespace: home-manager
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  schedule: "0 30 3 * * *"
+  immediate: true
+  backupOwnerReference: self
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
+  cluster:
+    name: home-manager

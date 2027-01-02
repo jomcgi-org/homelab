@@ -56,6 +56,8 @@ resources:
   - ./t3 # Relay to the node-1 T3 socket
   - ./t3-ate/deploy # Bridge from operator-node T3 Code ACP sessions to Temporal and Agent Substrate (ate.dev)
   - ../../home-assistant # Home Assistant at home.jomcgi.dev; Zigbee2MQTT on the node with the Zigbee dongle
+  - ../../home-manager/data
+  - ../../home-manager/deploy # Staged at zero replicas until the first chart is published
   - ../../personal-mcp/deploy # Cluster-internal read-only Home Assistant MCP; staged with zero replicas and zero external ingress
   - ../../roam/broker/deploy # Isolated cluster-internal OpenRouter model broker for Pi Roam
   - ../../roam/deploy # Isolated Stage R1 Pi Roam host at roam.jomcgi.dev behind Authentik admins-only sign-in

@@ -18,6 +18,7 @@ EDGE_HOSTNAMES = (
     "scotland-mcp.jomcgi.dev",
     "t3.jomcgi.dev",
     "home.jomcgi.dev",
+    "ha.jomcgi.dev",
     "artifact.jomcgi.dev",
     "hindsight.jomcgi.dev",
     "gallery.jomcgi.dev",
@@ -108,9 +109,10 @@ def test_application_hostnames(route_specs, namespace, predicate):
     assert expected in {" ".join(v["expression"].split()) for v in validations}
 
 
-def test_session_mesh_cannot_create_routes(route_specs):
+@pytest.mark.parametrize("namespace", ["session-mesh", "home-manager"])
+def test_namespace_cannot_create_routes(route_specs, namespace):
     validations = route_specs["ValidatingAdmissionPolicy"]["validations"]
-    assert "request.namespace != 'session-mesh'" in {
+    assert f"request.namespace != '{namespace}'" in {
         v["expression"] for v in validations
     }
 

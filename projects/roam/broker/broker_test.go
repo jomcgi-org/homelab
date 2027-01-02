@@ -610,3 +610,65 @@ func TestActorMessagesEnforcesNoDataCollectionAndIsolatesSlots(t *testing.T) {
 		t.Fatalf("actor messages provider policy = %+v, want data_collection=deny", prov)
 	}
 }
+
+func TestModelOnlyHandler(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Provider struct {
+				Collection string `json:"data_collection"`
+			} `json:"provider"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Provider.Collection != "deny" || r.Header.Get("Authorization") != "Bearer test-key" {
+			t.Errorf("missing inference policy on %s", r.URL.Path)
+		}
+		_, _ = io.WriteString(w, r.URL.Path)
+	}))
+	defer upstream.Close()
+	b, err := New(Config{
+		UpstreamBaseURL: upstream.URL,
+		KeyFile:         writeTempKey(t, "test-key"),
+		AllowedModels:   []string{"anthropic/claude-sonnet-5.6"},
+		MaxConcurrent:   1,
+		MCPUpstreamURL:  upstream.URL + "/mcp",
+		MCPTokenFile:    writeTempKey(t, "mesh"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := b.ModelOnlyHandler()
+	for _, tc := range []struct {
+		method, path, model, origin string
+		status                      int
+		want                        string
+	}{
+		{"POST", "/api/v1/chat/completions", "", "", 200, "/v1/chat/completions"},
+		{"POST", "/api/v1/messages", "", "", 200, "/v1/messages"},
+		{"POST", "/api/v1/v1/messages", "", "", 200, "/v1/messages"},
+		{"POST", "/api/v1/messages", "", "https://home.jomcgi.dev", 403, "origin_forbidden"},
+		{"POST", "/api/v1/messages", "unlisted", "", 403, "model_not_allowed"},
+		{"GET", "/api/v1/messages", "", "", 404, "not_found"},
+		{"GET", "/api/v1/models/user", "", "", 404, "not_found"},
+		{"POST", "/mcp", "", "", 404, "not_found"},
+		{"GET", "/mcp", "", "", 404, "not_found"},
+		{"DELETE", "/mcp", "", "", 404, "not_found"},
+		{"GET", "/readyz", "", "", 404, "not_found"},
+	} {
+		model := tc.model
+		if model == "" {
+			model = "anthropic/claude-sonnet-5.6"
+		}
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{"model":"`+model+`"}`))
+		req.Header.Set("Origin", tc.origin)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.want) {
+			t.Errorf("%s %s: got %d %s, want %d %q", tc.method, tc.path, w.Code, w.Body, tc.status, tc.want)
+		}
+	}
+	b.slots <- struct{}{}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/messages", nil))
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "broker_busy") {
+		t.Errorf("expected shared concurrency limit, got %d %s", w.Code, w.Body)
+	}
+}

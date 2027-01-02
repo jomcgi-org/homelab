@@ -23,3 +23,9 @@ spec:
       targetPort: actor-http
       protocol: TCP
     {{- end }}
+    {{- if .Values.modelOnly.enabled }}
+    - name: model-only
+      port: {{ .Values.modelOnly.port }}
+      targetPort: model-only
+      protocol: TCP
+    {{- end }}

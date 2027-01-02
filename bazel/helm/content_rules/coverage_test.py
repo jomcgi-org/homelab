@@ -7,6 +7,7 @@ cluster's kustomization deploys an application that the list omits.
 
 import os
 
+import pytest
 import yaml
 
 # Platform charts that run Agent Substrate WorkerPools in project default, not
@@ -60,25 +61,73 @@ def test_every_application_opts_in():
 
 
 def test_restricted_application_namespaces_enforce():
+    specs = {}
     for path in os.environ["APPLICATION_MANIFESTS"].split():
         with open(path) as f:
-            app = yaml.safe_load(f)
-        spec = app["spec"]
+            specs[path] = yaml.safe_load(f)["spec"]
+    assert_restricted_namespaces(specs)
+
+
+def assert_restricted_namespaces(specs):
+    # A data application can create the namespace before an apps project sync.
+    # Check the labels of both, regardless of manifest order.
+    required = set()
+    created = set()
+    for path, spec in specs.items():
+        destination = spec["destination"]
         # Storyboard shares the factory platform namespace.
-        if spec["destination"]["namespace"] == "factory":
+        if destination["namespace"] == "factory":
             continue
         policy = spec["syncPolicy"]
         prefix = "pod-security.kubernetes.io/"
         labels = policy.get("managedNamespaceMetadata", {}).get("labels", {})
         assert labels.get(prefix + "enforce") == "restricted", path
         assert labels.get(prefix + "enforce-version") == "latest", path
-        if spec["destination"]["namespace"] == "factory-landing":
+        if destination["namespace"] == "factory-landing":
             with open(os.environ["LANDING_NAMESPACE"]) as f:
                 namespace = yaml.safe_load(f)
             assert namespace["kind"] == "Namespace"
-            assert namespace["metadata"]["name"] == spec["destination"]["namespace"]
+            assert namespace["metadata"]["name"] == destination["namespace"]
             for suffix in ("enforce", "enforce-version"):
                 key = prefix + suffix
                 assert namespace["metadata"]["labels"].get(key) == labels[key], path
-        else:
-            assert "CreateNamespace=true" in policy.get("syncOptions", []), path
+            continue
+        target = (destination["server"], destination["namespace"])
+        required.add(target)
+        if "CreateNamespace=true" in policy.get("syncOptions", []):
+            created.add(target)
+    missing = required - created
+    assert not missing, f"No namespace creator for {missing}"
+
+
+def test_shared_namespace_needs_a_restricted_creator():
+    def spec(create):
+        return {
+            "destination": {"server": "cluster", "namespace": "shared"},
+            "syncPolicy": {
+                "syncOptions": ["CreateNamespace=true"] if create else [],
+                "managedNamespaceMetadata": {
+                    "labels": {
+                        "pod-security.kubernetes.io/enforce": "restricted",
+                        "pod-security.kubernetes.io/enforce-version": "latest",
+                    }
+                },
+            },
+        }
+
+    app, data = spec(False), spec(True)
+    specs = {"app": app, "data": data}
+    assert_restricted_namespaces(specs)
+    with pytest.raises(AssertionError, match="No namespace creator"):
+        assert_restricted_namespaces({"app": app})
+    for key in ("server", "namespace"):
+        creator = spec(True)
+        creator["destination"][key] = "other"
+        with pytest.raises(AssertionError, match="No namespace creator"):
+            assert_restricted_namespaces({"app": app, "data": creator})
+    for key in ("enforce", "enforce-version"):
+        creator = spec(True)
+        labels = creator["syncPolicy"]["managedNamespaceMetadata"]["labels"]
+        del labels["pod-security.kubernetes.io/" + key]
+        with pytest.raises(AssertionError, match="data"):
+            assert_restricted_namespaces({"app": app, "data": creator})

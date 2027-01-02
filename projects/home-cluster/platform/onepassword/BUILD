@@ -108,6 +108,7 @@ py_test(
         "//projects/hikes/chart",
         "//projects/home-cluster/platform:kustomization.yaml",
         "//projects/home-cluster/platform/t3-ate/chart",
+        "//projects/home-manager/chart",
         "//projects/inference/chart",
         "//projects/jomcgi-site/chart",
         "//projects/live-app/chart",

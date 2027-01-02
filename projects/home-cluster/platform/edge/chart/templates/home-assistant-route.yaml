@@ -11,7 +11,7 @@ spec:
       kind: Gateway
       name: edge
       sectionName: http
-  hostnames: [home.jomcgi.dev]
+  hostnames: [{{ .Values.homeAssistant.hostname | quote }}]
   rules:
     - matches:
         - path:

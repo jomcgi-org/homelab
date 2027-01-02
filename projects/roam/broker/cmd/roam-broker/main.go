@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -91,42 +92,34 @@ func main() {
 		os.Exit(1)
 	}
 
-	dataServer := &http.Server{
-		Addr:              envOr("LISTEN_ADDR", ":8080"),
-		Handler:           b.DataHandler(),
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-	}
-	probeServer := &http.Server{
-		Addr:              envOr("PROBE_ADDR", ":9090"),
-		Handler:           b.ProbeHandler(),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-
-	errCh := make(chan error, 3)
-	go func() {
-		logger.Info("roam-broker data listener starting", "addr", dataServer.Addr)
-		if err := dataServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
-		}
-	}()
-	go func() {
-		logger.Info("roam-broker probe listener starting", "addr", probeServer.Addr)
-		if err := probeServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
-		}
-	}()
-	var actorServer *http.Server
-	if actorAddr != "" {
-		actorServer = &http.Server{
-			Addr:              actorAddr,
-			Handler:           b.ActorHandler(),
+	modelServer := func(addr string, handler http.Handler) *http.Server {
+		return &http.Server{
+			Addr:              addr,
+			Handler:           handler,
 			ReadHeaderTimeout: 10 * time.Second,
 			ReadTimeout:       30 * time.Second,
 		}
+	}
+	servers := []*http.Server{
+		modelServer(envOr("LISTEN_ADDR", ":8080"), b.DataHandler()),
+		{
+			Addr:              envOr("PROBE_ADDR", ":9090"),
+			Handler:           b.ProbeHandler(),
+			ReadHeaderTimeout: 5 * time.Second,
+		},
+	}
+	if actorAddr != "" {
+		servers = append(servers, modelServer(actorAddr, b.ActorHandler()))
+	}
+	if addr := envOr("MODEL_ONLY_LISTEN_ADDR", ""); addr != "" {
+		servers = append(servers, modelServer(addr, b.ModelOnlyHandler()))
+	}
+
+	errCh := make(chan error, len(servers))
+	for _, server := range servers {
 		go func() {
-			logger.Info("roam-broker actor listener starting", "addr", actorServer.Addr)
-			if err := actorServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Info("roam-broker listener starting", "addr", server.Addr)
+			if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				errCh <- err
 			}
 		}()
@@ -142,14 +135,16 @@ func main() {
 
 	shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	_ = dataServer.Shutdown(shutCtx)
-	if actorServer != nil {
-		if err := actorServer.Shutdown(shutCtx); err != nil {
-			// End the open calls, so that their settlements can start.
-			_ = actorServer.Close()
-		}
+	// Stop accepting new calls on all listeners before draining settlements.
+	var shutdown sync.WaitGroup
+	for _, server := range servers {
+		shutdown.Go(func() {
+			if err := server.Shutdown(shutCtx); err != nil {
+				_ = server.Close()
+			}
+		})
 	}
-	_ = probeServer.Shutdown(shutCtx)
+	shutdown.Wait()
 
 	// Both limits together are below the default grace period of 30 seconds.
 	drainCtx, cancelDrain := context.WithTimeout(context.Background(), 10*time.Second)

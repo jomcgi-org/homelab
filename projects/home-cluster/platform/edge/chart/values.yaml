@@ -158,6 +158,18 @@ gallery:
   port: 8080
   contentSecurityPolicy: *viewerCSP
 
+homeAssistant:
+  hostname: home.jomcgi.dev
+
+# Move Home Assistant to ha.jomcgi.dev in the same release that enables this.
+homeManager:
+  enabled: false
+  hostname: home.jomcgi.dev
+  service: home-manager
+  namespace: home-manager
+  port: 8080
+  calPath: /cal/
+
 # Isolated Stage R0 Pi Roam host (templates/roam-route.yaml, projects/roam).
 # Admins-only Authentik OIDC sign-in, strict widget frame CSP, zero pod egress.
 roam:

@@ -4,6 +4,7 @@ packages:
   - projects/factory-landing/web
   - projects/grimoire/web/corpus
   - projects/grimoire/web/friends
+  - projects/home-manager/web
   - projects/jomcgi-site/check
   - projects/jomcgi-site/web
   - projects/jomcgi-site/wrangler

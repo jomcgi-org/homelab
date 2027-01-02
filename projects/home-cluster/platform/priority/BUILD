@@ -102,6 +102,7 @@ py_test(
         "//projects/home-cluster/platform/image-audit:platform_render_inputs",
         "//projects/home-cluster/platform/prometheus-adapter:priority_manifests",
         "//projects/home-cluster/platform/substrate/scaleset-bridge/deploy:priority_manifests",
+        "//projects/home-manager/chart",
         "//projects/inference/chart",
         "//projects/jomcgi-site/chart",
         "//projects/personal-mcp/chart",

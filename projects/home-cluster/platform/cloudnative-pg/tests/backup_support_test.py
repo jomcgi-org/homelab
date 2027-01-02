@@ -15,6 +15,7 @@ OPERATOR = (
 )
 CLUSTERS = (
     "projects/grimoire/data/resources/database.yaml",
+    "projects/home-manager/data/resources/database.yaml",
     "projects/home-cluster/platform/authentik/chart/templates/cnpg-cluster.yaml",
 )
 

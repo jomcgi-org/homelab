@@ -1,3 +1,11 @@
+{{- if .Values.modelOnly.enabled }}
+{{- if or (not .Values.networkPolicy.cilium) (not .Values.modelOnly.allowedPeers) }}
+{{- fail "modelOnly requires Cilium and at least one allowed peer" }}
+{{- end }}
+{{- if has (int .Values.modelOnly.port) (list (int .Values.service.targetPort) (int .Values.service.port) (int .Values.actorAuth.port) (int .Values.probePort)) }}
+{{- fail "modelOnly requires a separate port" }}
+{{- end }}
+{{- end }}
 {{- if not .Values.broker.allowedModels }}
 {{- fail "broker.allowedModels must not be empty" }}
 {{- end }}
@@ -51,12 +59,21 @@ spec:
               containerPort: {{ .Values.actorAuth.port }}
               protocol: TCP
             {{- end }}
+            {{- if .Values.modelOnly.enabled }}
+            - name: model-only
+              containerPort: {{ .Values.modelOnly.port }}
+              protocol: TCP
+            {{- end }}
             - name: probe
               containerPort: {{ .Values.probePort }}
               protocol: TCP
           env:
             - name: LISTEN_ADDR
               value: {{ printf ":%d" (int .Values.service.targetPort) | quote }}
+            {{- if .Values.modelOnly.enabled }}
+            - name: MODEL_ONLY_LISTEN_ADDR
+              value: {{ printf ":%d" (int .Values.modelOnly.port) | quote }}
+            {{- end }}
             - name: PROBE_ADDR
               value: {{ printf ":%d" (int .Values.probePort) | quote }}
             - name: OPENROUTER_UPSTREAM

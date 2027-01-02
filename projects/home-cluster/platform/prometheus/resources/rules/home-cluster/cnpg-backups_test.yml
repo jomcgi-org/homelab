@@ -315,11 +315,11 @@ tests:
         alertname: CNPGReplicaMissing
         exp_alerts: []
 
-  - name: grimoire backup age exceeds 5 days for one hour
+  - name: home-manager backup age exceeds 5 days for one hour
     start_timestamp: 2026-11-20T00:00:00Z
     interval: 1m
     input_series:
-      - series: 'cnpg_collector_first_recoverability_point{job="cnpg",namespace="grimoire",cluster="grimoire"}'
+      - series: 'cnpg_collector_first_recoverability_point{job="cnpg",namespace="home-manager",cluster="home-manager"}'
         values: "1794700860x62"
     alert_rule_test:
       - eval_time: 1m
@@ -332,15 +332,15 @@ tests:
         alertname: CNPGBackupRetentionExceeded
         exp_alerts:
           - exp_labels:
-              cluster: grimoire
-              namespace: grimoire
+              cluster: home-manager
+              namespace: home-manager
               severity: warning
             exp_annotations:
               action: "Check the latest scheduled backup and its retention cleanup logs."
-              graph: '(time() - namespace_cluster:cnpg_first_recoverability_point{namespace="grimoire",cluster="grimoire"}) / 86400'
+              graph: '(time() - namespace_cluster:cnpg_first_recoverability_point{namespace="home-manager",cluster="home-manager"}) / 86400'
               threshold: "5"
               runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupRetentionExceeded"
-              summary: "grimoire first recoverability point is 5.04 days old (threshold 5 days)"
+              summary: "home-manager first recoverability point is 5.04 days old (threshold 5 days)"
 
   - name: barman-cloud plugin metrics supersede frozen legacy cnpg_collector metrics
     start_timestamp: 2026-11-20T00:00:00Z
@@ -524,6 +524,11 @@ tests:
         values: "_x16 1"
       - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="temporal-db",cluster="temporal-db",pod="temporal-db-1"}'
         values: "_x16 0"
+      # The first primary appears at minute 16.
+      - series: 'cnpg_collector_up{job="cnpg",namespace="home-manager",cluster="home-manager",pod="home-manager-1"}'
+        values: "_x16 1"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="home-manager",cluster="home-manager",pod="home-manager-1"}'
+        values: "_x16 0"
       # A healthy pair.
       - series: 'cnpg_collector_up{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-1"}'
         values: "1x16"
@@ -558,6 +563,16 @@ tests:
               summary: 'No Postgres primary of grimoire has reported for 15 minutes'
               action: 'Check the Cluster in namespace grimoire, its pods and their volumes.'
               graph: 'count(cnpg_collector_up{job="cnpg",namespace="grimoire",cluster="grimoire"} == 1 and on (namespace, cluster, pod) cnpg_pg_replication_in_recovery{job="cnpg",namespace="grimoire",cluster="grimoire"} == 0) or vector(0)'
+              threshold: '1'
+              runbook: "https://factory-runbooks.jomcgi.dev/CNPGPrimaryMissing"
+          - exp_labels:
+              namespace: home-manager
+              cluster: home-manager
+              severity: critical
+            exp_annotations:
+              summary: 'No Postgres primary of home-manager has reported for 15 minutes'
+              action: 'Check the Cluster in namespace home-manager, its pods and their volumes.'
+              graph: 'count(cnpg_collector_up{job="cnpg",namespace="home-manager",cluster="home-manager"} == 1 and on (namespace, cluster, pod) cnpg_pg_replication_in_recovery{job="cnpg",namespace="home-manager",cluster="home-manager"} == 0) or vector(0)'
               threshold: '1'
               runbook: "https://factory-runbooks.jomcgi.dev/CNPGPrimaryMissing"
           - exp_labels:

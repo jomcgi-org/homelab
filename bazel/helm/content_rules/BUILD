@@ -20,6 +20,7 @@ APPLICATIONS = [
     "factory-public",
     "factory-storyboard",
     "hikes",
+    "home-manager",
     "inference",
     "jomcgi-site",
     "personal-mcp",
@@ -30,6 +31,7 @@ APPLICATIONS = [
 
 APPLICATION_MANIFESTS = ["//projects/{}/deploy:content_rules_opt_in".format(a) for a in APPLICATIONS] + [
     "//projects/grimoire/data:application.yaml",
+    "//projects/home-manager/data:application.yaml",
     "//projects/jomcgi-site/deploy:content_rules_opt_in_prod",
     "//projects/roam/broker/deploy:content_rules_opt_in",
     # A registry chart: only the namespace labels are checked here.

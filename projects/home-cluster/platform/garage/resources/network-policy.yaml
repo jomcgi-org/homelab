@@ -60,6 +60,9 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: authentik
             cnpg.io/cluster: authentik-pg
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: home-manager
+            cnpg.io/cluster: home-manager
         # itsaplan's attachments: its api and worker (factory chart).
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory

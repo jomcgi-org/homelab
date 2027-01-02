@@ -235,7 +235,7 @@ spec:
         (variables.httpRoutesOnly &&
          object.spec.targetRefs.all(t,
            t.name in ['artifact-lib', 'artifact-share', 'authentik', 'github-hooks',
-             'grimoire-campaign-invitation', 'scotland-connector']))
+             'grimoire-campaign-invitation', 'home-manager-cal', 'scotland-connector']))
       message: >-
         A SecurityPolicy must ask Authentik for a sign-in. Only the routes named
         in factory-edge-public-routes are public.
@@ -500,8 +500,20 @@ spec:
         !has(object.spec.hostnames) ||
         !object.spec.hostnames.exists(h, h == '*.jomcgi.app')
       message: Only the edge namespace may route *.jomcgi.app.
+    - expression: >-
+        request.namespace == 'edge' ||
+        !has(object.spec.hostnames) ||
+        !object.spec.hostnames.exists(h, h == 'home.jomcgi.dev')
+      message: Only the edge namespace may route home.jomcgi.dev.
+    - expression: >-
+        request.namespace == 'edge' ||
+        !has(object.spec.hostnames) ||
+        !object.spec.hostnames.exists(h, h == 'ha.jomcgi.dev')
+      message: Only the edge namespace may route ha.jomcgi.dev.
     - expression: request.namespace != 'session-mesh'
       message: The session-mesh namespace may not create routes.
+    - expression: request.namespace != 'home-manager'
+      message: The home-manager namespace may not create routes.
     - expression: request.namespace != 'roam'
       message: The roam namespace may not create routes.
     - expression: request.namespace != 'roam-broker'
@@ -518,6 +530,7 @@ spec:
            'factory-auth.jomcgi.dev', 'factory-plan.jomcgi.dev',
            'factory-grafana.jomcgi.dev', 'factory-runbooks.jomcgi.dev',
            'factory-kube.jomcgi.dev', 'scotland-mcp.jomcgi.dev', 't3.jomcgi.dev', 'home.jomcgi.dev',
+           'ha.jomcgi.dev',
            'artifact.jomcgi.dev', 'hindsight.jomcgi.dev', 'gallery.jomcgi.dev',
            'github-hooks.jomcgi.dev',
            'grimoire.jomcgi.dev', 'roam.jomcgi.dev',

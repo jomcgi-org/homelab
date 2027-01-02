@@ -1,0 +1,79 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  annotations:
+    # Before the Cluster (wave 0), whose instances need the API server.
+    argocd.argoproj.io/sync-wave: "-3"
+  name: home-manager-db
+  namespace: home-manager
+spec:
+  # The instances and the operator's initdb and join Jobs.
+  endpointSelector:
+    matchLabels:
+      cnpg.io/cluster: home-manager
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: home-manager
+            io.cilium.k8s.policy.serviceaccount: home-manager-app
+        # Replication and pg_basebackup between instances.
+        - matchLabels:
+            cnpg.io/cluster: home-manager
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    # The instance manager: the operator, and peers during failover.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: cnpg-system
+            app.kubernetes.io/name: cloudnative-pg
+        - matchLabels:
+            cnpg.io/cluster: home-manager
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            cnpg.io/cluster: home-manager
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+            - port: "8000"
+              protocol: TCP
+    # WAL archives and base backups in home-manager-backups.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: garage
+            app.kubernetes.io/name: garage
+      toPorts:
+        - ports:
+            - port: "3900"
+              protocol: TCP
+---
+# The init Job reads the Garage backup Secret and applies the ObjectStore.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+  name: home-manager-db-setup
+  namespace: home-manager
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: home-manager-db-setup
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP

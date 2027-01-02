@@ -51,6 +51,7 @@ filegroup(
         "//projects/home-cluster/platform/substrate/resources:audit_manifests",
         "//projects/home-cluster/platform/t3-ate/chart",
         "//projects/home-cluster/platform/t3/resources:audit_manifests",
+        "//projects/home-manager/data/resources:manifests",
         "//projects/live-app/chart",
     ],
     visibility = ["//projects/home-cluster/platform/priority:__pkg__"],

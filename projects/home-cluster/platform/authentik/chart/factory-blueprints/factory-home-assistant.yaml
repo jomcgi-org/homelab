@@ -28,6 +28,8 @@ entries:
       redirect_uris:
         - matching_mode: strict
           url: https://home.jomcgi.dev/auth/oidc/callback
+        - matching_mode: strict
+          url: https://ha.jomcgi.dev/auth/oidc/callback
       authorization_flow:
         !Find [
           authentik_flows.flow,

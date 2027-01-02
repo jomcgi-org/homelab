@@ -44,6 +44,7 @@ KUSTOMIZE_APPLICATIONS = [
     "../../hindsight",
     "../../hindsight-discord",
     "../../home-assistant",
+    "../../home-manager/data",
     "nativelink",
     "prometheus",
     "substrate",
@@ -180,6 +181,7 @@ def test_published_chart_images(path):
     [
         "../../factory/db/resources/cluster.yaml",
         "../../grimoire/data/resources/database.yaml",
+        "../../home-manager/data/resources/database.yaml",
         "../../grimoire/deploy/recovery.yaml",
     ],
 )

@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - plugin-access.yaml
+  - policy.yaml
+  - storage.yaml
+  - setup.yaml
+  - database.yaml
+
+configMapGenerator:
+  - name: home-manager-db-setup
+    namespace: home-manager
+    files:
+      - store_init.py
+      - store.json
+    options:
+      annotations:
+        argocd.argoproj.io/sync-wave: "-2"

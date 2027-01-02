@@ -77,6 +77,14 @@ actorAuth:
   meter:
     enabled: false
 
+# Inference only. Peers cannot list models or use the mesh credential.
+modelOnly:
+  enabled: false
+  port: 8082
+  allowedPeers:
+    - namespace: home-manager
+      appName: home-manager
+
 substrate:
   namespace: ate-system
   egressAppLabel: atenet-egress
