@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import "./perf-loop-figures.css";
 
-// The drawings of an optimisation loop: its architecture, the path of its
-// ratchet and the noise of two benchmarks. Each drawing is an SVG with a fixed
+// The drawings of an optimisation loop: its architecture, its result and the
+// noise of two benchmarks. RatchetChart.tsx has the path of the ratchet. Each drawing is an SVG with a fixed
 // viewBox, in a wide and a narrow layout. A container query of the figure
 // shows one of the two, so the server HTML is the page at each width, no
 // script measures a box and a label keeps its size on a phone. Astryx has no
@@ -13,7 +13,7 @@ const classes = (...names: (string | undefined | false)[]) =>
   names.filter(Boolean).join(" ");
 
 /** A coordinate with at most one decimal. */
-const n = (value: number) => String(Math.round(value * 10) / 10);
+export const n = (value: number) => String(Math.round(value * 10) / 10);
 
 /** A count with a comma for each thousand. */
 export const count = (value: number) =>
@@ -28,7 +28,7 @@ export const signed = (value: number, digits = 1) =>
 type Side = "up" | "down" | "left" | "right";
 
 /** The head of an arrow, with its tip at a point. */
-function Head({
+export function Head({
   x,
   y,
   to,
@@ -59,7 +59,7 @@ function Head({
 }
 
 /** A cross with its centre at a point: a patch that the loop dropped. */
-function Cross({ x, y, r = 4.5 }: { x: number; y: number; r?: number }) {
+export function Cross({ x, y, r = 4.5 }: { x: number; y: number; r?: number }) {
   return (
     <path
       className="opt-cross"
@@ -69,7 +69,7 @@ function Cross({ x, y, r = 4.5 }: { x: number; y: number; r?: number }) {
 }
 
 /** One line of text in a drawing. */
-function T({
+export function T({
   x,
   y,
   at = "start",
@@ -80,7 +80,7 @@ function T({
   x: number;
   y: number;
   at?: "start" | "middle" | "end";
-  kind?: "strong" | "muted" | "tick" | "note" | "value" | "total";
+  kind?: "strong" | "muted" | "tick" | "on" | "note" | "value" | "total";
   /** A label on a line gets an edge in the colour of the ground. */
   halo?: boolean;
   children: ReactNode;
@@ -108,12 +108,15 @@ const C = Code;
 /** A figure with its claim above and its source line below. */
 export function OptFigure({
   claim,
+  action,
   source,
   className,
   children,
 }: {
   /** The finding with its key numbers, or the question of a diagram. */
   claim: ReactNode;
+  /** The link to what the figure shows, beside its claim. */
+  action?: { name: string; href: string };
   /** The source, the metric, the units and the dates. */
   source: ReactNode;
   className?: string;
@@ -122,6 +125,11 @@ export function OptFigure({
   return (
     <figure className={classes("opt-figure", className)}>
       <figcaption className="opt-claim">{claim}</figcaption>
+      {action && (
+        <a className="opt-action" href={action.href}>
+          {action.name}
+        </a>
+      )}
       {children}
       <p className="opt-source">{source}</p>
     </figure>
@@ -383,373 +391,6 @@ export function LoopDiagram() {
 }
 
 // ---------------------------------------------------------------------------
-// The path of the ratchet.
-
-export type RatchetTrial = {
-  /** The value of the metric, when Gate 2 measured the patch. */
-  value?: number;
-  /** What a kept patch did, in two or three words, on the wide drawing. */
-  label?: ReactNode;
-  /** The same in a line of the key of the narrow drawing. */
-  detail: ReactNode;
-  /** Why the loop dropped the patch, in two or three words. A patch without
-   * it moved the ratchet. */
-  stop?: string;
-};
-
-type Scale = {
-  x: (slot: number) => number;
-  y: (value: number) => number;
-};
-
-/** The steps of the ratchet: the best value holds until a patch is kept. */
-function steps(
-  baseline: number,
-  trials: RatchetTrial[],
-  { x, y }: Scale,
-  end: number,
-) {
-  let d = `M${n(x(0))} ${n(y(baseline))}`;
-  trials.forEach(({ value, stop }, i) => {
-    if (value !== undefined && !stop) d += `H${n(x(i + 1))}V${n(y(value))}`;
-  });
-  return d + `H${n(end)}`;
-}
-
-const kept = ({ value, stop }: RatchetTrial) => value !== undefined && !stop;
-
-/** A value in thousands with one decimal, such as "37.3k". */
-const thousands = (value: number) => (value / 1000).toFixed(1) + "k";
-const tickName = (tick: number) => (tick ? `${tick / 1000}k` : "0");
-
-/** The mark of a patch that was measured and dropped: hollow, with a cross. */
-function Dropped({ x, y, r = 6 }: { x: number; y: number; r?: number }) {
-  return (
-    <>
-      <circle
-        className="opt-dot"
-        data-role="hollow"
-        cx={n(x)}
-        cy={n(y)}
-        r={r}
-      />
-      <Cross x={x} y={y} r={r * 0.42} />
-    </>
-  );
-}
-
-/** The mark of a trial on the axis: a dot when kept, a cross when dropped. */
-function AxisMark({
-  trial,
-  x,
-  y,
-}: {
-  trial: RatchetTrial;
-  x: number;
-  y: number;
-}) {
-  return kept(trial) ? (
-    <circle className="opt-dot" data-role="key" cx={n(x)} cy={n(y)} r="4" />
-  ) : (
-    <Cross x={x} y={y} r={3.5} />
-  );
-}
-
-type RatchetProps = {
-  /** The name of the metric, which is on a scale from zero. */
-  metric: string;
-  /** The top of the scale. */
-  max: number;
-  ticks: number[];
-  baseline: number;
-  trials: RatchetTrial[];
-  /** The whole change, such as "−57.4%". */
-  total: string;
-  label: string;
-};
-
-function RatchetWide({
-  metric,
-  max,
-  ticks,
-  baseline,
-  trials,
-  total,
-  label,
-}: RatchetProps) {
-  const [left, right, top, bottom] = [64, 1040, 40, 400];
-  const slot = (right - left) / (trials.length + 1);
-  const scale: Scale = {
-    x: (i) => left + slot * (i + 0.5),
-    y: (value) => bottom - ((bottom - top) * value) / max,
-  };
-  const { x, y } = scale;
-  const last = trials.findLast(kept)!;
-  const rule = right + 20;
-  return (
-    <svg
-      className="opt-art"
-      data-from="69"
-      viewBox="0 0 1104 432"
-      role="img"
-      aria-label={label}
-    >
-      <T x={0} y={18} kind="muted">
-        {metric}
-      </T>
-      {/* The key of the marks on the axis. */}
-      <circle
-        className="opt-dot"
-        data-role="key"
-        cx={right - 158}
-        cy="13"
-        r="4"
-      />
-      <T x={right - 148} y={18} kind="muted">
-        kept
-      </T>
-      <Cross x={right - 82} y={13} r={3.5} />
-      <T x={right - 72} y={18} kind="muted">
-        dropped
-      </T>
-      {ticks.map((tick) => (
-        <g key={tick}>
-          <path
-            className={tick ? "opt-grid" : "opt-axis"}
-            d={`M${left} ${n(y(tick))}H${right}`}
-          />
-          <T x={left - 8} y={y(tick) + 5} at="end" kind="tick">
-            {tickName(tick)}
-          </T>
-        </g>
-      ))}
-
-      {/* The baseline, and the whole change against it. */}
-      <path className="opt-ref" d={`M${n(x(0))} ${n(y(baseline))}H${rule}`} />
-      <path
-        className="opt-flow"
-        d={`M${rule} ${n(y(baseline))}V${n(y(last.value!) - 8)}`}
-      />
-      <Head x={rule} y={y(last.value!)} to="down" />
-      <T
-        x={rule - 14}
-        y={(y(baseline) + y(last.value!)) / 2 + 10}
-        at="end"
-        kind="total"
-      >
-        {total}
-      </T>
-      <T x={x(0) + 12} y={y(baseline) + 24} kind="value">
-        {count(baseline)}
-      </T>
-      <T x={rule} y={y(last.value!) + 24} at="middle" kind="value">
-        {count(last.value!)}
-      </T>
-
-      <path className="opt-step" d={steps(baseline, trials, scale, right)} />
-      <circle
-        className="opt-dot"
-        data-role="start"
-        cx={n(x(0))}
-        cy={n(y(baseline))}
-        r="5.5"
-      />
-
-      <T x={x(0)} y={bottom + 24} at="middle" kind="tick">
-        base
-      </T>
-      {trials.map((trial, i) => {
-        const at = x(i + 1);
-        return (
-          <g key={i}>
-            <AxisMark trial={trial} x={at} y={bottom} />
-            <T x={at} y={bottom + 24} at="middle" kind="tick">
-              {i + 1}
-            </T>
-            {kept(trial) && (
-              <>
-                <circle
-                  className="opt-dot"
-                  data-role="focal"
-                  cx={n(at)}
-                  cy={n(y(trial.value!))}
-                  r="6"
-                />
-                {/* A label stands in the notch of its step, to the right of
-                 * the drop. The last one has a neighbour there, so it stands
-                 * below. */}
-                <T
-                  x={at + 12}
-                  y={y(trial.value!) + (trial === last ? 24 : -11)}
-                >
-                  {trial.label}
-                </T>
-              </>
-            )}
-            {trial.stop && trial.value !== undefined && (
-              <>
-                <path
-                  className="opt-leader"
-                  d={`M${n(at)} ${n(y(trial.value) + 7)}V${n(y(trial.value) + 52)}`}
-                />
-                <Dropped x={at} y={y(trial.value)} />
-                <T x={at + 10} y={y(trial.value) + 54} kind="value">
-                  {thousands(trial.value)}{" "}
-                  <tspan className="opt-plain">· {trial.stop}</tspan>
-                </T>
-              </>
-            )}
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-
-function RatchetNarrow({
-  metric,
-  max,
-  ticks,
-  baseline,
-  trials,
-  total,
-  label,
-}: RatchetProps) {
-  const [left, right, top, bottom] = [34, 334, 40, 280];
-  const slot = (right - left) / (trials.length + 1);
-  const scale: Scale = {
-    x: (i) => left + slot * (i + 0.5),
-    y: (value) => bottom - ((bottom - top) * value) / max,
-  };
-  const { x, y } = scale;
-  const last = trials.findLast(kept)!;
-  const rule = right - 6;
-  return (
-    <svg
-      className="opt-art"
-      viewBox="0 0 340 310"
-      role="img"
-      aria-label={label}
-    >
-      <T x={0} y={16} kind="muted">
-        {metric}
-      </T>
-      {ticks.map((tick) => (
-        <g key={tick}>
-          <path
-            className={tick ? "opt-grid" : "opt-axis"}
-            d={`M${left} ${n(y(tick))}H${right}`}
-          />
-          <T x={left - 6} y={y(tick) + 5} at="end" kind="tick">
-            {tickName(tick)}
-          </T>
-        </g>
-      ))}
-
-      <path className="opt-ref" d={`M${n(x(0))} ${n(y(baseline))}H${rule}`} />
-      <path
-        className="opt-flow"
-        d={`M${rule} ${n(y(baseline))}V${n(y(last.value!) - 8)}`}
-      />
-      <Head x={rule} y={y(last.value!)} to="down" />
-      <T
-        x={rule - 10}
-        y={(y(baseline) + y(last.value!)) / 2 + 2}
-        at="end"
-        kind="total"
-      >
-        {total}
-      </T>
-      <T x={x(1) + 10} y={y(baseline) + 22} kind="value">
-        {count(baseline)}
-      </T>
-      <T x={right} y={y(last.value!) + 24} at="end" kind="value" halo>
-        {count(last.value!)}
-      </T>
-
-      <path className="opt-step" d={steps(baseline, trials, scale, right)} />
-      <circle
-        className="opt-dot"
-        data-role="start"
-        cx={n(x(0))}
-        cy={n(y(baseline))}
-        r="4.5"
-      />
-
-      <T x={x(0)} y={bottom + 22} at="middle" kind="tick">
-        base
-      </T>
-      {trials.map((trial, i) => {
-        const at = x(i + 1);
-        return (
-          <g key={i}>
-            <AxisMark trial={trial} x={at} y={bottom} />
-            <T x={at} y={bottom + 22} at="middle" kind="tick">
-              {i + 1}
-            </T>
-            {kept(trial) ? (
-              <circle
-                className="opt-dot"
-                data-role="focal"
-                cx={n(at)}
-                cy={n(y(trial.value!))}
-                r="5"
-              />
-            ) : (
-              trial.value !== undefined && (
-                <Dropped x={at} y={y(trial.value)} r={5} />
-              )
-            )}
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-
-/** The mark of a trial in the key: kept, measured and dropped, or dropped. */
-function KeyMark({ trial }: { trial: RatchetTrial }) {
-  return (
-    <svg className="opt-key-mark" viewBox="0 0 16 16" aria-hidden="true">
-      {kept(trial) ? (
-        <circle className="opt-dot" data-role="key" cx="8" cy="8" r="4.5" />
-      ) : trial.value !== undefined ? (
-        <Dropped x={8} y={8} r={5.5} />
-      ) : (
-        <Cross x={8} y={8} r={4} />
-      )}
-    </svg>
-  );
-}
-
-/** The best value after each trial, as a path of steps on a scale from zero.
- * A patch that was measured and dropped has a hollow mark at its own value. */
-export function RatchetChart(props: RatchetProps) {
-  return (
-    <>
-      <RatchetWide {...props} />
-      <div className="opt-ratchet" data-until="69">
-        <RatchetNarrow {...props} />
-        <ol className="opt-key">
-          {props.trials.map((trial, i) => (
-            <li key={i} data-state={kept(trial) ? "kept" : "dropped"}>
-              <span className="opt-key-name">{i + 1}</span>
-              <KeyMark trial={trial} />
-              <span>
-                {trial.value !== undefined && (
-                  <strong>{count(trial.value)} </strong>
-                )}
-                {trial.detail}
-              </span>
-            </li>
-          ))}
-        </ol>
-      </div>
-    </>
-  );
-}
-
-// ---------------------------------------------------------------------------
 // The metrics of the result.
 
 export type Metric = {
@@ -760,7 +401,9 @@ export type Metric = {
   delta: string;
 };
 
-/** The metrics after the run, as one line of words: before, after, change. */
+/** The metrics after the run: before, after and the change. The changes stand in
+ * one column on a phone and in one row on a wide page, so a reader compares
+ * them at once. */
 export function MetricStrip({
   metrics,
   note,
@@ -769,22 +412,24 @@ export function MetricStrip({
   note?: ReactNode;
 }) {
   return (
-    <>
-      <div className="opt-metrics">
-        {metrics.map(({ name, before, after, delta }) => (
-          <p className="opt-metric" key={name}>
-            <span className="opt-metric-name">{name}</span> {before}
+    <div className="opt-metrics">
+      {metrics.map(({ name, before, after, delta }) => (
+        <p className="opt-metric" key={name}>
+          <span className="opt-metric-name">{name}</span>{" "}
+          <span className="opt-metric-values">
+            {before}
             {/* The arrow is a drawing: not each font of the house has one. */}
             <svg className="opt-to" viewBox="0 0 16 16" aria-hidden="true">
               <path d="M2.5 8h11M9 3.5 13.5 8 9 12.5" />
             </svg>
             <span className="opt-sr"> to </span>
-            {after} <strong>({delta})</strong>
-          </p>
-        ))}
-      </div>
+            {after}
+          </span>{" "}
+          <strong className="opt-metric-delta">{delta}</strong>
+        </p>
+      ))}
       {note !== undefined && <p className="opt-note">{note}</p>}
-    </>
+    </div>
   );
 }
 

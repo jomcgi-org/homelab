@@ -115,7 +115,7 @@ function short(index, end) {
 const title = (index) => THINGS[index % THINGS.length];
 
 /** The files of a snapshot by their path under /data/factory, and its keys. */
-export function snapshotOf(age) {
+export function snapshotOf(age, project = "DEMO") {
   const now = Date.parse(NOW);
   const last = age === "old" || age === "mixed" ? now - 14 * DAY : now - HOUR;
   const issues = [];
@@ -125,7 +125,7 @@ export function snapshotOf(age) {
     issues.push({
       version: 1,
       kind: "issue",
-      key: `DEMO-${index}`,
+      key: `${project}-${index}`,
       goalId: PROJECTS[index % 9 ? 0 : 1][0],
       title: title(index),
       state,

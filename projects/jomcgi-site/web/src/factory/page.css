@@ -164,7 +164,6 @@
   margin-bottom: 1.25rem;
   background: var(--color-background-body);
   border-bottom: 1px solid var(--color-border);
-  view-transition-name: factory-bar;
 }
 .factory .factory-bar-time {
   margin: 0;
@@ -945,30 +944,6 @@
   color: var(--color-blog-warning);
 }
 
-/* A change of page (factory-page.tsx): the old page fades out, then the
- * new one fades in, so two pages of text never show at once. The site
- * header and the factory's bar have their own names: they are the same
- * before and after, so they stay still. */
-.site-header {
-  view-transition-name: site-header;
-}
-::view-transition-old(root) {
-  animation: factory-leave 70ms ease-in both;
-}
-::view-transition-new(root) {
-  animation: factory-enter 110ms ease-out 70ms both;
-}
-@keyframes factory-leave {
-  to {
-    opacity: 0;
-  }
-}
-@keyframes factory-enter {
-  from {
-    opacity: 0;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .factory .chapter,
   .factory .context-moves a {
@@ -1030,47 +1005,6 @@
   }
   .factory .pager-label .arrow {
     display: none;
-  }
-}
-
-/* A move to the previous or next issue slides the page that way, under the
- * same cross-fade (factory-page.tsx). */
-@media (prefers-reduced-motion: no-preference) {
-  :root[data-factory-move="next"]::view-transition-old(root) {
-    animation-name: factory-leave-left;
-  }
-  :root[data-factory-move="next"]::view-transition-new(root) {
-    animation-name: factory-enter-right;
-  }
-  :root[data-factory-move="prev"]::view-transition-old(root) {
-    animation-name: factory-leave-right;
-  }
-  :root[data-factory-move="prev"]::view-transition-new(root) {
-    animation-name: factory-enter-left;
-  }
-}
-@keyframes factory-leave-left {
-  to {
-    opacity: 0;
-    transform: translateX(-1.5rem);
-  }
-}
-@keyframes factory-enter-right {
-  from {
-    opacity: 0;
-    transform: translateX(1.5rem);
-  }
-}
-@keyframes factory-leave-right {
-  to {
-    opacity: 0;
-    transform: translateX(1.5rem);
-  }
-}
-@keyframes factory-enter-left {
-  from {
-    opacity: 0;
-    transform: translateX(-1.5rem);
   }
 }
 

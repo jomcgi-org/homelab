@@ -17,6 +17,27 @@
   line-height: 1.35;
   text-wrap: balance;
 }
+/* The link to what the figure shows. On a wide figure it stands at the end of
+ * the line of the claim. Its room for a finger moves nothing. */
+.opt-figure .opt-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  margin-block: -0.625rem;
+}
+.opt-figure:has(> .opt-action) {
+  position: relative;
+}
+.opt-figure:has(> .opt-action) > .opt-claim {
+  margin-bottom: var(--spacing-2);
+}
+@container optfig (width >= 44rem) {
+  .opt-figure .opt-action {
+    position: absolute;
+    top: 0;
+    right: 0;
+  }
+}
 .opt-figure .opt-source {
   max-width: none;
   margin: var(--spacing-3) 0 0;
@@ -38,6 +59,8 @@
 .opt-claim em {
   position: relative;
   z-index: 0;
+  /* The stroke is one box, so the number stays on one line. */
+  white-space: nowrap;
   font-style: normal;
   font-weight: inherit;
 }
@@ -116,6 +139,10 @@
 .opt-t[data-kind="tick"] {
   fill: var(--color-text-secondary);
 }
+/* The number of the trial that the readout explains. */
+.opt-t[data-kind="on"] {
+  font-weight: 600;
+}
 .opt-t[data-kind="note"] {
   font-family: var(--font-family-heading);
   font-size: 15px;
@@ -149,20 +176,28 @@
   font-weight: 400;
   fill: var(--color-text-secondary);
 }
-/* Below 340px (such as a 360px phone with 20px gutters), the narrow drawing
- * scales slightly below 1:1. Raise the 14px labels to 15px so every word stays
- * at least 14px on screen. */
+/* On a narrow phone the drawing is smaller than its coordinates. Each step
+ * makes the text larger, so no word is under 14px on the screen of a 320px
+ * phone. */
 @container optfig (width < 21.25rem) {
-  .opt-art:not([data-from])
-    .opt-t:not(
-      [data-kind="strong"],
-      [data-kind="value"],
-      [data-kind="note"],
-      [data-kind="total"]
-    ),
-  .opt-art:not([data-from]) .opt-code,
-  .opt-art:not([data-from]) .opt-plain {
+  .opt-art:not([data-from]) :is(.opt-t, .opt-code, .opt-plain) {
     font-size: 15px;
+  }
+  .opt-art:not([data-from])
+    .opt-t:is([data-kind="strong"], [data-kind="value"]) {
+    font-size: 16px;
+  }
+}
+@container optfig (width < 19.8rem) {
+  .opt-art:not([data-from]) :is(.opt-t, .opt-code, .opt-plain),
+  .opt-art:not([data-from])
+    .opt-t:is([data-kind="strong"], [data-kind="value"]) {
+    font-size: 17px;
+  }
+}
+@container optfig (width < 21.25rem) {
+  .opt-art:not([data-from]) .opt-t[data-kind="total"] {
+    font-size: 24px;
   }
 }
 
@@ -268,61 +303,316 @@
   fill-opacity: 0.1;
 }
 
-/* The key of the narrow ratchet: one line for each trial. */
-.opt-figure .opt-key {
-  max-width: 26rem;
-  margin: var(--spacing-3) 0 0;
-  padding: 0;
-  list-style: none;
+/* The trial that the readout explains: a line through its column, a ring on
+ * what it measured, and a bar on the best value that stays. */
+.opt-cursor {
+  fill: none;
+  stroke: var(--color-text-secondary);
 }
-.opt-key > li {
-  display: grid;
-  grid-template-columns: 1.75rem 1rem minmax(0, 1fr);
-  column-gap: var(--spacing-2);
-  align-items: baseline;
-  padding-block: 0.125rem;
-  line-height: 1.4;
+.opt-ring {
+  fill: none;
+  stroke: var(--color-text-primary);
+  stroke-width: 2;
 }
-.opt-key > li[data-state="dropped"] {
+.opt-held {
+  fill: none;
+  stroke: var(--color-text-primary);
+  stroke-width: 4;
+}
+
+/* The ratchet: its drawing, then the readout, the buttons and the list. The
+ * names of the marks stand under a narrow drawing and over the wide one. */
+.opt-plot {
+  display: flex;
+  flex-direction: column-reverse;
+}
+@container optfig (width >= 69rem) {
+  .opt-plot {
+    flex-direction: column;
+  }
+}
+.opt-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--spacing-4);
+}
+.opt-figure .opt-legend {
+  max-width: none;
+  margin: var(--spacing-3) 0 var(--spacing-1);
+  font-size: 0.875rem;
+  line-height: 1.45;
   color: var(--color-text-secondary);
 }
-.opt-key-name {
-  font-weight: 600;
-  color: var(--color-text-primary);
+.opt-legend-metric {
+  margin-right: auto;
+}
+.opt-legend > span:not(:first-child) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
 }
 .opt-key-mark {
+  flex: none;
   align-self: center;
   width: 1rem;
   height: 1rem;
   overflow: visible;
 }
-/* Between a phone and the wide drawing, the key stands beside the plot. */
+.opt-stage {
+  position: relative;
+  max-width: 26rem;
+  margin-top: var(--spacing-2);
+}
+@container optfig (width >= 69rem) {
+  .opt-stage {
+    max-width: none;
+    margin-top: 0;
+  }
+}
+/* A finger that moves up, down or with a second one scrolls or zooms the page.
+ * Only a tap selects. */
+.opt-scrub {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+  touch-action: pan-y pinch-zoom;
+  -webkit-tap-highlight-color: transparent;
+}
+.opt-scrub:focus-visible {
+  outline: 2px solid var(--focus-outline-color);
+  outline-offset: 2px;
+}
+
+/* The boxes of the readout have one place, so the largest one decides its
+ * height and a selection moves nothing. */
+.opt-side {
+  margin-top: var(--spacing-2);
+  padding-top: var(--spacing-3);
+  border-top: 1px solid var(--color-border);
+}
+.opt-readout {
+  display: grid;
+}
+.opt-panel {
+  grid-area: 1 / 1;
+  visibility: hidden;
+}
+.opt-panel[data-shown] {
+  visibility: visible;
+}
+.opt-figure .opt-panel-name {
+  max-width: none;
+  margin: 0;
+  line-height: 1.4;
+}
+.opt-panel-name > .opt-key-mark {
+  display: inline-block;
+  margin-right: 0.4em;
+  vertical-align: -0.15em;
+}
+.opt-panel dl {
+  display: grid;
+  gap: var(--spacing-1) var(--spacing-6);
+  margin: var(--spacing-1) 0 0;
+}
+.opt-panel dl > div {
+  display: grid;
+  grid-template-columns: 5.75rem minmax(0, 1fr);
+  column-gap: var(--spacing-2);
+  align-items: baseline;
+}
+.opt-panel dt {
+  font-size: 0.875rem;
+  color: var(--color-text-secondary);
+}
+.opt-panel dd {
+  margin: 0;
+  line-height: 1.4;
+}
+.opt-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--spacing-3);
+  margin-top: var(--spacing-2);
+}
+.opt-figure .opt-steps > button {
+  min-width: 5rem;
+  min-height: 2.75rem;
+}
+/* The link and the words before a selection have one box. */
+.opt-hint,
+.opt-figure .opt-evidence {
+  display: inline-flex;
+  flex: 1 1 9.5rem;
+  align-items: center;
+  min-height: 2.75rem;
+  line-height: 1.3;
+}
+.opt-hint {
+  color: var(--color-text-secondary);
+}
+.opt-figure .opt-evidence {
+  font-weight: 600;
+}
+/* With no script the buttons do nothing. The list has each link. */
+@media (scripting: none) {
+  .opt-steps,
+  .opt-scrub {
+    display: none;
+  }
+}
+
+/* The list of all trials. */
+.opt-all > summary {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  min-height: 2.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.opt-all > summary::-webkit-details-marker {
+  display: none;
+}
+.opt-all > summary::after {
+  content: "";
+  width: 0.45em;
+  height: 0.45em;
+  margin-left: 0.6em;
+  border-right: 1.5px solid currentcolor;
+  border-bottom: 1.5px solid currentcolor;
+  transform: translateY(-0.2em) rotate(45deg);
+}
+.opt-all[open] > summary::after {
+  transform: translateY(0.1em) rotate(-135deg);
+}
+.opt-all > summary:focus-visible {
+  outline: 2px solid var(--focus-outline-color);
+  outline-offset: 2px;
+}
+.opt-figure .opt-key {
+  max-width: 40rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.opt-key > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  max-width: none;
+  border-top: 1px solid var(--color-border);
+}
+.opt-key button {
+  display: grid;
+  grid-template-columns: 1.25rem 1rem minmax(0, 1fr);
+  column-gap: var(--spacing-2);
+  align-items: center;
+  min-height: 2.75rem;
+  padding: var(--spacing-1) 0;
+  border: 0;
+  font: inherit;
+  line-height: 1.4;
+  text-align: left;
+  color: var(--color-text-primary);
+  background: none;
+  cursor: pointer;
+}
+.opt-key > li[data-state="dropped"] button {
+  color: var(--color-text-secondary);
+}
+.opt-figure .opt-key a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: end;
+  min-width: 3.25rem;
+  min-height: 2.75rem;
+}
+.opt-key-name {
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+/* The selected trial: a band, and a bar that needs no colour. */
+.opt-key > li:has([aria-pressed="true"]) {
+  background: var(--color-background-muted);
+  box-shadow: -4px 0 0 var(--color-text-primary);
+}
+@media (hover: hover) {
+  .opt-key button:hover .opt-key-name {
+    text-decoration: underline;
+  }
+}
+
+/* Between a phone and the wide drawing, the words stand beside the plot. */
 @container optfig (width >= 46rem) {
   .opt-ratchet {
     display: grid;
     grid-template-columns: minmax(0, 26rem) minmax(0, 1fr);
     column-gap: var(--spacing-8);
+    align-items: start;
+  }
+}
+/* On the full sheet they stand under it, and the buttons at the end of the
+ * readout. */
+@container optfig (width >= 69rem) {
+  .opt-ratchet {
+    display: block;
+  }
+  .opt-side {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--spacing-8);
     align-items: center;
+  }
+  .opt-side > * {
+    grid-column: 1 / -1;
+  }
+  .opt-side > .opt-readout {
+    grid-column: 1;
+  }
+  .opt-side > .opt-steps {
+    grid-column: 2;
+    width: 25rem;
+  }
+  .opt-panel dl {
+    grid-template-columns: 1.1fr 1.5fr 1.2fr;
+  }
+  .opt-panel dl > div {
+    display: block;
   }
 }
 
-/* The result: one line of words for each metric, and one line for all of them
- * on the full sheet. */
+/* The result. On a phone a line has the name, the values and the change, and
+ * the changes are in one column. On the full sheet the change stands first. */
 .opt-metrics {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-1) var(--spacing-8);
-  margin-top: var(--spacing-4);
-  padding-top: var(--spacing-3);
-  border-top: 1px solid var(--color-border);
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 0 var(--spacing-3);
+  max-width: 26rem;
+  margin-top: var(--spacing-3);
 }
 .opt-figure .opt-metric {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
   max-width: none;
   margin: 0;
-  line-height: 1.4;
+  line-height: 1.5;
 }
 .opt-metric-name {
   color: var(--color-text-secondary);
+}
+.opt-metric-delta {
+  text-align: right;
+}
+.opt-metrics > .opt-note {
+  grid-column: 1 / -1;
+}
+.opt-figure .opt-metrics > .opt-note {
+  margin: var(--spacing-1) 0 0;
+  font-size: 0.9375rem;
 }
 .opt-to {
   display: inline-block;
@@ -336,6 +626,37 @@
 }
 @container optfig (width >= 60rem) {
   .opt-metrics {
-    flex-direction: row;
+    grid-template-columns: repeat(3, auto) minmax(0, 1fr);
+    gap: 0 var(--spacing-8);
+    align-items: center;
+    max-width: none;
+  }
+  .opt-figure .opt-metric {
+    grid-column: auto;
+    grid-template:
+      "delta name" auto
+      "delta values" auto / auto auto;
+    column-gap: var(--spacing-3);
+    align-items: center;
+    line-height: 1.3;
+  }
+  .opt-metric-name {
+    grid-area: name;
+    font-size: 0.875rem;
+  }
+  .opt-metric-values {
+    grid-area: values;
+    white-space: nowrap;
+  }
+  .opt-metric-delta {
+    grid-area: delta;
+    font-size: 1.625rem;
+    line-height: 1.2;
+  }
+  .opt-metrics > .opt-note {
+    grid-column: auto;
+  }
+  .opt-figure .opt-metrics > .opt-note {
+    margin: 0;
   }
 }

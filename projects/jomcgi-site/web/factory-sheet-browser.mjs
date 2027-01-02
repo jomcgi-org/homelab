@@ -4,7 +4,7 @@
 // CI target :factory_sheet_browser_test.
 // Usage: node factory-sheet-browser.mjs <dist> <folder of the factory fixtures>
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
@@ -313,6 +313,77 @@ test("a list that ends before the next issue gets longer under the sheet", async
     assert.equal((await read(page)).focus, "/factory/issues/DEMO-51");
     assert.ok(await page.locator(ROWS).nth(50).isVisible());
   });
+});
+
+test("a run in the list of a phone opens its issue, and each link has its room", async () => {
+  // The runs of the fixtures, with an issue that has a page. The ledger takes
+  // only keys of HOME.
+  const { files } = snapshotOf("old", "HOME");
+  const ledger = JSON.parse(
+    readFileSync(join(fixtures, "experiments.json"), "utf8"),
+  );
+  const issueKey = "HOME-51";
+  for (const run of ledger.runs) run.issueKey = issueKey;
+  files.set("experiments.json", JSON.stringify(ledger));
+  ages.runs = { files };
+  const issue = `.experiments-runs a[href="/factory/issues/${issueKey}"]`;
+  for (const width of [320, 390])
+    await visit(
+      "/factory/experiments",
+      { width, age: "runs" },
+      async (page) => {
+        const links = page.locator(issue);
+        await links.first().waitFor();
+        assert.equal(await links.count(), ledger.runs.length);
+        const faults = await page
+          .locator(".experiments-runs tbody tr")
+          .evaluateAll((rows, issue) => {
+            const found = [];
+            const all = rows.flatMap((row) => [...row.querySelectorAll("a")]);
+            for (const link of all.filter((link) => link.matches(issue))) {
+              const a = link.getBoundingClientRect();
+              if (a.width < 44 || a.height < 44)
+                found.push(`${a.width} x ${a.height}`);
+              for (const other of all) {
+                const b = other.getBoundingClientRect();
+                if (
+                  other !== link &&
+                  a.left < b.right - 1 &&
+                  b.left < a.right - 1 &&
+                  a.top < b.bottom - 1 &&
+                  b.top < a.bottom - 1
+                )
+                  found.push(`on ${other.textContent}`);
+              }
+            }
+            return found;
+          }, issue);
+        assert.deepEqual(faults, [], `${width}`);
+        // The name of a run starts with the words that the page shows.
+        for (const link of await page.locator(".run-link").all()) {
+          const [seen, name] = await link.evaluate((link) => [
+            [...link.children]
+              .filter((part) => part.getBoundingClientRect().width > 2)
+              .map((part) => part.textContent)
+              .join(" "),
+            link.textContent,
+          ]);
+          assert.equal(await link.getAttribute("aria-label"), null);
+          assert.ok(name.startsWith(`${seen} · `), `${seen} / ${name}`);
+        }
+        assert.ok(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        );
+        await links.first().tap();
+        await opened(page);
+        assert.equal((await read(page)).address, `/factory/issues/${issueKey}`);
+        await page.goBack();
+        await closed(page);
+        assert.equal((await read(page)).address, "/factory/experiments");
+      },
+    );
 });
 
 test("a reload of the address gives the page of the issue", async () => {

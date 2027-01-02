@@ -5,7 +5,7 @@ import { useEffect, useRef, type RefObject } from "react";
  * without that link has no move. */
 
 /** Previous and next follow the page's pager; up goes to the parent page. */
-export type Move = "prev" | "next" | "up";
+type Move = "prev" | "next" | "up";
 
 /** The link a move follows, if the page has one. */
 export function linkFor(root: ParentNode, move: Move) {
@@ -16,17 +16,6 @@ export function linkFor(root: ParentNode, move: Move) {
     return trail[trail.length - 1];
   }
   return root.querySelector<HTMLAnchorElement>(`.pager a[rel~="${move}"]`);
-}
-
-/** The move a link makes, so the page change can slide that way. */
-export function moveOf(anchor: Element): Move | undefined {
-  const rel = anchor.getAttribute("rel") ?? "";
-  if (anchor.closest(".pager")) {
-    if (/\bprev\b/.test(rel)) return "prev";
-    if (/\bnext\b/.test(rel)) return "next";
-  }
-  if (anchor.closest(".trail")) return "up";
-  return undefined;
 }
 
 const keys: Record<string, Move> = {

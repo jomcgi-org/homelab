@@ -69,7 +69,7 @@ it.each([
   [
     "/factory/experiments/HOME-900001-abc1",
     "discord/render",
-    "HOME-900001-abc1",
+    "discord/render · PR #900001",
     "experiments/run.html",
   ],
   // A section root uses the overview shell.
@@ -132,8 +132,11 @@ it.each([
             ? "overview"
             : "work",
     );
+    // The experiments have a ledger with a time of its own.
     expect(container.querySelector(".factory-bar-time")?.textContent).toBe(
-      "Data to 21 May 2030",
+      path.includes("experiments")
+        ? "Runs to 6 Dec 2026, 10:00 UTC"
+        : "Data to 21 May 2030",
     );
   },
 );
@@ -466,19 +469,15 @@ it("preserves the destination scroll position while its transcript loads", async
   await screen.findByRole("heading", sessionTitle);
 });
 
-it("captures the destination project with the last validated manifest", async () => {
+it("replaces the page at once, with the last validated manifest", async () => {
   const files = fixtureFiles();
   const fetch = mockFiles(files);
   const interval = vi.spyOn(window, "setInterval");
   render(<App />);
   const goal = await screen.findByRole("link", project);
   files.delete("/data/factory/manifest.json");
-  let captured: string | undefined;
-  const transition = vi.fn((update: () => void) => {
-    update();
-    captured = document.querySelector(".trail")?.textContent ?? undefined;
-    return { finished: Promise.resolve() };
-  });
+  // A view transition would stretch a short page into a tall one.
+  const transition = vi.fn();
   Object.defineProperty(document, "startViewTransition", {
     configurable: true,
     value: transition,
@@ -486,8 +485,11 @@ it("captures the destination project with the last validated manifest", async ()
   try {
     fireEvent.click(goal);
     await waitFor(() =>
-      expect(captured).toContain("Return to the reading list"),
+      expect(document.querySelector(".trail")?.textContent).toContain(
+        "Return to the reading list",
+      ),
     );
+    expect(transition).not.toHaveBeenCalled();
     expect(
       fetch.mock.calls.filter(([url]) => url.endsWith("/manifest.json")),
     ).toHaveLength(1);

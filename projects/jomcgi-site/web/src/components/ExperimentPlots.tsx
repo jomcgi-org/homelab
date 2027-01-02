@@ -1,5 +1,6 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, type SVGProps } from "react";
 import { Mark } from "@homelab/design-system-react";
+import { stairScale, trialHash, type StairStep } from "./staircase";
 import "./experiment-plots.css";
 
 // The figures of an experiment: its result, its contract, its trials, its
@@ -11,27 +12,16 @@ import "./experiment-plots.css";
 const classes = (...names: (string | undefined | false)[]) =>
   names.filter(Boolean).join(" ");
 
-/** An arrow or a cross with the size and the colour of the text beside it. The
- * text fonts of the site have neither glyph. */
-function Glyph({ shape, says }: { shape: "to" | "stop"; says?: string }) {
-  return (
-    <>
-      <svg className="experiment-glyph" viewBox="0 0 16 16" aria-hidden="true">
-        <path
-          d={
-            shape === "to"
-              ? "M2.5 8h11M9 3.5 13.5 8 9 12.5"
-              : "M3.5 3.5l9 9M12.5 3.5l-9 9"
-          }
-        />
-      </svg>
-      {says !== undefined && <span className="experiment-sr">{says}</span>}
-    </>
-  );
-}
-
-/** An arrow between two values, which a screen reader gets as "to". */
-export const To = () => <Glyph shape="to" says=" to " />;
+/** An arrow between two values, which a screen reader gets as "to". It has the
+ * size and the colour of the text beside it, whose fonts have no such glyph. */
+export const To = () => (
+  <>
+    <svg className="experiment-glyph" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M2.5 8h11M9 3.5 13.5 8 9 12.5" />
+    </svg>
+    <span className="experiment-sr"> to </span>
+  </>
+);
 
 /** A figure with its claim above and its source line below. */
 export function ExperimentFigure({
@@ -196,186 +186,262 @@ export function Contract({ clauses }: { clauses: Clause[] }) {
   );
 }
 
-export type LedgerTrial = {
-  /** The number of the trial in its run. Without it, the row counts from 1. */
-  number?: number;
-  explorer: string;
-  idea: string;
-  /** The gate that dropped the patch, from 0, and one word for the cause. */
-  stop?: { gate: number; word: string };
-  /** The value that the benchmark gate measured, if it ran. */
-  measured?: number | undefined;
-};
+/** The height of the plot, and the lines of its scale in it. */
+const STEPS = { height: 208, top: 12, bottom: 196 };
+const axis = new Intl.NumberFormat("en-GB", {
+  notation: "compact",
+  maximumFractionDigits: 2,
+});
+const stepKeys = [
+  ["kept", "kept"],
+  ["dropped", "measured, not kept"],
+  ["unmeasured", "not measured"],
+  ["missing", "no record"],
+] as const;
 
-const whole = (value: number) => Math.round(value).toLocaleString("en-US");
-/** A value on a scale from zero. A scale of nothing has no length. */
-const share = (value: number, of: number) =>
-  `${(of > 0 ? (Math.max(0, value) / of) * 100 : 0).toFixed(1)}%`;
-
-/** A zero-based bar of the best value so far. A kept trial fills it. */
-function Best({
-  value,
-  max,
-  kept,
-  missed,
-  label,
+/** The mark of a trial: a dot for a kept one, a hollow dot for a value that was
+ * not kept, and a cross for no measurement. A missing record has no mark. */
+function StepMark({
+  state,
+  x,
+  y,
 }: {
-  /** The best value so far. A ledger with no baseline has none at first. */
-  value: number | undefined;
-  max: number;
-  kept: boolean;
-  /** A better value that a later gate dropped. */
-  missed?: number | undefined;
-  label: ReactNode;
+  state: StairStep["state"];
+  x: string;
+  y: number;
 }) {
+  if (state === "missing") return null;
+  if (state !== "unmeasured")
+    return (
+      <circle
+        className="experiment-point"
+        data-role={state === "kept" ? "focal" : "context"}
+        cx={x}
+        cy={y}
+        r="5"
+      />
+    );
   return (
-    <span className="experiment-ledger-best">
-      <svg
-        className="experiment-bars"
-        width="100%"
-        height="12"
-        aria-hidden="true"
-      >
-        {value !== undefined && (
-          <rect
-            className="experiment-bar"
-            data-role={kept ? "focal" : "context"}
-            x="0"
-            y="1"
-            width={share(value, max)}
-            height="10"
-          />
-        )}
-        {missed !== undefined && (
-          <circle
-            className="experiment-point"
-            data-role="context"
-            cx={share(missed, max)}
-            cy="6"
-            r="3.5"
-          />
-        )}
-      </svg>
-      <span className="experiment-ledger-value" data-kept={kept || undefined}>
-        {label}
-      </span>
-    </span>
+    <svg className="experiment-cross" x={x} y={y}>
+      <path d="M-4-4 4 4M4-4-4 4" />
+    </svg>
   );
 }
 
-/** Each trial in order, with the gate that stopped it and the best so far. */
-export function TrialLedger({
-  gates,
+/** The best value after each trial, as a path of steps. Each trial has a column
+ * as high as the plot, which is a link to `#trial-N`. */
+export function TrialSteps({
   baseline,
-  trials,
-  tally,
-  className,
-  format = whole,
+  steps,
+  selected,
+  format,
+  label,
+  nameOf,
+  onSelect,
 }: {
-  /** The names of the gates, in the order that a patch meets them. */
-  gates: string[];
-  /** The value before the first trial. A run with no such measurement has no
-   * row for it, and no bar before its first kept trial. */
+  /** The value before the first trial, when the run has one. */
   baseline: number | undefined;
-  trials: LedgerTrial[];
-  /** The counts of the run, under the rows. */
-  tally: ReactNode;
-  /** A class for the list of the trials. */
-  className?: string;
-  /** A value as a reader sees it. The default is a whole number. */
-  format?: (value: number) => string;
+  /** From `stairSteps`. */
+  steps: readonly StairStep[];
+  /** The number of the trial that the page shows. */
+  selected?: number | undefined;
+  /** A value as a reader sees it. */
+  format: (value: number) => string;
+  /** What a screen reader gets for the plot. */
+  label: string;
+  /** What it gets for the column of one trial. */
+  nameOf: (step: StairStep) => string;
+  /** A plain press on a column. Without it, the link goes to its fragment. */
+  onSelect?: (number: number) => void;
 }) {
-  let best = baseline;
-  const rows = trials.map((trial) => {
-    const kept = !trial.stop && trial.measured !== undefined;
-    if (kept) best = trial.measured;
-    return { ...trial, kept, best };
-  });
-  // One scale for each bar and each point: the largest value of the ledger. A
-  // metric that a run makes larger has values over its baseline.
-  const max = Math.max(
-    baseline ?? 0,
-    ...trials.map(({ measured }) => measured ?? 0),
+  const values = [baseline, ...steps.map(({ value }) => value)].filter(
+    (value) => value !== undefined,
   );
+  if (!values.length) return null;
+  const scale = stairScale(values);
+  const slot = 100 / (steps.length + 1);
+  const x = (number: number) => `${(slot * (number + 0.5)).toFixed(3)}%`;
+  const y = (value: number) =>
+    Math.round(
+      (STEPS.top +
+        ((scale.max - value) / (scale.max - scale.min)) *
+          (STEPS.bottom - STEPS.top)) *
+        10,
+    ) / 10;
+
+  // The best value holds until a trial is kept. To a trial with no record the
+  // line is broken, and there it ends: nobody can tell what was kept. The next
+  // kept trial starts a new line.
+  const lines: ReactNode[] = [];
+  const line = (key: string, ends: SVGProps<SVGLineElement>, broken = false) =>
+    lines.push(
+      <line
+        className="experiment-step"
+        data-broken={broken || undefined}
+        key={key}
+        {...ends}
+      />,
+    );
+  let best = baseline;
+  for (const { number, state, value, best: after } of steps) {
+    if (best !== undefined)
+      line(
+        `to-${number}`,
+        { x1: x(number - 1), x2: x(number), y1: y(best), y2: y(best) },
+        state === "missing",
+      );
+    if (state === "kept" && best !== undefined)
+      line(`at-${number}`, {
+        ...{ x1: x(number), x2: x(number) },
+        ...{ y1: y(best), y2: y(value!) },
+      });
+    best = after;
+  }
+  if (best !== undefined)
+    line("end", {
+      ...{ x1: x(steps.length), x2: "100%" },
+      ...{ y1: y(best), y2: y(best) },
+    });
+
+  const lastKept = steps.findLast(({ state }) => state === "kept")?.value;
+  /** A value beside the line, on the side where the line does not go. */
+  const words = (value: number, end?: boolean) => (
+    <text
+      className="experiment-value"
+      data-key
+      x={end ? "100%" : x(0)}
+      y={
+        end
+          ? y(value) > STEPS.height - 32
+            ? y(value) - 9
+            : y(value) + 20
+          : y(value) + (baseline! >= (lastKept ?? 0) ? 20 : -9)
+      }
+      textAnchor={end ? "end" : "start"}
+    >
+      {format(value)}
+    </text>
+  );
+  const keys = stepKeys.filter(([key]) =>
+    steps.some(({ state }) => state === key),
+  );
+  // A long run has a number at each second column, or at each third one.
+  const every = Math.ceil((steps.length + 1) / 16);
   return (
-    <div className="experiment-ledger">
-      <div
-        className="experiment-ledger-row experiment-ledger-head"
+    <div className="experiment-steps">
+      <p className="experiment-legend">
+        {keys.map(([state, name]) => (
+          <span key={state}>
+            <svg
+              className="experiment-step-key"
+              width="16"
+              height="16"
+              aria-hidden="true"
+            >
+              {state === "missing" ? (
+                <line
+                  className="experiment-step"
+                  data-broken=""
+                  x1="0"
+                  x2="16"
+                  y1="8"
+                  y2="8"
+                />
+              ) : (
+                <StepMark state={state} x="8" y={8} />
+              )}
+            </svg>
+            {name}
+          </span>
+        ))}
+      </p>
+      <svg
+        className="experiment-strip experiment-steps-axis"
+        height={STEPS.height}
         aria-hidden="true"
       >
-        <span>#</span>
-        <span>Explorer</span>
-        <span>Idea</span>
-        {gates.map((gate) => (
-          <span key={gate}>{gate}</span>
+        {scale.ticks.map((tick) => (
+          <text
+            className="experiment-tick"
+            key={tick}
+            x="100%"
+            y={y(tick) + 5}
+            textAnchor="end"
+          >
+            {axis.format(tick)}
+          </text>
         ))}
-        <span>Best so far</span>
-      </div>
-      {baseline !== undefined && (
-        <div className="experiment-ledger-row experiment-ledger-base">
-          <span className="experiment-ledger-idea">Baseline</span>
-          <Best
-            value={baseline}
-            max={max}
-            kept={false}
-            label={format(baseline)}
-          />
-        </div>
-      )}
-      <ol className={classes("experiment-ledger-rows", className)}>
-        {rows.map(
-          ({ number, explorer, idea, stop, measured, kept, best }, i) => (
-            <li
-              className="experiment-ledger-row"
-              data-kept={kept || undefined}
-              key={i}
-            >
-              <span className="experiment-ledger-id">{number ?? i + 1}</span>
-              <span className="experiment-ledger-who">{explorer}</span>
-              <span className="experiment-ledger-idea">{idea}</span>
-              {gates.map((gate, at) => {
-                const state =
-                  !stop || at < stop.gate
-                    ? kept && at === gates.length - 1
-                      ? "kept"
-                      : "pass"
-                    : at === stop.gate
-                      ? "stop"
-                      : undefined;
-                return (
-                  <span
-                    className="experiment-gate"
-                    data-state={state}
-                    key={gate}
-                  >
-                    {state === "stop" && (
-                      <>
-                        <span className="experiment-sr">{gate}: </span>
-                        <Glyph shape="stop" /> {stop!.word}
-                      </>
-                    )}
-                    {(state === "pass" || state === "kept") && (
-                      <span className="experiment-sr">{gate}: pass</span>
-                    )}
-                  </span>
-                );
-              })}
-              <Best
-                value={best}
-                max={max}
-                kept={kept}
-                missed={kept ? undefined : measured}
-                label={
-                  kept && best !== undefined
-                    ? format(best)
-                    : measured !== undefined && `${format(measured)} not kept`
-                }
-              />
+      </svg>
+      <div className="experiment-steps-plot">
+        <ol className="experiment-steps-trials">
+          <li>
+            <span className="experiment-steps-base">base</span>
+          </li>
+          {steps.map((step) => (
+            <li key={step.number}>
+              <a
+                href={`#${trialHash(step.number)}`}
+                aria-label={nameOf(step)}
+                aria-current={step.number === selected || undefined}
+                onClick={(event) => {
+                  if (
+                    !onSelect ||
+                    event.button !== 0 ||
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey
+                  )
+                    return;
+                  event.preventDefault();
+                  onSelect(step.number);
+                }}
+              >
+                {step.number % every ? "" : step.number}
+              </a>
             </li>
-          ),
-        )}
-      </ol>
-      <p className="experiment-ledger-tally">{tally}</p>
+          ))}
+        </ol>
+        <svg
+          className="experiment-strip"
+          width="100%"
+          height={STEPS.height}
+          role="img"
+          aria-label={label}
+        >
+          {scale.ticks.map((tick) => (
+            <line
+              className="experiment-grid"
+              data-axis={tick === scale.min || undefined}
+              key={tick}
+              x1="0"
+              x2="100%"
+              y1={y(tick)}
+              y2={y(tick)}
+            />
+          ))}
+          {lines}
+          {baseline !== undefined && (
+            <circle
+              className="experiment-point"
+              data-role="focal"
+              cx={x(0)}
+              cy={y(baseline)}
+              r="5"
+            />
+          )}
+          {steps.map(({ number, state, value }) => (
+            <StepMark
+              key={number}
+              state={state}
+              x={x(number)}
+              y={value === undefined ? STEPS.bottom : y(value)}
+            />
+          ))}
+          {baseline !== undefined && words(baseline)}
+          {best !== undefined && best !== baseline && words(best, true)}
+        </svg>
+      </div>
     </div>
   );
 }

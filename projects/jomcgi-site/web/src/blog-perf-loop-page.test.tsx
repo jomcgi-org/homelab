@@ -1,12 +1,16 @@
 import post from "virtual:blog/perf-loop";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import axe from "axe-core";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { PostPerfLoopPage } from "./blog-perf-loop-page";
+import { runsHref } from "./factory/experiments";
 import { render as prerender } from "./prerender";
 import { Root } from "./root";
 
 const PR = "https://github.com/jomcgi-org/homelab/pull/11294";
+const RUN = "/factory/experiments/HOME-2806-c0b94954e6d2";
+
+afterEach(() => window.history.replaceState(null, "", "/"));
 
 function page() {
   return render(
@@ -45,13 +49,15 @@ describe("the performance loop", () => {
         ? [...part.children].map((child) => child.tagName).join(" + ")
         : part.tagName,
     );
+    // The plot of the result is the first thing in the body.
     expect(parts).toEqual([
-      "DIV",
       "FIGURE",
       "DIV",
       "FIGURE",
       "DIV + TABLE",
       "DIV + FIGURE",
+      "DIV",
+      "DIV",
       "DIV",
     ]);
     expect(
@@ -77,120 +83,143 @@ describe("the performance loop", () => {
         .getByRole("link", { name: "experiment explorer" })
         .getAttribute("href"),
     ).toBe("/factory/experiments");
-    expect(body.querySelectorAll(".perf-next > ul > li")).toHaveLength(3);
+    // Two gates, two pull requests and three directions.
+    expect(
+      [...body.querySelectorAll(".blog-passage > ul")].map(
+        (list) => list.children.length,
+      ),
+    ).toEqual([2, 2, 3]);
   });
 
-  it("is static: no control, no inline style and no drawing that waits for a measure", () => {
-    const body = page().querySelector("#post-body")!;
-    expect(within(body as HTMLElement).queryAllByRole("button")).toEqual([]);
-    expect(within(body as HTMLElement).queryAllByRole("tab")).toEqual([]);
+  it("ends with the featured run and all experiments", () => {
+    const ways = page().querySelector<HTMLElement>(".perf-ways")!;
+    expect(
+      within(ways)
+        .getAllByRole("link")
+        .map((link) => [link.textContent, link.getAttribute("href")]),
+    ).toEqual([
+      ["View the featured run", RUN],
+      ["Browse all experiments", "/factory/experiments"],
+    ]);
+  });
+
+  it("has its tags in the foot, and not in the head", () => {
+    const container = page();
+    expect(container.querySelector(".post-hero .blog-tags")).toBeNull();
+    expect(
+      container.querySelectorAll('.post-foot a[href^="/blog?tag="]'),
+    ).toHaveLength(4);
+  });
+
+  it("keeps the two runs and their baselines apart", () => {
+    const shipped = page().querySelector("#what-shipped")!.parentElement!;
+    const [merged, closed] = [...shipped.querySelectorAll("li")].map(
+      (item) => item.textContent,
+    );
+    expect(merged).toMatch(
+      /^Merged: −50\.1%.*#11266.*30 December 2026.*152,214.*40,103.*75,933/s,
+    );
+    expect(closed).toMatch(
+      /^Closed: −57\.4%.*#11294.*71,475.*30,443.*1 January 2027.*ate-mesh.*not on main/s,
+    );
+    expect(shipped.textContent).toContain("do not add up");
+  });
+
+  it("is complete in the HTML of the server, with each trial and its link", () => {
     const html = prerender("blog/perf-loop.html");
     expect(html).not.toContain(" style=");
     // The page of the server has each drawing at both widths, with each mark
     // at its final place.
-    for (const box of ["0 0 1104 432", "0 0 340 310", "0 0 1104 246"])
+    for (const box of ["0 0 1104 342", "0 0 340 258", "0 0 1104 246"])
       expect(html).toContain(`viewBox="${box}"`);
     expect(html).toContain(
-      'd="M112.8 56.9H210.4V194H405.6V207.1H600.8V230.6H796V244H893.6V253.9H1040"',
+      'd="M90 42H190V149.1H390V159.3H590V177.7H790V188.1H890V195.8H1040"',
     );
-    // The result is a line of words: no bar stands in the figure.
+    for (let trial = 1; trial <= 9; trial++)
+      expect(html).toContain(`href="${RUN}#trial-${trial}"`);
+    expect(html).toContain("7.1% below");
     expect(html).not.toContain("opt-bar");
   });
 
-  it("steps the ratchet down from 71,475 to 30,443 at the five kept trials", () => {
+  it("links the first figure to its run, apart from the pull request", () => {
     page();
     const card = figure(/^Five of nine patches/);
     expect(
+      card
+        .getByRole("link", { name: "View this experiment" })
+        .getAttribute("href"),
+    ).toBe(RUN);
+    expect(
       card.getByRole("link", { name: "PR #11294" }).getAttribute("href"),
     ).toBe(PR);
-    const [wide, narrow] = drawings(/^Five of nine patches/);
-    expect(wide!.getAttribute("aria-label")).toMatch(
-      /^Estimated cycles of the fast path after each of nine trials/,
-    );
-    // A scale from zero: 0 at 400, 75,000 at 40.
-    expect(wide!.querySelector(".opt-axis")!.getAttribute("d")).toBe(
-      "M64 400H1040",
-    );
-    expect(wide!.textContent).toContain("75k");
-    // The kept trials 1, 3, 5, 7 and 8, each at its value.
-    const kept = [...wide!.querySelectorAll('.opt-dot[data-role="focal"]')];
-    expect(kept.map((dot) => dot.getAttribute("cy"))).toEqual([
-      "194",
-      "207.1",
-      "230.6",
-      "244",
-      "253.9",
-    ]);
-    const labels = [...wide!.querySelectorAll("text")].map(
-      (text) => text.textContent,
-    );
+  });
+
+  it("draws nine trials on a scale from zero, with five kept", () => {
+    page();
+    const both = drawings(/^Five of nine patches/);
+    for (const svg of both) {
+      expect(svg.getAttribute("aria-label")).toMatch(
+        /^Estimated cycles of the fast path after each of nine trials.*Trial 4 measured 37,344.*wall-time guard rejected it, so the best value stayed at 40,189/s,
+      );
+      expect(svg.querySelectorAll('.opt-dot[data-role="focal"]')).toHaveLength(
+        5,
+      );
+      expect(svg.querySelectorAll('.opt-dot[data-role="hollow"]')).toHaveLength(
+        1,
+      );
+      for (const words of ["0", "80k", "base", "71,475", "30,443", "−57.4%"])
+        expect(svg.textContent, words).toContain(words);
+    }
     for (const words of [
-      "71,475",
       "bearer cache",
       "cookie cache",
       "borrow",
       "Arc<Identity>",
       "JSON + hash",
-      "30,443",
-      "−57.4%",
+      "37,344wall-time guard",
+      "conflict",
+      "Gate 1",
     ])
-      expect(labels, words).toContain(words);
-    // The axis has a name for the baseline and a number for each trial.
-    expect(
-      labels.slice(labels.indexOf("base"), labels.indexOf("base") + 2),
-    ).toEqual(["base", "1"]);
-    for (const trial of ["2", "3", "4", "5", "6", "7", "8", "9"])
-      expect(labels, trial).toContain(trial);
+      expect(both[0]!.textContent, words).toContain(words);
     // The marker stands under the number of the claim only.
     const marked = framed(/^Five of nine patches/).querySelectorAll("em");
     expect([...marked].map((mark) => mark.textContent)).toEqual(["−57.4%"]);
-    for (const drawing of [wide!, narrow!])
-      expect(
-        drawing.querySelectorAll('.opt-dot[data-role="focal"]'),
-      ).toHaveLength(5);
   });
 
-  it("shows trial 4 under the step of trial 3, and a key of each trial", () => {
-    page();
-    const [wide] = drawings(/^Five of nine patches/);
-    // 37,344 is lower on the sheet than the step of 40,189 at 207.1.
-    const dropped = wide!.querySelector('.opt-dot[data-role="hollow"]')!;
-    expect(dropped.getAttribute("cx")).toBe("503.2");
-    expect(dropped.getAttribute("cy")).toBe("220.7");
-    expect(wide!.textContent).toContain("37.3k · wall-time guard");
-    // The axis has no words for a dropped patch: a cross marks each of four.
-    for (const words of ["conflict", "Gate 1", "T2"])
-      expect(wide!.textContent, words).not.toContain(words);
+  it("explains trial 4: what it measured, why it stopped and what stays", () => {
+    window.history.replaceState(null, "", "/blog/perf-loop#trial-4");
+    const container = page();
+    expect(container.querySelector(".opt-panel[data-shown]")!.textContent).toBe(
+      "Trial 4 rejected: wall-time guard" +
+        "Measured37,344 cycles (37,344.2)" +
+        "Change7.1% below the previous best of 40,189 (40,188.5)" +
+        "Best retained40,189, unchanged",
+    );
+    expect(container.querySelector(".opt-evidence")!.getAttribute("href")).toBe(
+      `${RUN}#trial-4`,
+    );
+  });
+
+  it("lists the nine trials, each with its link, in step with the chart", () => {
+    const container = page();
+    const rows = [...container.querySelectorAll(".opt-key > li")];
+    expect(rows.map((row) => row.querySelector("button")!.textContent)).toEqual(
+      [
+        "142,913 bearer token cache, kept",
+        "2rebase conflict, rejected",
+        "340,189 session cookie cache, kept",
+        "437,344 wall-time guard, rejected",
+        "535,293 borrow the principal, kept",
+        "6rebase conflict, rejected",
+        "732,502 share one Arc<Identity>, kept",
+        "830,443 zero-alloc JSON + hash, kept",
+        "9failed Gate 1 conformance, rejected",
+      ],
+    );
+    fireEvent.click(rows[4]!.querySelector("button")!);
     expect(
-      [...wide!.querySelectorAll(".opt-cross")].filter((cross) =>
-        cross.getAttribute("d")!.includes(" 396.5l"),
-      ),
-    ).toHaveLength(4);
-    // The narrow drawing has a key with each trial.
-    const key = figure(/^Five of nine patches/).getByRole("list");
-    const rows = within(key).getAllByRole("listitem");
-    expect(rows.map((row) => row.textContent)).toEqual([
-      "142,913 bearer token cache",
-      "2rebase conflict",
-      "340,189 session cookie cache",
-      "437,344 wall-time guard",
-      "535,293 borrow the principal",
-      "6rebase conflict",
-      "732,502 share one Arc<Identity>",
-      "830,443 zero-alloc JSON + hash",
-      "9failed Gate 1",
-    ]);
-    expect(rows.map((row) => row.getAttribute("data-state"))).toEqual([
-      "kept",
-      "dropped",
-      "kept",
-      "dropped",
-      "kept",
-      "dropped",
-      "kept",
-      "kept",
-      "dropped",
-    ]);
+      container.querySelector(".opt-panel[data-shown]")!.textContent,
+    ).toMatch(/^Trial 5 kept/);
     expect(
       figure(/^Five of nine patches/).getByText(
         /30 Dec 2026.*stopped on budget/,
@@ -198,7 +227,7 @@ describe("the performance loop", () => {
     ).toBeTruthy();
   });
 
-  it("writes the three metrics of the pull request in one line of words", () => {
+  it("writes the three metrics of the run beside each other", () => {
     page();
     const card = figure(/^Five of nine patches/);
     expect(
@@ -206,9 +235,9 @@ describe("the performance loop", () => {
         (metric) => metric.textContent,
       ),
     ).toEqual([
-      "cycles 71,475 to 30,443 (−57.4%)",
-      "wall time 3.58 to 2.62 µs (−26.9%)",
-      "allocs 49.8 to 27.2 (−45.5%)",
+      "est. cycles 71,475 to 30,443 −57.4%",
+      "wall time 3.58 to 2.62 µs −26.9%",
+      "allocs 49.8 to 27.2 −45.5%",
     ]);
     expect(card.getByText(/Cachegrind has no SHA extensions/)).toBeTruthy();
   });
@@ -249,7 +278,7 @@ describe("the performance loop", () => {
     expect(both[0]!.textContent).toContain("next base + profile");
   });
 
-  it("names the gates and the guards of four targets in a plain table", () => {
+  it("names the gates, the guards and the runs of five targets", () => {
     page();
     const table = screen.getByRole("table");
     expect(
@@ -260,13 +289,19 @@ describe("the performance loop", () => {
     expect(
       within(table)
         .getAllByRole("rowheader")
-        .map((head) => head.textContent),
+        .map((head) => [
+          head.querySelector("code")!.textContent,
+          head.querySelector("a")?.getAttribute("href") ??
+            head.querySelector(".perf-no-runs")!.textContent,
+        ]),
     ).toEqual([
-      "discord/render",
-      "egress-scan",
-      "v2/worker/review",
-      "reviewer/eval",
+      ["envoy-module", runsHref({ target: "envoy-module" })],
+      ["egress-scan", runsHref({ target: "egress-scan" })],
+      ["v2/worker/review", "/factory/experiments?target=v2%2Fworker%2Freview"],
+      ["discord/render", "No public runs yet"],
+      ["reviewer/eval", "No public runs yet"],
     ]);
+    expect(table.textContent).toContain("fast_path_est_cycles");
     expect(table.textContent).toContain("render_est_cycles");
     expect(table.textContent).toContain("microdollars_per_pr");
     // The one target with a live model, and its holdout is not on yet.
@@ -295,7 +330,7 @@ describe("the performance loop", () => {
       for (const words of [
         "Loopback p99",
         "baseline jitter · 14.3 pp",
-        "trial 4",
+        "pilot trial 4",
         "−18.6%",
         "27.6 pp flip",
         "+9.0%",
@@ -328,6 +363,11 @@ describe("the performance loop", () => {
     expect(
       noise.getByRole("link", { name: "RFC 4" }).getAttribute("href"),
     ).toContain("rfc-004-verification-guided-optimization.md");
+    // The words before the figure say how to read it.
+    const words = framed(/^Loopback flipped/).previousElementSibling!;
+    expect(words.textContent).toMatch(
+      /18\.6% faster.*9\.0% slower.*left of zero is faster.*pilot run, a different patch from trial 4 in the first chart.*separate probe patch/s,
+    );
     const results = await axe.run(container, {
       rules: { "color-contrast": { enabled: false } },
     });

@@ -130,7 +130,7 @@ function Page({
   if (kind === "runs") {
     const run = snapshot.experiments?.runs.find((run) => run.id === id);
     return run ? (
-      <RunPage run={run} snapshot={snapshot} />
+      <RunPage run={run} snapshot={snapshot} hash={hash} />
     ) : (
       <NoRun id={id} snapshot={snapshot} />
     );

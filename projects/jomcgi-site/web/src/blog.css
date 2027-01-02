@@ -72,9 +72,12 @@
     margin-inline: -1.5rem;
   }
 }
+/* The frame hangs past the gutter of 1.5rem only into the free space beside the
+ * sheet of 72rem. Large text makes the sheet as wide as the window, with no free
+ * space. The other 1rem of the 73rem is the room of a scroll bar. */
 @media (min-width: 75rem) {
   .post-room {
-    margin-inline: -2rem;
+    margin-inline: clamp(-2rem, (73rem - 100vw) / 2 - 1.5rem, -1.5rem);
   }
 }
 /* The rules of the site for plain elements have no layer, so they win over each
