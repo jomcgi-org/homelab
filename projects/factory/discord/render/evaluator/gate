@@ -164,10 +164,12 @@ kani)
 	export HOME="$work" TMPDIR="$work" ORACLE_DIR="$oracle"
 	cp "$oracle/kani_harness.rs" "$work/"
 	cd "$work"
-	# Limit each verifier process to 4.5 GiB of virtual address space.
+	# Limit each verifier process to 4.5 GiB and run sequentially so Kani fits
+	# inside the 6 GiB evaluator actor limit.
 	ulimit -v 4718592
+	kani_bin="$(dirname "$oracle")/kani/bin/kani-offline"
 	status=0
-	timeout -k 10s 300s "${KANI_BIN:-/opt/kani/bin/kani-offline}" --output-format terse --jobs 2 kani_harness.rs >kani.log || status=$?
+	timeout -k 10s 300s "$kani_bin" --output-format terse --jobs 1 kani_harness.rs >kani.log || status=$?
 	cat kani.log
 	[ "$status" -eq 0 ] || exit "$status"
 	grep -Fxq 'Complete - 5 successfully verified harnesses, 0 failures, 5 total.' kani.log || {

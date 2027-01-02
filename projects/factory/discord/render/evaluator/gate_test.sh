@@ -6,7 +6,6 @@ trap 'rm -rf "$work"' EXIT
 stat -Lc "%n %s bytes" "$1"
 tar -xzf "$1" -C "$work"
 tar -xzf "$3" -C "$work"
-export KANI_BIN="$work/opt/kani/bin/kani-offline"
 mkdir "$work/tree" "$work/valgrind"
 tar --warning=no-unknown-keyword -xzf "$2" -C "$work/valgrind" usr/bin/valgrind usr/libexec/valgrind
 export VALGRIND_LIB="$work/valgrind/usr/libexec/valgrind"
