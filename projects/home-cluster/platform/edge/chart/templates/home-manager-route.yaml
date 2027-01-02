@@ -48,6 +48,8 @@ kind: SecurityPolicy
 metadata:
   name: home-manager-authentik-oidc
   namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   targetRefs:
     - group: gateway.networking.k8s.io
@@ -109,6 +111,8 @@ kind: SecurityPolicy
 metadata:
   name: home-manager-cal-no-gateway-oidc
   namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   targetRefs:
     - group: gateway.networking.k8s.io
@@ -122,6 +126,8 @@ kind: BackendTrafficPolicy
 metadata:
   name: home-manager-cal
   namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   targetRefs:
     - group: gateway.networking.k8s.io
