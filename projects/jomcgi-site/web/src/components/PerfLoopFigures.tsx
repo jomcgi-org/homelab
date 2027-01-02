@@ -193,9 +193,8 @@ function LoopWide() {
   const g2 = { x: 524, y: 92, w: 196, h: 64 };
   const ratchet = { x: 772, y: 92, w: 136, h: 64 };
   const pr = { x: 960, y: 92, w: 120, h: 64 };
-  const [mid, wall, back, join] = [124, 232, 32, 184];
+  const [mid, wall, bus, back, join] = [124, 232, 8, 32, 184];
   const up = ratchet.x + ratchet.w / 2;
-  const into = e1.x + e1.w / 2;
   return (
     <svg
       className="opt-art"
@@ -210,12 +209,13 @@ function LoopWide() {
         trust boundary
       </T>
 
-      {/* The way back: the next base and the profile. */}
+      {/* The way back: the next base and the profile for each explorer. */}
       <path
         className="opt-flow"
-        d={`M${up} ${ratchet.y}V${back}H${into}V${e1.y - 2}`}
+        d={`M${up} ${ratchet.y}V${back}H${bus}V${e2.y + 20}H${e2.x - 8}M${bus} ${e1.y + 20}H${e1.x - 8}`}
       />
-      <Head x={into} y={e1.y} to="down" />
+      <Head x={e1.x} y={e1.y + 20} to="right" />
+      <Head x={e2.x} y={e2.y + 20} to="right" />
       <T x={(wall + up) / 2} y={back - 10} at="middle">
         next base + profile
       </T>
@@ -280,18 +280,20 @@ function LoopWide() {
 }
 
 function LoopNarrow() {
-  const e1 = { x: 24, y: 30, w: 72, h: 40 };
-  const e2 = { x: 184, y: 30, w: 72, h: 40 };
-  const g1 = { x: 40, y: 170, w: 200, h: 60 };
-  const g2 = { x: 40, y: 262, w: 200, h: 60 };
-  const ratchet = { x: 40, y: 354, w: 200, h: 60 };
-  const pr = { x: 40, y: 446, w: 200, h: 44 };
-  const [bus, wall, join, chain] = [8, 112, 90, 140];
+  const e1 = { x: 24, y: 46, w: 72, h: 40 };
+  const e2 = { x: 184, y: 46, w: 72, h: 40 };
+  const g1 = { x: 40, y: 186, w: 200, h: 60 };
+  const g2 = { x: 40, y: 278, w: 200, h: 60 };
+  const ratchet = { x: 40, y: 370, w: 200, h: 60 };
+  const pr = { x: 40, y: 462, w: 200, h: 44 };
+  const [bus, back, wall, join, chain] = [8, 32, 128, 106, 140];
+  const into1 = e1.x + e1.w / 2;
+  const into2 = e2.x + e2.w / 2;
   return (
     <svg
       className="opt-art"
       data-until="69"
-      viewBox="0 0 340 498"
+      viewBox="0 0 340 514"
       role="img"
       aria-label={LOOP_LABEL}
     >
@@ -309,9 +311,10 @@ function LoopNarrow() {
 
       <path
         className="opt-flow"
-        d={`M${ratchet.x} ${ratchet.y + 30}H${bus}V${e1.y + 20}H${e1.x - 2}`}
+        d={`M${ratchet.x} ${ratchet.y + 30}H${bus}V${back}H${into2}V${e2.y - 8}M${into1} ${back}V${e1.y - 8}`}
       />
-      <Head x={e1.x} y={e1.y + 20} to="right" />
+      <Head x={into1} y={e1.y} to="down" />
+      <Head x={into2} y={e2.y} to="down" />
       <T x={bus + 10} y={wall + 24}>
         next base
       </T>
@@ -660,7 +663,7 @@ function RatchetNarrow({
       <T x={x(1) + 10} y={y(baseline) + 22} kind="value">
         {count(baseline)}
       </T>
-      <T x={right} y={y(last.value!) + 24} at="end" kind="value">
+      <T x={right} y={y(last.value!) + 24} at="end" kind="value" halo>
         {count(last.value!)}
       </T>
 
