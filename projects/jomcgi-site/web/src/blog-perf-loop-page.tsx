@@ -1,4 +1,5 @@
 import { Fragment } from "react";
+import { Button } from "@astryxdesign/core/Button";
 import post from "virtual:blog/perf-loop";
 import { BlogPost } from "./blog-post";
 import {
@@ -7,9 +8,8 @@ import {
   MetricStrip,
   NoiseChart,
   OptFigure,
-  RatchetChart,
-  type RatchetTrial,
 } from "./components/PerfLoopFigures";
+import { RatchetChart, type RatchetTrial } from "./components/RatchetChart";
 import "./perf-loop.css";
 
 const REPO = "https://github.com/jomcgi-org/homelab";
@@ -17,12 +17,14 @@ const PR_NUMBER = 11294;
 const PR = `${REPO}/pull/${PR_NUMBER}`;
 const RFC = `${REPO}/blob/main/docs/rfc-004-verification-guided-optimization.md`;
 
+const EXPLORER = "/factory/experiments";
+/** The run of the first figure, in the experiment explorer. */
+const RUN = `${EXPLORER}/HOME-2806-c0b94954e6d2`;
+
 // The blog renderer supplies the trusted HTML. A passage is a heading with its
 // text, and it stays whole beside or above its figure.
 const passages = new Map(
-  post.html
-    .split(/(?=<h2 )/)
-    .map((html, i) => [post.toc[i - 1]?.id ?? "intro", html]),
+  post.html.split(/(?=<h[23] )/).map((html, i) => [post.toc[i]?.id, html]),
 );
 
 function Prose({ id, className }: { id: string; className?: string }) {
@@ -36,11 +38,10 @@ function Prose({ id, className }: { id: string; className?: string }) {
 
 export function PostPerfLoopPage() {
   return (
-    <BlogPost post={post}>
+    <BlogPost post={post} tagsAtEnd>
       <div id="post-body" className="blog-prose perf-loop">
-        <Prose id="intro" />
         <Ratchet />
-        <Prose id="how-it-works" />
+        <Prose id="how-it-works" className="perf-method" />
         <Loop />
         <section className="post-spread">
           <Prose id="what-i-can-run-it-on" />
@@ -50,7 +51,12 @@ export function PostPerfLoopPage() {
           <Prose id="a-microsecond-off-envoys-fast-path" />
           <Noise />
         </section>
-        <Prose id="whats-next" className="perf-next" />
+        <Prose id="what-shipped" className="perf-columns" />
+        <Prose id="whats-next" className="perf-columns" />
+        <div className="perf-ways">
+          <Button label="View the featured run" variant="primary" href={RUN} />
+          <Button label="Browse all experiments" href={EXPLORER} />
+        </div>
       </div>
     </BlogPost>
   );
@@ -59,25 +65,44 @@ export function PostPerfLoopPage() {
 const pr = <a href={PR}>PR #{PR_NUMBER}</a>;
 const rfc = <a href={RFC}>RFC 4</a>;
 
+// The trials of the run, as its ledger has them. They are here, so the article
+// needs no request.
 const BASELINE = 71474.9;
 const trials: RatchetTrial[] = [
-  { value: 42913.1, label: "bearer cache", detail: "bearer token cache" },
-  { detail: "rebase conflict", stop: "conflict" },
-  { value: 40188.5, label: "cookie cache", detail: "session cookie cache" },
-  { value: 37344.2, detail: "wall-time guard", stop: "wall-time guard" },
-  { value: 35292.8, label: "borrow", detail: "borrow the principal" },
-  { detail: "rebase conflict", stop: "conflict" },
+  {
+    value: 42913.1,
+    kept: true,
+    label: "bearer cache",
+    detail: "bearer token cache",
+  },
+  { label: "conflict", detail: "rebase conflict" },
+  {
+    value: 40188.5,
+    kept: true,
+    label: "cookie cache",
+    detail: "session cookie cache",
+  },
+  { value: 37344.2, label: "wall-time guard", detail: "wall-time guard" },
+  {
+    value: 35292.8,
+    kept: true,
+    label: "borrow",
+    detail: "borrow the principal",
+  },
+  { label: "conflict", detail: "rebase conflict" },
   {
     value: 32501.9,
+    kept: true,
     label: <Code>{"Arc<Identity>"}</Code>,
-    detail: (
-      <>
-        share one <code>{"Arc<Identity>"}</code>
-      </>
-    ),
+    detail: "share one `Arc<Identity>`",
   },
-  { value: 30443.3, label: "JSON + hash", detail: "zero-alloc JSON + hash" },
-  { detail: "failed Gate 1", stop: "Gate 1" },
+  {
+    value: 30443.3,
+    kept: true,
+    label: "JSON + hash",
+    detail: "zero-alloc JSON + hash",
+  },
+  { label: "Gate 1", detail: "failed Gate 1 conformance" },
 ];
 
 function Ratchet() {
@@ -90,6 +115,7 @@ function Ratchet() {
           cycles: <em>−57.4%</em>
         </>
       }
+      action={{ name: "View this experiment", href: RUN }}
       source={
         <>
           {pr} · Rust fast path of the Envoy module · estimated cycles for each
@@ -98,29 +124,10 @@ function Ratchet() {
         </>
       }
     >
-      <RatchetChart
-        metric="est. cycles per request"
-        max={75000}
-        ticks={[0, 25000, 50000, 75000]}
-        baseline={BASELINE}
-        trials={trials}
-        total="−57.4%"
-        label={
-          "Estimated cycles of the fast path after each of nine trials, on a " +
-          "scale from zero. The baseline is 71,475. Five patches were kept: " +
-          "trial 1 at 42,913 (bearer SipHash cache), trial 3 at 40,189 " +
-          "(cookie cache), trial 5 at 35,293 (borrow principal), trial 7 at " +
-          "32,502 (shared Arc of Identity) and trial 8 at 30,443 (zero-alloc " +
-          "JSON and polynomial hash), 57.4% under the baseline. Trial 4 " +
-          "measured 37,344, 7.1% under trial 3, and the wall-time guard " +
-          "rejected it. Trials 2 and 6 had a rebase conflict. Trial 9 failed " +
-          "the conformance check of Gate 1."
-        }
-      />
       <MetricStrip
         metrics={[
           {
-            name: "cycles",
+            name: "est. cycles",
             before: "71,475",
             after: "30,443",
             delta: "−57.4%",
@@ -134,6 +141,26 @@ function Ratchet() {
           { name: "allocs", before: "49.8", after: "27.2", delta: "−45.5%" },
         ]}
         note="Cachegrind has no SHA extensions, so hashing weighs more than on hardware."
+      />
+      <RatchetChart
+        metric="est. cycles per request"
+        unit="cycles"
+        baseline={BASELINE}
+        trials={trials}
+        total="−57.4%"
+        run={RUN}
+        label={
+          "Estimated cycles of the fast path after each of nine trials, on a " +
+          "scale from zero. The baseline is 71,475. Five patches were kept: " +
+          "trial 1 at 42,913 (bearer SipHash cache), trial 3 at 40,189 " +
+          "(cookie cache), trial 5 at 35,293 (borrow principal), trial 7 at " +
+          "32,502 (shared Arc of Identity) and trial 8 at 30,443 (zero-alloc " +
+          "JSON and polynomial hash), 57.4% under the baseline. Trial 4 " +
+          "measured 37,344, 7.1% under trial 3, and the wall-time guard " +
+          "rejected it, so the best value stayed at 40,189. Trials 2 and 6 " +
+          "had a rebase conflict. Trial 9 failed the conformance check of " +
+          "Gate 1."
+        }
       />
     </OptFigure>
   );
@@ -155,30 +182,47 @@ function Loop() {
   );
 }
 
+/** The targets. Only one with a public run has a link to the explorer. */
 const targets = [
   {
-    name: "discord/render",
-    gate: "unit, verify",
-    metric: "render_est_cycles",
-    guards: ["render_ns", "render_allocs"],
+    title: "Envoy auth module",
+    name: "envoy-module",
+    gate: "unit conformance, loom, Envoy, TLA+",
+    metric: "fast_path_est_cycles",
+    guards: ["fast_path_ns", "fast_path_allocs"],
+    hasRuns: true,
   },
   {
+    title: "Egress secret scan",
     name: "egress-scan",
     gate: "unit: no missed secret, no false find",
     metric: "scan_est_cycles",
     guards: ["scan_ns", "scan_allocs", "scan_alloc_bytes"],
+    hasRuns: true,
   },
   {
+    title: "Review prompt",
     name: "v2/worker/review",
     gate: "unit, replay of 20 PRs",
     metric: "review_prompt_tokens_per_pr",
     guards: ["review_prompt_bytes_per_pr", "review_stage_allocs"],
+    hasRuns: true,
   },
   {
+    title: "Discord renderer",
+    name: "discord/render",
+    gate: "unit, verify",
+    metric: "render_est_cycles",
+    guards: ["render_ns", "render_allocs"],
+    hasRuns: false,
+  },
+  {
+    title: "Reviewer model",
     name: "reviewer/eval",
     gate: "unit, live replay of 14 PRs via the broker (holdout staged)",
     metric: "microdollars_per_pr",
     guards: ["control_false_blocks"],
+    hasRuns: false,
   },
 ];
 
@@ -207,10 +251,17 @@ function Targets() {
         </tr>
       </thead>
       <tbody role="rowgroup">
-        {targets.map(({ name, gate, metric, guards }) => (
+        {targets.map(({ title, name, gate, metric, guards, hasRuns }) => (
           <tr role="row" key={name}>
             <th role="rowheader">
-              <code>{name}</code>
+              {title} <code>{name}</code>
+              {hasRuns ? (
+                <a href={`${EXPLORER}?target=${encodeURIComponent(name)}`}>
+                  See runs<span className="opt-sr"> of {name}</span>
+                </a>
+              ) : (
+                <span className="perf-no-runs">No public runs yet</span>
+              )}
             </th>
             <td role="cell" data-label="Gate 1">
               {gate}
@@ -253,7 +304,7 @@ function Noise() {
         noisy={{
           name: "Loopback p99",
           baseline: { name: "baseline ×3", runs: [-7.2, 0, 7.1] },
-          flip: { name: "trial 4", from: -18.6, to: 9 },
+          flip: { name: "pilot trial 4", from: -18.6, to: 9 },
         }}
         exact={{
           name: "Cachegrind",

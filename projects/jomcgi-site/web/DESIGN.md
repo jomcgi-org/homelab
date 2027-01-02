@@ -133,12 +133,12 @@ State in the PR how the change meets each one that applies.
    own name is the last breadcrumb item.
 10. **One left edge.** Headings, rows, sentences and cards start on the same
     edge. A row's hover band reaches past the edge; the text does not move.
-11. **Smooth on every change.** A change of page takes under 200 ms and
-    lands at its scroll position: the old page fades out before the new one
-    fades in, so two pages of text never show at once, and the parts both
-    pages share stay still. Hover marks fade in 120 ms; nothing on the page
-    jumps while data loads. A reader who asks for less motion gets each
-    change at once.
+11. **Smooth on every change.** A new page replaces the old one in one
+    frame, at its scroll position, with no fade and no slide. A view
+    transition scales a short page into the box of a tall one, so text looks
+    squeezed for some frames. The site header and the bar of the Factory stay
+    still. Hover marks fade in 120 ms; nothing on the page jumps while data
+    loads. A reader who asks for less motion gets each change at once.
 12. **One grid, and no column without a job.** The parts of a page share
     column edges: the one column of the kit on the Factory overview, and two
     thirds beside one third on a page a reader reads through. A column that
@@ -169,6 +169,9 @@ component. These stay, for these reasons (HOME-965):
 | Bar rows (`.dashboard-chart-rows`)               | Each row holds a name, a value and a bar. Astryx charts have no sideways bar, and Astryx `ProgressBar` draws a small share too wide on a touch screen.               |
 | Marks of a plot (`DashboardPlot.tsx`)            | Astryx draws the scales, the axes and the grid. Its marks have one colour for a series and no address, so the claim could not have its own mark.                     |
 | Answer of a plot (`Figure`)                      | The answer of the house kit to a touch, a mouse and the keys, with the texts of the table. The tooltip of Astryx has no hold, no keys and a card of its own.         |
+| Steps of a run (`TrialSteps`)                    | Astryx draws no step line with a gap for a trial that has no record. Each column is a link to its trial, and the marks are those of the other experiment figures.    |
+| Chart of a post (`RatchetChart`) | The drawing of `TrialSteps` with direct labels. Its slider stands over the plot and reads the nearest trial. Astryx `Slider` has a track and a thumb of its own, and its `Button` is used for the steps. |
+| Trial rows (`.trial-row`, `factory/Trials.tsx`)  | A row has five aligned values and is one button. Astryx `Collapsible` has one line of text as its trigger, and a row of the kit `Table` does not open.               |
 | Review findings (`ul.finding-list`)              | Each finding holds a severity, a title, prose and the reviewer's reference. Astryx `List` rows hold one line of content.                                             |
 | Site header menus (`details` in `Shell.tsx`)     | They must work before script runs on prerendered pages. Astryx `MobileNav` and `DropdownMenu` need script.                                                           |
 | Issue sheet (`factory/IssueSheet.tsx`)           | The `Sheet` of the house kit. Its moves, its keys and its focus come from the package; the site has the history (`factory-page.tsx`).                                |

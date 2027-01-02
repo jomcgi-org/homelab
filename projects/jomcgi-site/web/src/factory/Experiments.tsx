@@ -1,41 +1,46 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
-import { Stats, Table } from "@homelab/design-system-react";
+import { Mark, Stats, Table } from "@homelab/design-system-react";
 import type { ExperimentRun } from "../../../../factory-storyboard/schema/types";
-import {
-  ExperimentFigure,
-  Scorecard,
-  To,
-  TrialLedger,
-  type Score,
-} from "../components/ExperimentPlots";
-import { LinkRow, LinkRows, PullRequestGlyph } from "../components/LinkRow";
+import { Scorecard, To, type Score } from "../components/ExperimentPlots";
 import { formatDay, formatInstant, paths, type Snapshot } from "./data";
 import {
+  directionWords,
   findRuns,
   formatDelta,
+  formatExact,
   formatMeasure,
   formatSpend,
-  gates,
+  guardLimit,
+  guardsOf,
+  isWithoutTrials,
+  listName,
   measureOf,
+  metricName,
   newestFirst,
   outcomeLabel,
   outcomeNames,
+  outcomeOf,
   outcomes,
   readRunQuery,
   reasonOf,
   runIdIn,
+  runName,
   runsHref,
-  stopOf,
+  runTime,
+  shortRun,
   tallyRuns,
   targetsOf,
+  trialCounts,
   type RunQuery,
 } from "./experiments";
-import { Trail, useActions } from "./parts";
+import { recall } from "./memory";
+import { Arrow, Trail, useActions } from "./parts";
+import { Fact, Trials } from "./Trials";
 import "./experiments.css";
 
 /* The explorer of the experiments: each run of the optimisation loop, and the
@@ -54,9 +59,8 @@ const ListHead = () => (
   >
     <Heading level={1}>Experiments</Heading>
     <p className="commentary">
-      Each run of the <a href={POST}>optimisation loop</a> on one target: what
-      it measured, and the pull request that it opened or the reason that it
-      stopped.
+      Each run of the <a href={POST}>optimisation loop</a>: what it measured,
+      and the pull request that it opened or why it stopped.
     </p>
   </header>
 );
@@ -68,57 +72,64 @@ export const ExperimentsPending = ({ children }: { children?: ReactNode }) => (
   </div>
 );
 
-/** The key numbers of the whole ledger: runs, pull requests, runs with no pull
- * request, and money. */
+/** The key numbers of the runs in the list. A narrow page has them as one line,
+ * with the counts of the outcomes inside, so the first run is on its screen. */
 function Summary({ runs }: { runs: readonly ExperimentRun[] }) {
   const { counts, kept, submitted, microdollars } = tallyRuns(runs);
-  const without = counts.no_pr + counts.failed;
+  const spend = formatSpend(microdollars);
   return (
-    <Stats
-      className="experiments-summary"
-      numbers={[
-        {
-          name: "Runs",
-          value: String(runs.length),
-          delta: `${kept} of ${plural(submitted, "trial")} kept`,
-        },
-        {
-          name: "PRs merged",
-          value: String(counts.pr_merged),
-          delta: `${counts.pr_open} open · ${counts.pr_closed} closed`,
-        },
-        {
-          name: "Runs with no PR",
-          value: String(without),
-          delta: `${counts.failed} failed or stopped`,
-        },
-        { name: "Total spend", value: formatSpend(microdollars) },
-      ]}
-    />
+    <>
+      <Stats
+        className="experiments-summary"
+        numbers={[
+          {
+            name: "Runs",
+            value: String(runs.length),
+            delta: `${counts.no_pr} no PR · ${counts.stopped} stopped`,
+          },
+          {
+            name: "Trials kept",
+            value: `${kept}/${submitted}`,
+            delta: "of those submitted",
+          },
+          {
+            name: "PRs merged",
+            value: String(counts.pr_merged),
+            delta: `${counts.pr_open} open · ${counts.pr_closed} closed`,
+          },
+          { name: "Spend", value: spend, delta: "on models" },
+        ]}
+      />
+      <details className="experiments-brief">
+        <summary>
+          <span>
+            {plural(runs.length, "run")} · {kept}/{submitted} kept · {spend}
+          </span>
+        </summary>
+        <dl className="run-facts">
+          {outcomes.map((outcome) => (
+            <div key={outcome}>
+              <dt>{outcomeNames[outcome]}</dt>
+              <dd>{counts[outcome]}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
+    </>
   );
-}
-
-/** What the list holds, in words. */
-function listSentence(count: number, { target, outcome }: RunQuery) {
-  const kind = outcome
-    ? {
-        pr_merged: "with a merged PR",
-        pr_open: "with an open PR",
-        pr_closed: "with a closed PR",
-        no_pr: "with no PR",
-        failed: "that failed or stopped",
-      }[outcome]
-    : "";
-  return [plural(count, "run"), target && `on ${target}`, kind]
-    .filter(Boolean)
-    .join(" ")
-    .concat(count > 1 ? ", newest first." : ".");
 }
 
 /** The words of an outcome. The number of its pull request is a link. */
 function OutcomeWords({ run }: { run: ExperimentRun }) {
   const { text, pull } = outcomeLabel(run);
-  if (pull === undefined) return text;
+  if (pull === undefined)
+    return (
+      <>
+        {text}
+        {/* A gain that no pull request carried is a measurement only. */}
+        {run.outcome === "no_pr" && run.trialsKept > 0 && " · measured only"}
+      </>
+    );
   const [before, after] = text.split(`#${pull}`);
   return (
     <>
@@ -132,12 +143,10 @@ function OutcomeWords({ run }: { run: ExperimentRun }) {
 }
 
 const columns = [
-  { head: "Target" },
-  // A name with its change, and a sentence: on a narrow page each has a line
-  // of its own.
-  { head: "Metric", label: "Metric", kind: "prose" },
-  { head: "Outcome", label: "Outcome", kind: "prose" },
-  { head: "Trials kept", label: "Trials kept" },
+  { head: "Target and change" },
+  { head: "Metric", label: "Metric" },
+  { head: "Outcome", label: "Outcome" },
+  { head: "Kept", label: "Kept", kind: "number" },
   { head: "Spend", label: "Spend", kind: "number" },
   { head: "Date", label: "Date" },
   { head: "Issue", label: "Issue" },
@@ -180,17 +189,37 @@ export function ExperimentsPage({
   const ofTarget = findRuns(all, { target: query.target });
   const { counts } = tallyRuns(ofTarget);
   const found = newestFirst(findRuns(all, query));
+  const isFiltered = Boolean(query.target ?? query.outcome);
+  const choose = (next: RunQuery) =>
+    go(runsHref({ ...query, ...next }), { stay: true });
   const published = new Set(
     snapshot.index.filter(({ state }) => state).map(({ issueKey }) => issueKey),
   );
   return (
     <div className="experiments">
       <ListHead />
-      <Summary runs={all} />
+      <Summary runs={found} />
       {/* The tools of a list, as in Work: they stay under the bar. */}
-      <div className="work-tools">
+      <div className="work-tools experiments-tools">
+        {targets.length > 1 && (
+          <div className="work-fields">
+            <Selector
+              label="Target"
+              isLabelHidden
+              size="lg"
+              variant="secondary"
+              value={query.target ?? ""}
+              options={[
+                { value: "", label: "All targets" },
+                ...targets.map((name) => ({ value: name, label: name })),
+              ]}
+              onChange={(next) => choose({ target: next || undefined })}
+            />
+          </div>
+        )}
         {/* Each outcome is a link, so its list has an address. */}
         <TabList
+          className="experiments-outcomes"
           value={query.outcome ?? "all"}
           onChange={() => {}}
           aria-label="Outcome"
@@ -214,29 +243,43 @@ export function ExperimentsPage({
             />
           ))}
         </TabList>
-        {targets.length > 1 && (
-          <div className="work-fields">
-            <Selector
-              label="Target"
-              isLabelHidden
-              size="lg"
-              variant="secondary"
-              value={query.target ?? ""}
-              options={[
-                { value: "", label: "All targets" },
-                ...targets.map((name) => ({ value: name, label: name })),
-              ]}
-              onChange={(next) =>
-                go(runsHref({ ...query, target: next || undefined }), {
-                  stay: true,
-                })
-              }
-            />
-          </div>
-        )}
+        {/* The same choice on a narrow page, where the tabs have no room. */}
+        <div className="work-fields experiments-outcome">
+          <Selector
+            label="Outcome"
+            isLabelHidden
+            size="lg"
+            variant="secondary"
+            value={query.outcome ?? ""}
+            options={[
+              { value: "", label: "All outcomes" },
+              ...outcomes.map((outcome) => ({
+                value: outcome,
+                label: `${outcomeNames[outcome]} (${counts[outcome]})`,
+              })),
+            ]}
+            onChange={(next) =>
+              choose({
+                outcome: outcomes.find((outcome) => outcome === next),
+              })
+            }
+          />
+        </div>
         <p className="work-count" role="status">
-          {listSentence(found.length, query)}
+          {isFiltered
+            ? `${found.length} of ${plural(all.length, "run")}`
+            : plural(all.length, "run")}
         </p>
+        {isFiltered && (
+          <a
+            className="experiments-clear"
+            href={runsHref()}
+            aria-label="Clear all filters"
+            data-stay=""
+          >
+            Clear
+          </a>
+        )}
       </div>
       {found.length ? (
         <Table
@@ -246,23 +289,28 @@ export function ExperimentsPage({
           columns={columns}
           rows={found.map((run) => {
             const { delta } = measureOf(run, run.metric);
-            const at = run.finishedAt ?? run.startedAt;
+            const at = runTime(run);
             return {
               cells: [
                 <a
+                  className="run-link"
                   href={paths.run(run.id)}
-                  aria-label={`${run.target}, run ${run.id}`}
                   data-select={run.id}
                 >
-                  {run.target}
+                  {/* The name of the link starts with the words on the page,
+                   * so a reader can say what the page shows. */}
+                  <span>{run.target}</span>{" "}
+                  <span className="run-delta">{formatDelta(delta)}</span>
+                  <span className="experiment-sr"> · {shortRun(run)}</span>
                 </a>,
                 <>
-                  <code>{run.metric}</code> {formatDelta(delta)}
+                  <span title={run.metric}>{metricName(run.metric)}</span>{" "}
+                  <span className="run-direction">{directionWords(run)}</span>
                 </>,
                 <OutcomeWords run={run} />,
-                `${run.trialsKept} of ${run.trialsSubmitted}`,
+                `${run.trialsKept}/${run.trialsSubmitted}`,
                 formatSpend(run.totalMicrodollars),
-                at ? <time dateTime={at}>{formatDay(at)}</time> : "–",
+                at ? <time dateTime={at}>{formatDay(at)}</time> : "No date",
                 published.has(run.issueKey) ? (
                   <a href={paths.issue(run.issueKey)}>{run.issueKey}</a>
                 ) : (
@@ -277,9 +325,26 @@ export function ExperimentsPage({
           headingLevel={2}
           title="No run matches"
           description="No run of the ledger has this target and this outcome."
-          actions={<Button label="Show all runs" href={runsHref()} />}
+          actions={
+            <>
+              {query.target && (
+                <Button
+                  label={`Show all ${query.target} runs`}
+                  href={runsHref({ target: query.target })}
+                />
+              )}
+              <Button
+                label="Clear all filters"
+                variant={query.target ? "secondary" : undefined}
+                href={runsHref()}
+              />
+            </>
+          }
         />
       )}
+      <p className="run-source">
+        Ledger published {formatInstant(snapshot.experiments!.generatedAt)}.
+      </p>
     </div>
   );
 }
@@ -288,17 +353,20 @@ export function ExperimentsPage({
 function RunFrame({
   name,
   title,
+  tab = name ?? title,
   facts,
   children,
 }: {
   /** The last item of the trail. */
   name?: string | undefined;
   title: string;
+  /** The name of the page in the tab of the browser. */
+  tab?: string;
   facts?: ReactNode;
   children?: ReactNode;
 }) {
   return (
-    <div className="experiment-run" data-title={name ?? title}>
+    <div className="experiment-run" data-title={tab}>
       <Trail experiments {...(name ? { current: name } : {})} />
       <header className="factory-lead record-lead">
         <Heading level={1}>{title}</Heading>
@@ -322,278 +390,349 @@ export const RunPending = ({
   </RunFrame>
 );
 
-/** The words of a change: "fell 20.0%", "rose 4.5%", or nothing for no change. */
-function changeWords(delta: number | undefined) {
-  const text = formatDelta(delta);
-  if (delta === undefined || text === "–" || text === "0.0%") return undefined;
-  return `${delta < 0 ? "fell" : "rose"} ${text.slice(1)}`;
-}
-
-/** Each metric of the contract before and after, on one scale from zero. */
-function Result({ run }: { run: ExperimentRun }) {
-  const named = [run.metric, ...run.guards.map(({ metric }) => metric)];
-  const others = Object.keys({ ...run.baselineMetrics, ...run.bestMetrics })
-    .filter((metric) => !named.includes(metric))
-    .sort();
-  const limits = new Map(
-    run.guards.map(({ metric, maxRegressionPct }) => [
-      metric,
-      maxRegressionPct,
-    ]),
+/** An instant as the ledger has it, to the second. */
+const Stamp = ({ at }: { at: string | undefined }) =>
+  at === undefined ? (
+    "Not recorded"
+  ) : (
+    <time dateTime={at}>
+      {at.replace("T", " ").replace(/(?:\.\d+)?Z$/, " UTC")}
+    </time>
   );
-  const primary = measureOf(run, run.metric);
-  const scores = [...new Set([...named, ...others])].map((metric): Score => {
-    const { before, after, delta } = measureOf(run, metric);
-    const scale = Math.max(before ?? 0, after ?? 0);
-    // A run that kept no trial has its baseline only, so it has no bar of a
-    // result.
-    const drawn =
-      run.trialsKept > 0 &&
-      before !== undefined &&
-      after !== undefined &&
-      before >= 0 &&
-      after >= 0;
-    const limit = limits.get(metric);
-    return {
-      metric,
-      role:
-        metric === run.metric
-          ? `primary, ${run.direction === "min" ? "lower" : "higher"} is better`
-          : limit !== undefined
-            ? `guard, ${formatMeasure(limit)}% limit`
-            : "measured",
-      before: before === undefined ? "–" : formatMeasure(before),
-      after: after === undefined ? "–" : formatMeasure(after),
-      delta: formatDelta(delta),
-      share: drawn && scale > 0 ? (after / scale) * 100 : null,
-      ...(drawn && scale > 0 ? { base: (before / scale) * 100 } : {}),
-      // The marker is for a change that the run kept.
-      key:
-        metric === run.metric &&
-        run.trialsKept > 0 &&
-        changeWords(delta) !== undefined,
-    };
-  });
-  if (primary.before === undefined && primary.after === undefined)
-    return (
-      <p className="experiment-none commentary">
-        {run.outcome === "baseline_failed"
-          ? "The baseline did not pass its gates, so this run measured nothing."
-          : "The ledger has no measurement for this run."}
-      </p>
-    );
-  const change = changeWords(primary.delta);
-  const kept = run.trialsKept;
-  return (
-    <ExperimentFigure
-      claim={
-        change &&
-        primary.before !== undefined &&
-        primary.after !== undefined ? (
-          <>
-            <code>{run.metric}</code> {change}, from{" "}
-            {formatMeasure(primary.before)} to {formatMeasure(primary.after)}
-          </>
-        ) : primary.before !== undefined && primary.after !== undefined ? (
-          <>
-            <code>{run.metric}</code> stayed at its baseline of{" "}
-            {formatMeasure(primary.before)}
-          </>
-        ) : (
-          <>
-            <code>{run.metric}</code> comparison is incomplete
-            {primary.before !== undefined
-              ? ` (baseline ${formatMeasure(primary.before)}, no final measurement)`
-              : primary.after !== undefined
-                ? ` (final ${formatMeasure(primary.after)}, no baseline)`
-                : ""}
-          </>
-        )
-      }
-      source={
-        <>Run {run.id} · each metric of the contract, on a scale from zero</>
-      }
-    >
-      <Scorecard
-        before="Baseline"
-        after={kept ? `After ${plural(kept, "kept trial")}` : "No trial kept"}
-        scores={scores}
-      />
-    </ExperimentFigure>
+const IssueLink = ({
+  run,
+  snapshot,
+}: {
+  run: ExperimentRun;
+  snapshot: Snapshot;
+}) =>
+  snapshot.index.some(
+    ({ issueKey, state }) => issueKey === run.issueKey && state,
+  ) ? (
+    <a href={paths.issue(run.issueKey)}>{run.issueKey}</a>
+  ) : (
+    run.issueKey
   );
-}
+const stopWords = (run: ExperimentRun) => reasonOf(run) ?? "Reason unavailable";
 
-/** Why the gates dropped a trial, for the claim of the ledger, in the order of
- * the gates. */
-const dropWords = {
-  rejected_patch: "rejected",
-  discarded_gate1: "failed gate 1",
-  discarded_no_improvement: "with no gain",
-  discarded_unconfirmed: "unconfirmed",
-  discarded_guard_regression: "over a guard",
-};
-
-/** Each trial in order, with the gate that stopped it. */
-function Trials({ run }: { run: ExperimentRun }) {
-  const trials = [...run.trials].sort((a, b) => a.trial - b.trial);
-  if (!trials.length)
-    return (
-      <p className="experiment-none commentary">
-        {run.trialsSubmitted
-          ? `The ledger has no record of the ${plural(run.trialsSubmitted, "trial")} of this run.`
-          : "No explorer submitted a trial in this run."}
-      </p>
-    );
-  const baseline =
-    measureOf(run, run.metric).before ??
-    trials.find((trial) => trial.baselineMetric !== undefined)?.baselineMetric;
-  const kept = trials.filter(({ decision }) => decision === "kept").length;
-  const dropped = Object.entries(dropWords)
-    .map(([decision, words]) => {
-      const count = trials.filter((trial) => trial.decision === decision);
-      return count.length ? `${count.length} ${words}` : "";
-    })
-    .filter(Boolean);
-  const reason = reasonOf(run);
-  return (
-    <ExperimentFigure
-      claim={`${plural(trials.length, "trial")}, ${kept || "none"} kept${
-        dropped.length ? `: ${dropped.join(", ")}` : ""
-      }`}
-      source={
-        <>
-          Run {run.id} · <code>{run.metric}</code> of each trial, on a scale
-          from zero
-        </>
-      }
-    >
-      <TrialLedger
-        gates={gates}
-        baseline={baseline}
-        format={formatMeasure}
-        trials={trials.map((trial) => ({
-          number: trial.trial,
-          // A worker id like "exp-HOME-2828-e1" is wide for the Explorer column.
-          explorer: trial.explorer.replace(/^exp-[A-Za-z]+-\d+-/, ""),
-          idea: trial.hypothesis,
-          stop: stopOf(trial),
-          measured: trial.gate2Metric,
-        }))}
-        tally={
-          <>
-            {run.trialsSubmitted} submitted · {run.trialsKept} kept
-            {run.prNumber !== undefined && (
-              <>
-                {" "}
-                <To /> PR #{run.prNumber}
-              </>
-            )}
-            {reason && ` · stop reason: ${reason}`}
-          </>
-        }
-      />
-    </ExperimentFigure>
-  );
-}
-
-/** One run: what came of it, its records, its result and its trials. */
-export function RunPage({
+/** What a run decided: the change that it measured, and beside it what became
+ * of that change. A measured gain and a merge are two facts. */
+function Decision({
   run,
   snapshot,
 }: {
   run: ExperimentRun;
   snapshot: Snapshot;
 }) {
-  const { text, pull } = outcomeLabel(run);
-  const reason = reasonOf(run);
-  // Why the run ended, when the first words do not say it.
-  const ending = reason
-    ? `stop reason: ${reason}`
-    : {
-        stopped: "the run was stopped",
-        baseline_failed: "the baseline failed",
-      }[run.outcome as string];
-  const published = snapshot.index.some(
-    ({ issueKey, state }) => issueKey === run.issueKey && state,
-  );
-  const { startedAt, finishedAt } = run;
-  const stamp = (at: string) => <time dateTime={at}>{formatInstant(at)}</time>;
+  const { before, after, delta } = measureOf(run, run.metric);
+  const pull = outcomeLabel(run).pull;
+  const hasGain = run.trialsKept > 0;
   return (
-    <RunFrame
-      name={run.id}
-      title={run.target}
-      facts={
-        <p className="facts">
-          <strong>
-            {run.outcome.startsWith("pr_") ? text : "No PR opened"}
-          </strong>
-          {ending && ` · ${ending}`}
+    <section className="run-decision" aria-label="Result">
+      <div>
+        <p className="run-metric">
+          {metricName(run.metric)}{" "}
+          <span className="run-direction">{directionWords(run)}</span>
         </p>
-      }
-    >
-      <div className="record-facts">
-        <p className="standing">
-          Run {run.id} for{" "}
-          {published ? (
-            <a href={paths.issue(run.issueKey)}>{run.issueKey}</a>
+        {delta !== undefined && (
+          <p className="run-change">
+            {hasGain ? <Mark>{formatDelta(delta)}</Mark> : formatDelta(delta)}
+          </p>
+        )}
+        <p className="run-values">
+          {before !== undefined && after !== undefined ? (
+            hasGain ? (
+              <>
+                {formatMeasure(before)} <To /> {formatMeasure(after)}
+              </>
+            ) : (
+              `No trial kept. The value stays at its baseline of ${formatMeasure(before)}.`
+            )
+          ) : before !== undefined ? (
+            `Baseline ${formatMeasure(before)}, no final measurement`
+          ) : after !== undefined ? (
+            `Final ${formatMeasure(after)}, no baseline`
           ) : (
-            run.issueKey
-          )}{" "}
-          followed the contract{" "}
-          <a href={paths.contract(run.contractPath)}>{run.contractPath}</a>.
-          {startedAt && finishedAt ? (
-            <>
-              {" "}
-              It ran from {stamp(startedAt)} to {stamp(finishedAt)}
-            </>
-          ) : startedAt ? (
-            <> It started at {stamp(startedAt)}</>
-          ) : finishedAt ? (
-            <> It ended at {stamp(finishedAt)}</>
-          ) : (
-            " It"
+            "The ledger has no measurement for this run."
           )}
-          {startedAt || finishedAt ? " and spent " : " spent "}
-          {formatSpend(run.totalMicrodollars)}.
         </p>
-        {pull !== undefined && (
-          <LinkRows label="Pull request">
-            <LinkRow
-              href={paths.pr(pull)}
-              icon={PullRequestGlyph}
-              // The title is agent-written text: React sets it as text.
-              label={
-                run.prTitle
-                  ? `#${pull} ${run.prTitle}`
-                  : `Pull request #${pull}`
-              }
-              description={
-                <span className="pull-facts">
-                  {
-                    {
-                      pr_open: "Open",
-                      pr_merged: "Merged",
-                      pr_closed: "Closed",
-                    }[run.outcome as string]
-                  }
-                </span>
-              }
-            />
-          </LinkRows>
+        {hasGain && !run.outcome.startsWith("pr_") && (
+          <p className="commentary">
+            A measured gain only: this run opened no pull request.
+          </p>
         )}
       </div>
-      <section aria-labelledby="result-heading">
-        <Heading level={2} id="result-heading">
-          Result
-        </Heading>
-        <Result run={run} />
-      </section>
-      <section aria-labelledby="trials-heading">
-        <Heading level={2} id="trials-heading">
-          Trials
-        </Heading>
-        <Trials run={run} />
-      </section>
+      <dl className="run-facts">
+        <Fact name="Trials">{trialCounts(run)}</Fact>
+        <Fact name="Pull request">
+          {pull === undefined ? (
+            run.outcome.startsWith("pr_") ? (
+              "Opened, number not recorded"
+            ) : (
+              "None opened"
+            )
+          ) : (
+            <a href={paths.pr(pull)}>#{pull}</a>
+          )}
+        </Fact>
+        <Fact name="Merge">
+          {{
+            pr_merged: "Merged",
+            pr_open: "Not merged, still open",
+            pr_closed: "Closed without a merge",
+          }[run.outcome as string] ?? "Nothing to merge"}
+        </Fact>
+        <Fact name="Stop reason">{stopWords(run)}</Fact>
+        <Fact name="Spend">{formatSpend(run.totalMicrodollars)}</Fact>
+        <Fact name="Issue">
+          <IssueLink run={run} snapshot={snapshot} />
+        </Fact>
+      </dl>
+    </section>
+  );
+}
+
+const GuardList = ({ guards }: { guards: ExperimentRun["guards"] }) =>
+  guards.map(({ metric, maxRegressionPct }, i) => (
+    <Fragment key={metric}>
+      {i > 0 && ", "}
+      <code>{metric}</code> ({guardLimit(maxRegressionPct)})
+    </Fragment>
+  ));
+/** The guards of the contract. Those with values have a row each. The others
+ * share one sentence, because a row of dashes says nothing. */
+function Guards({ run }: { run: ExperimentRun }) {
+  const { verified, unavailable, ran } = guardsOf(run);
+  const kept = run.trialsKept > 0;
+  const named = [run.metric, ...run.guards.map(({ metric }) => metric)];
+  const others = Object.keys({ ...run.baselineMetrics, ...run.bestMetrics })
+    .filter((metric) => !named.includes(metric))
+    .sort();
+  if (!run.guards.length && !others.length) return null;
+  const score = (metric: string, role: string): Score => {
+    const { before, after, delta } = measureOf(run, metric);
+    const scale = Math.max(before ?? 0, after ?? 0);
+    // A run that kept no trial has its baseline only, so it has no bar of a
+    // result.
+    const drawn =
+      kept &&
+      before !== undefined &&
+      after !== undefined &&
+      before >= 0 &&
+      after >= 0 &&
+      scale > 0;
+    return {
+      metric,
+      role,
+      before: before === undefined ? "–" : formatExact(before),
+      after: after === undefined ? "–" : formatExact(after),
+      delta: formatDelta(delta),
+      share: drawn ? (after / scale) * 100 : null,
+      ...(drawn ? { base: (before / scale) * 100 } : {}),
+    };
+  };
+  const scores = [
+    ...verified.map(({ metric, maxRegressionPct }) =>
+      score(
+        metric,
+        `${kept ? "guard passed" : "guard, baseline only"}, ${guardLimit(maxRegressionPct)}`,
+      ),
+    ),
+    ...others.map((metric) => score(metric, "measured")),
+  ];
+  return (
+    <section aria-labelledby="guards-heading">
+      <Heading level={2} id="guards-heading">
+        {run.guards.length ? "Guards" : "Other metrics"}
+      </Heading>
+      {scores.length > 0 && (
+        <div className="experiment-figure">
+          <Scorecard
+            before="Baseline"
+            after={
+              kept ? `After ${plural(run.trialsKept, "kept trial")}` : "Final"
+            }
+            scores={scores}
+          />
+        </div>
+      )}
+      {unavailable.length > 0 && (
+        <p className="run-guards">
+          <strong>{ran ? "Values unavailable." : "Guards never ran."}</strong>{" "}
+          {ran
+            ? "The exported ledger has no value for "
+            : "No trial of this run got as far as "}
+          <GuardList guards={unavailable} />.
+          {ran && kept && " A kept trial passed each guard of its contract."}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** What proves the page: names, the contract and the exact times. */
+function RunDetails({
+  run,
+  snapshot,
+}: {
+  run: ExperimentRun;
+  snapshot: Snapshot;
+}) {
+  const { before, after } = measureOf(run, run.metric);
+  return (
+    <details className="run-details">
+      <summary>Run details</summary>
+      <dl className="run-facts">
+        <Fact name="Run">{run.id}</Fact>
+        <Fact name="Contract">
+          <a href={paths.contract(run.contractPath)}>{run.contractPath}</a>
+        </Fact>
+        <Fact name="Metric">
+          <code>{run.metric}</code>
+          {before !== undefined && `, baseline ${formatExact(before)}`}
+          {after !== undefined && `, best ${formatExact(after)}`}
+        </Fact>
+        {/* The title is agent-written text: React sets it as text. */}
+        {run.prTitle && <Fact name="PR title">{run.prTitle}</Fact>}
+        <Fact name="Started">
+          <Stamp at={run.startedAt} />
+        </Fact>
+        <Fact name="Ended">
+          <Stamp at={run.finishedAt} />
+        </Fact>
+        <Fact name="Ledger published">
+          <Stamp at={snapshot.experiments?.generatedAt} />
+        </Fact>
+      </dl>
+    </details>
+  );
+}
+
+/** A run that ended before its first trial: one place for why, when and what
+ * the same target did in other runs. */
+function NoTrials({
+  run,
+  snapshot,
+}: {
+  run: ExperimentRun;
+  snapshot: Snapshot;
+}) {
+  const { before } = measureOf(run, run.metric);
+  const related = newestFirst(
+    findRuns(snapshot.experiments?.runs ?? [], { target: run.target }),
+  ).filter(({ id }) => id !== run.id);
+  const shown = related.slice(0, 5);
+  return (
+    <section className="run-stopped" aria-labelledby="stopped-heading">
+      <Heading level={2} id="stopped-heading">
+        {run.outcome === "baseline_failed"
+          ? "Baseline failed before the first trial"
+          : run.outcome === "stopped"
+            ? "Stopped before the first trial"
+            : "Ended with no trial"}
+      </Heading>
+      <dl className="run-facts">
+        <Fact name="Stop reason">{stopWords(run)}</Fact>
+        <Fact name="Started">
+          <Stamp at={run.startedAt} />
+        </Fact>
+        <Fact name="Ended">
+          <Stamp at={run.finishedAt} />
+        </Fact>
+        <Fact name="Spend">{formatSpend(run.totalMicrodollars)}</Fact>
+        <Fact name="Metric">
+          {metricName(run.metric)},{" "}
+          {before === undefined
+            ? "not measured"
+            : `baseline ${formatMeasure(before)}`}
+        </Fact>
+        {run.guards.length > 0 && (
+          <Fact name="Guards never ran">
+            <GuardList guards={run.guards} />
+          </Fact>
+        )}
+        <Fact name="Issue">
+          <IssueLink run={run} snapshot={snapshot} />
+        </Fact>
+      </dl>
+      {shown.length > 0 && (
+        <>
+          <h3 id="related-heading">Other runs on {run.target}</h3>
+          <ul className="run-related" aria-labelledby="related-heading">
+            {shown.map((other) => {
+              const at = runTime(other);
+              return (
+                <li key={other.id}>
+                  <a href={paths.run(other.id)}>{shortRun(other)}</a>{" "}
+                  <span>
+                    {formatDelta(measureOf(other, other.metric).delta)} ·{" "}
+                    {outcomeNames[outcomeOf(other)]}
+                    {at && ` · ${formatDay(at)}`}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          {related.length > shown.length && (
+            <p>
+              <a href={runsHref({ target: run.target })}>
+                All {related.length + 1} runs on {run.target}
+              </a>
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+/** The way back to the list that the reader came from, when it was a part of
+ * the whole list. The trail has the whole one. */
+function Return({ id }: { id: string }) {
+  const from = recall().from ?? "";
+  const [path = "", search = ""] = from.split("?");
+  const name =
+    path === paths.experiments ? listName(readRunQuery(search)) : undefined;
+  if (!name) return null;
+  return (
+    <p className="run-return">
+      {/* The list opens at the row of this run (factory-page.tsx). */}
+      <a href={from} data-return={id}>
+        <Arrow to="left" />
+        Back to {name}
+      </a>
+    </p>
+  );
+}
+
+/** One run: what it decided, its trials, its guards and its records. */
+export function RunPage({
+  run,
+  snapshot,
+  hash,
+}: {
+  run: ExperimentRun;
+  snapshot: Snapshot;
+  /** The fragment of the address, which can name a trial. */
+  hash?: string;
+}) {
+  return (
+    <RunFrame
+      name={shortRun(run)}
+      title={run.target}
+      tab={runName(run)}
+      facts={<Return id={run.id} />}
+    >
+      {isWithoutTrials(run) ? (
+        <NoTrials run={run} snapshot={snapshot} />
+      ) : (
+        <>
+          <Decision run={run} snapshot={snapshot} />
+          <Trials run={run} hash={hash} />
+          <Guards run={run} />
+        </>
+      )}
+      <RunDetails run={run} snapshot={snapshot} />
     </RunFrame>
   );
 }

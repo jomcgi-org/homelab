@@ -2,7 +2,7 @@
 // CI target :blog_browser_test.
 // Usage: node blog-browser.mjs <dist> <folder of the factory fixtures>
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
@@ -42,6 +42,7 @@ const PHONE = {
 };
 const BREAKPOINT = { viewport: { width: 1120, height: 900 } };
 const WIDE = { viewport: { width: 1360, height: 900 } };
+const LAPTOP = { viewport: { width: 1366, height: 768 } };
 
 /** Opens a page of the site and collects its errors. */
 async function open(t, path, options) {
@@ -390,22 +391,90 @@ test("the walkthrough scrolls as one post and Back returns to the section list",
   }
 });
 
-test("the perf-loop sheet is static and fits a phone and a wide page", async (t) => {
-  for (const size of [SMALL_PHONE, PHONE, BREAKPOINT, WIDE]) {
-    const { page, errors } = await open(t, "/blog/perf-loop", size);
+const PERF_LOOP = "/blog/perf-loop";
+const FEATURED = "/factory/experiments/HOME-2806-c0b94954e6d2";
+/** From the smallest phone to a large screen, with each side of the widths
+ * where a drawing changes. */
+const PERF_SIZES = [
+  { ...SMALL_PHONE, viewport: { width: 320, height: 640 } },
+  SMALL_PHONE,
+  PHONE,
+  { ...PHONE, viewport: { width: 430, height: 932 } },
+  { viewport: { width: 768, height: 1024 } },
+  { viewport: { width: 991, height: 900 } },
+  { viewport: { width: 1040, height: 900 } },
+  BREAKPOINT,
+  WIDE,
+  { viewport: { width: 1920, height: 1080 } },
+];
+
+/** The box of the readout that the page shows, as text. */
+const readout = (page) =>
+  page.locator(".opt-panel[data-shown]").evaluate((box) => box.textContent);
+const TRIAL_4 =
+  "Trial 4 rejected: wall-time guard" +
+  "Measured37,344 cycles (37,344.2)" +
+  "Change7.1% below the previous best of 40,189 (40,188.5)" +
+  "Best retained40,189, unchanged";
+
+test("the perf-loop post is complete with no script and asks for no factory data", async (t) => {
+  for (const javaScriptEnabled of [false, true])
+    for (const size of [PHONE, WIDE]) {
+      const context = await browser.newContext({ ...size, javaScriptEnabled });
+      t.after(() => context.close());
+      const page = await context.newPage();
+      const asked = [];
+      page.on("request", (request) => asked.push(request.url()));
+      await page.route(
+        (url) => url.origin !== origin,
+        (route) => route.abort(),
+      );
+      await page.goto(origin + PERF_LOOP, { waitUntil: "networkidle" });
+      assert.deepEqual(
+        asked.filter((url) => /\/data\/|\/factory/.test(url)),
+        [],
+      );
+      for (const words of [
+        "Five of nine patches ratcheted the fast path",
+        "Explorers never grade their own patches",
+        "Gate 1: correctness.",
+        "Gate 2: measurement.",
+        "Loopback flipped",
+        "Cachegrind has no SHA extensions",
+        "Merged: −50.1%.",
+        "Closed: −57.4%.",
+      ])
+        assert.ok(await page.getByText(words).first().isVisible(), words);
+      // The nine trials are in a fold, which opens with no script.
+      await page.locator(".opt-all > summary").click();
+      const links = page.locator(".opt-key a");
+      assert.equal(await links.count(), 9);
+      assert.ok(await links.nth(3).isVisible());
+      assert.equal(
+        await links.nth(3).getAttribute("href"),
+        FEATURED + "#trial-4",
+      );
+      // A button with no script behind it is no control.
+      assert.equal(
+        await page.locator(".opt-steps").isVisible(),
+        javaScriptEnabled,
+      );
+    }
+});
+
+test("the perf-loop sheet fits each width, and its text stays readable", async (t) => {
+  for (const size of PERF_SIZES) {
+    const { page, errors } = await open(t, PERF_LOOP, size);
+    const { width: across, height: down } = size.viewport;
+    const isPhone = across < 500;
     const body = page.locator("#post-body");
-    // Three figures and one table, and no control in them.
     assert.equal(await body.locator("figure").count(), 3);
     assert.equal(await body.locator("table").count(), 1);
-    assert.equal(await body.locator("button, [role=tab], input").count(), 0);
     assert.equal(await body.locator("[style]").count(), 0);
-    for (const words of [
-      "Five of nine patches ratcheted the fast path",
-      "Explorers never grade their own patches",
-      "Loopback flipped −18.6% to +9.0%",
-      "Cachegrind has no SHA extensions",
-    ])
-      assert.ok(await page.getByText(words).first().isVisible(), words);
+    // The mark and the text of a selected trial are in each check.
+    await page.locator(".opt-scrub").focus();
+    for (let step = 0; step < 4; step++)
+      await page.keyboard.press("ArrowRight");
     // Each figure shows one of its two drawings: the loop and the ratchet on
     // the full sheet, and the noise in two thirds of it.
     const drawings = await body.locator("svg.opt-art").evaluateAll((all) =>
@@ -450,37 +519,34 @@ test("the perf-loop sheet is static and fits a phone and a wide page", async (t)
           };
         }),
     );
+    const full = across >= 1200;
     assert.deepEqual(
       drawings.map(({ width }) => width),
-      size === WIDE ? [1104, 1104, 704] : [340, 340, 340],
+      // The noise has the full sheet at 768px and 991px, and two thirds of it
+      // on a wider page.
+      [
+        full ? 1104 : 340,
+        full ? 1104 : 340,
+        full || across === 768 || across === 991 ? 704 : 340,
+      ],
+      `${across}`,
     );
     for (const { width, overlaps, out, small } of drawings) {
-      assert.deepEqual(
-        overlaps,
-        [],
-        `${size.viewport.width}/${width}: text on text`,
-      );
-      assert.deepEqual(
-        out,
-        [],
-        `${size.viewport.width}/${width}: text outside`,
-      );
-      assert.deepEqual(
-        small,
-        [],
-        `${size.viewport.width}/${width}: text under 14 px`,
-      );
+      assert.deepEqual(overlaps, [], `${across}/${width}: text on text`);
+      assert.deepEqual(out, [], `${across}/${width}: text outside`);
+      assert.deepEqual(small, [], `${across}/${width}: text under 14 px`);
     }
-    // The wide ratchet has its labels on the marks. The narrow one has a key.
-    assert.equal(
-      await body.getByText("bearer cache", { exact: true }).isVisible(),
-      size === WIDE,
-    );
-    assert.equal(await body.locator(".opt-key").isVisible(), size !== WIDE);
-    assert.equal(await body.locator(".opt-key li").count(), 9);
     const layout = await page.evaluate(() => {
       const box = (element) => element.getBoundingClientRect();
       const body = document.querySelector("#post-body");
+      const figure = body.querySelector("figure");
+      const plot = [...figure.querySelectorAll("svg.opt-art")].find(
+        (svg) => box(svg).width > 0,
+      );
+      const place = (element) => ({
+        top: box(element).top + scrollY,
+        bottom: box(element).bottom + scrollY,
+      });
       return {
         page: document.documentElement.scrollWidth,
         // Nothing scrolls sideways inside the post.
@@ -502,41 +568,393 @@ test("the perf-loop sheet is static and fits a phone and a wide page", async (t)
         wide: [...body.querySelectorAll(":scope > figure")].map(
           (figure) => box(figure).width / box(body).width,
         ),
-        // The three metrics of the result, as lines of words.
+        // The three metrics of the result, before the plot.
         metrics: [...body.querySelectorAll(".opt-metric")].map(
           (metric) => box(metric).top,
         ),
-        next: [...body.querySelectorAll(".perf-next li")].map(
-          (item) => box(item).top,
+        deltas: [...body.querySelectorAll(".opt-metric-delta")].map(
+          (delta) => box(delta).right,
+        ),
+        result: place(body.querySelector(".opt-metrics")),
+        plot: place(plot),
+        // The lists: the gates, the pull requests and what comes next.
+        lists: [...body.querySelectorAll(".blog-passage > ul")].map((list) =>
+          [...list.children].map((item) => box(item).top),
         ),
         sections: [...document.querySelectorAll(".post-sections li")].map(
           (item) => box(item).top,
         ),
+        sticky: [...document.querySelectorAll("body *")].filter((element) =>
+          /sticky|fixed/.test(getComputedStyle(element).position),
+        ).length,
       };
     });
-    assert.ok(layout.page <= size.viewport.width, `${layout.page} px`);
-    assert.deepEqual(layout.scrollers, []);
-    assert.deepEqual(layout.out, []);
+    assert.ok(layout.page <= across, `${layout.page} px of ${across}`);
+    assert.deepEqual(layout.scrollers, [], `${across}`);
+    assert.deepEqual(layout.out, [], `${across}`);
     assert.equal(layout.spreads.length, 2);
     assert.deepEqual(layout.wide, [1, 1]);
+    assert.equal(layout.sticky, 0);
+    assert.ok(layout.result.bottom <= layout.plot.top);
     const rows = (tops) => new Set(tops.map(Math.round)).size;
-    if (size === WIDE) {
+    if (full) {
       // One third of words beside two thirds of figure.
       for (const { beside, share } of layout.spreads) {
         assert.ok(beside);
         assert.ok(share > 0.6 && share < 0.68, `${share}`);
       }
       assert.equal(rows(layout.metrics), 1);
-      assert.equal(rows(layout.next), 1);
+      assert.deepEqual(layout.lists.map(rows), [1, 1, 1]);
       assert.equal(rows(layout.sections), 1);
-    } else if (size === PHONE || size === SMALL_PHONE) {
+      // The result and its whole plot are near the top of the page.
+      assert.ok(layout.plot.bottom < 815, `${layout.plot.bottom}`);
+    } else if (isPhone) {
       for (const { beside, share } of layout.spreads) {
         assert.ok(!beside);
         assert.equal(share, 1);
       }
       assert.equal(rows(layout.metrics), 3);
-      assert.equal(rows(layout.next), 3);
+      // The three changes stand in one column.
+      assert.equal(rows(layout.deltas), 1);
+      assert.deepEqual(layout.lists.map(rows), [2, 2, 3]);
+      // The result and the start of the plot are on the first screen.
+      assert.ok(layout.result.bottom < down + 8, `${layout.result.bottom}`);
+      assert.ok(layout.plot.top < (across === 320 ? 680 : 600));
     }
     assert.deepEqual(errors, []);
   }
+});
+
+test("a trial of the perf-loop chart moves nothing, and each control takes a finger", async (t) => {
+  for (const size of PERF_SIZES) {
+    const { page, errors } = await open(t, PERF_LOOP, size);
+    const { width: across } = size.viewport;
+    const places = () =>
+      page
+        .locator(
+          ".opt-stage, .opt-readout, .opt-steps > button, .opt-all, .opt-ratchet, #how-it-works",
+        )
+        .evaluateAll((parts) =>
+          parts.map((part) => {
+            const { top, left, width, height } = part.getBoundingClientRect();
+            return [top + scrollY, left, width, height].map(Math.round);
+          }),
+        );
+    const first = await places();
+    const next = page.getByRole("button", { name: "Next trial" });
+    for (let trial = 1; trial <= 9; trial++) {
+      await next.click();
+      assert.match(await readout(page), new RegExp(`^Trial ${trial} `));
+      assert.deepEqual(await places(), first, `${across}: trial ${trial}`);
+      assert.equal(new URL(page.url()).hash, `#trial-${trial}`);
+    }
+    await page.keyboard.press("Escape");
+    assert.match(await readout(page), /^9 trials, 5 kept/);
+    assert.equal(new URL(page.url()).hash, "");
+    assert.deepEqual(await places(), first, `${across}: no trial`);
+    if (across < 500) {
+      // The keys select here: a button is smaller while it is pressed.
+      await page.locator(".opt-scrub").focus();
+      await page.keyboard.press("ArrowRight");
+      await page.locator(".opt-all > summary").tap();
+      const low = await page
+        .locator(
+          "#post-body :is(button, summary, .opt-scrub, .opt-action, .opt-evidence, .opt-key a, .perf-targets a, .perf-ways a)",
+        )
+        .evaluateAll((controls) =>
+          controls
+            .map((control) => {
+              const { width, height } = control.getBoundingClientRect();
+              return { text: control.textContent, width, height };
+            })
+            .filter(({ width, height }) => width < 44 || height < 44),
+        );
+      assert.deepEqual(low, [], `${across}`);
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+    }
+    assert.deepEqual(errors, []);
+  }
+});
+
+test("the line of a trial does not cross the label of the rejected value", async (t) => {
+  for (const size of [LAPTOP, WIDE]) {
+    const { page, errors } = await open(t, PERF_LOOP, size);
+    const next = page.getByRole("button", { name: "Next trial" });
+    for (let trial = 1; trial <= 9; trial++) {
+      await next.click();
+      const { label, lines } = await page
+        .locator('.opt-stage svg[data-from="69"]')
+        .evaluate((svg) => {
+          const box = (element) => {
+            const { left, right, top, bottom } =
+              element.getBoundingClientRect();
+            return { left, right, top, bottom };
+          };
+          // The line can have a gap, so each part of it has its own box.
+          const { a, d, e, f } = svg.getScreenCTM();
+          const path = svg.querySelector(".opt-cursor").getAttribute("d");
+          return {
+            label: box(svg.querySelector(".opt-t:has(> .opt-plain)")),
+            lines: [...path.matchAll(/M([\d.]+) ([\d.]+)V([\d.]+)/g)].map(
+              ([, x, top, bottom]) => ({
+                x: x * a + e,
+                top: top * d + f,
+                bottom: bottom * d + f,
+              }),
+            ),
+          };
+        });
+      assert.equal(lines.length, trial === 4 ? 2 : 1);
+      for (const { x, top, bottom } of lines)
+        assert.ok(
+          x < label.left ||
+            x > label.right ||
+            bottom <= label.top ||
+            top >= label.bottom,
+          `trial ${trial}: ${JSON.stringify({ label, x, top, bottom })}`,
+        );
+    }
+    assert.deepEqual(errors, []);
+  }
+});
+
+test("the perf-loop post fits the window with text of 20 px", async (t) => {
+  for (const size of [
+    SMALL_PHONE,
+    PHONE,
+    { viewport: { width: 768, height: 1024 } },
+    BREAKPOINT,
+    LAPTOP,
+    { viewport: { width: 1480, height: 900 } },
+    { viewport: { width: 1920, height: 1080 } },
+  ]) {
+    const { page, errors } = await open(t, PERF_LOOP, size);
+    await page.evaluate(() =>
+      document.documentElement.style.setProperty("font-size", "20px"),
+    );
+    const { over, out } = await page.evaluate(() => {
+      const { scrollWidth, clientWidth } = document.documentElement;
+      return {
+        over: scrollWidth - clientWidth,
+        out: [...document.querySelectorAll(".post-room, .post-room *")]
+          .filter(
+            (element) => element.getBoundingClientRect().right > innerWidth + 1,
+          )
+          .map((element) => element.tagName + "." + element.className),
+      };
+    });
+    assert.equal(over, 0, `${size.viewport.width}`);
+    assert.deepEqual(out, [], `${size.viewport.width}`);
+    assert.deepEqual(errors, []);
+  }
+});
+
+test("a tap on the perf-loop chart selects the nearest trial, and a scroll selects none", async (t) => {
+  const { page, errors } = await open(t, PERF_LOOP, PHONE);
+  const scrub = page.locator(".opt-scrub");
+  assert.equal(
+    await scrub.evaluate((it) => getComputedStyle(it).touchAction),
+    "pan-y pinch-zoom",
+  );
+  await scrub.scrollIntoViewIfNeeded();
+  const box = await scrub.boundingBox();
+  // Trial 4 has its centre at 172.3 of 340. This tap is between two marks.
+  const x = box.x + (box.width * 180) / 340;
+  const y = box.y + box.height - 20;
+  const before = await page.evaluate(() => scrollY);
+  const session = await page.context().newCDPSession(page);
+  const touch = (type, y) =>
+    session.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: y === undefined ? [] : [{ x, y }],
+    });
+  await touch("touchStart", y);
+  for (let up = 20; up <= 200; up += 20) await touch("touchMove", y - up);
+  await touch("touchEnd");
+  await page.waitForFunction((before) => scrollY > before + 60, before);
+  assert.match(await readout(page), /^9 trials/);
+  assert.equal(new URL(page.url()).hash, "");
+
+  await scrub.tap({
+    position: { x: (box.width * 180) / 340, y: 20 },
+  });
+  assert.equal(await readout(page), TRIAL_4);
+  // The list has the same trial, and a row of it selects one too.
+  await page.locator(".opt-all > summary").tap();
+  const row = (number) => page.locator(".opt-key button").nth(number - 1);
+  assert.equal(await row(4).getAttribute("aria-pressed"), "true");
+  await row(9).tap();
+  assert.match(await readout(page), /^Trial 9 rejected: failed Gate 1/);
+  assert.deepEqual(errors, []);
+});
+
+test("a mouse previews a trial of the perf-loop chart, and the keys step", async (t) => {
+  const { page, errors } = await open(t, PERF_LOOP, WIDE);
+  const steps = await page.evaluate(() => history.length);
+  const scrub = page.locator(".opt-scrub");
+  const box = await scrub.boundingBox();
+  const over = (number) => box.x + 40 + 100 * (number + 0.5);
+  await page.mouse.move(over(4) + 30, box.y + 200);
+  assert.equal(await readout(page), TRIAL_4);
+  assert.equal(new URL(page.url()).hash, "");
+  await page.mouse.move(over(4), box.y - 40);
+  assert.match(await readout(page), /^9 trials/);
+  await page.mouse.click(over(7), box.y + 200);
+  await page.mouse.move(0, 0);
+  assert.match(await readout(page), /^Trial 7 kept/);
+  const y = await page.evaluate(() => scrollY);
+  for (const [key, trial] of [
+    ["Home", 1],
+    ["ArrowRight", 2],
+    ["End", 9],
+    ["ArrowLeft", 8],
+  ]) {
+    await page.keyboard.press(key);
+    assert.match(await readout(page), new RegExp(`^Trial ${trial} `), key);
+  }
+  assert.equal(await page.evaluate(() => scrollY), y);
+  assert.equal(await page.evaluate(() => history.length), steps);
+  // Outside the chart a key is for the page.
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.press("End");
+  await page.waitForFunction((y) => scrollY > y + 200, y);
+  assert.match(await readout(page), /^9 trials/);
+  assert.deepEqual(errors, []);
+});
+
+/** The ledger of the fixtures with the run of the article in it. */
+function featuredLedger() {
+  const ledger = JSON.parse(
+    readFileSync(join(fixtures, "experiments.json"), "utf8"),
+  );
+  const [run] = ledger.runs;
+  const values = [
+    42913.1,
+    null,
+    40188.5,
+    37344.2,
+    35292.8,
+    null,
+    32501.9,
+    30443.3,
+    null,
+  ];
+  const kept = [1, 3, 5, 7, 8];
+  ledger.runs.push({
+    ...run,
+    id: "HOME-2806-c0b94954e6d2",
+    issueKey: "HOME-2806",
+    target: "envoy-module",
+    metric: "fast_path_est_cycles",
+    guards: [{ metric: "fast_path_ns", maxRegressionPct: 5 }],
+    outcome: "pr_closed",
+    prState: "closed",
+    prNumber: 11294,
+    baselineMetrics: { fast_path_est_cycles: 71474.9 },
+    bestMetrics: { fast_path_est_cycles: 30443.3 },
+    baselineMetric: 71474.9,
+    bestMetric: 30443.3,
+    deltaPct: -57.407,
+    trialsSubmitted: 9,
+    trialsKept: 5,
+    trials: values.map((value, i) => ({
+      trial: i + 1,
+      explorer: "e1",
+      hypothesis: `Hypothesis of trial ${i + 1}`,
+      decision: kept.includes(i + 1)
+        ? "kept"
+        : value
+          ? "discarded_guard_regression"
+          : "rejected_patch",
+      gate1Status: value ? "pass" : "skipped",
+      microdollars: 1,
+      ...(value ? { gate2Metric: value } : {}),
+    })),
+  });
+  return JSON.stringify(ledger);
+}
+
+test("trial 4 opens in its run, and Back returns to the same place of the post", async (t) => {
+  for (const size of [PHONE, WIDE, LAPTOP])
+    for (const way of ["press", "Enter", "list"]) {
+      const { page, errors } = await open(t, PERF_LOOP, size);
+      await page.route("**/data/factory/experiments.json", (route) =>
+        route.fulfill({
+          contentType: "application/json",
+          body: featuredLedger(),
+        }),
+      );
+      const steps = await page.evaluate(() => history.length);
+      const next = page.getByRole("button", { name: "Next trial" });
+      for (let trial = 1; trial <= 4; trial++) await next.click();
+      assert.equal(await readout(page), TRIAL_4);
+      if (way === "list") await page.locator(".opt-all > summary").click();
+      const link =
+        way === "list"
+          ? page.locator(".opt-key a").nth(3)
+          : page.locator(".opt-evidence");
+      assert.equal(await link.getAttribute("href"), FEATURED + "#trial-4");
+      await link.scrollIntoViewIfNeeded();
+      await page.evaluate(() => scrollBy(0, 60));
+      if (way === "Enter")
+        await page
+          .locator(".opt-scrub")
+          .evaluate((chart) => chart.focus({ preventScroll: true }));
+      const before = await page.evaluate(() => scrollY);
+      assert.ok(before > 0);
+      if (way === "Enter") await page.keyboard.press("Enter");
+      else await link.click();
+      await page.waitForURL(origin + FEATURED + "#trial-4");
+
+      // The run shows trial 4 open, and its row under the bar of the Factory.
+      const row = page.locator("#trial-4");
+      await row.waitFor();
+      assert.equal(await row.getAttribute("aria-expanded"), "true");
+      assert.ok(await page.locator("#trial-4-detail").isVisible());
+      await page.waitForFunction(() => {
+        const row = document.getElementById("trial-4");
+        const { left, top, width } = row.getBoundingClientRect();
+        const first = document.elementFromPoint(left + width / 2, top + 2);
+        return first !== null && row.contains(first);
+      });
+
+      // Back, and Back again after Forward.
+      for (const time of ["first", "second"]) {
+        if (time === "second") {
+          await page.goForward();
+          await page.waitForURL(origin + FEATURED + "#trial-4");
+          await row.waitFor();
+        }
+        await page.goBack();
+        await page.waitForURL(origin + PERF_LOOP + "#trial-4");
+        await page.locator(".opt-evidence").waitFor();
+        assert.equal(await readout(page), TRIAL_4);
+        assert.equal(
+          await page.locator(".opt-all").evaluate((list) => list.open),
+          way === "list",
+        );
+        // The page has its fonts and its last height, and stands still.
+        await page.waitForLoadState("load");
+        await page.evaluate(() => document.fonts.ready);
+        await page.waitForTimeout(300);
+        const now = await page.evaluate(() => scrollY);
+        assert.ok(
+          Math.abs(now - before) <= 2,
+          `${size.viewport.width} ${way}, ${time} Back: ${before} to ${now}`,
+        );
+        assert.equal(
+          await page.evaluate(() => history.scrollRestoration),
+          "auto",
+        );
+      }
+      // The four selections left no step in the history.
+      assert.ok((await page.evaluate(() => history.length)) <= steps + 1);
+      assert.deepEqual(errors, []);
+      await page.context().close();
+    }
 });

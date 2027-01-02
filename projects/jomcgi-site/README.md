@@ -748,7 +748,9 @@ them. Only the row of the views stays at the top of the screen.
   contract, and each trial with the gate that dropped it. The run page uses
   the plots of `web/src/components/ExperimentPlots.tsx`. The post
   `/blog/perf-loop` has its own drawings
-  (`web/src/components/PerfLoopFigures.tsx`).
+  (`web/src/components/PerfLoopFigures.tsx` and `RatchetChart.tsx`). It holds
+  the numbers of its run and makes no request. A selected trial is in the
+  address as `#trial-N`, and its link opens the same fragment on the run page.
 - **Metrics.** One claim, three key numbers and three chapters: Speed, Cost
   and Quality. Each chapter has one lead chart with a line of comment, and the
   title of each chart is its finding. `web/src/factory/measures.ts` writes each

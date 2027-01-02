@@ -5,30 +5,9 @@ import {
   MetricStrip,
   NoiseChart,
   OptFigure,
-  RatchetChart,
   count,
   signed,
-  type RatchetTrial,
 } from "./PerfLoopFigures";
-
-const trials: RatchetTrial[] = [
-  { value: 600, label: "a cache", detail: "a cache" },
-  { detail: "conflict", stop: "conflict" },
-  { value: 500, detail: "slow", stop: "wall-time guard" },
-  { value: 400, label: "a borrow", detail: "a borrow" },
-];
-
-const ratchet = (
-  <RatchetChart
-    metric="cycles per request"
-    max={1000}
-    ticks={[0, 500, 1000]}
-    baseline={1000}
-    trials={trials}
-    total="−60.0%"
-    label="The path of the ratchet"
-  />
-);
 
 /** The wide and the narrow drawing of a figure. */
 const drawings = (container: HTMLElement) =>
@@ -61,106 +40,25 @@ describe("the figure", () => {
     expect(within(figure).queryAllByRole("button")).toEqual([]);
     expect(figure.querySelectorAll("[style]")).toHaveLength(0);
   });
-});
 
-describe("the path of the ratchet", () => {
-  it("draws the same path in a wide and a narrow drawing", () => {
-    const { container } = render(ratchet);
-    const both = drawings(container);
-    expect(both.map(({ width }) => width)).toEqual([1104, 340]);
-    // A container query shows one of the two.
-    expect(both[0]!.svg.getAttribute("data-from")).toBe("69");
-    expect(
-      both[1]!.svg.closest("[data-until]")!.getAttribute("data-until"),
-    ).toBe("69");
-    for (const { svg } of both) {
-      expect(svg.getAttribute("role")).toBe("img");
-      expect(svg.getAttribute("aria-label")).toBe("The path of the ratchet");
-      expect(svg.querySelectorAll('.opt-dot[data-role="focal"]')).toHaveLength(
-        2,
-      );
-    }
-  });
-
-  it("starts the scale at zero and steps down only at a kept patch", () => {
-    const { container } = render(ratchet);
-    const svg = drawings(container)[0]!.svg;
-    // Zero is the axis at 400 and the top of the scale is at 40: 0.36 for 1.
-    expect(svg.querySelector(".opt-axis")!.getAttribute("d")).toBe(
-      "M64 400H1040",
+  it("has the link to what it shows right after its claim", () => {
+    const { container } = render(
+      <OptFigure
+        claim="A claim"
+        action={{ name: "View it", href: "/it" }}
+        source="A source"
+      >
+        <LoopDiagram />
+      </OptFigure>,
     );
-    // Five slots of 195.2 from 64. The path holds 1,000 to trial 1, 600 past
-    // the two dropped patches to trial 4, and 400 to the right edge.
-    expect(svg.querySelector(".opt-step")!.getAttribute("d")).toBe(
-      "M161.6 40H356.8V184H942.4V256H1040",
-    );
-  });
-
-  it("puts a measured and dropped patch at its own value, under the step", () => {
-    const { container } = render(ratchet);
-    const svg = drawings(container)[0]!.svg;
-    const hollow = svg.querySelector('.opt-dot[data-role="hollow"]')!;
-    // Trial 3 measured 500: lower than the step of 600 at 184.
-    expect(hollow.getAttribute("cx")).toBe("747.2");
-    expect(hollow.getAttribute("cy")).toBe("220");
-    expect(svg.textContent).toContain("0.5k · wall-time guard");
-    // The axis has a number for each trial, and a mark for what it did: a
-    // dot for the two kept patches and a cross for the two dropped ones.
-    const ticks = [...svg.querySelectorAll('.opt-t[data-kind="tick"]')].map(
-      (tick) => tick.textContent,
-    );
-    expect(ticks).toEqual(["0", "0.5k", "1k", "base", "1", "2", "3", "4"]);
-    const marks = (selector: string) =>
-      [...svg.querySelectorAll(selector)].filter(
-        (mark) => mark.getAttribute("cy") === "400",
-      );
-    expect(marks('.opt-dot[data-role="key"]')).toHaveLength(2);
-    expect(
-      [...svg.querySelectorAll(".opt-cross")].filter((cross) =>
-        cross.getAttribute("d")!.includes(" 396.5l"),
-      ),
-    ).toHaveLength(2);
-    // A dropped patch has no words under the axis.
-    expect(svg.textContent).not.toContain("conflict");
-  });
-
-  it("labels the ends of the path, and each kept step with its cause", () => {
-    const { container } = render(ratchet);
-    const svg = drawings(container)[0]!.svg;
-    const labels = [...svg.querySelectorAll("text")].map(
-      (text) => text.textContent,
-    );
-    for (const words of ["1,000", "400", "a cache", "a borrow", "−60.0%"])
-      expect(labels, words).toContain(words);
-    // A step between the ends has no number.
-    expect(labels).not.toContain("600");
-  });
-
-  it("gives the narrow drawing a key with one line for each trial", () => {
-    const { container } = render(ratchet);
-    const items = within(container).getAllByRole("listitem");
-    expect(items.map((item) => item.textContent)).toEqual([
-      "1600 a cache",
-      "2conflict",
-      "3500 slow",
-      "4400 a borrow",
-    ]);
-    expect(items.map((item) => item.getAttribute("data-state"))).toEqual([
-      "kept",
-      "dropped",
-      "dropped",
-      "kept",
-    ]);
-    // The narrow drawing names only the first and the last value.
-    const narrow = drawings(container)[1]!.svg;
-    expect(narrow.textContent).toContain("1,000");
-    expect(narrow.textContent).not.toContain("a cache");
-    expect(narrow.textContent).not.toContain("wall-time guard");
+    const link = container.querySelector("figcaption + a")!;
+    expect(link.textContent).toBe("View it");
+    expect(link.getAttribute("href")).toBe("/it");
   });
 });
 
 describe("the metrics of the result", () => {
-  it("writes each metric as one line of words, with no bar", () => {
+  it("writes each metric with its values and its change, with no bar", () => {
     const { container } = render(
       <MetricStrip
         metrics={[
@@ -174,7 +72,7 @@ describe("the metrics of the result", () => {
       [...container.querySelectorAll(".opt-metric")].map(
         (metric) => metric.textContent,
       ),
-    ).toEqual(["cycles 10 to 4 (−60.0%)", "wall time 2 to 1 µs (−50.0%)"]);
+    ).toEqual(["cycles 10 to 4 −60.0%", "wall time 2 to 1 µs −50.0%"]);
     // The arrow is a drawing, and a reader of the screen hears "to".
     expect(container.querySelectorAll("svg.opt-to[aria-hidden]")).toHaveLength(
       2,

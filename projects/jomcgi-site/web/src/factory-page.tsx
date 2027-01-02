@@ -15,6 +15,7 @@ import {
   createLoader,
   factoryRoute,
   dataDay,
+  dataTime,
   formatInstant,
   lookup,
   newestEvent,
@@ -22,6 +23,7 @@ import {
   projectName,
   type Snapshot,
 } from "./factory/data";
+import { newestRun, runName } from "./factory/experiments";
 import { listOf } from "./factory/Issue";
 import { IssueSheet } from "./factory/IssueSheet";
 import {
@@ -32,36 +34,12 @@ import {
   sheetMemory,
   type Memory,
 } from "./factory/memory";
-import { moveOf, useMoves, type Move } from "./factory/moves";
+import { useMoves } from "./factory/moves";
 import { spansTransition } from "./factory/pace-events";
 import { ActionsContext, type Actions } from "./factory/parts";
 import { queryOfAddress, results } from "./factory/work";
 import "./factory/page.css";
 import "./factory/work.css";
-
-/** A change of page fades the old one out, then the new one in, so two
- * pages of text never show at once. The new page, with its scroll position,
- * is drawn before the fade starts. The site header and the factory's own
- * bar stay still (page.css). A move to the previous or next issue also
- * slides that way. A reader who asks for less motion gets the change at
- * once. */
-function fade(update: () => void, move?: Move) {
-  const start = document.startViewTransition?.bind(document);
-  if (!start || window.matchMedia("(prefers-reduced-motion: reduce)").matches)
-    return update();
-  const root = document.documentElement;
-  const turn = ++turns;
-  if (move) root.dataset.factoryMove = move;
-  else delete root.dataset.factoryMove;
-  start(() => flushSync(update))
-    .finished.catch(() => {})
-    .finally(() => {
-      // A later move that started during this one keeps its own slide.
-      if (turn === turns) delete root.dataset.factoryMove;
-    });
-}
-/** Counts page changes, so a finished one clears only its own slide. */
-let turns = 0;
 
 /** How the reader came to the address, which decides where the page rests.
  * A `stay` is a change the reader made on the page itself, such as a
@@ -69,7 +47,6 @@ let turns = 0;
 type Place = {
   url: string;
   arrival: "load" | "link" | "history" | "stay";
-  move?: Move | undefined;
   /** The address of the page, when the address of the window is that of an
    * issue in a sheet over it. */
   over?: string | undefined;
@@ -120,7 +97,11 @@ function nameOf(path: string, snapshot: Snapshot) {
   const { kind, id } = factoryRoute(path);
   if (kind === "goals")
     return projectName(id, lookup(snapshot.goals, id)?.title);
-  if (kind === "issues" || kind === "runs") return id;
+  if (kind === "issues") return id;
+  if (kind === "runs") {
+    const run = snapshot.experiments?.runs.find((run) => run.id === id);
+    return run ? runName(run) : id;
+  }
   return (
     { work: "Work", metrics: "Metrics", experiments: "Experiments" }[
       kind ?? ""
@@ -248,7 +229,9 @@ function Factory({ shell }: { shell?: string }) {
           shown.current &&
           shown.current !== routes[0]
         )
-          fade(finish, requested.current.move);
+          // The new page is there at once, with its scroll position. A view
+          // transition would stretch a short page into a tall one.
+          flushSync(finish);
         else finish();
       } catch {
         if (!controller.signal.aborted) {
@@ -415,8 +398,11 @@ function Factory({ shell }: { shell?: string }) {
     if (remembered !== undefined) {
       // Back, Forward and reload return to where the reader was.
       window.scrollTo(0, remembered);
-      if (place.arrival === "history")
-        (target ?? content)?.focus({ preventScroll: true });
+      if (place.arrival === "history") {
+        // Back gives the focus to the link that the reader left by.
+        const left = row?.matches("a[href]") ? row : undefined;
+        (target ?? left ?? content)?.focus({ preventScroll: true });
+      }
     } else if (target) {
       target.focus({ preventScroll: true });
       target.scrollIntoView?.();
@@ -452,6 +438,17 @@ function Factory({ shell }: { shell?: string }) {
         factoryRoute(path).kind === "work"
           ? path + (search && `?${search}`)
           : inList(path)
+            ? memory.from
+            : undefined;
+      if (from) next.from = from;
+    }
+    // A run keeps the list of the runs, also through the other runs of it.
+    if (factoryRoute(target.pathname).kind === "runs") {
+      const { kind } = factoryRoute(path);
+      const from =
+        kind === "experiments"
+          ? path + (search && `?${search}`)
+          : kind === "runs"
             ? memory.from
             : undefined;
       if (from) next.from = from;
@@ -556,7 +553,6 @@ function Factory({ shell }: { shell?: string }) {
       url: target,
       // A change of filter keeps the reader's place and focus.
       arrival: within && anchor.closest("[data-stay]") ? "stay" : "link",
-      move: moveOf(anchor),
     });
   };
   const following = useRef(follow);
@@ -611,6 +607,11 @@ function Factory({ shell }: { shell?: string }) {
   );
 
   const newest = snapshot ? newestEvent(snapshot) : undefined;
+  // The runs come from a ledger with times of its own, so their pages say how
+  // far that ledger goes and not how far the issues go.
+  const ledger = ["experiments", "runs"].includes(factoryRoute(path).kind ?? "")
+    ? newestRun(snapshot?.experiments?.runs ?? [])
+    : undefined;
   const waited = pathOf(request);
   const section = sectionOf(waited ? factoryRoute(waited).kind : shell);
   const story = snapshot?.story;
@@ -655,10 +656,16 @@ function Factory({ shell }: { shell?: string }) {
             />
             <Tab value="metrics" label="Metrics" href={paths.metrics} />
           </TabList>
-          {newest && (
+          {ledger ? (
             <p className="factory-bar-time">
-              Data to <time dateTime={newest}>{dataDay(newest)}</time>
+              Runs to <time dateTime={ledger}>{dataTime(ledger)}</time>
             </p>
+          ) : (
+            newest && (
+              <p className="factory-bar-time">
+                Data to <time dateTime={newest}>{dataDay(newest)}</time>
+              </p>
+            )
           )}
         </div>
         <div id="factory-content" tabIndex={-1}>

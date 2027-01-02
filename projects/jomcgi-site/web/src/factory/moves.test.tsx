@@ -1,7 +1,7 @@
 import { fireEvent, render } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { moveOf, useMoves } from "./moves";
+import { useMoves } from "./moves";
 
 function Page({ pager = true }: { pager?: boolean }) {
   const root = useRef<HTMLDivElement>(null);
@@ -116,16 +116,4 @@ it("turns a quick sideways swipe into the next or previous page", () => {
   stroke([300, 200], [150, 210]);
   vi.unstubAllGlobals();
   expect(hrefs).toEqual(["/factory/issues/HOME-3", "/factory/issues/HOME-1"]);
-});
-
-it("names the move a link makes", () => {
-  const { container } = render(<Page />);
-  const [factory, project] = container.querySelectorAll(".trail a");
-  expect(moveOf(container.querySelector('[rel="next"]')!)).toBe("next");
-  expect(moveOf(container.querySelector('[rel="prev"]')!)).toBe("prev");
-  expect(moveOf(project!)).toBe("up");
-  expect(moveOf(factory!)).toBe("up");
-  const elsewhere = document.createElement("a");
-  elsewhere.rel = "next";
-  expect(moveOf(elsewhere)).toBeUndefined();
 });

@@ -44,16 +44,22 @@ function Title({ title, mark = [] }: Pick<Post, "title" | "mark">) {
 export function BlogPost({
   post,
   note,
+  tagsAtEnd = false,
   children,
 }: {
   post: Post;
   note?: ReactNode;
+  /** The tags stand in the foot, so the text starts higher on the page. */
+  tagsAtEnd?: boolean;
   children?: ReactNode;
 }) {
   const snapshot = post.tags.includes("snapshot");
   const retired = retiredProject(post.tags);
   const next = nextPost(posts, post);
   const way = wayOn(post.tags);
+  const tags = post.tags.length
+    ? [{ name: "Tags", value: <Tags tags={post.tags} /> }]
+    : [];
   const date = <time dateTime={post.date}>{formatDate(post.date)}</time>;
   return (
     <Shell current="/blog">
@@ -71,11 +77,7 @@ export function BlogPost({
             }}
             title={<Title title={post.title} mark={post.mark} />}
             lede={post.summary}
-            facts={
-              post.tags.length
-                ? [{ name: "Tags", value: <Tags tags={post.tags} /> }]
-                : []
-            }
+            facts={tagsAtEnd ? [] : tags}
           />
           {note}
           {retired && (
@@ -166,6 +168,7 @@ export function BlogPost({
                   ]
                 : []),
               { name: "jomcgi.dev", value: <a href={way.href}>{way.name}</a> },
+              ...(tagsAtEnd ? tags : []),
             ]}
           />
         </Page>

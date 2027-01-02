@@ -447,6 +447,11 @@ export const dataDay = (at: string, now = new Date()) =>
   new Date(at).getUTCFullYear() === now.getUTCFullYear()
     ? formatDate(at)
     : formatDay(at);
+/** The same with its time, for a label that stands beside other times. */
+export const dataTime = (at: string, now = new Date()) =>
+  new Date(at).getUTCFullYear() === now.getUTCFullYear()
+    ? formatClock(at)
+    : formatInstant(at);
 /** After this time without an event, no part of a page says "now". */
 export const lateAfter = 48 * 3_600_000;
 export const isLate = (snapshot: Snapshot, now = Date.now()) =>

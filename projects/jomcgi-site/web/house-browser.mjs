@@ -45,7 +45,7 @@ const PAGES = [
   },
   factory("/factory/metrics", ".metrics .dashboard-chart-values text"),
   factory("/factory/experiments", ".experiments-runs tbody a"),
-  factory("/factory/experiments/HOME-900001-abc1", ".experiment-ledger-rows"),
+  factory("/factory/experiments/HOME-900001-abc1", ".trial-rows"),
   { path: "/homelab", now: NOW },
   { path: "/llm-leaderboard", now: NOW },
   {

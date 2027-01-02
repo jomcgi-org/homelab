@@ -1,14 +1,15 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   BoundaryRows,
   Contract,
   ExperimentFigure,
   NoisePlot,
   Scorecard,
-  TrialLedger,
+  TrialSteps,
 } from "./ExperimentPlots";
+import { stairScale, stairSteps, trialHash, trialIn } from "./staircase";
 
 const widths = (root: Element, selector: string) =>
   [...root.querySelectorAll(selector)].map((mark) =>
@@ -167,173 +168,145 @@ it("puts a note beside each part of a contract and lets a long line hang", () =>
 });
 
 const trials = [
-  { explorer: "e1", idea: "First", measured: 50 },
-  { explorer: "e2", idea: "Late", stop: { gate: 0, word: "conflict" } },
-  {
-    explorer: "e2",
-    idea: "Slower",
-    stop: { gate: 3, word: "wall time" },
-    measured: 40,
-  },
-  { explorer: "e1", idea: "Wrong", stop: { gate: 1, word: "conformance" } },
-  { explorer: "e1", idea: "Second", measured: 25 },
+  { number: 1, value: 50, kept: true },
+  { number: 2, kept: false },
+  { number: 4, value: 40, kept: false },
+  { number: 5, value: 25, kept: true },
 ];
 
-it("keeps the best value of a ledger until a trial is kept", () => {
+it("gives one step to each trial number, and invents nothing for a gap", () => {
+  expect(stairSteps(trials, 5, 100)).toEqual([
+    { number: 1, state: "kept", value: 50, best: 50 },
+    { number: 2, state: "unmeasured", best: 50 },
+    { number: 3, state: "missing" },
+    // Trial 3 can have been kept, so nobody knows the best value here.
+    { number: 4, state: "dropped", value: 40 },
+    { number: 5, state: "kept", value: 25, best: 25 },
+  ]);
+  expect(stairSteps([], 2)).toEqual([
+    { number: 1, state: "missing" },
+    { number: 2, state: "missing" },
+  ]);
+  expect(stairSteps([], 0, 100)).toEqual([]);
+});
+
+it("knows no best value after a gap, when each later trial is rejected", () => {
+  const steps = stairSteps(
+    [
+      { number: 1, value: 50, kept: true },
+      { number: 3, value: 45, kept: false },
+    ],
+    3,
+    100,
+  );
+  expect(steps.at(-1)).toEqual({ number: 3, state: "dropped", value: 45 });
   const { container } = render(
-    <TrialLedger
-      className="own"
-      gates={["Applies", "Gate 1", "Gate 2", "Guards"]}
+    <TrialSteps
       baseline={100}
-      trials={trials}
-      tally="5 submitted"
+      steps={steps}
+      format={String}
+      label="Steps"
+      nameOf={({ number }) => `Trial ${number}`}
     />,
   );
-  const list = screen.getByRole("list");
-  expect(list.className).toBe("experiment-ledger-rows own");
-  const rows = within(list).getAllByRole("listitem");
-  expect(rows).toHaveLength(5);
-  // The baseline and the head are not trials.
-  expect(container.querySelectorAll(".experiment-ledger-row")).toHaveLength(7);
-  expect(widths(container, ".experiment-bar")).toEqual([
-    "100.0%",
-    "50.0%",
-    "50.0%",
-    "50.0%",
-    "50.0%",
-    "25.0%",
-  ]);
-  expect(
-    [...container.querySelectorAll(".experiment-bar")].map((bar) =>
-      bar.getAttribute("data-role"),
-    ),
-  ).toEqual(["context", "focal", "context", "context", "context", "focal"]);
-  expect(rows.map((row) => row.hasAttribute("data-kept"))).toEqual([
-    true,
-    false,
-    false,
-    false,
-    true,
-  ]);
-  // A better value that a guard dropped is a hollow point, and no bar moves.
-  const missed = container.querySelectorAll("circle");
-  expect(missed).toHaveLength(1);
-  expect(rows[2]!.contains(missed[0]!)).toBe(true);
-  expect(missed[0]!.getAttribute("cx")).toBe("40.0%");
-  expect(missed[0]!.getAttribute("data-role")).toBe("context");
-  expect(within(rows[2]!).getByText("40 not kept")).toBeTruthy();
-  // The cells after the gate that stopped a patch are empty.
-  const states = (row: Element) =>
-    [...row.querySelectorAll(".experiment-gate")].map((gate) => [
-      gate.getAttribute("data-state"),
-      gate.textContent,
-    ]);
-  expect(states(rows[0]!)).toEqual([
-    ["pass", "Applies: pass"],
-    ["pass", "Gate 1: pass"],
-    ["pass", "Gate 2: pass"],
-    ["kept", "Guards: pass"],
-  ]);
-  expect(states(rows[1]!)).toEqual([
-    ["stop", "Applies:  conflict"],
-    [null, ""],
-    [null, ""],
-    [null, ""],
-  ]);
-  expect(states(rows[2]!).map(([state]) => state)).toEqual([
-    "pass",
-    "pass",
-    "pass",
-    "stop",
-  ]);
-  expect(states(rows[3]!)[1]).toEqual(["stop", "Gate 1:  conformance"]);
-  expect(screen.getByText("5 submitted")).toBeTruthy();
-});
-
-it("scales a ledger to its largest value, and writes each value in the given form", () => {
-  const { container } = render(
-    <TrialLedger
-      gates={["Applies", "Gate 1"]}
-      baseline={0.5}
-      format={(value) => value.toFixed(2)}
-      trials={[
-        { explorer: "e1", idea: "Larger", measured: 2 },
-        {
-          explorer: "e2",
-          idea: "Dropped",
-          stop: { gate: 1, word: "guard" },
-          measured: 1,
-        },
-      ]}
-      tally="2 submitted"
-    />,
+  // No line goes on after trial 2, and no value stands at the end.
+  const plot = container.querySelector('svg[role="img"]')!;
+  const ends = [...plot.querySelectorAll(".experiment-step")].map((line) =>
+    line.getAttribute("x2"),
   );
-  // A metric that a run makes larger has values over its baseline.
-  expect(widths(container, ".experiment-bar")).toEqual([
-    "25.0%",
-    "100.0%",
-    "100.0%",
-  ]);
-  expect(container.querySelector("circle")!.getAttribute("cx")).toBe("50.0%");
+  expect(ends).toEqual(["37.500%", "37.500%", "62.500%"]);
   expect(
-    [...container.querySelectorAll(".experiment-ledger-value")].map(
-      (value) => value.textContent,
+    [...plot.querySelectorAll(".experiment-value")].map(
+      ({ textContent }) => textContent,
     ),
-  ).toEqual(["0.50", "2.00", "1.00 not kept"]);
+  ).toEqual(["100"]);
 });
 
-it("keeps explicit trial numbers when a ledger has gaps", () => {
+it("scales the steps from zero, except when they would be too flat", () => {
+  expect(stairScale([71475, 30443])).toEqual({
+    min: 0,
+    max: 80000,
+    ticks: [0, 20000, 40000, 60000, 80000],
+  });
+  const flat = stairScale([10837, 10121]);
+  expect(flat.min).toBeGreaterThan(0);
+  expect(flat.min).toBeLessThanOrEqual(10121);
+  expect(flat.max).toBeGreaterThanOrEqual(10837);
+  for (const values of [[0], [5], [0, 0]]) {
+    const { min, max } = stairScale(values);
+    expect(max).toBeGreaterThan(min);
+  }
+});
+
+it("reads the number of a trial from a fragment", () => {
+  expect(trialHash(4)).toBe("trial-4");
+  expect(trialIn("trial-4")).toBe(4);
+  for (const hash of [
+    undefined,
+    "",
+    "trial-0",
+    "trial-x",
+    "trials",
+    "trial-1234567",
+  ])
+    expect(trialIn(hash)).toBeUndefined();
+});
+
+it("draws the steps, with a link for each trial number", () => {
+  const onSelect = vi.fn();
   const { container } = render(
-    <TrialLedger
-      gates={["Applies"]}
+    <TrialSteps
       baseline={100}
-      trials={[
-        { number: 1, explorer: "e1", idea: "First", measured: 90 },
-        { number: 4, explorer: "e2", idea: "Fourth", measured: 80 },
-      ]}
-      tally="2 submitted"
+      steps={stairSteps(trials, 5, 100)}
+      selected={4}
+      format={String}
+      label="From 100 to 25"
+      nameOf={({ number }) => `Trial ${number}`}
+      onSelect={onSelect}
     />,
   );
-  expect(
-    [...container.querySelectorAll(".experiment-ledger-id")].map(
-      (id) => id.textContent,
-    ),
-  ).toEqual(["1", "4"]);
-});
-
-it("draws a ledger with no baseline, and no bar before its first kept trial", () => {
-  const { container } = render(
-    <TrialLedger
-      gates={["Applies", "Gate 1"]}
-      baseline={undefined}
-      trials={[
-        {
-          explorer: "e1",
-          idea: "Rejected",
-          stop: { gate: 0, word: "rejected" },
-        },
-        { explorer: "e1", idea: "Unmeasured" },
-        { explorer: "e2", idea: "Kept", measured: 0 },
-        { explorer: "e2", idea: "Better", measured: 40 },
-      ]}
-      tally="4 submitted"
-    />,
+  expect(screen.getByRole("img", { name: "From 100 to 25" })).toBeTruthy();
+  const links = screen.getAllByRole("link");
+  expect(links.map((link) => link.getAttribute("href"))).toEqual(
+    [1, 2, 3, 4, 5].map((number) => `#trial-${number}`),
   );
-  expect(container.querySelector(".experiment-ledger-base")).toBeNull();
-  const rows = within(screen.getByRole("list")).getAllByRole("listitem");
-  expect(
-    rows.map((row) => row.querySelectorAll(".experiment-bar").length),
-  ).toEqual([0, 0, 1, 1]);
-  // A trial with no measurement is not a kept trial.
-  expect(rows.map((row) => row.hasAttribute("data-kept"))).toEqual([
+  expect(links.map((link) => link.hasAttribute("aria-current"))).toEqual([
+    false,
     false,
     false,
     true,
-    true,
+    false,
   ]);
-  // A value of zero has a bar of no length, and no length is not a number.
-  expect(widths(container, ".experiment-bar")).toEqual(["0.0%", "100.0%"]);
-  expect(container.innerHTML).not.toMatch(/NaN|Infinity|undefined/);
+  const plot = container.querySelector('svg[role="img"]')!;
+  // The baseline and the kept trials are filled, and the dropped one is not.
+  expect(
+    [...plot.querySelectorAll("circle")].map((mark) =>
+      mark.getAttribute("data-role"),
+    ),
+  ).toEqual(["focal", "focal", "context", "focal"]);
+  expect(plot.querySelectorAll(".experiment-cross")).toHaveLength(1);
+  // The line is broken up to the trial with no record and ends there. It starts
+  // again at the next kept trial, with no step down from an unknown value.
+  const lines = [...plot.querySelectorAll(".experiment-step")].map((line) => [
+    line.getAttribute("x1"),
+    line.getAttribute("x2"),
+    line.hasAttribute("data-broken"),
+  ]);
+  const [base, one, two, three, , five] = [0, 1, 2, 3, 4, 5].map(
+    (number) => `${((100 / 6) * (number + 0.5)).toFixed(3)}%`,
+  );
+  expect(lines).toEqual([
+    [base, one, false],
+    [one, one, false],
+    [one, two, false],
+    [two, three, true],
+    [five, "100%", false],
+  ]);
+  fireEvent.click(links[1]!);
+  expect(onSelect).toHaveBeenCalledWith(2);
+  // A press for a new tab belongs to the browser.
+  fireEvent.click(links[1]!, { ctrlKey: true });
+  expect(onSelect).toHaveBeenCalledTimes(1);
 });
 
 it("gives each row of compartments three boxes and two labelled crossings", () => {
@@ -462,11 +435,12 @@ it("writes no inline style, so the page of the server is the page", () => {
         ]}
       />
       <Contract clauses={[{ code: "a: 1", note: "A note" }]} />
-      <TrialLedger
-        gates={["Applies"]}
+      <TrialSteps
         baseline={100}
-        trials={trials}
-        tally="5"
+        steps={stairSteps(trials, 5, 100)}
+        format={String}
+        label="Steps"
+        nameOf={({ number }) => `Trial ${number}`}
       />
       <NoisePlot
         domain={[-1, 1]}
