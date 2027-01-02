@@ -81,6 +81,7 @@ Public apps at [jomcgi.dev](https://jomcgi.dev) (`/hikes`, `/stars`, `/scotland`
 - [**Home manager**](projects/home-manager/): private household task, renovation, budget and reminder manager at `home.jomcgi.dev`, backed by CloudNativePG PostgreSQL and an isolated model-only `roam-broker` chat endpoint. See [projects/home-manager/ARCHITECTURE.md](projects/home-manager/ARCHITECTURE.md).
 - [**Trip tracker**](projects/trips/): travel routes rebuilt from photo EXIF data, with elevation profiles. Not currently deployed.
 - [**Clinical calculators**](projects/clinical-calc/): Rust-to-WebAssembly local anaesthetic dosing calculator with integrated Gherkin verification and Rust API docs. Argo CD deploys it to a Cloudflare Worker at `lacalc.jomcgi.app`.
+- [**ate-ci-runner documentation**](projects/ate-ci-runner-docs/): static pages from the Markdown files of [`jomcgi-org/ate-ci-runner`](https://github.com/jomcgi-org/ate-ci-runner). Argo CD deploys them to a Cloudflare Worker at `ate-ci-runner.jomcgi.dev`.
 
 ## Infrastructure patterns
 
@@ -107,6 +108,7 @@ for Linux amd64, Linux arm64, and Darwin arm64. `ci` validates locally. GitHub A
 ```
 projects/               # Services, operators and sites, each with its deploy config (major dirs shown)
 ├── factory/            #   Software factory: umbrella chart, Temporal workers, broker, tracker, its databases
+├── ate-ci-runner-docs/ #   Documentation site of jomcgi-org/ate-ci-runner, on a Cloudflare Worker
 ├── bosun/              #   Standalone Bosun chart, Argo CD Application and runtime helpers
 ├── clinical-calc/      #   Rust-to-WASM clinical calculator with integrated BDD verification and Rust API docs, on a Cloudflare Worker
 ├── home-cluster/       #   Home cluster: k3s nodes, Argo CD root and platform/<component> (chart + Application)

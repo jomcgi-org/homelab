@@ -96,6 +96,7 @@ py_test(
     args = ["$(rootpath chart_items_test.py)"],
     data = [
         "admission.yaml",
+        "//projects/ate-ci-runner-docs/chart",
         "//projects/bosun/chart",
         "//projects/capacity-forecast/chart",
         "//projects/clinical-calc/chart",

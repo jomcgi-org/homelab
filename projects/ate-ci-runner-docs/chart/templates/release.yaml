@@ -1,0 +1,16 @@
+{{- /*
+The Jobs are Argo CD hooks, and Argo CD does not diff hooks. This ConfigMap
+carries what they act on, so a new chart, image or host makes the Application
+OutOfSync, and the next sync runs the Jobs again.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ate-ci-runner-docs-release
+  labels:
+    app.kubernetes.io/name: ate-ci-runner-docs
+    app.kubernetes.io/instance: {{ .Release.Name }}
+data:
+  chart: {{ .Chart.Version | quote }}
+  host: {{ .Values.host | quote }}
+  image: {{ printf "%s@%s" .Values.image.repository .Values.image.digest | quote }}

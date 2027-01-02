@@ -11,10 +11,13 @@ load("@npm//projects/jomcgi-site/web:vitest/package_json.bzl", vitest_bin = "bin
 
 npm_link_all_packages(name = "node_modules")
 
-# The Survey fonts and their licences, for the page of the clinical calculators.
+# The Survey fonts and their licences, for the pages of the other sites.
 exports_files(
     glob(["src/assets/fonts/**"]),
-    visibility = ["//projects/clinical-calc/web:__pkg__"],
+    visibility = [
+        "//projects/ate-ci-runner-docs/site:__pkg__",
+        "//projects/clinical-calc/web:__pkg__",
+    ],
 )
 
 # hub/ keeps the files this site took from the retired hub frontend

@@ -14,6 +14,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # entry in projects/home-cluster/platform/kustomization.yaml except the factory.
 # Each sets content_rules = True on its argocd_app, which creates the marker.
 APPLICATIONS = [
+    "ate-ci-runner-docs",
     "capacity-forecast",
     "clinical-calc",
     "factory-landing",

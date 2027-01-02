@@ -1,0 +1,14 @@
+// The documentation site as an assets-only Worker: no script runs for any request.
+// The deploy Job of chart/ runs `wrangler deploy`. README.md "Hosting" has the steps.
+{
+  "name": "ate-ci-runner-docs",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page",
+  },
+  "routes": [{ "pattern": "ate-ci-runner.jomcgi.dev", "custom_domain": true }],
+}

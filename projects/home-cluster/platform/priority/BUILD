@@ -84,6 +84,7 @@ py_test(
     data = [
         "priority-class.yaml",
         "session-mesh.yaml",
+        "//projects/ate-ci-runner-docs/chart",
         "//projects/capacity-forecast/chart",
         "//projects/clinical-calc/chart",
         "//projects/factory-landing/chart",
