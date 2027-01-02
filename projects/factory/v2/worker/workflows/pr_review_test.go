@@ -375,3 +375,43 @@ func TestPRReviewWorkflowObservesEvaluationIntegrity(t *testing.T) {
 	}
 	t.Fatal("the staged assignment lacks the lens")
 }
+
+func TestPRReviewLimitsNeedNoTurn(t *testing.T) {
+	// A change to the base or policy can put a stored review over the
+	// limit between preparation and publication.
+	for _, action := range []string{review.ActionSkipScope, review.ActionSplit, review.ActionReuse} {
+		t.Run(action, func(t *testing.T) {
+			env, _, apply := newGuardedPRReviewEnv(t)
+			env.OnActivity(apply.PrepareReview, mock.Anything, mock.MatchedBy(func(in review.PrepareReviewInput) bool {
+				return in.ExpectedHeadSHA == "head"
+			})).Return(review.PrepareReviewResult{Action: action, HeadSHA: "head"}, nil).Once()
+			if action != review.ActionSkipScope {
+				env.OnActivity(apply.VerifyAndPublishReview, mock.Anything, mock.MatchedBy(func(in review.VerifyAndPublishInput) bool {
+					return in.ExpectedHeadSHA == "head" && in.Split == (action == review.ActionSplit) &&
+						in.CandidateReused == (action == review.ActionReuse) && !in.AuthorApproved
+				})).Return(review.VerifyAndPublishResult{
+					HeadSHA: "head", Split: true, Verdict: review.VerdictChangesRequested, Conclusion: review.ConclusionFailure,
+				}, nil).Once()
+			}
+			// A refusal leaves the last completed review intact.
+			env.RegisterDelayedCallback(func() {
+				env.SignalWorkflow(workflows.SignalPRHeadUpdated, workflows.PRHeadSignal{HeadSHA: "next", Action: "synchronize"})
+			}, time.Second)
+			env.OnActivity(apply.PrepareReview, mock.Anything, mock.MatchedBy(func(in review.PrepareReviewInput) bool {
+				return in.ExpectedHeadSHA == "next" && in.LastReviewedHeadSHA == "prior" && in.FirstReviewedHeadSHA == "first"
+			})).Return(review.PrepareReviewResult{Action: review.ActionSkipClosed, HeadSHA: "next"}, nil).Once()
+			env.ExecuteWorkflow(workflows.PRReviewWorkflow, workflows.PRReviewInput{
+				Owner: "o", Repo: "r", PRNumber: 7, HeadSHA: "head", IdleTimeoutSeconds: 5,
+				LastReviewedHeadSHA: "prior", FirstReviewedHeadSHA: "first",
+			})
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatal(err)
+			}
+			env.AssertActivityNotCalled(t, "AcquireReviewSlot", mock.Anything, mock.Anything)
+			if action == review.ActionSkipScope {
+				env.AssertActivityNotCalled(t, "VerifyAndPublishReview", mock.Anything, mock.Anything)
+			}
+			env.AssertExpectations(t)
+		})
+	}
+}

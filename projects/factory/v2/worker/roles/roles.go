@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -214,6 +215,16 @@ type Config struct {
 	TrustedCommenters      []string `yaml:"trustedCommenters"`
 	RequiredChecks         []string `yaml:"requiredChecks"`
 	AuthorApproved         bool     `yaml:"authorApproved"`
+
+	// The review binding and diff limits apply only to review-apply.
+	ReviewBaseBranches map[string]string `yaml:"reviewBaseBranches"`
+	ReviewAuthors      []string          `yaml:"reviewAuthors"`
+	SkipLabels         []string          `yaml:"skipLabels"`
+	GeneratedPaths     []string          `yaml:"generatedPaths"`
+	MaxDiffLines       int               `yaml:"maxDiffLines"`
+	MaxDiffFiles       int               `yaml:"maxDiffFiles"`
+	RequiredCheckAppID int64             `yaml:"requiredCheckAppId"`
+	ReviewAppID        int64             `yaml:"reviewAppId"`
 
 	// Optional Slice 3 author-apply configuration.
 	// All service endpoints must be supplied explicitly (no hardcoded cluster DNS).
@@ -468,6 +479,45 @@ func (c *Config) NormalizeAndValidate() error {
 		}
 		if target.Spare < 0 {
 			return fmt.Errorf("worker config: censusTargets[%d] spare must be >= 0", i)
+		}
+	}
+	if c.Role == RoleReviewApply {
+		return c.validateReviewLimits()
+	}
+	return nil
+}
+
+func (c *Config) validateReviewLimits() error {
+	if len(c.ReviewBaseBranches) == 0 || len(c.ReviewAuthors) == 0 {
+		return errors.New("worker config: review-apply needs reviewBaseBranches and reviewAuthors")
+	}
+	for repo, base := range c.ReviewBaseBranches {
+		owner, name, ok := strings.Cut(repo, "/")
+		if !ok || owner == "" || name == "" || strings.Contains(name, "/") || strings.TrimSpace(base) == "" {
+			return fmt.Errorf("worker config: invalid reviewBaseBranches entry for %q", repo)
+		}
+	}
+	for _, author := range c.ReviewAuthors {
+		if strings.TrimSpace(author) == "" {
+			return errors.New("worker config: empty login in reviewAuthors")
+		}
+	}
+	if c.MaxDiffLines <= 0 || c.MaxDiffFiles <= 0 {
+		return errors.New("worker config: maxDiffLines and maxDiffFiles must be positive")
+	}
+	if c.ReviewAppID <= 0 || c.RequiredCheckAppID <= 0 || len(c.RequiredChecks) == 0 {
+		return errors.New("worker config: review-apply needs reviewAppId, requiredCheckAppId and requiredChecks")
+	}
+	for _, name := range c.RequiredChecks {
+		if strings.TrimSpace(name) == "" {
+			return errors.New("worker config: empty name in requiredChecks")
+		}
+	}
+	for _, glob := range c.GeneratedPaths {
+		for segment := range strings.SplitSeq(glob, "/") {
+			if _, err := path.Match(segment, ""); err != nil || segment == "" {
+				return fmt.Errorf("worker config: invalid generatedPaths pattern %q", glob)
+			}
 		}
 	}
 	return nil

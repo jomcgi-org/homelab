@@ -42,9 +42,69 @@ type GatePolicy struct {
 	HumanGatePaths        []string
 	HumanGateLabels       []string
 	TrustedCommenters     []string
+	ReviewBaseBranches    map[string]string
+	ReviewAuthors         []string
+	SkipLabels            []string
+	GeneratedPaths        []string
+	MaxDiffLines          int
+	MaxDiffFiles          int
+	RequiredCheckAppID    int64
+	ReviewAppID           int64
 	AuthorApprovedEnabled bool
 	RequiredChecks        []string
 	Semgrep               *SemgrepConfig
+}
+
+// InScope checks the binding against the PR that GitHub returned. A draft
+// or a PR outside the binding gets neither a turn nor a check.
+func (p GatePolicy) InScope(repository string, pr *PullRequest) bool {
+	if pr.Closed() || pr.Draft {
+		return false
+	}
+	if p.ReviewBaseBranches != nil {
+		base, ok := p.ReviewBaseBranches[strings.ToLower(repository)]
+		if !ok || base == "" || pr.BaseRef != base {
+			return false
+		}
+	}
+	if p.ReviewAuthors != nil && !containsFold(p.ReviewAuthors, pr.Author) {
+		return false
+	}
+	return !slices.ContainsFunc(pr.Labels, func(label string) bool { return containsFold(p.SkipLabels, label) })
+}
+
+// splitReason follows the v1 diff budget. The exclusions affect only the
+// count. The reviewer must still see the full list, including both names
+// of a move. GitHub stops listing files at 3000, even with pagination.
+func (p GatePolicy) splitReason(files []PullRequestFile) string {
+	if len(files) >= 3000 {
+		return "GitHub may have cut the file list at 3000 files. Split this PR so the reviewer can check every file."
+	}
+	var lines, count int
+	for _, f := range files {
+		if f.Status == "removed" || (f.Status == "renamed" && f.Additions == 0 && f.Deletions == 0) || matchAnyGlob(p.GeneratedPaths, f.Path) {
+			continue
+		}
+		count++
+		lines += f.Additions + f.Deletions
+	}
+	if (p.MaxDiffLines > 0 && lines > p.MaxDiffLines) || (p.MaxDiffFiles > 0 && count > p.MaxDiffFiles) {
+		return fmt.Sprintf("This PR has %d changed lines in %d files. The limit is %d lines in %d files. "+
+			"The count excludes generated files, deleted files and unchanged moves. Split this PR into smaller ones.",
+			lines, count, p.MaxDiffLines, p.MaxDiffFiles)
+	}
+	return ""
+}
+
+// appChecks selects the producer before comparing IDs. Commit statuses
+// belong to a different API and cannot prove a check run by an App.
+func appChecks(checks []CheckRun, appID int64) []CheckRun {
+	if appID == 0 {
+		return checks
+	}
+	return slices.DeleteFunc(slices.Clone(checks), func(c CheckRun) bool {
+		return c.IsStatus || c.AppID != appID
+	})
 }
 
 // SemgrepConfig configures HOME-121-1 Semgrep check and comment verification.

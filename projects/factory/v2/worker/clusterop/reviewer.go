@@ -99,7 +99,7 @@ func ownComment(c review.Comment) bool {
 
 // reviewCapacity says if the capacity of the cluster blocks the pull request.
 func (p *PRReviewer) reviewCapacity(ctx context.Context, in review.VerifyAndPublishInput) (bool, error) {
-	if in.GateOnly || in.NoReport != "" || in.ShadowMode || p.DefaultShadowMode {
+	if in.GateOnly || in.Split || in.NoReport != "" || in.ShadowMode || p.DefaultShadowMode {
 		return false, nil // none of these gives a check that passes
 	}
 	if p.Querier == nil && !p.Enforce {
@@ -114,7 +114,7 @@ func (p *PRReviewer) reviewCapacity(ctx context.Context, in review.VerifyAndPubl
 	if err != nil {
 		return false, fmt.Errorf("read the pull request: %w", err)
 	}
-	if pr.Closed() || pr.HeadSHA != in.ExpectedHeadSHA {
+	if !p.Policy.InScope(in.Owner+"/"+in.Repo, pr) || pr.HeadSHA != in.ExpectedHeadSHA {
 		return true, nil // nobody reviewed the capacity of the expected head
 	}
 	files, err := p.readFiles(ctx, in, pr)

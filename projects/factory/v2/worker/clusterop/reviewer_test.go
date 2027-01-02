@@ -828,3 +828,19 @@ func TestResultHasNoCapacityText(t *testing.T) {
 		t.Errorf("got %s, %v", raw, err)
 	}
 }
+
+func TestCapacityReviewHonorsReviewScope(t *testing.T) {
+	f := newFixture(t, true)
+	f.rev.Policy.ReviewAuthors = []string{"other"}
+	f.publish(t, review.VerdictSuperseded)
+	if _, n := f.gh.last(clusterop.CheckName); n != 0 || f.gh.comment() != "" || f.p.queries != 0 {
+		t.Fatal("capacity review ran for a PR outside the binding")
+	}
+	f.rev.Policy.ReviewAuthors = []string{f.gh.pr.Author}
+	f.rev.Policy.MaxDiffLines = 1
+	f.in.Split = true
+	f.publish(t, review.VerdictChangesRequested)
+	if _, n := f.gh.last(clusterop.CheckName); n != 0 || f.p.queries != 0 {
+		t.Fatal("capacity review ran for a split")
+	}
+}

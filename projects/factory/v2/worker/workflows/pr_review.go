@@ -670,7 +670,7 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (_ PRReviewResult, re
 		switch prep.Action {
 		case review.ActionSkipClosed:
 			return roundClosed, nil
-		case review.ActionSkipDraft:
+		case review.ActionSkipDraft, review.ActionSkipScope:
 			state.ReadAt = prep.UpdatedAt
 			if recoveryV1 {
 				state.LastVerdict = "" // the PR waits for no checks now
@@ -693,6 +693,7 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (_ PRReviewResult, re
 			BasisHash:            prep.BasisHash,
 			RulesDigest:          prep.RulesDigest,
 			InvariantBaseDigest:  prep.InvariantBaseDigest,
+			Split:                prep.Action == review.ActionSplit,
 			CandidateReused:      prep.Action == review.ActionReuse,
 			ReusedCandidateID:    prep.ReusedCandidateID,
 			AuthorApproved:       prep.Action == review.ActionAuthorApproved,
@@ -832,7 +833,7 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (_ PRReviewResult, re
 		state.LastVerdict = pub.Verdict
 		state.ReadAt = pub.UpdatedAt
 		wakeWorkItem(ctx, state, prep, pub)
-		if verify.NoReport != "" {
+		if verify.NoReport != "" || pub.Split {
 			return roundDone, nil
 		}
 		state.NoReport = NoReport{}
