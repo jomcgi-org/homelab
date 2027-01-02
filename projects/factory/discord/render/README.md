@@ -8,6 +8,22 @@ HTTP 413. External inputs, unsupported specs and outputs over 4096 pixels on eit
 side (1024 for a GIF) receive HTTP 422. A conversion killed at its deadline receives
 HTTP 504.
 
+For pages, a 422 body can name one of these causes. The bridge accepts only
+an exact match. It keeps `reason=refused`, adds `cause` to `render checked` and
+gives the model repair advice. Other bodies get the advice for the image kind.
+
+| Body | Check |
+| --- | --- |
+| `blocked_input` | A blocked tag or outside reference, before or after moving styles |
+| `unsupported_css` | A CSS property or value that takumi rejects |
+| `missing_font_or_glyph` | A font or character that the image lacks |
+| `page_too_high` | The first picture or a later frame exceeds the height limit |
+| `no_motion` | All the GIF samples look alike |
+
+The server inspects at most 8 KiB of takumi diagnostics in memory. It discards
+the rest. `page-gif` reports height and motion failures by exit code. Neither
+the logs nor the tool result includes source text or engine output.
+
 ```mermaid
 flowchart LR
   M[Mermaid source] -->|mmdr, house theme| S[SVG]
@@ -160,7 +176,7 @@ The source is a page as for `/html`, with CSS `@keyframes` or the Tailwind utili
 
 ```mermaid
 flowchart TD
-  S[Source] -->|same check as /html| F[style elements first]
+  S[Source] -->|same check as /html| F[Prepare style elements]
   F -->|same check again| C[takumi: first moment]
   C -->|no refusal| L[page-gif: 150 small samples of 7.5 s]
   L -->|shortest repeat| D[Images at scale 2, white ground]
@@ -178,10 +194,16 @@ flowchart TD
   8 MiB. A page over 1024 px high is refused.
 - **Colours.** A frame has at most 255 colours of its own and holds only the pixels that
   changed. So still text does not shimmer, and a usual GIF has less than 200 KiB.
-- **Not supported by takumi.** `transform-box`, `will-change` and the SVG element
-  `<animate>`. Set `transform-origin` in the units of the `viewBox`. takumi applies the
-  keyframes of a `<style>` in an SVG to nothing, so the server moves each `<style>` to the
-  start of the page.
+- **SVG motion.** Animate `transform` or `opacity` on a group with CSS keyframes.
+  Set `transform-origin` to its joint in `viewBox` pixels. Omit `transform-box`,
+  `will-change` and SVG `<animate>`. The server moves each `<style>` before the
+  SVG so takumi can apply its keyframes.
+
+**Why.** The first frame runs with `--deny-warnings`. Unsupported browser hints
+can stop the entire animation there. In GIF style sheets the server removes
+`will-change` for transform and opacity, and the default `transform-box: view-box`.
+Both engines get the same page. The server keeps `transform-box: fill-box` for
+the strict check because removing it can move the pivot.
 
 The limits of the [HTML page](#html) hold, also the 256 MiB for each process. The takumi
 command draws one moment only, so `gif/main.rs` uses the library of takumi. It is release
@@ -364,8 +386,9 @@ port, with the engines, the C library and the fonts of the image. It posts
 every `goldens/*.mmd`, `*.json` and `*.html` (`*.figure.json` to `/figure`) and compares the result byte for
 byte with the PNG of the same name. A failure names each PNG that differs. It
 also fails for a hex colour in `src/` outside the unit tests, and for a theme
-font that the image does not ship. A GIF has no golden: the test reads its size, frames,
-loop and motion instead. Run it hosted:
+font that the image does not ship. For a GIF the test reads the size, frames,
+loop and motion. It compares a waving character with browser hints to the
+same character with just a joint in `viewBox` pixels. To run the suite, use
 
 ```bash
 ci test -- //projects/factory/discord/render/...

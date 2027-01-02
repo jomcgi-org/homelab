@@ -13,12 +13,31 @@ use color_quant::NeuQuant;
 use gif::{DisposalMethod, Encoder, Frame, Repeat};
 use std::collections::BTreeMap;
 use std::error::Error;
+use std::process::ExitCode;
 use std::sync::Arc;
 use takumi::prelude::{
     Bitmap, FontResource, Fonts, FromHtmlOptions, Node, RenderOptions, StyleSheet, Viewport,
 };
 
 type Failure = Box<dyn Error + Send + Sync>;
+
+// The server reads these exit codes, never the text of a library error.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Refusal {
+    TooHigh = 20,
+    NoMotion = 21,
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::TooHigh => "the page is too high",
+            Self::NoMotion => "the page does not move",
+        })
+    }
+}
+
+impl Error for Refusal {}
 
 // The time between two samples, and between two frames of a loop of 3 seconds
 // or less, in milliseconds.
@@ -247,7 +266,7 @@ impl Page {
         let mut images = draw(None)?;
         let height = images.iter().map(Bitmap::height).max().unwrap_or(0);
         if height as f32 > MAX_SIDE {
-            return Err("the page is too high".into());
+            return Err(Refusal::TooHigh.into());
         }
         // Each frame of a GIF has the same size.
         if images.iter().any(|image| image.height() != height) {
@@ -270,7 +289,7 @@ impl Page {
                     .zip(b.as_raw())
                     .all(|(a, b)| a.abs_diff(*b) <= SAME)
         };
-        let found = find_loop(alike).ok_or("the page does not move")?;
+        let found = find_loop(alike).ok_or(Refusal::NoMotion)?;
         let count = found.length.min(MAX_IMAGES);
         let height = samples.iter().map(Bitmap::height).max().unwrap_or(0);
         drop(samples);
@@ -279,7 +298,7 @@ impl Page {
         let pixels = MAX_PIXELS / (count as f32 * self.width * height);
         let mut scale = SCALE.min(MAX_SIDE / height).min(pixels.sqrt());
         if scale < 1.0 {
-            return Err("the page is too high".into());
+            return Err(Refusal::TooHigh.into());
         }
         loop {
             let gif = self.draw_loop(found, count, scale)?;
@@ -307,13 +326,23 @@ fn run() -> Result<(), Failure> {
     Ok(std::fs::write(output, gif)?)
 }
 
-fn main() -> Result<(), Failure> {
+fn draw_page() -> Result<(), Failure> {
     // takumi calls itself once for each level of elements, at most 512.
     std::thread::Builder::new()
         .stack_size(16 << 20)
         .spawn(run)?
         .join()
         .map_err(|_| "the page cannot be drawn")?
+}
+
+fn main() -> ExitCode {
+    match draw_page() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => match err.downcast_ref::<Refusal>() {
+            Some(reason) => ExitCode::from(*reason as u8),
+            None => ExitCode::FAILURE,
+        },
+    }
 }
 
 #[cfg(test)]
@@ -468,15 +497,15 @@ mod tests {
     #[test]
     fn a_page_that_is_still_or_too_high_is_refused() {
         for (page, reason) in [
-            ("<i></i>".to_string(), "does not move"),
-            ("<p>x</p>".to_string(), "does not move"),
+            ("<i></i>".to_string(), Refusal::NoMotion),
+            ("<p>x</p>".to_string(), Refusal::NoMotion),
             (
                 "<i style='animation:m 1s infinite;height:1100px'></i>".to_string(),
-                "too high",
+                Refusal::TooHigh,
             ),
         ] {
-            let error = gif(&format!("{MOVE}{page}")).unwrap_err().to_string();
-            assert!(error.contains(reason), "{error}");
+            let error = gif(&format!("{MOVE}{page}")).unwrap_err();
+            assert_eq!(error.downcast_ref::<Refusal>(), Some(&reason));
         }
     }
 }
