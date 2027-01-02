@@ -14,6 +14,7 @@ CONTRACTS = [
 ]
 
 LAYERS = [
+    "//bazel/kani:layer",
     "//projects/factory/discord/render/evaluator:layer",
     "//projects/factory/harness/codex:model_layer",
     "//projects/factory/v2/worker/review/evaluator:layer",

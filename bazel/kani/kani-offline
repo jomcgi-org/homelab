@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+KANI_HOME=$(cd "$(dirname "$0")/.." && pwd)
+export KANI_HOME
+release=$KANI_HOME/kani-0.69.0
+export PATH="$release/bin:$PATH"
+export LD_LIBRARY_PATH="$release/toolchain/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$release/bin/kani-driver" "$@"

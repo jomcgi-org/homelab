@@ -8,6 +8,7 @@ allow_manual_build_files = [
     "bazel/helm/testdata/bad-secretkeyref/BUILD",
     "bazel/images/bases/BUILD",
     "bazel/images/push/BUILD",
+    "bazel/kani/BUILD",
     "bazel/lean/BUILD",
     "bazel/requirements/BUILD",
     "bazel/sync/BUILD",

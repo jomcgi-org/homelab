@@ -33,6 +33,8 @@ correctness_gate:
   checks:
     - { name: unit, cmd: /opt/discord-render-oracle/gate unit }
     - { name: verify, cmd: /opt/discord-render-oracle/gate verify }
+    - { name: oracle, cmd: /opt/discord-render-oracle/gate oracle }
+    - { name: kani, cmd: /opt/discord-render-oracle/gate kani }
 benchmark_gate:
   timeout_s: 300
   cmd: /opt/discord-render-oracle/gate microbench
