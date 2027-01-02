@@ -74,10 +74,14 @@ export function PriorDoses({
                       keep="Keep"
                       confirm="Remove dose"
                       onKeep={() => run({ type: "keep" }, `remove-${index}`)}
-                      onConfirm={() => run({ type: "confirm" }, "history")}
+                      onConfirm={() =>
+                        run({ type: "confirm" }, "history", "question")
+                      }
                     >
                       {doses.length === 1
-                        ? "This is the only recorded dose. No volumes show until you record a dose or change the 4-hour answer."
+                        ? historyAnswer === "no"
+                          ? "This is the only recorded dose. The volumes are then calculated with no prior doses."
+                          : "This is the only recorded dose. No volumes show until you record a dose or change the 4-hour answer."
                         : "The volumes are then calculated without this dose."}
                     </Decision>
                   </li>

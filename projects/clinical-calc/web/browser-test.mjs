@@ -1066,6 +1066,15 @@ async function keyboardAndSystemTheme() {
   await focused(page, "decision-keep");
   await page.keyboard.press("Escape");
   await focused(page, "clear-doses");
+  // Print keeps entry, recorded doses and volumes visible even at A4 width.
+  await page.setViewportSize({ width: 794, height: 1123 });
+  await page.emulateMedia({ media: "print" });
+  for (const part of [".entry", ".history", ".answer"])
+    assert.ok(
+      await page.locator(part).isVisible(),
+      `print keeps ${part} visible`,
+    );
+  await page.emulateMedia({ media: "screen" });
   await close(page);
 }
 

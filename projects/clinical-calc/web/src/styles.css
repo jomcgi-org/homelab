@@ -166,10 +166,6 @@ select {
   width: 100%;
   padding: 0 12px;
 }
-input.number,
-select.number {
-  font-family: "JetBrains Mono", ui-monospace, monospace;
-}
 [aria-invalid="true"] {
   border: 2px solid var(--bad) !important;
 }
@@ -858,7 +854,7 @@ main > section > section > ul.rows {
 }
 /* A narrow screen shows one pane. The form for the first dose is the
    exception: it continues the 4-hour question. */
-@media (max-width: 999px) {
+@media screen and (max-width: 999px) {
   .workspace[data-pane="entry"] > .answer,
   .workspace[data-pane="entry"][data-recorded] > .history,
   .workspace[data-pane="history"] > :not(.history),
