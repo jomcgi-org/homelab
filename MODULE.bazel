@@ -225,9 +225,9 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 """,
-    sha256 = "6d1003e26d36547a05403ae59e48917e73dbf6f024d1551ee2baf6441d39fc0d",
-    strip_prefix = "ate-ci-runner-ba564a218b8e97cb91650538080d38f5223e5f43",
-    urls = ["https://github.com/jomcgi-org/ate-ci-runner/archive/ba564a218b8e97cb91650538080d38f5223e5f43.tar.gz"],
+    sha256 = "d204432127e00694f8535d4224f65d58f49d16102dba7faa4cbf66521b364705",
+    strip_prefix = "ate-ci-runner-aa4a72039c7e1043d682c17d421b1c3740f7e4c3",
+    urls = ["https://github.com/jomcgi-org/ate-ci-runner/archive/aa4a72039c7e1043d682c17d421b1c3740f7e4c3.tar.gz"],
 )
 
 # Browser libraries that artifact pages load from artifact.jomcgi.dev/_lib/

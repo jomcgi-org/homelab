@@ -12,6 +12,7 @@ The static documentation site of
 | `/security/` | [SECURITY.md](https://github.com/jomcgi-org/ate-ci-runner/blob/main/SECURITY.md) |
 | `/cli/` | [docs/cli.md](https://github.com/jomcgi-org/ate-ci-runner/blob/main/docs/cli.md) |
 | `/providers/` | [docs/providers.md](https://github.com/jomcgi-org/ate-ci-runner/blob/main/docs/providers.md) |
+| `/api/` | `docs/api.md`, when the pinned commit has it |
 | `/performance/` | [docs/performance.md](https://github.com/jomcgi-org/ate-ci-runner/blob/main/docs/performance.md) |
 | `/multi-repo/` | [docs/multi-repo.md](https://github.com/jomcgi-org/ate-ci-runner/blob/main/docs/multi-repo.md) |
 
@@ -56,6 +57,9 @@ commit.
 3. Change `sha256` to the hash of the new archive.
 4. Run the tests of the Quickstart.
 
+The page `/api/` needs no other change: the build adds it when the pinned commit
+has `docs/api.md`.
+
 To add a page, add a row to `PAGES` in `site/build_site.py`. Add its route to
 `ROUTES` in `check.mjs`, `check_test.mjs` and `site/site_test.py`.
 
@@ -87,7 +91,7 @@ it. The ConfigMap `ate-ci-runner-docs-release` holds the chart version, the host
 and the image digest. Argo CD does not compare hooks, so this ConfigMap makes
 each release a sync.
 
-The check asks for the seven pages, the stylesheet, the redirect of
+The check asks for each page of the build, the stylesheet, the redirect of
 `/architecture` and an unknown address. It compares them with the files of the
 image, so an old release fails. It repeats for 5 minutes, because a deploy takes
 time to reach each Cloudflare location. A failure of either Job fails the sync,

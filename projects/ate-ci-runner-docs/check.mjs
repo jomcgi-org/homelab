@@ -5,7 +5,7 @@
 // A deploy, and a new custom domain more so, takes time to reach every edge
 // location. So the check repeats until it passes or CHECK_SECONDS end.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -22,6 +22,8 @@ const ROUTES = [
   "/providers/",
   "/performance/",
   "/multi-repo/",
+  // The pinned commit can have no docs/api.md. Then the build has no such page.
+  ...(existsSync(join(dist, "api/index.html")) ? ["/api/"] : []),
 ];
 const WITH_DIAGRAMS = ["/architecture/", "/security/"];
 
