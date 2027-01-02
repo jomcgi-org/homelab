@@ -12,7 +12,7 @@ The static documentation site of
 | `/security/` | [SECURITY.md](https://github.com/jomcgi-org/ate-ci-runner/blob/main/SECURITY.md) |
 | `/cli/` | [docs/cli.md](https://github.com/jomcgi-org/ate-ci-runner/blob/main/docs/cli.md) |
 | `/providers/` | [docs/providers.md](https://github.com/jomcgi-org/ate-ci-runner/blob/main/docs/providers.md) |
-| `/api/` | `docs/api.md`, when the pinned commit has it |
+| `/api/` | [docs/api.md](https://github.com/jomcgi-org/ate-ci-runner/blob/main/docs/api.md) |
 | `/performance/` | [docs/performance.md](https://github.com/jomcgi-org/ate-ci-runner/blob/main/docs/performance.md) |
 | `/multi-repo/` | [docs/multi-repo.md](https://github.com/jomcgi-org/ate-ci-runner/blob/main/docs/multi-repo.md) |
 
@@ -57,8 +57,8 @@ commit.
 3. Change `sha256` to the hash of the new archive.
 4. Run the tests of the Quickstart.
 
-The page `/api/` needs no other change: the build adds it when the pinned commit
-has `docs/api.md`.
+The page `/api/` needs no other change: the build includes it when the pinned
+commit has [docs/api.md](https://github.com/jomcgi-org/ate-ci-runner/blob/main/docs/api.md).
 
 To add a page, add a row to `PAGES` in `site/build_site.py`. Add its route to
 `ROUTES` in `check.mjs`, `check_test.mjs` and `site/site_test.py`.
